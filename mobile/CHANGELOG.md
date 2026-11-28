@@ -27,9 +27,28 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
-- **Partager la journée** : depuis l'écran Journées, envoyez les matchs du
-  club sur une journée — en texte sur WhatsApp, en lien, ou en affiche à
-  poster en image, avec le logo du club.
+## 1.10.0 — 28 novembre 2026
+
+Partager une journée, et noter l'app.
+
+- **Partager la journée.** Sur l'écran Journées, l'icône Partager à côté de
+  « Journée N » envoie les matchs du club ce jour-là : en texte sur WhatsApp,
+  un match par ligne, en lien, ou en affiche à poster en image, avec le logo
+  du club. Sur une tablette, le bouton est au bout de la ligne de la saison.
+- **Noter Club Ping.** Une ligne dans Compte mène à la fiche de l'app sur
+  votre store. L'app vous le propose aussi, rarement, après avoir répondu
+  « Oui » pour un match — et plus jamais si vous dites non.
+- Corrections techniques.
+
+### Play
+
+Partager une journée, et noter l'app.
+
+- Partager la journée : depuis l'écran Journées, les matchs du club ce
+  jour-là en texte sur WhatsApp, en lien, ou en affiche avec le logo du club.
+- Noter Club Ping : une ligne dans Compte, et une demande rare après un
+  « Oui » pour un match.
+- Corrections techniques.
 
 ## 1.9.1 — 22 octobre 2026
 
