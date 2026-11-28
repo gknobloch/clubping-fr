@@ -13,6 +13,7 @@ import { getPhaseMatchDays, activeMatchDayNumber, formatMatchDayRange, gameDate,
 import { Screen, contentWidth } from '@/components/Screen'
 import { MatchHeader } from '@/components/MatchHeader'
 import { Switcher } from '@/components/Switcher'
+import { ShareRoundSheet } from '@/components/ShareRoundSheet'
 import { AvailabilitySheet } from '@/components/AvailabilitySheet'
 import { CompositionSheet, type CompositionOption } from '@/components/CompositionSheet'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
@@ -215,6 +216,35 @@ export default function JourneesScreen() {
   const effectiveMdNumber = mdNumber ?? activeMatchDayNumber(matchDayGroups)
   const mdIndex = matchDayGroups.findIndex((g) => g.number === effectiveMdNumber)
   const mdGroup = matchDayGroups[mdIndex]
+
+  // « Partager la journée » (#783), for every member: the journée the phone
+  // shows, or the active one under the tablet's matrix. The phase on screen,
+  // so the federation on screen (#645).
+  const [sharingRound, setSharingRound] = useState(false)
+  const shareJournee = effectiveMdNumber ?? matchDayGroups[0]?.number ?? null
+  const shareButton =
+    myClubId && phase && clubTeams.length > 0 && shareJournee !== null ? (
+      <TouchableOpacity
+        testID="share-round-button"
+        style={styles.shareBtn}
+        onPress={() => setSharingRound(true)}
+        accessibilityRole="button"
+        accessibilityLabel={`Partager la journée ${shareJournee}`}
+      >
+        <Ionicons name="share-outline" size={18} color={colors.textSecondary} />
+        <Text style={styles.shareTxt}>Partager la journée</Text>
+      </TouchableOpacity>
+    ) : null
+  const shareSheet =
+    sharingRound && myClubId && phase && shareJournee !== null ? (
+      <ShareRoundSheet
+        clubId={myClubId}
+        phaseId={phase.id}
+        numbers={matchDayGroups.map((g) => g.number)}
+        initialNumber={shareJournee}
+        onClose={() => setSharingRound(false)}
+      />
+    ) : null
 
   function selectPhase(next: number) {
     const p = orderedPhases[next]
@@ -696,6 +726,7 @@ export default function JourneesScreen() {
             onLayout={(e) => setPaneWidth(e.nativeEvent.layout.width)}
           >
             {phaseSwitcher}
+            {shareButton}
 
             {matchDayGroups.length === 0 && (
               <Text style={styles.empty}>Aucune journée pour cette phase.</Text>
@@ -782,6 +813,7 @@ export default function JourneesScreen() {
         {sheet}
         {composeSheet}
         {quickView}
+        {shareSheet}
       </Screen>
     )
   }
@@ -807,6 +839,8 @@ export default function JourneesScreen() {
           <Text style={styles.empty}>Aucune journée pour cette phase.</Text>
         )}
 
+        {mdGroup && clubGames.length > 0 ? shareButton : null}
+
         {mdGroup && clubGames.length === 0 && (
           <Text style={styles.empty}>Aucun match cette journée.</Text>
         )}
@@ -814,6 +848,7 @@ export default function JourneesScreen() {
         {mine.map(renderCard)}
         {others.map(renderCard)}
       </ScrollView>
+      {shareSheet}
     </Screen>
   )
 }
@@ -825,4 +860,10 @@ const styles = StyleSheet.create({
   matrix: { padding: 16 },
   matrixColumn: { gap: 16 },
   empty: { fontSize: 14, color: colors.textSecondary },
+  shareBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card,
+    alignSelf: 'flex-start', paddingHorizontal: 14,
+  },
+  shareTxt: { fontSize: 14, fontFamily: fonts.medium, color: colors.textPrimary },
 })

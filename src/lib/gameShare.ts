@@ -103,7 +103,7 @@ const MONTHS = [
  * message is the same text on both platforms, and Hermes' locale data is not
  * the browser's.
  */
-function longDate(iso: string): string {
+export function longDate(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number)
   const date = new Date(y, m - 1, d, 12)
   return `${WEEKDAYS[date.getDay()]} ${d} ${MONTHS[m - 1]}`

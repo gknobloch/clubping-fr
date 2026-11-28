@@ -347,6 +347,48 @@ invisible dans le diff comme dans la revue.
   Play **et** la clé d'importation d'EAS, pour qu'un build interne installé
   depuis EAS ouvre aussi le lien.
 
+### Partager une journée (#783)
+- **Les matchs du club sur une journée, en trois formes** : le texte (une puce
+  par match — division, rencontre recevant d'abord, quand, domicile ou
+  extérieur — puis le lien), le lien seul, et une **affiche** carrée à poster
+  en image, le logo du club à côté de son nom quand il en a un. « Partager la
+  journée » sur l'écran Journées, web et app, **pour tout membre** : c'est le
+  calendrier du club, que chacun y lit déjà.
+- `roundShare` (`src/lib/roundShare.ts`) est la seule dérivation : les équipes
+  du club **dans la phase à l'écran**, dans l'ordre de leurs numéros, leurs
+  rencontres de ce numéro de journée. Une phase est à une fédération (#645),
+  donc on partage **la fédération en vigueur** : Kembs partage sa journée FFTT
+  et sa journée AGR en deux fois. Deux équipes du club qui se rencontrent font
+  un match, listé une fois.
+- La feuille s'ouvre sur la journée du téléphone (ou l'active, sous une
+  matrice qui en montre trois) et porte son propre sélecteur de journée.
+- **Le lien est celui de l'accueil** (#608), `/journees?phase=…&journee=…`,
+  pas un chemin de partage à lui : une journée ne pose pas la question du
+  profil (#747), et les liens universels restent ce qu'ils sont — aucune
+  version native pour lui. Dans l'app il ouvre le web, qui revient sur la
+  journée après la connexion (`returnPath`).
+- **L'affiche est une liste de formes** (`roundFlyerLayout`) dans un carré de
+  1080 : toute la mise en page est là, testée sans plateforme, et deux petits
+  interprètes la dessinent — un canvas sur le web (`roundFlyerCanvas.ts`),
+  react-native-svg dans l'app (`RoundFlyer`). **Douze lignes à pleine hauteur ;
+  au-delà, les lignes rétrécissent**, texte compris : tout tient sur une image.
+  Ni l'app ni la bibliothèque ne mesurent le texte, donc chaque ligne est
+  ajustée sur une estimation (`estimateWidth`) volontairement large ; le canvas
+  mesure et ne rétrécit que si elle a été courte.
+- **Le web attend ses polices avant de dessiner** (`document.fonts.load`) : un
+  canvas dessine dans la police de repli et ne redessine jamais. L'affiche se
+  partage en fichier là où le navigateur sait le faire (`navigator.canShare`),
+  et s'enregistre toujours — un ordinateur poste depuis un fichier.
+- **Dans l'app, l'image est l'instantané de react-native-svg** (`toDataURL`),
+  natif dans tout binaire. Il n'attend pas une image : l'affiche n'est offerte
+  qu'une fois le logo dessiné, ou sans lui passé quatre secondes. Le fichier
+  est écrit par `expo-file-system` (dans `expo`, donc partout) et partagé par
+  **`expo-sharing`, module natif livré à partir de 1.10.0** — React Native ne
+  partage que du texte sur Android. Il ne s'importe que depuis
+  `utils/imageShare.ts`, dans un `try` : sur un binaire plus ancien, iOS passe
+  le fichier à la feuille de React Native, Android dit « mettez l'app à jour ».
+- Une journée sans match du club se dit, et n'offre que le lien.
+
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci
   lit toute la phase pour une seule.** Demande d'un capitaine : le planning

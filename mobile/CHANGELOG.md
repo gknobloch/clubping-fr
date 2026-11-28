@@ -27,6 +27,10 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
+- **Partager la journée** : depuis l'écran Journées, envoyez les matchs du
+  club sur une journée — en texte sur WhatsApp, en lien, ou en affiche à
+  poster en image, avec le logo du club.
+
 ## 1.9.1 — 22 octobre 2026
 
 La fédération de chaque club, et la liste AGR plus simple à importer.
