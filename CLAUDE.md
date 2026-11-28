@@ -362,6 +362,12 @@ invisible dans le diff comme dans la revue.
   un match, listé une fois.
 - La feuille s'ouvre sur la journée du téléphone (ou l'active, sous une
   matrice qui en montre trois) et porte son propre sélecteur de journée.
+- **Dans l'app, l'entrée est sur ce qu'elle partage** : sur un téléphone, une
+  icône à côté du titre de la carte « Journée N » (`Switcher`, `titleAction`),
+  pas une rangée à elle, qui repoussait les matchs d'autant ; sur une
+  tablette, dont la matrice ne choisit aucune journée, un bouton libellé au
+  bout de la ligne de la saison. Sur le web, l'action d'en-tête de la page
+  (`HeaderAction`, icône seule sous `md:`).
 - **Le lien est celui de l'accueil** (#608), `/journees?phase=…&journee=…`,
   pas un chemin de partage à lui : une journée ne pose pas la question du
   profil (#747), et les liens universels restent ce qu'ils sont — aucune
