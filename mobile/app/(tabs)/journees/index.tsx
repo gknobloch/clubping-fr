@@ -13,6 +13,7 @@ import { getPhaseMatchDays, activeMatchDayNumber, formatMatchDayRange, gameDate,
 import { Screen, contentWidth } from '@/components/Screen'
 import { MatchHeader } from '@/components/MatchHeader'
 import { Switcher } from '@/components/Switcher'
+import { ShareRoundSheet } from '@/components/ShareRoundSheet'
 import { AvailabilitySheet } from '@/components/AvailabilitySheet'
 import { CompositionSheet, type CompositionOption } from '@/components/CompositionSheet'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
@@ -215,6 +216,37 @@ export default function JourneesScreen() {
   const effectiveMdNumber = mdNumber ?? activeMatchDayNumber(matchDayGroups)
   const mdIndex = matchDayGroups.findIndex((g) => g.number === effectiveMdNumber)
   const mdGroup = matchDayGroups[mdIndex]
+
+  // « Partager la journée » (#783), for every member: an icon on the phone's
+  // journée card, on the journée it shares; on a tablet, whose matrix shows
+  // several journées and selects none, a button at the end of the season row,
+  // opening on the active journée. The phase on screen, so the federation on
+  // screen (#645).
+  const [sharingRound, setSharingRound] = useState(false)
+  const shareJournee = effectiveMdNumber ?? matchDayGroups[0]?.number ?? null
+  const canShareRound = !!myClubId && !!phase && clubTeams.length > 0 && shareJournee !== null
+  const shareButton = canShareRound ? (
+    <TouchableOpacity
+      testID="share-round-button"
+      style={styles.shareBtn}
+      onPress={() => setSharingRound(true)}
+      accessibilityRole="button"
+      accessibilityLabel="Partager la journée"
+    >
+      <Ionicons name="share-outline" size={18} color={colors.textSecondary} />
+      <Text style={styles.shareTxt}>Partager la journée</Text>
+    </TouchableOpacity>
+  ) : null
+  const shareSheet =
+    sharingRound && myClubId && phase && shareJournee !== null ? (
+      <ShareRoundSheet
+        clubId={myClubId}
+        phaseId={phase.id}
+        numbers={matchDayGroups.map((g) => g.number)}
+        initialNumber={shareJournee}
+        onClose={() => setSharingRound(false)}
+      />
+    ) : null
 
   function selectPhase(next: number) {
     const p = orderedPhases[next]
@@ -623,16 +655,20 @@ export default function JourneesScreen() {
     )
   }
 
+  const federationSwitch = (
+    <FederationSwitch options={scope.options} value={scope.federationId} onChange={selectFederation} />
+  )
+  const seasonSwitcher = phase ? (
+    <Switcher
+      title={`Saison ${phase.displayName}`}
+      onPrev={phaseIndex > 0 ? () => selectPhase(phaseIndex - 1) : undefined}
+      onNext={phaseIndex < orderedPhases.length - 1 ? () => selectPhase(phaseIndex + 1) : undefined}
+    />
+  ) : null
   const phaseSwitcher = (
     <>
-      <FederationSwitch options={scope.options} value={scope.federationId} onChange={selectFederation} />
-      {phase ? (
-        <Switcher
-          title={`Saison ${phase.displayName}`}
-          onPrev={phaseIndex > 0 ? () => selectPhase(phaseIndex - 1) : undefined}
-          onNext={phaseIndex < orderedPhases.length - 1 ? () => selectPhase(phaseIndex + 1) : undefined}
-        />
-      ) : null}
+      {federationSwitch}
+      {seasonSwitcher}
     </>
   )
 
@@ -695,7 +731,13 @@ export default function JourneesScreen() {
             style={styles.matrixColumn}
             onLayout={(e) => setPaneWidth(e.nativeEvent.layout.width)}
           >
-            {phaseSwitcher}
+            {federationSwitch}
+            {/* The share button at the end of the season row, not a row of
+                its own above the grids. */}
+            <View style={styles.seasonRow}>
+              <View style={styles.seasonSwitcher}>{seasonSwitcher}</View>
+              {shareButton}
+            </View>
 
             {matchDayGroups.length === 0 && (
               <Text style={styles.empty}>Aucune journée pour cette phase.</Text>
@@ -782,6 +824,7 @@ export default function JourneesScreen() {
         {sheet}
         {composeSheet}
         {quickView}
+        {shareSheet}
       </Screen>
     )
   }
@@ -802,6 +845,16 @@ export default function JourneesScreen() {
             subtitle={formatMatchDayRange(mdGroup.startDate, mdGroup.endDate)}
             onPrev={mdIndex > 0 ? () => setMdNumber(matchDayGroups[mdIndex - 1].number) : undefined}
             onNext={mdIndex < matchDayGroups.length - 1 ? () => setMdNumber(matchDayGroups[mdIndex + 1].number) : undefined}
+            titleAction={
+              canShareRound && clubGames.length > 0
+                ? {
+                    icon: 'share-outline',
+                    label: `Partager la journée ${mdGroup.number}`,
+                    onPress: () => setSharingRound(true),
+                    testID: 'share-round-button',
+                  }
+                : undefined
+            }
           />
         ) : (
           <Text style={styles.empty}>Aucune journée pour cette phase.</Text>
@@ -814,6 +867,7 @@ export default function JourneesScreen() {
         {mine.map(renderCard)}
         {others.map(renderCard)}
       </ScrollView>
+      {shareSheet}
     </Screen>
   )
 }
@@ -825,4 +879,12 @@ const styles = StyleSheet.create({
   matrix: { padding: 16 },
   matrixColumn: { gap: 16 },
   empty: { fontSize: 14, color: colors.textSecondary },
+  shareBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card,
+    paddingHorizontal: 14,
+  },
+  seasonRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  seasonSwitcher: { flex: 1 },
+  shareTxt: { fontSize: 14, fontFamily: fonts.medium, color: colors.textPrimary },
 })

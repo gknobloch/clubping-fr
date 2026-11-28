@@ -121,7 +121,11 @@ jobs:
       - run: npm run test:run
 
   e2e:
-    runs-on: ubuntu-latest
+    # ubuntu-latest moved to 26.04, which Playwright 1.58 refuses outright
+    # (« Playwright does not support chromium on ubuntu26.04-x64 ») before a
+    # single test runs. Pinned to the last image it supports; back to
+    # ubuntu-latest with a Playwright release that knows 26.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

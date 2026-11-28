@@ -176,6 +176,33 @@ describe('sur un téléphone', () => {
   })
 })
 
+describe('partager la journée (#783)', () => {
+  it('est une icône dans la carte de la journée du téléphone, et s’ouvre sur elle', () => {
+    setWindowSize(PHONE_WIDTH)
+    render(<JourneesScreen />)
+
+    // On the journée it shares, not a row of its own: no label beside it.
+    const button = screen.getByTestId('share-round-button')
+    expect(button.props.accessibilityLabel).toBe('Partager la journée 1')
+    expect(screen.queryByText('Partager la journée')).toBeNull()
+    fireEvent.press(button)
+
+    const sheet = within(screen.getByTestId('share-round-sheet'))
+    expect(sheet.getByTestId('share-round-message').props.children).toMatch(/^Rixheim PPA · Journée 1\n• /)
+  })
+
+  it('est un bouton au bout de la ligne de la saison sur une tablette', () => {
+    setWindowSize(TABLET_SMALL)
+    render(<JourneesScreen />, { metrics: TABLET })
+
+    // The matrix shows several journées and selects none: the button says
+    // what it does, and opens on the active journée.
+    expect(screen.getByText('Partager la journée')).toBeTruthy()
+    fireEvent.press(screen.getByTestId('share-round-button'))
+    expect(screen.getByTestId('share-round-sheet')).toBeTruthy()
+  })
+})
+
 describe('sur une tablette', () => {
   it('remplace les cartes par la matrice', () => {
     setWindowSize(TABLET_SMALL)

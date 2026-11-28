@@ -20,6 +20,7 @@ import {
 import { ShareGameButton } from '@/components/ShareGameButton'
 import { MatchDayCards, type MatchDayCardEntry } from '@/components/MatchDayCards'
 import { Switcher } from '@/components/Switcher'
+import { ShareRoundDialog } from '@/components/ShareRoundDialog'
 import { sortByName } from '@/lib/sortByName'
 import {
   PLAYER_SEARCH_LABEL,
@@ -38,7 +39,7 @@ import { FederationSwitch } from '@/components/FederationSwitch'
 import { PageHeader } from '@/components/PageHeader'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
 import { ModalShell } from '@/components/ModalShell'
-import { ImportIcon } from '@/components/icons'
+import { ImportIcon, ShareIcon } from '@/components/icons'
 import { PhasePager } from '@/components/PhasePager'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import {
@@ -623,6 +624,12 @@ export function MatchDaysPage() {
   const mobileMatchDayIndex = matchDayGroups.findIndex((g) => g.number === effectiveMatchDayNumber)
   const mobileMatchDayGroup = matchDayGroups[mobileMatchDayIndex]
 
+  // « Partager la journée » (#783): the journée the phone shows, or the active
+  // one under the matrix, which shows three. Opens on the phase on screen,
+  // hence the federation on screen (#645).
+  const [shareRoundOpen, setShareRoundOpen] = useState(false)
+  const canShareRound = !!userClubId && myClubTeamsInPhase.length > 0 && effectiveMatchDayNumber !== null
+
   const mobileEntries = useMemo<MatchDayCardEntry[]>(() => {
     if (!mobileMatchDayGroup) return []
     const roundIds = new Set(mobileMatchDayGroup.matchDays.map((m) => m.id))
@@ -930,13 +937,27 @@ export function MatchDaysPage() {
         title="Journées"
         club={scopedClub}
         actions={
-          isAdmin && importableGroupIds.length > 0 ? (
-            <HeaderAction
-              desktopOnly
-              icon={<ImportIcon />}
-              label="Importer les matchs FFTT"
-              onClick={() => setImportGamesOpen(true)}
-            />
+          canShareRound || (isAdmin && importableGroupIds.length > 0) ? (
+            <>
+              {/* Every member shares (#783): it is the club's calendar, which
+                  every member already reads here. */}
+              {canShareRound && (
+                <HeaderAction
+                  variant="secondary"
+                  icon={<ShareIcon />}
+                  label="Partager la journée"
+                  onClick={() => setShareRoundOpen(true)}
+                />
+              )}
+              {isAdmin && importableGroupIds.length > 0 && (
+                <HeaderAction
+                  desktopOnly
+                  icon={<ImportIcon />}
+                  label="Importer les matchs FFTT"
+                  onClick={() => setImportGamesOpen(true)}
+                />
+              )}
+            </>
           ) : undefined
         }
         controls={
@@ -1061,6 +1082,16 @@ export function MatchDaysPage() {
           </>
         }
       />
+
+      {shareRoundOpen && userClubId && selectedPhaseId && effectiveMatchDayNumber !== null && (
+        <ShareRoundDialog
+          clubId={userClubId}
+          phaseId={selectedPhaseId}
+          numbers={matchDayGroups.map((g) => g.number)}
+          initialNumber={effectiveMatchDayNumber}
+          onClose={() => setShareRoundOpen(false)}
+        />
+      )}
 
       {importGamesOpen && (
         <ImportGamesModal
