@@ -88,6 +88,31 @@ describe('ShareRoundDialog (#783)', () => {
     expect(screen.getByTestId('share-round-flyer')).toHaveAttribute('src', 'blob:flyer')
   })
 
+  it('collapses a long text to a few lines, and unfolds it on demand', async () => {
+    // happy-dom lays nothing out: the collapsed paragraph is told it overflows.
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(400)
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(100)
+    try {
+      await renderDialog()
+      const preview = screen.getByTestId('share-round-message')
+      expect(preview.className).toContain('line-clamp-6')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Voir tout le texte' }))
+      expect(preview.className).not.toContain('line-clamp-6')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Réduire' }))
+      expect(preview.className).toContain('line-clamp-6')
+    } finally {
+      scroll.mockRestore()
+      client.mockRestore()
+    }
+  })
+
+  it('offers no toggle when the text already fits', async () => {
+    await renderDialog()
+    expect(screen.queryByRole('button', { name: 'Voir tout le texte' })).toBeNull()
+  })
+
   it('moves between journées', async () => {
     await renderDialog(1)
     fireEvent.click(screen.getByRole('button', { name: 'Journée suivante' }))

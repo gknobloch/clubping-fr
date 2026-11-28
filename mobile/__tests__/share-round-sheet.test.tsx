@@ -116,3 +116,31 @@ it('partage le texte vers les autres applications', async () => {
   await waitFor(() => expect(onClose).toHaveBeenCalled())
   expect(share.mock.calls[0][0]).toEqual({ message: expect.stringMatching(/^PPA Rixheim · Journée 1\n/) })
 })
+
+it('replie un long texte, et le déplie à la demande', () => {
+  const extra = [
+    { ...mockData.teams[0], id: 't2', number: 2 },
+    { ...mockData.teams[0], id: 't3', number: 3 },
+  ]
+  const games = [
+    { id: 'c', matchDayId: 'md1', homeTeamId: 't2', awayTeamId: 'k2' },
+    { id: 'd', matchDayId: 'md1', homeTeamId: 'k2', awayTeamId: 't3' },
+  ] as Game[]
+  mockData.teams.push(...extra)
+  mockData.games.push(...games)
+  try {
+    open()
+    expect(screen.getByTestId('share-round-message').props.numberOfLines).toBe(6)
+    fireEvent.press(screen.getByTestId('share-round-expand'))
+    expect(screen.getByTestId('share-round-message').props.numberOfLines).toBeUndefined()
+    expect(screen.getByText('Réduire')).toBeTruthy()
+  } finally {
+    mockData.teams.splice(-extra.length)
+    mockData.games.splice(-games.length)
+  }
+})
+
+it('ne propose rien à déplier quand le texte tient', () => {
+  open()
+  expect(screen.queryByTestId('share-round-expand')).toBeNull()
+})

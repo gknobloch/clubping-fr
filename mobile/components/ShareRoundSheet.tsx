@@ -40,6 +40,7 @@ export function ShareRoundSheet({ clubId, phaseId, numbers, initialNumber, onClo
   const [number, setNumber] = useState(initialNumber)
   const [notice, setNotice] = useState<Notice>(null)
   const [sharing, setSharing] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const flyerRef = useRef<RoundFlyerHandle>(null)
 
   const club = clubs.find((c) => c.id === clubId)
@@ -64,6 +65,12 @@ export function ShareRoundSheet({ clubId, phaseId, numbers, initialNumber, onClo
   const message = roundShareMessage(round, url)
   const preview = roundShareMessage(round, '')
   const empty = round.games.length === 0
+  // Collapsed to the thumbnail's height, as on the web: nine matches of text
+  // pushed the choices off the sheet. React Native says nothing reliable of
+  // how many lines a truncated text would have taken (`onTextLayout` differs
+  // by platform), so the toggle is offered past what six lines hold — the
+  // title and two matches, each of which may wrap once.
+  const collapsible = round.games.length > 2
   const index = numbers.indexOf(number)
 
   const go = (n: number) => {
@@ -126,7 +133,26 @@ export function ShareRoundSheet({ clubId, phaseId, numbers, initialNumber, onClo
               onLogoLoad={() => setLogo((l) => (l === 'loading' ? 'ready' : l))}
             />
           </View>
-          <Text style={[s.preview, s.previewText]} numberOfLines={8} testID="share-round-message">{preview}</Text>
+          <View style={s.previewText}>
+            <Text
+              style={s.previewBody}
+              numberOfLines={collapsible && !expanded ? PREVIEW_LINES : undefined}
+              testID="share-round-message"
+            >
+              {preview}
+            </Text>
+            {collapsible ? (
+              <TouchableOpacity
+                testID="share-round-expand"
+                onPress={() => setExpanded((e) => !e)}
+                style={s.expand}
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}
+              >
+                <Text style={s.expandTxt}>{expanded ? 'Réduire' : 'Voir tout le texte'}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         </View>
       )}
       <SelectionList>
@@ -185,6 +211,8 @@ export function ShareRoundSheet({ clubId, phaseId, numbers, initialNumber, onClo
 }
 
 const FLYER_THUMB = 104
+/** What fits beside the thumbnail at 12 pt. */
+const PREVIEW_LINES = 6
 
 function Row({ icon, label, hint, onPress, disabled, testID }: {
   icon: React.ReactNode
@@ -220,7 +248,10 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border,
   },
   preview: { fontSize: 13, color: colors.textSecondary, marginTop: 8, marginBottom: 4 },
-  previewText: { flex: 1, marginTop: 0, fontSize: 12 },
+  previewText: { flex: 1 },
+  previewBody: { fontSize: 12, lineHeight: 17, color: colors.textSecondary },
+  expand: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  expandTxt: { fontSize: 13, fontFamily: fonts.medium, color: colors.accent },
   row: {
     flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingVertical: 6,
     borderBottomWidth: 1, borderBottomColor: colors.border,

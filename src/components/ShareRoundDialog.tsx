@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAppData } from '@/contexts/DataContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { ICON_TARGET_CLASS } from '@/components/Button'
@@ -49,6 +49,17 @@ export function ShareRoundDialog({ clubId, phaseId, numbers, initialNumber, onCl
   const preview = roundShareMessage(round, '')
   const empty = round.games.length === 0
   const index = numbers.indexOf(number)
+
+  // Whether the collapsed preview hides anything — measured, since a line
+  // count says nothing of how the bullets wrap at this width.
+  const previewRef = useRef<HTMLParagraphElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+  useLayoutEffect(() => {
+    const el = previewRef.current
+    if (!el || expanded) return
+    setOverflows(el.scrollHeight > el.clientHeight + 1)
+  }, [preview, expanded])
 
   // The logo, once: the flyer is redrawn per journée, the club stays the same.
   useEffect(() => {
@@ -171,9 +182,28 @@ export function ShareRoundDialog({ clubId, phaseId, numbers, initialNumber, onCl
                   <ImageIcon className="h-6 w-6 text-slate-300" />
                 )}
               </div>
-              <p className="min-w-0 flex-1 whitespace-pre-line break-words text-xs text-slate-500" data-testid="share-round-message">
-                {preview}
-              </p>
+              <div className="min-w-0 flex-1">
+                {/* Collapsed to the thumbnail's height: nine matches of text
+                    pushed the choices below the fold, and the text is the
+                    least of what the dialog is for. */}
+                <p
+                  ref={previewRef}
+                  className={`whitespace-pre-line break-words text-xs text-slate-500 ${expanded ? '' : 'line-clamp-6'}`}
+                  data-testid="share-round-message"
+                >
+                  {preview}
+                </p>
+                {(overflows || expanded) && (
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((e) => !e)}
+                    aria-expanded={expanded}
+                    className="mt-1 min-h-11 text-xs font-medium text-accent-600 hover:text-accent-700 md:min-h-0"
+                  >
+                    {expanded ? 'Réduire' : 'Voir tout le texte'}
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
