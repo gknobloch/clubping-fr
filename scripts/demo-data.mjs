@@ -545,12 +545,42 @@ export function assertDemoOnly(ids) {
 // D1
 // ---------------------------------------------------------------------------
 
-function query(sql) {
-  const out = execFileSync(
-    'npx',
-    ['wrangler', 'd1', 'execute', DB, '--remote', '--json', '--command', sql],
-    { cwd: ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+/**
+ * What to do when wrangler cannot reach Cloudflare, or null when the failure
+ * is something else.
+ *
+ * The script runs wrangler with its output piped, so wrangler counts as
+ * non-interactive and cannot open a browser to sign in: an expired or missing
+ * `wrangler login` surfaces as a demand for CLOUDFLARE_API_TOKEN, buried in a
+ * forty-line stack trace. It happened on the very first query of a release
+ * run — a read, so nothing had been written — and the trace said nothing about
+ * the one command that fixes it.
+ */
+export function wranglerAuthHint(output) {
+  if (!/CLOUDFLARE_API_TOKEN|wrangler login|not authenticated|not logged in/i.test(output)) return null
+  return (
+    "wrangler n'est pas connecté à Cloudflare. Lancez `npx wrangler login` " +
+    '(puis `npx wrangler whoami` pour vérifier), ou exportez CLOUDFLARE_API_TOKEN, ' +
+    'et relancez. Rien n’a été écrit.'
   )
+}
+
+/** A wrangler failure, already worded for whoever runs the script. */
+class WranglerError extends Error {}
+
+function wrangler(args) {
+  try {
+    return execFileSync('npx', ['wrangler', ...args], {
+      cwd: ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  } catch (err) {
+    const output = `${err.stdout ?? ''}\n${err.stderr ?? ''}`
+    throw new WranglerError(wranglerAuthHint(output) ?? `wrangler a échoué :\n${output.trim().slice(-1200)}`)
+  }
+}
+
+function query(sql) {
+  const out = wrangler(['d1', 'execute', DB, '--remote', '--json', '--command', sql])
   // wrangler prints a banner before the JSON.
   for (let i = 0; i < out.length; i++) {
     if (out[i] !== '[') continue
@@ -921,12 +951,28 @@ function main(argv) {
     return
   }
 
-  for (const sql of statements) {
-    execFileSync('npx', ['wrangler', 'd1', 'execute', DB, '--remote', '--command', sql], {
-      cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'],
-    })
-  }
+  // The login is checked by the first query, so this only fails mid-way for
+  // another reason — and then the statements already sent are said, since
+  // they are written.
+  statements.forEach((sql, i) => {
+    try {
+      wrangler(['d1', 'execute', DB, '--remote', '--command', sql])
+    } catch (err) {
+      if (err instanceof WranglerError && i > 0) {
+        err.message += `\n${i} instruction(s) sur ${statements.length} déjà appliquée(s).`
+      }
+      throw err
+    }
+  })
   console.log('\n✓ Club de démo réancré sur aujourd’hui.')
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2))
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try {
+    main(process.argv.slice(2))
+  } catch (err) {
+    if (!(err instanceof WranglerError)) throw err
+    console.error(`\n✗ ${err.message}`)
+    process.exit(1)
+  }
+}

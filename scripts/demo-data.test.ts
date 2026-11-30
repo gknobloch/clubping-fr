@@ -30,6 +30,7 @@ import {
   GUIDED_ANSWERS,
   GUIDED_SESSIONS,
   localToday,
+  wranglerAuthHint,
 } from './demo-data.mjs'
 import { normalizeCategory } from '../src/lib/playerCategories'
 
@@ -500,5 +501,32 @@ describe('localToday', () => {
     // between midnight and the offset.
     expect(localToday(new Date(2026, 9, 5, 0, 30))).toBe('2026-10-05')
     expect(localToday(new Date(2026, 9, 5, 23, 30))).toBe('2026-10-05')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// wrangler without a Cloudflare login
+//
+// Run piped, wrangler cannot open a browser to sign in, and an expired
+// `wrangler login` came back as a forty-line stack trace around a demand for
+// CLOUDFLARE_API_TOKEN. The script now says the one command that fixes it.
+// ---------------------------------------------------------------------------
+
+describe('wranglerAuthHint', () => {
+  it('names `wrangler login` for the output of a run with no Cloudflare login', () => {
+    // Verbatim from a 1.10.0 release run.
+    const output = JSON.stringify({
+      error: {
+        text: "In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN environment variable for wrangler to work. Please go to https://developers.cloudflare.com/fundamentals/api/get-started/create-token/ for instructions on how to create an api token, and assign its value to CLOUDFLARE_API_TOKEN.",
+      },
+    })
+    const hint = wranglerAuthHint(output)
+    expect(hint).toContain('npx wrangler login')
+    expect(hint).toContain('CLOUDFLARE_API_TOKEN')
+  })
+
+  it('stays out of the way of any other failure', () => {
+    expect(wranglerAuthHint('✘ [ERROR] no such table: trainings')).toBeNull()
+    expect(wranglerAuthHint('')).toBeNull()
   })
 })
