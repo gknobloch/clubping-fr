@@ -6,10 +6,12 @@ import { fonts } from '@/constants/typography'
 // Stacked < title > switcher used to page through phases / match-days.
 // Shared by the Journées and Équipes screens.
 //
-// `titleAction` is an icon beside the title, about what the title names —
-// « Partager la journée » (#783) sits on the journée it shares rather than on
-// a row of its own. A spacer of the same width on the other side keeps the
-// title centred between the chevrons.
+// `titleAction` is an icon about what the title names — « Partager la
+// journée » (#783) sits on the journée it shares rather than on a row of its
+// own. It spans the title AND the subtitle, centred on the pair, and the pair
+// stays one block centred between the chevrons: a spacer the icon's width on
+// the other side balances it. Beside the title line alone it hung off
+// « Journée 6 » and left the dates centred on their own, a few points apart.
 export interface SwitcherTitleAction {
   icon: React.ComponentProps<typeof Ionicons>['name']
   label: string
@@ -28,27 +30,30 @@ export function Switcher({
       <TouchableOpacity onPress={onPrev} disabled={!onPrev} style={sw.btn} hitSlop={8}>
         <Ionicons name="chevron-back" size={large ? 22 : 18} color={onPrev ? colors.textSecondary : colors.border} />
       </TouchableOpacity>
-      <View style={sw.center}>
-        {titleAction ? (
-          <View style={sw.titleRow}>
-            <View style={sw.actionSpacer} />
+      {titleAction ? (
+        <View style={sw.actionRow}>
+          <View style={sw.actionSpacer} />
+          <View style={sw.textBlock}>
             <Text style={large ? sw.titleLarge : sw.title}>{title}</Text>
-            <TouchableOpacity
-              testID={titleAction.testID}
-              onPress={titleAction.onPress}
-              style={sw.action}
-              hitSlop={4}
-              accessibilityRole="button"
-              accessibilityLabel={titleAction.label}
-            >
-              <Ionicons name={titleAction.icon} size={large ? 20 : 18} color={colors.textSecondary} />
-            </TouchableOpacity>
+            {subtitle ? <Text style={sw.subtitle}>{subtitle}</Text> : null}
           </View>
-        ) : (
+          <TouchableOpacity
+            testID={titleAction.testID}
+            onPress={titleAction.onPress}
+            style={sw.action}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel={titleAction.label}
+          >
+            <Ionicons name={titleAction.icon} size={large ? 20 : 18} color={colors.textSecondary} />
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View style={sw.center}>
           <Text style={large ? sw.titleLarge : sw.title}>{title}</Text>
-        )}
-        {subtitle ? <Text style={sw.subtitle}>{subtitle}</Text> : null}
-      </View>
+          {subtitle ? <Text style={sw.subtitle}>{subtitle}</Text> : null}
+        </View>
+      )}
       <TouchableOpacity onPress={onNext} disabled={!onNext} style={sw.btn} hitSlop={8}>
         <Ionicons name="chevron-forward" size={large ? 22 : 18} color={onNext ? colors.textSecondary : colors.border} />
       </TouchableOpacity>
@@ -64,7 +69,10 @@ const sw = StyleSheet.create({
   },
   btn: { padding: 6 },
   center: { alignItems: 'center', flex: 1 },
-  titleRow: { flexDirection: 'row', alignItems: 'center' },
+  // The middle of the row: [spacer][title over subtitle][icon], the block
+  // centred, the icon centred on both lines.
+  actionRow: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  textBlock: { alignItems: 'center', flexShrink: 1 },
   // 40 pt and a 4 pt slop: the 44 pt target, inside a card ~70 pt tall.
   action: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   actionSpacer: { width: 40 },
