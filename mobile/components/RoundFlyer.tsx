@@ -1,4 +1,5 @@
-import { forwardRef, useImperativeHandle, useRef } from 'react'
+import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
+import { PixelRatio, Platform, View } from 'react-native'
 import Svg, {
   Circle, ClipPath, Defs, G, Image as SvgImage, Line, LinearGradient, Path, Rect, Stop, Text as SvgText, TSpan,
 } from 'react-native-svg'
@@ -13,7 +14,30 @@ import type { FlyerLayout, FlyerShape, FlyerSpan, FlyerWeight } from '@shared/li
  * `toPng` is react-native-svg's own snapshot (`toDataURL`), native in every
  * binary that draws an SVG — no module of its own, so it reaches older
  * binaries through an update.
+ *
+ * **The snapshot draws at the size the view is laid out at**, whatever size
+ * it is asked for: both platforms fit the viewBox to the view's own bounds
+ * (iOS `[self bounds]`, Android `getWidth()`), then paint into a canvas of
+ * the requested size. Laid out as the 104 pt thumbnail, the flyer came out
+ * as a 104 pt picture in the corner of a 1080 px blank. So the `Svg` is laid
+ * out at the export size (`flyerSnapshot`) and only *shown* small, through a
+ * scale transform — which moves neither its bounds nor its width.
  */
+/**
+ * The point size to lay the `Svg` out at, and the options to snapshot it
+ * with, for a PNG of exactly `size` pixels. iOS reads the options in points
+ * and renders at the screen's scale; Android reads them in pixels.
+ */
+export function flyerSnapshot(
+  size: number,
+  pixelRatio: number,
+  os: string,
+): { layoutSize: number; options: { width: number; height: number } } {
+  const layoutSize = size / pixelRatio
+  const side = os === 'ios' ? layoutSize : size
+  return { layoutSize, options: { width: side, height: side } }
+}
+
 export interface RoundFlyerHandle {
   /** The flyer as a base64 PNG, at its full size whatever size it is shown at. */
   toPng: () => Promise<string>
@@ -101,6 +125,10 @@ export const RoundFlyer = forwardRef<RoundFlyerHandle, {
   const { size, shapes } = layout
   const logo = shapes.find((s): s is Extract<FlyerShape, { kind: 'logo' }> => s.kind === 'logo')
   const bg = shapes.find((s): s is Extract<FlyerShape, { kind: 'background' }> => s.kind === 'background')
+  const { layoutSize, options } = useMemo(() => flyerSnapshot(size, PixelRatio.get(), Platform.OS), [size])
+  // Centred on the frame, so the default (centre) transform origin lands it
+  // exactly inside.
+  const offset = (displaySize - layoutSize) / 2
 
   useImperativeHandle(ref, () => ({
     toPng: () =>
@@ -110,24 +138,32 @@ export const RoundFlyer = forwardRef<RoundFlyerHandle, {
           reject(new Error('no svg'))
           return
         }
-        node.toDataURL((base64) => resolve(base64), { width: size, height: size })
+        node.toDataURL((base64) => resolve(base64), options)
       }),
-  }), [size])
+  }), [options])
 
   return (
-    <Svg ref={svg} width={displaySize} height={displaySize} viewBox={`0 0 ${size} ${size}`} testID="round-flyer">
-      <Defs>
-        {/* The canvas's gradient: from the top, leaning a little to the right. */}
-        <LinearGradient id="flyer-bg" x1="0" y1="0" x2={size * 0.3} y2={size} gradientUnits="userSpaceOnUse">
-          {(bg?.stops ?? []).map((s, i) => <Stop key={i} offset={s.offset} stopColor={s.color} />)}
-        </LinearGradient>
-        {logo ? (
-          <ClipPath id="flyer-logo">
-            <Circle cx={logo.x + logo.size / 2} cy={logo.y + logo.size / 2} r={logo.size / 2} />
-          </ClipPath>
-        ) : null}
-      </Defs>
-      {shapes.map((shape, i) => shapeElement(shape, i, size, logoUri, onLogoLoad))}
-    </Svg>
+    <View style={{ width: displaySize, height: displaySize, overflow: 'hidden' }} testID="round-flyer">
+      <Svg
+        ref={svg}
+        width={layoutSize}
+        height={layoutSize}
+        viewBox={`0 0 ${size} ${size}`}
+        style={{ position: 'absolute', left: offset, top: offset, transform: [{ scale: displaySize / layoutSize }] }}
+      >
+        <Defs>
+          {/* The canvas's gradient: from the top, leaning a little to the right. */}
+          <LinearGradient id="flyer-bg" x1="0" y1="0" x2={size * 0.3} y2={size} gradientUnits="userSpaceOnUse">
+            {(bg?.stops ?? []).map((s, i) => <Stop key={i} offset={s.offset} stopColor={s.color} />)}
+          </LinearGradient>
+          {logo ? (
+            <ClipPath id="flyer-logo">
+              <Circle cx={logo.x + logo.size / 2} cy={logo.y + logo.size / 2} r={logo.size / 2} />
+            </ClipPath>
+          ) : null}
+        </Defs>
+        {shapes.map((shape, i) => shapeElement(shape, i, size, logoUri, onLogoLoad))}
+      </Svg>
+    </View>
   )
 })
