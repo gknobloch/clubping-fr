@@ -40,6 +40,13 @@ Partager une journée, et noter l'app.
   « Oui » pour un match — et plus jamais si vous dites non.
 - Corrections techniques.
 
+Mises à jour du 1er décembre 2026 (sans passer par les magasins) :
+
+- l'affiche de la journée remplit toute l'image, au lieu d'une vignette
+  dans un coin ;
+- sur la carte « Journée N », l'icône Partager ne couvre plus le titre ni
+  les dates.
+
 ### Play
 
 Partager une journée, et noter l'app.
