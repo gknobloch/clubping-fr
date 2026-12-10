@@ -272,6 +272,9 @@ export interface GameRow {
   game_id: string | null
   /** Who set the slot (#294); null for games predating the column. */
   source: NonNullable<Game['source']> | null
+  /** The result's points (#793); both null until entered. */
+  home_score: number | null
+  away_score: number | null
 }
 
 export interface GameAvailabilityRow {

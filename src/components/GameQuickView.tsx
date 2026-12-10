@@ -10,12 +10,14 @@ import { AvailabilityButtons, AvailabilityPills, LineupCheck } from '@/component
 import { Pill } from '@/components/icons'
 import { ModalShell } from '@/components/ModalShell'
 import { ShareGameButton } from '@/components/ShareGameButton'
+import { GameResult } from '@/components/GameResult'
 import { MatchDate } from '@/components/MatchDate'
 import { getTeamName } from '@/lib/teamName'
 import { getMatchVenue } from '@/lib/venue'
 import { MatchVenueLink } from '@/components/MatchVenueLink'
 import { gameDate, gameSchedule, isProvisionalSlot, isSlotConfirmed, playersCommittedElsewhere } from '@/lib/matchdays'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
+import { todayIso } from '@/lib/weeks'
 
 // Read-only quick view of a single game from one team's perspective — match
 // header + availabilities / line-up. Mirrors the mobile match detail screen
@@ -24,10 +26,19 @@ export function GameQuickView({
   gameId,
   teamId,
   onClose,
+  fromMatrix = false,
+  onEdit,
+  editNote,
 }: {
   gameId: string
   teamId: string
   onClose: () => void
+  /** Opened from the Journées matrix (#793): « Détails » would lead back to it. */
+  fromMatrix?: boolean
+  /** « Modifier le match » (date, heure, adversaire) — passed only to whoever may. */
+  onEdit?: () => void
+  /** Why there is no « Modifier le match », when the viewer might expect one. */
+  editNote?: string
 }) {
   const { user } = useAuth()
   const {
@@ -65,7 +76,8 @@ export function GameQuickView({
   if (!game || !team || !matchDay) return null
 
   const date = gameDate(game, matchDay)
-  const isPast = date < new Date().toISOString().slice(0, 10)
+  // A civil date against a civil date (#561), never toISOString's UTC one.
+  const isPast = date < todayIso()
   const isHome = game.homeTeamId === team.id
   const oppTeam = teams.find((t) => t.id === (isHome ? game.awayTeamId : game.homeTeamId))
   const opponentName = oppTeam ? getTeamName(oppTeam, clubs) : '?'
@@ -135,6 +147,11 @@ export function GameQuickView({
           <ShareGameButton game={game} matchDay={matchDay} team={team} z={50} />
         </div>
 
+        {/* The result (#793): read by all, entered by either side's captain or club admin. */}
+        <div className="mt-4">
+          <GameResult game={game} teamId={team.id} date={date} />
+        </div>
+
         {/* Availabilities + line-up */}
         <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500">
           Disponibilités
@@ -189,9 +206,12 @@ export function GameQuickView({
           ))}
         </ul>
 
+        {editNote && !onEdit && <p className="mt-5 text-xs text-slate-500">{editNote}</p>}
+
         {/* Two columns: the way out and the way on are peers, and stacked they
-            pushed the roster off a phone screen. */}
-        <div className="mt-5 grid grid-cols-2 gap-2">
+            pushed the roster off a phone screen. From the matrix the way on is
+            editing the match, or nothing — « Détails » is the matrix itself. */}
+        <div className={`mt-5 grid gap-2 ${fromMatrix && !onEdit ? 'grid-cols-1' : 'grid-cols-2'}`}>
           <button
             type="button"
             onClick={onClose}
@@ -214,6 +234,15 @@ export function GameQuickView({
               From md up: the matrix, deep-linked via `equipe` + `match` so it
               lands on the team, slides its window onto this journée and rings
               the fixture. */}
+          {onEdit ? (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="w-full rounded-lg bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700"
+            >
+              Modifier le match
+            </button>
+          ) : !fromMatrix && (<>
           <Link
             to={`/journees/${game.id}?equipe=${team.id}`}
             onClick={onClose}
@@ -228,6 +257,7 @@ export function GameQuickView({
           >
             Détails
           </Link>
+          </>)}
         </div>
       </div>
     </ModalShell>

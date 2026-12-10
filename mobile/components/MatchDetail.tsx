@@ -19,6 +19,8 @@ import { PlayerQuickView } from '@/components/PlayerQuickView'
 import { CaptainSelectionSheet } from '@/components/CaptainSelectionSheet'
 import { MatchSheet } from '@/components/MatchSheet'
 import { ShareGameSheet } from '@/components/ShareGameSheet'
+import { GameResultCard } from '@/components/GameResultCard'
+import { mayEnterScore } from '@shared/lib/gameScore'
 import { buildMatchEvent } from '@/utils/calendar'
 import { openMatchInCalendar } from '@/utils/addToCalendar'
 import { gameDate, gameTime, isSlotConfirmed, playersCommittedElsewhere } from '@/utils/matchdays'
@@ -68,7 +70,7 @@ export function MatchDetail({
     clubs, seasons, teams, players, matchDays, games, phases, divisions, groups,
     gameAvailabilities, gameSelections, playerPhasePoints, playerSeasonLicences,
     playerSeasonCategories, competitions, competitionGroups, memberGroups,
-    setAvailability, clearAvailability, setGameSelection,
+    setAvailability, clearAvailability, setGameSelection, setGameScore,
   } = useAppData()
 
   const [showCompose, setShowCompose] = useState(false)
@@ -230,7 +232,7 @@ export function MatchDetail({
       <View style={styles.pan} {...(embedded ? {} : swipe)}>
         {/* Keyed on the game so paging lands at the top of the next match rather
             than halfway down it, where the finger left this one. */}
-        <ScrollView key={game.id} contentContainerStyle={[styles.scroll, contentWidth()]}>
+        <ScrollView key={game.id} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll, contentWidth()]}>
           {/* Summary */}
           <View style={styles.card}>
             <MatchHeader
@@ -254,6 +256,20 @@ export function MatchDetail({
               they belong to the header they page, not to the availabilities
               below. */}
           {pager && <GamePager neighbours={pager} />}
+
+          {/* The result (#793): read by all, entered by either side's captain
+              or club admin — keyed on the game, so a half-typed score does
+              not follow a swipe to the next match. */}
+          <GameResultCard
+            key={`result-${game.id}`}
+            game={game}
+            side={isHome ? 'home' : 'away'}
+            homeName={isHome ? teamName : opponentName}
+            awayName={isHome ? opponentName : teamName}
+            canEdit={!!user && mayEnterScore(user, [team, ...(oppTeam ? [oppTeam] : [])])}
+            played={thisGameDate <= today}
+            onSave={(score) => setGameScore(game.id, score)}
+          />
 
           {/* Availabilities + line-up (check = selected) */}
           {/* The line-up as it stands, not only as it is being made (#488):

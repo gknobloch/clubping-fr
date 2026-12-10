@@ -84,6 +84,7 @@ import {
   dafunkerClubTeamsUrl, dafunkerResultsUrl, parseDafunkerClubTeamsXml, parseDafunkerResultsXml,
 } from '@/lib/ffttGamesXml'
 import { deriveMatchDayDate } from '@/lib/matchdays'
+import { withScore, type GameScore } from '@/lib/gameScore'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
   type MemberGroupResult,
@@ -695,6 +696,8 @@ interface DataContextValue extends DataState {
   updateMatchDay: (id: string, patch: Partial<MatchDay>) => void
   addMatchDay: (data: Omit<MatchDay, 'id'>) => MatchDay
   updateGame: (id: string, patch: Partial<Game>) => void
+  /** Enter a match's result (#793), or clear it with `null`. Captain or club admin of either side. */
+  setGameScore: (id: string, score: GameScore | null) => void
   addGame: (data: Omit<Game, 'id'>) => Game
   gameAvailabilities: GameAvailability[]
   setGameAvailability: (
@@ -2607,6 +2610,16 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     if (persist) api(`/games/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
   }, [persist])
 
+  const setGameScore = useCallback((id: string, score: GameScore | null) => {
+    setGames((prev) => prev.map((g) => (g.id === id ? withScore(g, score) : g)))
+    if (persist) {
+      api(`/games/${id}/score`, {
+        method: 'POST',
+        body: JSON.stringify(score ? { homeScore: score.home, awayScore: score.away } : { homeScore: null, awayScore: null }),
+      })
+    }
+  }, [persist])
+
   const addGame = useCallback((data: Omit<Game, 'id'>) => {
     const id = gameIdFor(data.matchDayId, data.homeTeamId, data.awayTeamId)
     const game: Game = { ...data, id }
@@ -2826,6 +2839,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       updateMatchDay,
       addMatchDay,
       updateGame,
+      setGameScore,
       addGame,
       gameAvailabilities,
       setGameAvailability,
@@ -2856,7 +2870,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       moveDivisionUp, moveDivisionDown,
       users, updatePlayer, addPlayer, addClubAdmin, removeClubAdmin,
       setPlayerPhasePoints, setAvatar, removeAvatar,
-      updateMatchDay, addMatchDay, updateGame, addGame,
+      updateMatchDay, addMatchDay, updateGame, setGameScore, addGame,
       gameAvailabilities, setGameAvailability, clearGameAvailability,
       gameSelections, getGameSelectionPlayerIds, setGameSelection, setGameSelectionBatch,
     ]

@@ -395,6 +395,39 @@ invisible dans le diff comme dans la revue.
   le fichier à la feuille de React Native, Android dit « mettez l'app à jour ».
 - Une journée sans match du club se dit, et n'offre que le lien.
 
+### Résultats (#793)
+- **Le score est sur la rencontre** (`games.home_score` / `away_score`, recevant
+  d'abord), pas sur l'équipe : une seule ligne, que les deux clubs voient. Les
+  deux ou aucun — `POST /games/:id/score` refuse une moitié, et `null, null`
+  efface.
+- **Qui saisit : `mayEnterScore`** (`src/lib/gameScore.ts`), la règle des
+  compositions (`mayManageTeam`) sur l'une ou l'autre équipe — capitaine, admin
+  de son club, admin général. Pas celle de `PATCH /games/:id`, réservée aux
+  admins : déplacer un match est l'affaire du club, mais c'est le capitaine qui
+  est à la table quand le score tombe.
+- Rien ne s'affiche **avant le jour du match** sauf un score déjà là : un
+  formulaire pour un match pas joué est une question sans réponse. Web :
+  `GameResult` (fenêtre du match et écran du match) ; app : `GameResultCard`.
+- **Dans la matrice des Journées, l'en-tête d'un match ouvre sa fenêtre**
+  (`GameQuickView`, `fromMatrix`), pour tout le monde : celle de l'accueil et
+  de la fiche équipe — résultat, dispos, composition. Aucune cellule ne menait
+  à un match, et l'en-tête n'ouvrait que l'éditeur du créneau, à un
+  administrateur. Celui-ci est maintenant **« Modifier le match »** dans la
+  fenêtre (`onEdit`), offert à qui peut déplacer le créneau (#294) ; un
+  administrateur de club sur un match à l'extérieur lit pourquoi il n'y est
+  pas. Plus de « Détails » depuis la matrice : il y ramenait. Une journée sans
+  match ouvre toujours la création. Sous l'adversaire, le score et sa pastille
+  (`GameScoreLine`), en lecture.
+- **Un match « miroir » retourné à l'import retourne aussi son score**
+  (`home_score = away_score, away_score = home_score` : SQLite lit les membres
+  de droite avant d'écrire).
+- **Partager la journée offre Programme / Résultats** dès qu'un match a un
+  score, et s'ouvre sur les résultats. Une seule dérivation (`roundShare`, qui
+  porte `score` et `outcome`), deux mises en page qui partagent leur cadre
+  (`flyerFrame`) : `roundFlyerLayout` et `roundResultsFlyerLayout`, choisies
+  par `roundFlyer`. Un match sans score garde sa ligne, avec un tiret et sans
+  pastille V / N / D.
+
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci
   lit toute la phase pour une seule.** Demande d'un capitaine : le planning

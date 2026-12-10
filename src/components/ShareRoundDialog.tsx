@@ -9,7 +9,9 @@ import {
 } from '@/components/icons'
 import { renderRoundFlyer } from '@/components/roundFlyerCanvas'
 import { whatsAppShareUrl } from '@/lib/gameShare'
-import { roundFlyerLayout, roundShare, roundShareMessage, roundShareUrl } from '@/lib/roundShare'
+import {
+  roundFlyer, roundHasResults, roundMessage, roundShare, roundShareUrl, type RoundShareKind,
+} from '@/lib/roundShare'
 
 type Done = 'text' | 'link' | 'failed' | null
 type Flyer = { status: 'pending' } | { status: 'ready'; blob: Blob; url: string } | { status: 'none' }
@@ -17,7 +19,7 @@ type Flyer = { status: 'pending' } | { status: 'ready'; blob: Blob; url: string 
 /**
  * « Partager la journée » (#783) — the club's matches of one journée, as #747
  * shares one: the text with a line per match, the link alone, or a flyer to
- * post as an image.
+ * post as an image. Its programme, or once a score is in, its results (#793).
  *
  * Opens on the journée the screen is on, with its own switcher: the matrix of
  * a desktop shows three journées at once and has none selected. One phase, so
@@ -45,8 +47,13 @@ export function ShareRoundDialog({ clubId, phaseId, numbers, initialNumber, onCl
   )
   // The origin the member is on: a preview shares a preview (#747).
   const url = roundShareUrl({ phaseId, number }, window.location.origin)
-  const message = roundShareMessage(round, url)
-  const preview = roundShareMessage(round, '')
+  // The results once there is one to share (#793), the programme before —
+  // and whichever the member picked, while this journée has both.
+  const hasResults = roundHasResults(round)
+  const [picked, setPicked] = useState<RoundShareKind | null>(null)
+  const kind: RoundShareKind = hasResults ? (picked ?? 'resultats') : 'programme'
+  const message = roundMessage(round, kind, url)
+  const preview = roundMessage(round, kind, '')
   const empty = round.games.length === 0
   const index = numbers.indexOf(number)
 
@@ -88,7 +95,7 @@ export function ShareRoundDialog({ clubId, phaseId, numbers, initialNumber, onCl
     let active = true
     let objectUrl: string | null = null
     setFlyer({ status: 'pending' })
-    renderRoundFlyer((hasLogo) => roundFlyerLayout(round, { hasLogo }), logo)
+    renderRoundFlyer((hasLogo) => roundFlyer(round, kind, { hasLogo }), logo)
       .catch(() => null)
       .then((blob) => {
         if (!active) return
@@ -103,9 +110,9 @@ export function ShareRoundDialog({ clubId, phaseId, numbers, initialNumber, onCl
       active = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [round, logo, empty])
+  }, [round, kind, logo, empty])
 
-  const fileName = `journee-${number}.png`
+  const fileName = kind === 'resultats' ? `resultats-journee-${number}.png` : `journee-${number}.png`
   const flyerFile = flyer.status === 'ready' ? new File([flyer.blob], fileName, { type: 'image/png' }) : null
   // Sharing a file is a phone's gesture; a desktop browser saves it instead.
   const canShareFile = !!flyerFile && typeof navigator.canShare === 'function' && navigator.canShare({ files: [flyerFile] })
@@ -132,7 +139,7 @@ export function ShareRoundDialog({ clubId, phaseId, numbers, initialNumber, onCl
   async function shareFlyer() {
     if (!flyerFile) return
     try {
-      await navigator.share({ files: [flyerFile], title: `Journée ${number}` })
+      await navigator.share({ files: [flyerFile], title: kind === 'resultats' ? `Résultats journée ${number}` : `Journée ${number}` })
       onClose()
     } catch {
       /* dismissed */
@@ -167,6 +174,23 @@ export function ShareRoundDialog({ clubId, phaseId, numbers, initialNumber, onCl
               onNext={index >= 0 && index < numbers.length - 1 ? () => { setNumber(numbers[index + 1]); setDone(null) } : undefined}
             />
           )}
+          {hasResults && (
+            <div role="group" aria-label="Que partager" className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+              {([['programme', 'Programme'], ['resultats', 'Résultats']] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={kind === value}
+                  onClick={() => { setPicked(value); setDone(null) }}
+                  className={`min-h-11 rounded-md text-sm font-medium md:min-h-9 ${
+                    kind === value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-800'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {empty ? (
             <p className="text-sm text-slate-600" data-testid="share-round-empty">
               Aucun match du club sur cette journée.
@@ -175,7 +199,7 @@ export function ShareRoundDialog({ clubId, phaseId, numbers, initialNumber, onCl
             <div className="flex items-start gap-3">
               <div className="flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
                 {flyer.status === 'ready' ? (
-                  <img src={flyer.url} alt={`Affiche de la journée ${number}`} className="h-full w-full" data-testid="share-round-flyer" />
+                  <img src={flyer.url} alt={kind === 'resultats' ? `Affiche des résultats de la journée ${number}` : `Affiche de la journée ${number}`} className="h-full w-full" data-testid="share-round-flyer" />
                 ) : flyer.status === 'pending' ? (
                   <span className="text-xs text-slate-400">Affiche…</span>
                 ) : (

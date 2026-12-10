@@ -40,6 +40,7 @@ import type {
   User,
 } from '@shared/types'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
+import { withScore, type GameScore } from '@shared/lib/gameScore'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
   type MemberGroupResult,
@@ -171,6 +172,8 @@ interface DataContextValue extends DataState {
     gameId: string,
     playerIds: string[],
   ) => Promise<void>
+  /** Enter a match's result (#793), or clear it with `null`. Captain or club admin of either side. */
+  setGameScore: (gameId: string, score: GameScore | null) => Promise<void>
   /** Upload (or replace) a player's avatar. `base64` is the raw image bytes. */
   setAvatar: (playerId: string, base64: string, contentType: string) => Promise<void>
   /** Remove a player's avatar. */
@@ -528,6 +531,26 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           method: 'POST',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ id, teamId, gameId, playerIds }),
+        }).catch(() => {})
+      }
+    },
+    [apiAvailable],
+  )
+
+  const setGameScore = useCallback(
+    async (gameId: string, score: GameScore | null) => {
+      setState((prev) => ({
+        ...prev,
+        games: prev.games.map((g) => (g.id === gameId ? withScore(g, score) : g)),
+      }))
+
+      if (apiAvailable) {
+        fetch(apiUrl(`/games/${encodeURIComponent(gameId)}/score`), {
+          method: 'POST',
+          headers: dataHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(
+            score ? { homeScore: score.home, awayScore: score.away } : { homeScore: null, awayScore: null },
+          ),
         }).catch(() => {})
       }
     },
@@ -1020,6 +1043,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setAvailability,
       clearAvailability,
       setGameSelection,
+      setGameScore,
       setAvatar,
       removeAvatar,
       setClubSeasonLicences,
@@ -1045,7 +1069,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       state, loading, refreshing, error, stale, lastSyncedAt, refresh, updatePlayer, updateTeam,
-      setAvailability, clearAvailability, setGameSelection, setAvatar, removeAvatar,
+      setAvailability, clearAvailability, setGameSelection, setGameScore, setAvatar, removeAvatar,
       setClubSeasonLicences, applyPlayerImport,
       addMemberGroup, renameMemberGroup, deleteMemberGroup, setMemberGroupMembers, setGroupsOfMember,
       setCompetitionGroup, addClubChannel, updateClubChannel, deleteClubChannel,

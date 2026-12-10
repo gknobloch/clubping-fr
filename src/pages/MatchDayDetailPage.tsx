@@ -13,6 +13,7 @@ import { activeSeasonId } from '@/lib/season'
 import { clubLicences } from '@/lib/seasonLicences'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import { ShareGameButton } from '@/components/ShareGameButton'
+import { GameResult } from '@/components/GameResult'
 import { MatchVenueLink } from '@/components/MatchVenueLink'
 import { getMatchVenue } from '@/lib/venue'
 import { MatchDate } from '@/components/MatchDate'
@@ -244,6 +245,10 @@ export function MatchDayDetailPage() {
           </span>
         </div>
       </div>
+
+      {/* The result (#793), under the summary: after the match it is the
+          first thing anyone opening this screen wants. */}
+      <GameResult game={game} teamId={team.id} date={date} />
 
       {/* The line-up as it stands, not only as it is being made (#488): nobody
           reopens the sheet to check, and this is the screen a captain lands on

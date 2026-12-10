@@ -144,3 +144,28 @@ it('ne propose rien à déplier quand le texte tient', () => {
   open()
   expect(screen.queryByTestId('share-round-expand')).toBeNull()
 })
+
+// #793 — once a score is in, the journée is shared as its results.
+describe('les résultats', () => {
+  const games = mockData.games
+  afterEach(() => { mockData.games = games })
+
+  it('n’offre pas le choix tant qu’aucun score n’est saisi', () => {
+    open()
+    expect(screen.queryByTestId('share-round-kind-resultats')).toBeNull()
+  })
+
+  it('s’ouvre sur les résultats, et revient au programme sur demande', async () => {
+    mockData.games = [{ ...games[0], homeScore: 8, awayScore: 6 }, games[1]]
+    mockSharePng.mockResolvedValue('shared')
+    open()
+    expect(screen.getByTestId('share-round-message').props.children).toBe(
+      'PPA Rixheim · Résultats de la journée 1\n• GE 5 : PPA Rixheim 1 8 – 6 Kembs TT 2 (victoire)',
+    )
+    fireEvent.press(screen.getByTestId('share-round-flyer-share'))
+    await waitFor(() => expect(mockSharePng).toHaveBeenCalledWith('BASE64', 'resultats-journee-1.png', 'Résultats journée 1'))
+
+    fireEvent.press(screen.getByTestId('share-round-kind-programme'))
+    expect(screen.getByTestId('share-round-message').props.children).toMatch(/^PPA Rixheim · Journée 1\n/)
+  })
+})

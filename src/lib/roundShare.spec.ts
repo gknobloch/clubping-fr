@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  FLYER_FULL_ROWS, FLYER_SIZE, estimateWidth, flyerWhen, normalizeTime, roundFlyerLayout,
+  FLYER_FULL_ROWS, FLYER_SIZE, defaultRoundShareKind, estimateWidth, flyerWhen, normalizeTime,
+  roundFlyer, roundFlyerLayout, roundResultsFlyerLayout, roundResultsMessage,
   roundShare, roundShareMessage, roundSharePath, roundShareUrl, type RoundShare, type RoundShareGame,
 } from './roundShare'
 import type { Club, Division, Game, Group, MatchDay, Team } from '@/types'
@@ -142,7 +143,7 @@ describe('the flyer', () => {
   const game = (i: number): RoundShareGame => ({
     gameId: `g${i}`, teamId: `t${i}`, division: 'GE 7', divisionShort: 'GE 7',
     home: `PPA Rixheim ${i + 1}`, away: 'Wittelsheim MDPA TT 1', clubIsHome: i % 2 === 0,
-    date: '2026-11-21', time: '16h00', week: null,
+    date: '2026-11-21', time: '16h00', week: null, score: null, outcome: null,
   })
   const round = (n: number): RoundShare => ({
     clubName: 'PPA Rixheim', phaseId: 'p1', number: 5, games: Array.from({ length: n }, (_, i) => game(i)),
@@ -192,5 +193,86 @@ describe('the flyer', () => {
       expect(estimateWidth(s.spans, s.size)).toBeLessThanOrEqual(s.maxWidth + 1)
       if (s.anchor === 'start') expect(s.x + estimateWidth(s.spans, s.size)).toBeLessThanOrEqual(FLYER_SIZE)
     }
+  })
+})
+
+// #793 — the same journée, once played.
+describe('the results', () => {
+  const scored: Game[] = games.map((g) =>
+    g.id === 'a' ? { ...g, homeScore: 4, awayScore: 10 }
+      : g.id === 'b' ? { ...g, homeScore: 7, awayScore: 7 }
+        : g)
+  const played = () => roundShare({ clubId: 'rix', phaseId: 'p1', number: 5, teams, games: scored, matchDays, groups, divisions, clubs })
+
+  it('carries each match’s score, and V / N / D from the club’s side', () => {
+    const round = played()
+    expect(round.games.map((g) => [g.gameId, g.score, g.outcome])).toEqual([
+      ['b', { home: 7, away: 7 }, 'N'],
+      ['a', { home: 4, away: 10 }, 'V'],
+      ['c', null, null],
+    ])
+  })
+
+  it('opens on the results once there is one, on the programme before', () => {
+    expect(defaultRoundShareKind(played())).toBe('resultats')
+    expect(defaultRoundShareKind(share())).toBe('programme')
+  })
+
+  it('writes a bullet per match, the score between the teams, and a match not yet entered', () => {
+    expect(roundResultsMessage(played(), 'https://clubping.fr/j')).toBe([
+      'PPA Rixheim · Résultats de la journée 5',
+      '• GE Élite : PPA Rixheim 1 7 – 7 Bergheim CSS 1 (nul)',
+      '• GE 7 : Ensisheim TTMC 2 4 – 10 PPA Rixheim 6 (victoire)',
+      '• GE 7 : PPA Rixheim 7 – Kembs TT 2 (résultat à venir)',
+      'https://clubping.fr/j',
+    ].join('\n'))
+  })
+
+  type Shape = ReturnType<typeof roundResultsFlyerLayout>['shapes'][number]
+  const texts = (shapes: Shape[]) =>
+    shapes.filter((s): s is Extract<Shape, { kind: 'text' }> => s.kind === 'text').map((s) => s.spans.map((x) => x.text).join(''))
+
+  it('titles the flyer « Résultats Journée N » and prints each score, V / N / D in a disc', () => {
+    const { shapes } = roundResultsFlyerLayout(played(), { hasLogo: false })
+    const all = texts(shapes)
+    expect(all).toContain('Résultats Journée 5')
+    expect(all).toContain('7 – 7')
+    expect(all).toContain('4 – 10')
+    // The match nobody entered keeps its line, with a dash and no disc.
+    expect(all).toContain('–')
+    expect(all.filter((t) => ['V', 'N', 'D'].includes(t))).toEqual(['N', 'V'])
+    const discs = shapes.filter((s) => s.kind === 'rect' && s.w === s.h)
+    expect(discs).toHaveLength(2)
+  })
+
+  it('sets the home team against the score and the visitors after it, the club’s in bold', () => {
+    const { shapes } = roundResultsFlyerLayout(played(), { hasLogo: false })
+    const names = shapes.filter((s): s is Extract<Shape, { kind: 'text' }> =>
+      s.kind === 'text' && s.font === 'body' && s.spans.length === 1 && /\d$/.test(s.spans[0].text) && !s.spans[0].text.includes('–'))
+    const ens = names.find((s) => s.spans[0].text === 'Ensisheim TTMC 2')!
+    const rix6 = names.find((s) => s.spans[0].text === 'PPA Rixheim 6')!
+    expect(ens.anchor).toBe('end')
+    expect(rix6.anchor).toBe('start')
+    expect(ens.x).toBeLessThan(rix6.x)
+    expect(rix6.spans[0].weight).toBe(700)
+    expect(ens.spans[0].weight).toBe(400)
+  })
+
+  it('keeps every line on the picture past twelve matches', () => {
+    const many: RoundShare = {
+      ...played(),
+      games: Array.from({ length: 16 }, (_, i) => ({ ...played().games[0], gameId: `x${i}` })),
+    }
+    const { shapes } = roundResultsFlyerLayout(many, { hasLogo: true })
+    for (const s of shapes) {
+      if (s.kind === 'text') expect(s.y).toBeLessThanOrEqual(FLYER_SIZE)
+      if (s.kind === 'rect') expect(s.y + s.h).toBeLessThanOrEqual(1020 + 1)
+    }
+  })
+
+  it('draws the programme or the results from one call', () => {
+    const round = played()
+    expect(texts(roundFlyer(round, 'programme', { hasLogo: false }).shapes)).toContain('Journée 5')
+    expect(texts(roundFlyer(round, 'resultats', { hasLogo: false }).shapes)).toContain('Résultats Journée 5')
   })
 })

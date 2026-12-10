@@ -375,3 +375,47 @@ describe('MatchDaysPage — l\'éligibilité aux compétitions dans la matrice (
     expect(within(section!).getByText(new RegExp(fullName))).toBeInTheDocument()
   })
 })
+
+// #793 — on a computer the matrix is where a journée is read; a match header
+// opens the match window (result, availabilities, line-up), with « Modifier le
+// match » in it for whoever may move the slot.
+describe('MatchDaysPage — the match window from a header (#793)', () => {
+  // PPA Rixheim 1 receives in g1-8 (J8), and plays g1-6 (J6) away at Moussey 1.
+  function renderWith(games = mockGames) {
+    render(
+      <MemoryRouter initialEntries={['/journees']}>
+        <DataProvider initialData={{ ...baseData(), games }}>
+          <MatchDaysPage />
+        </DataProvider>
+      </MemoryRouter>,
+    )
+  }
+  const header = (n: number, opponent: string) =>
+    screen.getByRole('button', { name: `Voir le match de la journée ${n} contre ${opponent}` })
+
+  it('shows the score and its outcome in the header', () => {
+    renderWith(mockGames.map((g) => (g.id === 'g1-8' ? { ...g, homeScore: 9, awayScore: 5 } : g)))
+    expect(within(header(8, 'Etival 1')).getByText('9 – 5')).toBeInTheDocument()
+    expect(within(header(8, 'Etival 1')).getByLabelText('Victoire')).toBeInTheDocument()
+  })
+
+  it('opens the window on a home match, and « Modifier le match » opens the slot editor', () => {
+    renderWith()
+    fireEvent.click(header(8, 'Etival 1'))
+    const dialog = screen.getByRole('dialog', { name: 'Détails du match' })
+    // « Détails » would lead back to this very matrix.
+    expect(within(dialog).queryByRole('link', { name: 'Détails' })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Modifier le match' }))
+    expect(screen.queryByRole('dialog', { name: 'Détails du match' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Modifier le match' })).toBeInTheDocument()
+  })
+
+  it('opens it on an away match too, without editing, and says why', () => {
+    renderWith()
+    fireEvent.click(header(6, 'Moussey 1'))
+    const dialog = screen.getByRole('dialog', { name: 'Détails du match' })
+    expect(within(dialog).getByRole('heading', { name: /Moussey 1/ })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Modifier le match' })).toBeNull()
+    expect(within(dialog).getByText(/fixées par le club recevant/)).toBeInTheDocument()
+  })
+})

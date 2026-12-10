@@ -18,6 +18,8 @@ import {
   formatMatchDayRange,
 } from '@/lib/matchdays'
 import { ShareGameButton } from '@/components/ShareGameButton'
+import { GameScoreLine } from '@/components/GameScoreLine'
+import { GameQuickView } from '@/components/GameQuickView'
 import { MatchDayCards, type MatchDayCardEntry } from '@/components/MatchDayCards'
 import { Switcher } from '@/components/Switcher'
 import { ShareRoundDialog } from '@/components/ShareRoundDialog'
@@ -377,6 +379,8 @@ export function MatchDaysPage() {
 
   /** Opened by clicking a match-day header (J1, J2, …): edit or create game for that team + match-day. */
   const [gameEditModal, setGameEditModal] = useState<{ teamId: string; matchDayId: string } | null>(null)
+  // The match window a header cell opens (#793).
+  const [quickGame, setQuickGame] = useState<{ gameId: string; teamId: string; matchDayId: string; canEditSlot: boolean } | null>(null)
   const [gameEditForm, setGameEditForm] = useState({
     date: '',
     time: '',
@@ -1250,25 +1254,36 @@ export function MatchDaysPage() {
                           // set (#294). A general admin manages every club and
                           // keeps both; a club admin only gets its home games.
                           const canEditSlot = isAdmin && (user?.role === 'general_admin' || isHome)
+                          // A match opens its window, for everyone (#793): the
+                          // same one as the accueil and the team page — result,
+                          // availabilities, line-up — with « Modifier le match »
+                          // in it for whoever may move the slot. A journée with
+                          // no match yet goes straight to creating one.
+                          const openCell = game
+                            ? () => setQuickGame({ gameId: game.id, teamId: team.id, matchDayId: md.id, canEditSlot })
+                            : canEditSlot
+                              ? () => openGameEditModal(team.id, md.id)
+                              : null
                           return (
                             <th
                               key={md.id}
                               colSpan={2}
-                              {...(canEditSlot ? {
+                              {...(openCell ? {
                                 role: 'button',
                                 tabIndex: 0,
-                                onClick: () => openGameEditModal(team.id, md.id),
+                                onClick: openCell,
                                 onKeyDown: (e: React.KeyboardEvent) => {
                                   if (e.key === 'Enter' || e.key === ' ') {
                                     e.preventDefault()
-                                    openGameEditModal(team.id, md.id)
+                                    openCell()
                                   }
                                 },
-                                title: undefined,
-                              } : {
-                                title: game ? 'Match à l’extérieur : la date et l’heure sont fixées par le club recevant.' : undefined,
-                              })}
-                              className={`whitespace-nowrap border-l border-slate-200 px-2 py-2 text-center font-medium text-slate-700 ${canEditSlot ? 'cursor-pointer hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:ring-inset' : ''} ${
+                                // A column holds one header per team: the opponent tells them apart.
+                                'aria-label': game
+                                  ? `Voir le match de la journée ${md.number}${opponentId ? ` contre ${getTeamLabel(opponentId)}` : ''}`
+                                  : `Créer le match de la journée ${md.number}`,
+                              } : {})}
+                              className={`whitespace-nowrap border-l border-slate-200 px-2 py-2 text-center font-medium text-slate-700 ${openCell ? 'cursor-pointer hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:ring-inset' : ''} ${
                                 highlight?.teamId === team.id && highlight?.matchDayId === md.id
                                   ? 'bg-accent-50 ring-2 ring-inset ring-accent-500'
                                   : ''
@@ -1345,6 +1360,9 @@ export function MatchDaysPage() {
                                       {getTeamLabel(opponentId)}
                                     </span>
                                   )}
+                                  {/* The result (#793), at a glance: entered from
+                                      the match window this cell opens. */}
+                                  <GameScoreLine game={game} teamId={team.id} />
                                 </>
                               ) : (
                                 <span className="block text-xs font-normal text-slate-400 italic">Exempt</span>
@@ -1917,7 +1935,27 @@ export function MatchDaysPage() {
         </ModalShell>
       )}
 
-      {/* Game edit modal — opened by clicking J1, J2, … in a team table */}
+      {quickGame && (
+        <GameQuickView
+          gameId={quickGame.gameId}
+          teamId={quickGame.teamId}
+          onClose={() => setQuickGame(null)}
+          fromMatrix
+          // The hint the header used to carry as a tooltip: a club admin
+          // reading an away match is the one who expects to move it (#294).
+          editNote={isAdmin && !quickGame.canEditSlot
+            ? 'Match à l’extérieur : la date et l’heure sont fixées par le club recevant.'
+            : undefined}
+          onEdit={quickGame.canEditSlot ? () => {
+            const { teamId, matchDayId } = quickGame
+            setQuickGame(null)
+            openGameEditModal(teamId, matchDayId)
+          } : undefined}
+        />
+      )}
+
+      {/* Game edit modal — « Modifier le match » in the match window, or a
+          journée with no match yet in a team table */}
       {gameEditModal && gameEditModalTeam && gameEditModalMatchDay && (
         <ModalShell
           onClose={closeGameEditModal}

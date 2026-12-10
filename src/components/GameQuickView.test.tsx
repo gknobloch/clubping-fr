@@ -147,3 +147,33 @@ describe('GameQuickView — a dialog over it (#747)', () => {
     expect(closeMatch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('GameQuickView — opened from the Journées matrix (#793)', () => {
+  const asAdmin = { id: 'admin', role: 'club_admin', isPlayer: false, clubId: 'club-fftt-06680011' }
+  function renderFromMatrix(props: { onEdit?: () => void; editNote?: string }) {
+    authState.user = asAdmin
+    render(
+      <MemoryRouter>
+        <DataProvider initialData={testData}>
+          <GameQuickView gameId={GAME_ID} teamId={TEAM_ID} onClose={() => {}} fromMatrix {...props} />
+        </DataProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it('offers « Modifier le match » where « Détails » was', () => {
+    const onEdit = vi.fn()
+    renderFromMatrix({ onEdit })
+    expect(detailLinks()).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Modifier le match' }))
+    expect(onEdit).toHaveBeenCalledOnce()
+  })
+
+  it('without it, keeps only « Fermer » and says why', () => {
+    renderFromMatrix({ editNote: 'Match à l’extérieur.' })
+    expect(detailLinks()).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Modifier le match' })).toBeNull()
+    expect(screen.getByText('Match à l’extérieur.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fermer' })).toBeInTheDocument()
+  })
+})
