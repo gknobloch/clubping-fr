@@ -252,6 +252,22 @@ describe("Détail d'un match — le lieu (#611)", () => {
     open.mockRestore()
   })
 
+  it('opens Google Maps on an iPhone where Apple Maps was deleted (#795)', async () => {
+    // Nothing answers maps:// once Apple Maps is gone: openURL rejects, and
+    // the tap used to end there.
+    const open = jest.spyOn(Linking, 'openURL').mockImplementation(async (url: string) => {
+      if (url.startsWith('maps://')) throw new Error(`Unable to open URL: ${url}`)
+      return true
+    })
+
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('match-venue'))
+
+    const q = encodeURIComponent('12 rue du Stade, 68170 Rixheim')
+    await waitFor(() => expect(open).toHaveBeenLastCalledWith(`comgooglemaps://?q=${q}`))
+    open.mockRestore()
+  })
+
   it("names the host's town, from its club's name, away at a club with no address on file", () => {
     // As an import creates it: no hall, and a club with no address.
     mockData.teams = [team, { ...opponent, gameLocationId: '' }]

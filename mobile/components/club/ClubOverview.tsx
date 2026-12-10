@@ -1,9 +1,9 @@
-import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { ClubLogo } from '@/components/ClubLogo'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
-import { formatAddress, mapsUrl } from '@/utils/club'
+import { formatAddress, openMaps } from '@/utils/club'
 import type { Club } from '@shared/types'
 import { ClubSection, section } from './ClubSection'
 
@@ -31,7 +31,7 @@ export function ClubOverview({ club }: { club: Club }) {
             <TouchableOpacity
               key={a.id}
               style={section.row}
-              onPress={() => Linking.openURL(mapsUrl(a)).catch(() => {})}
+              onPress={() => void openMaps(formatAddress(a))}
               accessibilityRole="button"
               accessibilityLabel={`${a.label} — ouvrir dans le plan`}
             >

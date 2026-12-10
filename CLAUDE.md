@@ -545,6 +545,15 @@ invisible dans le diff comme dans la revue.
   chaque écriture doivent s'accorder dessus.
 - **Le plan cherche l'adresse, jamais le nom** : un géocodeur à qui l'on
   demande « Salle des sports » en trouve cent.
+- **Sur iOS, `maps://` n'est que Plans** (#795) : supprimé, plus rien ne le
+  reçoit, et un membre qui navigue avec Google Maps ou Waze touchait une
+  adresse pour rien — l'échec était avalé. iOS n'a aucun lien vers « l'app de
+  navigation par défaut ». `openMaps` (`mobile/utils/club.ts`) essaie donc
+  Plans, Google Maps (`comgooglemaps://`), Waze, puis la recherche Google Maps
+  sur le web, que Safari ouvre toujours ; Android, `geo:` puis le web. **Pas
+  de `canOpenURL`** : il exige `LSApplicationQueriesSchemes`, que seule une
+  nouvelle version porte ; `openURL` rejette de lui-même quand aucune app ne
+  prend le lien, et la chaîne n'a besoin de rien d'autre.
 - **Sans adresse, la ville tirée du nom du club** (`townFromClubName`,
   `src/lib/clubTown.ts`) : un nom FFTT est une ville et ce que le club dit de
   lui-même, dans un ordre ou dans l'autre (« RIXHEIM PPA », « CSS BERGHEIM »,
