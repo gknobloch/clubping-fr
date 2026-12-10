@@ -196,21 +196,25 @@ export function defaultRoundShareKind(round: RoundShare): RoundShareKind {
   return roundHasResults(round) ? 'resultats' : 'programme'
 }
 
-const OUTCOME_WORDS: Record<GameOutcome, string> = { V: 'victoire', N: 'nul', D: 'défaite' }
+/** What each outcome reads as in the shared text: a glance, not a word. */
+const OUTCOME_EMOJI: Record<GameOutcome, string> = { V: '✅', N: '🤝', D: '❌' }
 
 /**
- * The journée's results as text (#793): a bullet per match — division, home
- * team, score, visitors, and what it means for the club — then the link. A
- * match nobody has entered yet says so rather than vanishing: the list is the
+ * The journée's results as text (#793): a line per match — division, the
+ * fixture home first, the score, and an emoji for what it means for the club
+ * (« GE Elite : Anould 2 - PPA Rixheim 1 : 7-7 🤝 ») — then the link. A match
+ * nobody has entered yet says so rather than vanishing: the list is the
  * club's whole journée either way.
  */
 export function roundResultsMessage(round: RoundShare, url: string): string {
   const title = [round.clubName, `Résultats de la journée ${round.number}`].filter(Boolean).join(' · ')
   const lines = round.games.map((g) => {
-    const fixture = g.score ? `${g.home} ${formatScore(g.score)} ${g.away}` : `${g.home} – ${g.away}`
+    const fixture = `${g.home} - ${g.away}`
     const head = g.division ? `${g.division} : ${fixture}` : fixture
-    const tail = g.outcome ? OUTCOME_WORDS[g.outcome] : 'résultat à venir'
-    return `• ${head} (${tail})`
+    const result = g.score
+      ? `${g.score.home}-${g.score.away}${g.outcome ? ` ${OUTCOME_EMOJI[g.outcome]}` : ''}`
+      : 'résultat à venir ⏳'
+    return `${head} : ${result}`
   })
   return [title, ...lines, url].filter(Boolean).join('\n')
 }
