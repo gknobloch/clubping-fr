@@ -427,6 +427,11 @@ invisible dans le diff comme dans la revue.
   (`flyerFrame`) : `roundFlyerLayout` et `roundResultsFlyerLayout`, choisies
   par `roundFlyer`. Un match sans score garde sa ligne, avec un tiret et sans
   pastille V / N / D.
+- **Le texte des résultats est fait pour une conversation** (#799) :
+  « • Anould 2 - Rixheim PPA 1 : 7-7 🤝 » — la rencontre, puis le score, puis
+  💪 / 🤝 / 😕. **Pas de division** (l'affiche la porte), et **pas de pastilles
+  de couleur** 🟢🟡🔴 : un daltonien ne les distingue pas, une forme se lit
+  sans couleur. Sans score : « résultat à venir ⏳ ».
 
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci
