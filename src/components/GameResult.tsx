@@ -14,11 +14,17 @@ const OUTCOME_STYLE: Record<GameOutcome, { className: string; label: string }> =
 }
 
 /** The V / N / D disc, as the results flyer draws it (#793). */
-export function OutcomeBadge({ outcome, className = '' }: { outcome: GameOutcome; className?: string }) {
+export function OutcomeBadge({ outcome, size = 'md', className = '' }: {
+  outcome: GameOutcome
+  /** `sm` for the Journées matrix header, where a line is one row of xs text. */
+  size?: 'sm' | 'md'
+  className?: string
+}) {
   const { className: tone, label } = OUTCOME_STYLE[outcome]
+  const box = size === 'sm' ? 'h-5 w-5 text-[10px]' : 'h-7 w-7 text-xs'
   return (
     <span
-      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${tone} ${className}`}
+      className={`inline-flex ${box} shrink-0 items-center justify-center rounded-full font-bold ${tone} ${className}`}
       title={label}
       aria-label={label}
     >
@@ -38,8 +44,18 @@ const FIELD_CLASS =
  *
  * Nothing at all before the day of the match unless a score is already there:
  * a form for a match not yet played is a question nobody can answer.
+ *
+ * `inDialog` is the Journées matrix's dialog (`GameResultCell`): no card of its
+ * own, the form open straight away, and `onDone` once saved, cleared or
+ * cancelled — the dialog was opened to do exactly one of those.
  */
-export function GameResult({ game, teamId, date }: { game: Game; teamId: string; date: string }) {
+export function GameResult({ game, teamId, date, inDialog = false, onDone }: {
+  game: Game
+  teamId: string
+  date: string
+  inDialog?: boolean
+  onDone?: () => void
+}) {
   const { user } = useAuth()
   const { teams, clubs, setGameScore } = useAppData()
   const score = gameScore(game)
@@ -51,9 +67,9 @@ export function GameResult({ game, teamId, date }: { game: Game; teamId: string;
   // hours of match day, east of Greenwich, as the day before.
   const played = date <= todayIso()
 
-  const [editing, setEditing] = useState(false)
-  const [home, setHome] = useState('')
-  const [away, setAway] = useState('')
+  const [editing, setEditing] = useState(inDialog && !!score)
+  const [home, setHome] = useState(inDialog && score ? String(score.home) : '')
+  const [away, setAway] = useState(inDialog && score ? String(score.away) : '')
 
   if (!score && !(canEdit && played)) return null
 
@@ -75,14 +91,15 @@ export function GameResult({ game, teamId, date }: { game: Game; teamId: string;
     if (!valid) return
     setGameScore(game.id, { home: parsedHome, away: parsedAway })
     setEditing(false)
+    onDone?.()
   }
 
   return (
-    <section aria-label="Résultat" className="rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Résultat</h2>
+    <section aria-label="Résultat" className={inDialog ? '' : 'rounded-xl border border-slate-200 bg-white p-4'}>
+      {!inDialog && <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Résultat</h2>}
       {showForm ? (
         <form
-          className="mt-3"
+          className={inDialog ? '' : 'mt-3'}
           onSubmit={(e) => {
             e.preventDefault()
             save()
@@ -125,13 +142,21 @@ export function GameResult({ game, teamId, date }: { game: Game; teamId: string;
                   setHome('')
                   setAway('')
                   setEditing(false)
+                  onDone?.()
                 }}
               >
                 Effacer le résultat
               </button>
             )}
-            {editing && (
-              <button type="button" className={NEUTRAL_BUTTON_CLASS} onClick={() => setEditing(false)}>
+            {(editing || inDialog) && (
+              <button
+                type="button"
+                className={NEUTRAL_BUTTON_CLASS}
+                onClick={() => {
+                  setEditing(false)
+                  onDone?.()
+                }}
+              >
                 Annuler
               </button>
             )}

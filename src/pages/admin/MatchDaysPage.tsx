@@ -18,6 +18,7 @@ import {
   formatMatchDayRange,
 } from '@/lib/matchdays'
 import { ShareGameButton } from '@/components/ShareGameButton'
+import { GameResultCell } from '@/components/GameResultCell'
 import { MatchDayCards, type MatchDayCardEntry } from '@/components/MatchDayCards'
 import { Switcher } from '@/components/Switcher'
 import { ShareRoundDialog } from '@/components/ShareRoundDialog'
@@ -1345,6 +1346,9 @@ export function MatchDaysPage() {
                                       {getTeamLabel(opponentId)}
                                     </span>
                                   )}
+                                  {/* The result (#793): read by all, entered by
+                                      either side's captain or club admin. */}
+                                  <GameResultCell game={game} matchDay={md} teamId={team.id} />
                                 </>
                               ) : (
                                 <span className="block text-xs font-normal text-slate-400 italic">Exempt</span>
