@@ -1,10 +1,10 @@
-import { View, Text, StyleSheet, TouchableOpacity, Linking } from 'react-native'
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { colors } from '@/constants/colors'
 import { TeamBadge } from '@/components/TeamBadge'
 import { todayIso } from '@/utils/weeks'
 import { fonts } from '@/constants/typography'
-import { mapsQueryUrl } from '@/utils/club'
+import { openMaps } from '@/utils/club'
 import { venueText, type MatchVenue } from '@shared/lib/venue'
 import { divisionShortName } from '@shared/lib/divisionNames'
 
@@ -138,7 +138,7 @@ export function MatchHeader({
           {venueInfo ? (
             <TouchableOpacity
               style={[s.metaRow, venueInfo.name ? s.venueTwoLines : null]}
-              onPress={() => Linking.openURL(mapsQueryUrl(venueInfo.query)).catch(() => {})}
+              onPress={() => void openMaps(venueInfo.query)}
               hitSlop={8}
               accessibilityRole="link"
               accessibilityLabel={`${venueInfo.name ? `${venueInfo.name}, ` : ''}${venueInfo.line} — ouvrir dans le plan`}
