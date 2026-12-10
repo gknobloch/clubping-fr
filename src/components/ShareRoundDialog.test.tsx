@@ -160,7 +160,7 @@ describe('ShareRoundDialog — the results (#793)', () => {
     expect(screen.getByRole('button', { name: 'Résultats' })).toHaveAttribute('aria-pressed', 'true')
     const preview = () => screen.getByTestId('share-round-message').textContent ?? ''
     expect(preview()).toMatch(/^PPA Rixheim · Résultats de la journée 1/)
-    expect(preview()).toContain(' - PPA Rixheim 1 : 4-10 ✅')
+    expect(preview()).toContain(' - PPA Rixheim 1 : 4-10 💪')
     expect(screen.getByTestId('share-round-download')).toHaveAttribute('download', 'resultats-journee-1.png')
 
     fireEvent.click(screen.getByRole('button', { name: 'Programme' }))

@@ -197,7 +197,7 @@ export function defaultRoundShareKind(round: RoundShare): RoundShareKind {
 }
 
 /** What each outcome reads as in the shared text: a glance, not a word. */
-const OUTCOME_EMOJI: Record<GameOutcome, string> = { V: '✅', N: '🤝', D: '❌' }
+const OUTCOME_EMOJI: Record<GameOutcome, string> = { V: '💪', N: '🤝', D: '😕' }
 
 /**
  * The journée's results as text (#793): a line per match — the fixture home
