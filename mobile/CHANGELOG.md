@@ -47,6 +47,15 @@ Mises à jour du 1er décembre 2026 (sans passer par les magasins) :
 - sur la carte « Journée N », l'icône Partager ne couvre plus le titre ni
   les dates.
 
+Mises à jour du 10 décembre 2026 (sans passer par les magasins) :
+
+- le score d'un match : le capitaine ou un administrateur du club le saisit
+  sur l'écran du match à partir du jour du match, et tout le monde le lit ;
+- « Partager la journée » propose aussi les résultats, en texte ou en
+  affiche, dès qu'un match a son score ;
+- toucher l'adresse d'un match ouvre Google Maps ou Waze quand Plans n'est
+  pas sur l'iPhone.
+
 ### Play
 
 Partager une journée, et noter l'app.
