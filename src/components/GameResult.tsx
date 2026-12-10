@@ -4,6 +4,7 @@ import { useAppData } from '@/contexts/DataContext'
 import { BASE_BUTTON_CLASS, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { formatScore, gameScore, mayEnterScore, outcomeFor, parseScoreField, type GameOutcome } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
+import { todayIso } from '@/lib/weeks'
 import type { Game } from '@/types'
 
 const OUTCOME_STYLE: Record<GameOutcome, { className: string; label: string }> = {
@@ -46,7 +47,9 @@ export function GameResult({ game, teamId, date }: { game: Game; teamId: string;
   const awayTeam = teams.find((t) => t.id === game.awayTeamId)
   const fixture = [homeTeam, awayTeam].filter((t): t is NonNullable<typeof t> => !!t)
   const canEdit = !!user && mayEnterScore(user, fixture)
-  const played = date <= new Date().toISOString().slice(0, 10)
+  // Civil dates on both sides (#561): toISOString() would read the first
+  // hours of match day, east of Greenwich, as the day before.
+  const played = date <= todayIso()
 
   const [editing, setEditing] = useState(false)
   const [home, setHome] = useState('')
