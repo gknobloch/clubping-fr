@@ -16,6 +16,7 @@ import { groupNameTaken, normalizeGroupName } from '../../src/lib/memberGroups'
 import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEventUid } from '../../src/lib/trainings'
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
+import { isScoreValue, mayEnterScore } from '../../src/lib/gameScore'
 import {
   fixtureOverride, mayAnswerOnFixture, mayManageTeam,
   type AuthorityPlayer, type AuthorityTeam, type AuthorityViewer,
@@ -608,6 +609,9 @@ app.get('/data', async (c) => {
       ...(r.date ? { date: r.date } : {}),
       ...(r.game_id ? { gameId: r.game_id } : {}),
       ...(r.source ? { source: r.source } : {}),
+      // #793: both or neither, as the route writes them.
+      ...(r.home_score != null && r.away_score != null
+        ? { homeScore: r.home_score, awayScore: r.away_score } : {}),
     })),
     // (game_id, player_id) is the primary key since 0033 (#282) — no surrogate id.
     gameAvailabilities: availsR.results.map(r => ({
@@ -3558,7 +3562,9 @@ app.post('/federation-schedules/import', async (c) => {
           // published calendar settles it.
           const swap = existing.source === 'mirror' && existing.home_team_id !== home
           stmts.push(db.prepare(
-            `UPDATE games SET date = ?, time = coalesce(?, time), source = 'document'${swap ? ', home_team_id = ?, away_team_id = ?' : ''} WHERE id = ?`,
+            // The result's points follow their teams (#793) — SQLite reads every
+            // right-hand side before writing, so this swaps them.
+            `UPDATE games SET date = ?, time = coalesce(?, time), source = 'document'${swap ? ', home_team_id = ?, away_team_id = ?, home_score = away_score, away_score = home_score' : ''} WHERE id = ?`,
           ).bind(m.date, m.time || null, ...(swap ? [home, away] : []), existing.id))
         }
         continue
@@ -7034,6 +7040,32 @@ app.patch('/games/:id', async (c) => {
     await recomputeMatchDayDate(db, oldMatchDayId)
     if (typeof p.matchDayId === 'string' && p.matchDayId !== oldMatchDayId) await recomputeMatchDayDate(db, p.matchDayId)
   }
+  return c.json({ ok: true })
+})
+
+// --- Game results (#793) ---
+
+/**
+ * Enter or clear a match's result: `{ homeScore, awayScore }`, or both `null`
+ * to clear it. A captain or club admin of either side may (`mayEnterScore`),
+ * which is not the rule of PATCH /games/:id — moving a fixture is the club's
+ * business, but the captain is the one at the table when the score is known.
+ */
+app.post('/games/:id/score', async (c) => {
+  const id = c.req.param('id')
+  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown }>().catch(() => null)
+  const clearing = b?.homeScore === null && b?.awayScore === null
+  if (!b || (!clearing && !(isScoreValue(b.homeScore) && isScoreValue(b.awayScore)))) {
+    return c.json({ error: 'invalid_params' }, 400)
+  }
+  const viewer = authorityViewer(c)
+  if (viewer) {
+    const teams = await fixtureTeams(c.env.DB, id)
+    if (!teams.length) return c.json(notFound, 404)
+    if (!mayEnterScore(viewer, teams)) return c.json(notAllowed, 403)
+  }
+  await c.env.DB.prepare('UPDATE games SET home_score = ?, away_score = ? WHERE id = ?')
+    .bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, id).run()
   return c.json({ ok: true })
 })
 

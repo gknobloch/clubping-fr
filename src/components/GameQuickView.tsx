@@ -10,6 +10,7 @@ import { AvailabilityButtons, AvailabilityPills, LineupCheck } from '@/component
 import { Pill } from '@/components/icons'
 import { ModalShell } from '@/components/ModalShell'
 import { ShareGameButton } from '@/components/ShareGameButton'
+import { GameResult } from '@/components/GameResult'
 import { MatchDate } from '@/components/MatchDate'
 import { getTeamName } from '@/lib/teamName'
 import { getMatchVenue } from '@/lib/venue'
@@ -133,6 +134,11 @@ export function GameQuickView({
               on a computer this dialog is the only match screen — its
               « Détails » goes to the matrix. Above this dialog, hence z 50. */}
           <ShareGameButton game={game} matchDay={matchDay} team={team} z={50} />
+        </div>
+
+        {/* The result (#793): read by all, entered by either side's captain or club admin. */}
+        <div className="mt-4">
+          <GameResult game={game} teamId={team.id} date={date} />
         </div>
 
         {/* Availabilities + line-up */}

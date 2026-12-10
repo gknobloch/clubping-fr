@@ -42,6 +42,7 @@ const mockData = {
   setAvailability: jest.fn(),
   clearAvailability: jest.fn(),
   setGameSelection: jest.fn(),
+  setGameScore: jest.fn(),
 }
 
 jest.mock('@/contexts/AuthContext', () => ({ useAuth: () => mockAuth }))
@@ -303,5 +304,34 @@ describe("Détail d'un match — partager (#747)", () => {
     mockData.games = [{ ...game, time: undefined, homeTeamId: 't2', awayTeamId: 't1' }]
     render(<MatchDetailScreen />)
     expect(screen.getByLabelText('Partager le match')).toBeTruthy()
+  })
+})
+
+// #793 — the result, on the match screen.
+describe("Détail d'un match — le résultat", () => {
+  beforeEach(() => mockData.setGameScore.mockClear())
+
+  it('lets the captain enter it once the match is played', () => {
+    render(<MatchDetailScreen />)
+    fireEvent.changeText(screen.getByTestId('score-home'), '10')
+    fireEvent.changeText(screen.getByTestId('score-away'), '4')
+    fireEvent.press(screen.getByText('Enregistrer'))
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 10, away: 4 })
+  })
+
+  it('shows the score and V / N / D to a member who cannot change it', () => {
+    mockAuth.user = { ...player, id: 'p9', role: 'player', isPlayer: true }
+    mockData.games = [{ ...game, homeScore: 6, awayScore: 8 }]
+    render(<MatchDetailScreen />)
+    expect(screen.getByText('6 – 8')).toBeTruthy()
+    expect(screen.getByLabelText('Défaite')).toBeTruthy()
+    expect(screen.queryByText('Modifier')).toBeNull()
+    expect(screen.queryByTestId('score-home')).toBeNull()
+  })
+
+  it('says nothing to that member before a score is in', () => {
+    mockAuth.user = { ...player, id: 'p9', role: 'player', isPlayer: true }
+    render(<MatchDetailScreen />)
+    expect(screen.queryByTestId('game-result')).toBeNull()
   })
 })

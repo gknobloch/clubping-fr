@@ -483,6 +483,12 @@ export interface Game {
   source?: 'fftt' | 'document' | 'manual' | 'mirror'
   /** FFTT match id, when this game came from FFTT (#282). */
   gameId?: string
+  /**
+   * The result (#793), as each side's points — home first, like the fixture.
+   * Both or neither: absent until a captain or club admin enters it.
+   */
+  homeScore?: number
+  awayScore?: number
 }
 
 /** Per game, per team: which players are selected to play (captain/club admin). */

@@ -1,0 +1,74 @@
+// Shared domain logic — the result of a match (#793). Imported by the web app
+// (@/lib/gameScore), the mobile app (@shared/lib/gameScore) and the API, so
+// keep it free of any browser/RN/Node deps.
+import type { Game } from '../types'
+import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
+
+/** A result, home first like the fixture. */
+export interface GameScore {
+  home: number
+  away: number
+}
+
+/** Victoire, nul, défaite — from one side's point of view. */
+export type GameOutcome = 'V' | 'N' | 'D'
+
+/**
+ * The highest score a side can enter. A team match is at most a few dozen
+ * points in every format a club plays (14 games at most in GE, 18 in some
+ * federations); this only stops a slipped key (« 100 ») from posting.
+ */
+export const MAX_SCORE = 99
+
+/** Whether `n` is a score a side can have: an integer from 0 to MAX_SCORE. */
+export function isScoreValue(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= MAX_SCORE
+}
+
+/** The game's result, when both sides' points are known. */
+export function gameScore(game: Pick<Game, 'homeScore' | 'awayScore'>): GameScore | null {
+  return isScoreValue(game.homeScore) && isScoreValue(game.awayScore)
+    ? { home: game.homeScore, away: game.awayScore }
+    : null
+}
+
+/** V, N or D for the team on `side`. */
+export function outcomeFor(score: GameScore, side: 'home' | 'away'): GameOutcome {
+  const [own, other] = side === 'home' ? [score.home, score.away] : [score.away, score.home]
+  return own > other ? 'V' : own < other ? 'D' : 'N'
+}
+
+/** « 7 – 7 », home first. The dash is an en dash, as on the flyer. */
+export function formatScore(score: GameScore): string {
+  return `${score.home} – ${score.away}`
+}
+
+/**
+ * One side's points as typed into a field: digits only, within MAX_SCORE.
+ * `null` for anything else — empty included, which the form reads as "not
+ * entered yet" rather than as zero.
+ */
+export function parseScoreField(text: string): number | null {
+  const t = text.trim()
+  if (!/^\d{1,2}$/.test(t)) return null
+  const n = Number(t)
+  return isScoreValue(n) ? n : null
+}
+
+/**
+ * Who may enter or clear a result: whoever runs either side of the fixture —
+ * its captain, its club's administrator, or a general admin. The line-up rule
+ * (`mayManageTeam`), applied to both teams: the result is one row both clubs
+ * see, and either captain is at the table when it is known.
+ */
+export function mayEnterScore(viewer: AuthorityViewer, teams: AuthorityTeam[]): boolean {
+  return teams.some((team) => mayManageTeam(viewer, team))
+}
+
+/** `game` with `score` as its result — or with none, for `null`. */
+export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore'>>(game: G, score: GameScore | null): G {
+  const next = { ...game }
+  delete next.homeScore
+  delete next.awayScore
+  return score ? { ...next, homeScore: score.home, awayScore: score.away } : next
+}

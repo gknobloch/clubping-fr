@@ -12,7 +12,9 @@ import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 import { sharePng } from '@/utils/imageShare'
 import { whatsAppShareUrl } from '@shared/lib/gameShare'
-import { roundFlyerLayout, roundShare, roundShareMessage, roundShareUrl } from '@shared/lib/roundShare'
+import {
+  roundFlyer, roundHasResults, roundMessage, roundShare, roundShareUrl, type RoundShareKind,
+} from '@shared/lib/roundShare'
 
 const WHATSAPP_GREEN = '#25D366'
 /** How long a logo may take before the flyer goes without it. */
@@ -22,7 +24,8 @@ type Notice = 'text' | 'link' | 'update' | 'failed' | null
 
 /**
  * « Partager la journée » (#783) — the web's `ShareRoundDialog`, row for row:
- * the text with a line per match, the link alone, or the flyer as a picture.
+ * the text with a line per match, the link alone, or the flyer as a picture —
+ * of its programme, or once a score is in, of its results (#793).
  *
  * Opens on the journée the screen is on, with its own switcher: the tablet's
  * matrix shows several and has none selected. One phase, so one federation —
@@ -60,10 +63,15 @@ export function ShareRoundSheet({ clubId, phaseId, numbers, initialNumber, onClo
     () => roundShare({ clubId, phaseId, number, teams, games, matchDays, groups, divisions: divisions ?? [], clubs }),
     [clubId, phaseId, number, teams, games, matchDays, groups, divisions, clubs],
   )
-  const layout = useMemo(() => roundFlyerLayout(round, { hasLogo: logo !== 'none' }), [round, logo])
+  // The results once there is one to share (#793), the programme before —
+  // and whichever the member picked, while this journée has both.
+  const hasResults = roundHasResults(round)
+  const [picked, setPicked] = useState<RoundShareKind | null>(null)
+  const kind: RoundShareKind = hasResults ? (picked ?? 'resultats') : 'programme'
+  const layout = useMemo(() => roundFlyer(round, kind, { hasLogo: logo !== 'none' }), [round, kind, logo])
   const url = roundShareUrl({ phaseId, number })
-  const message = roundShareMessage(round, url)
-  const preview = roundShareMessage(round, '')
+  const message = roundMessage(round, kind, url)
+  const preview = roundMessage(round, kind, '')
   const empty = round.games.length === 0
   // Collapsed to the thumbnail's height, as on the web: nine matches of text
   // pushed the choices off the sheet. React Native says nothing reliable of
@@ -100,7 +108,9 @@ export function ShareRoundSheet({ clubId, phaseId, numbers, initialNumber, onClo
     setNotice(null)
     try {
       const png = await flyerRef.current.toPng()
-      const result = await sharePng(png, `journee-${number}.png`, `Journée ${number}`)
+      const result = kind === 'resultats'
+        ? await sharePng(png, `resultats-journee-${number}.png`, `Résultats journée ${number}`)
+        : await sharePng(png, `journee-${number}.png`, `Journée ${number}`)
       if (result === 'shared') onClose()
       else setNotice(result === 'unavailable' ? 'update' : 'failed')
     } catch {
@@ -119,6 +129,22 @@ export function ShareRoundSheet({ clubId, phaseId, numbers, initialNumber, onClo
           onPrev={index > 0 ? () => go(numbers[index - 1]) : undefined}
           onNext={index >= 0 && index < numbers.length - 1 ? () => go(numbers[index + 1]) : undefined}
         />
+      ) : null}
+      {hasResults ? (
+        <View style={s.segments} accessibilityRole="radiogroup" accessibilityLabel="Que partager">
+          {([['programme', 'Programme'], ['resultats', 'Résultats']] as const).map(([value, label]) => (
+            <TouchableOpacity
+              key={value}
+              testID={`share-round-kind-${value}`}
+              style={[s.segment, kind === value && s.segmentOn]}
+              onPress={() => { setPicked(value); setNotice(null) }}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: kind === value }}
+            >
+              <Text style={[s.segmentTxt, kind === value && s.segmentTxtOn]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
       ) : null}
       {empty ? (
         <Text style={s.preview} testID="share-round-empty">Aucun match du club sur cette journée.</Text>
@@ -242,6 +268,14 @@ function Row({ icon, label, hint, onPress, disabled, testID }: {
 }
 
 const s = StyleSheet.create({
+  segments: {
+    flexDirection: 'row', gap: 4, padding: 4, marginTop: 8,
+    borderRadius: 10, backgroundColor: '#f1f5f9',
+  },
+  segment: { flex: 1, minHeight: 44, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  segmentOn: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+  segmentTxt: { fontSize: 14, fontFamily: fonts.medium, color: colors.textSecondary },
+  segmentTxtOn: { color: colors.textPrimary },
   previewRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: 10, marginBottom: 4 },
   flyerFrame: {
     width: FLYER_THUMB, height: FLYER_THUMB, borderRadius: 8, overflow: 'hidden',

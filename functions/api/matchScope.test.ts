@@ -359,3 +359,70 @@ describe('PATCH /teams/:id — running a team, and moving one', () => {
     expect(res.status).toBe(200)
   })
 })
+
+// #793 — a match's result. The line-up rule on either side of the fixture:
+// whoever runs one of the two teams may enter it, nobody else.
+describe('POST /games/:id/score — entering a result', () => {
+  const score = { homeScore: 7, awayScore: 7 }
+
+  it('lets the home captain enter it, and writes both sides at once', async () => {
+    const { db, writes } = fakeDb([captain], 'cap')
+    const res = await send(db, `/games/${GAME}/score`, 'POST', score)
+    expect(res.status).toBe(200)
+    const [write] = featureWrites(writes)
+    expect(write.sql).toMatch(/UPDATE games SET home_score = \?, away_score = \? WHERE id = \?/)
+    expect(write.params).toEqual([7, 7, GAME])
+  })
+
+  it('lets the away captain enter it through their own side', async () => {
+    const awayCaptain = member({ id: 'cap-b', club_id: OTHER })
+    const { db } = fakeDb([awayCaptain], 'cap-b')
+    expect((await send(db, `/games/${GAME}/score`, 'POST', score)).status).toBe(200)
+  })
+
+  it('lets a club admin of either side, and a general admin', async () => {
+    for (const [who, id] of [[clubAdmin, 'ca'], [otherClubAdmin, 'ca2'], [generalAdmin, 'ga']] as const) {
+      const { db } = fakeDb([who], id)
+      expect((await send(db, `/games/${GAME}/score`, 'POST', score)).status).toBe(200)
+    }
+  })
+
+  it('refuses a team-mate, and writes nothing', async () => {
+    const { db, writes } = fakeDb([mate], 'p-mate')
+    const res = await send(db, `/games/${GAME}/score`, 'POST', score)
+    expect(res.status).toBe(403)
+    expect(featureWrites(writes)).toEqual([])
+  })
+
+  it('refuses a club admin with no team on the fixture', async () => {
+    const outsider = member({ id: 'ca3', role: 'club_admin', club_id: 'club-c' })
+    const { db } = fakeDb([outsider], 'ca3')
+    expect((await send(db, `/games/${GAME}/score`, 'POST', score)).status).toBe(403)
+  })
+
+  it('clears the result with two nulls', async () => {
+    const { db, writes } = fakeDb([captain], 'cap')
+    const res = await send(db, `/games/${GAME}/score`, 'POST', { homeScore: null, awayScore: null })
+    expect(res.status).toBe(200)
+    expect(featureWrites(writes)[0].params).toEqual([null, null, GAME])
+  })
+
+  it.each([
+    { homeScore: 7 },
+    { homeScore: 7, awayScore: null },
+    { homeScore: -1, awayScore: 3 },
+    { homeScore: 2.5, awayScore: 3 },
+    { homeScore: '7', awayScore: '7' },
+    { homeScore: 100, awayScore: 0 },
+  ])('refuses %j before asking anything', async (body) => {
+    const { db, writes } = fakeDb([captain], 'cap')
+    const res = await send(db, `/games/${GAME}/score`, 'POST', body)
+    expect(res.status).toBe(400)
+    expect(featureWrites(writes)).toEqual([])
+  })
+
+  it('answers 404 for a fixture it has never heard of', async () => {
+    const { db } = fakeDb([captain], 'cap')
+    expect((await send(db, '/games/no-such-game/score', 'POST', score)).status).toBe(404)
+  })
+})

@@ -132,3 +132,39 @@ describe('ShareRoundDialog (#783)', () => {
     await waitFor(() => expect(screen.queryByTestId('share-round-download')).toBeNull())
   })
 })
+
+// #793 — once a score is in, the journée is shared as its results.
+describe('ShareRoundDialog — the results (#793)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:flyer'), revokeObjectURL: vi.fn() })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function renderWith(games: typeof mockGames) {
+    render(
+      <DataProvider initialData={{ ...testData, games }}>
+        <ShareRoundDialog clubId={CLUB} phaseId={PHASE} numbers={[1, 2, 3]} initialNumber={1} onClose={() => {}} />
+      </DataProvider>,
+    )
+    await screen.findByTestId('share-round-flyer')
+  }
+
+  it('offers no choice while no score is in', async () => {
+    await renderWith(mockGames)
+    expect(screen.queryByRole('button', { name: 'Résultats' })).toBeNull()
+  })
+
+  it('opens on the results, and goes back to the programme on request', async () => {
+    // g1-1 is team-1's journée 1, away.
+    await renderWith(mockGames.map((g) => (g.id === 'g1-1' ? { ...g, homeScore: 4, awayScore: 10 } : g)))
+    expect(screen.getByRole('button', { name: 'Résultats' })).toHaveAttribute('aria-pressed', 'true')
+    const preview = () => screen.getByTestId('share-round-message').textContent ?? ''
+    expect(preview()).toMatch(/^PPA Rixheim · Résultats de la journée 1/)
+    expect(preview()).toContain('4 – 10 PPA Rixheim 1 (victoire)')
+    expect(screen.getByTestId('share-round-download')).toHaveAttribute('download', 'resultats-journee-1.png')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Programme' }))
+    expect(preview()).toMatch(/^PPA Rixheim · Journée 1/)
+    await waitFor(() => expect(screen.getByTestId('share-round-download')).toHaveAttribute('download', 'journee-1.png'))
+  })
+})

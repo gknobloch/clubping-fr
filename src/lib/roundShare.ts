@@ -4,6 +4,7 @@
 // rest of this folder.
 import type { Club, Division, Game, Group, MatchDay, Team } from '../types'
 import { divisionShortName } from './divisionNames'
+import { formatScore, gameScore, outcomeFor, type GameOutcome, type GameScore } from './gameScore'
 import { SHARE_ORIGIN, longDate } from './gameShare'
 import { gameSchedule } from './matchdays'
 import { getTeamName } from './teamName'
@@ -27,6 +28,10 @@ export interface RoundShareGame {
   time: string
   /** The week, for a fixture whose day nobody announced (#429, #649). */
   week: { start: string; end: string } | null
+  /** The result, once somebody entered it (#793) — home first. */
+  score: GameScore | null
+  /** V / N / D for the club's team; null without a score. */
+  outcome: GameOutcome | null
 }
 
 export interface RoundShare {
@@ -100,6 +105,11 @@ export function roundShare({
         date: slot.date,
         time: slot.date ? normalizeTime(slot.time) : '',
         week: slot.week,
+        score: gameScore(game),
+        outcome: (() => {
+          const score = gameScore(game)
+          return score ? outcomeFor(score, game.homeTeamId === team.id ? 'home' : 'away') : null
+        })(),
       })
     }
   }
@@ -165,6 +175,49 @@ export function roundShareMessage(round: RoundShare, url: string): string {
     return `• ${head}${when ? ` — ${when}` : ''} (${side})`
   })
   return [title, ...lines, url].filter(Boolean).join('\n')
+}
+
+/**
+ * What is shared about a journée (#793): its programme — when and where — or,
+ * once played, its results.
+ */
+export type RoundShareKind = 'programme' | 'resultats'
+
+/** Whether any match of the journée has a result yet. */
+export function roundHasResults(round: RoundShare): boolean {
+  return round.games.some((g) => g.score !== null)
+}
+
+/**
+ * What the sheet opens on: the results as soon as there is one to share —
+ * nobody posts the programme of a journée already played — else the programme.
+ */
+export function defaultRoundShareKind(round: RoundShare): RoundShareKind {
+  return roundHasResults(round) ? 'resultats' : 'programme'
+}
+
+const OUTCOME_WORDS: Record<GameOutcome, string> = { V: 'victoire', N: 'nul', D: 'défaite' }
+
+/**
+ * The journée's results as text (#793): a bullet per match — division, home
+ * team, score, visitors, and what it means for the club — then the link. A
+ * match nobody has entered yet says so rather than vanishing: the list is the
+ * club's whole journée either way.
+ */
+export function roundResultsMessage(round: RoundShare, url: string): string {
+  const title = [round.clubName, `Résultats de la journée ${round.number}`].filter(Boolean).join(' · ')
+  const lines = round.games.map((g) => {
+    const fixture = g.score ? `${g.home} ${formatScore(g.score)} ${g.away}` : `${g.home} – ${g.away}`
+    const head = g.division ? `${g.division} : ${fixture}` : fixture
+    const tail = g.outcome ? OUTCOME_WORDS[g.outcome] : 'résultat à venir'
+    return `• ${head} (${tail})`
+  })
+  return [title, ...lines, url].filter(Boolean).join('\n')
+}
+
+/** The message of either kind. */
+export function roundMessage(round: RoundShare, kind: RoundShareKind, url: string): string {
+  return kind === 'resultats' ? roundResultsMessage(round, url) : roundShareMessage(round, url)
 }
 
 // ---------------------------------------------------------------------------
@@ -296,7 +349,7 @@ function clubNameSpans(name: string): FlyerSpan[] {
  * past twelve the rows shrink, the text with them, so every match stays on one
  * picture.
  */
-export function roundFlyerLayout(round: RoundShare, { hasLogo }: { hasLogo: boolean }): FlyerLayout {
+function flyerFrame(round: RoundShare, title: string, hasLogo: boolean): FlyerShape[] {
   const S = FLYER_SIZE
   const shapes: FlyerShape[] = [
     { kind: 'background', stops: [
@@ -330,22 +383,52 @@ export function roundFlyerLayout(round: RoundShare, { hasLogo }: { hasLogo: bool
     size: nameSize, font: 'display', spans: nameSpans, maxWidth: nameMax,
   })
 
-  const journee: FlyerSpan[] = [{ text: `Journée ${round.number}`, weight: 800, color: INK }]
+  const journee: FlyerSpan[] = [{ text: title, weight: 800, color: INK }]
   const journeeY = 310
-  const journeeHalf = estimateWidth(journee, 72) / 2
-  shapes.push({ kind: 'text', x: S / 2, y: journeeY, anchor: 'middle', size: 72, font: 'display', spans: journee, maxWidth: S })
+  // The title fits between the two rules: « Résultats Journée 12 » is wider
+  // than « Journée 12 », and the rules give way before the text shrinks.
+  const journeeSize = fitSize(journee, 72, S - 2 * margin)
+  const journeeHalf = estimateWidth(journee, journeeSize) / 2
+  shapes.push({ kind: 'text', x: S / 2, y: journeeY, anchor: 'middle', size: journeeSize, font: 'display', spans: journee, maxWidth: S - 2 * margin })
   const ruleY = journeeY - 24
   shapes.push(
-    { kind: 'line', x1: S / 2 - journeeHalf - 170, y1: ruleY, x2: S / 2 - journeeHalf - 36, y2: ruleY, stroke: GOLD, width: 4 },
-    { kind: 'line', x1: S / 2 + journeeHalf + 36, y1: ruleY, x2: S / 2 + journeeHalf + 170, y2: ruleY, stroke: GOLD, width: 4 },
+    { kind: 'line', x1: Math.max(40, S / 2 - journeeHalf - 170), y1: ruleY, x2: S / 2 - journeeHalf - 36, y2: ruleY, stroke: GOLD, width: 4 },
+    { kind: 'line', x1: S / 2 + journeeHalf + 36, y1: ruleY, x2: Math.min(S - 40, S / 2 + journeeHalf + 170), y2: ruleY, stroke: GOLD, width: 4 },
   )
+  return shapes
+}
 
-  // --- Rows ----------------------------------------------------------------
+/** The rows' band, under the header and above the footer: `count` rows of `rowH`. */
+function flyerRows(count: number): { top: number; rowH: number; rowsBottom: number } {
   const top = 370
   const bottom = 1020
-  const count = round.games.length
   const rowH = (bottom - top) / Math.max(count, FLYER_FULL_ROWS)
-  const rowsBottom = top + rowH * count
+  return { top, rowH, rowsBottom: top + rowH * count }
+}
+
+const FOOTER: FlyerShape = {
+  kind: 'text', x: FLYER_SIZE / 2, y: FLYER_SIZE - 22, anchor: 'middle', size: 22, font: 'body',
+  spans: [{ text: 'clubping.fr', weight: 500, color: MUTED }], maxWidth: FLYER_SIZE,
+}
+
+/**
+ * The flyer of a journée (#783): the club — its logo beside the name when it
+ * has one —, « Journée N », then a line per match: the division in a pill,
+ * the fixture home first with the club's team in bold, the day and hour, and
+ * a house or a plane for home or away.
+ *
+ * Twelve lines at full height, which is what a square holds under the header;
+ * past twelve the rows shrink, the text with them, so every match stays on one
+ * picture.
+ */
+export function roundFlyerLayout(round: RoundShare, { hasLogo }: { hasLogo: boolean }): FlyerLayout {
+  const S = FLYER_SIZE
+  const shapes = flyerFrame(round, `Journée ${round.number}`, hasLogo)
+
+
+  // --- Rows ----------------------------------------------------------------
+  const count = round.games.length
+  const { top, rowH, rowsBottom } = flyerRows(count)
 
   // The paddle sits under the rows, where the example has it — only while the
   // rows leave it room, never behind a line.
@@ -408,11 +491,115 @@ export function roundFlyerLayout(round: RoundShare, { hasLogo }: { hasLogo: bool
     }
   })
 
-  shapes.push({
-    kind: 'text', x: S / 2, y: S - 22, anchor: 'middle', size: 22, font: 'body',
-    spans: [{ text: 'clubping.fr', weight: 500, color: MUTED }], maxWidth: S,
-  })
+  shapes.push(FOOTER)
   return { size: S, shapes }
+}
+
+
+const OUTCOME_FILL: Record<GameOutcome, string> = { V: '#1f6f43', N: '#8a5a00', D: '#b42318' }
+
+/**
+ * The results flyer of a journée (#793) — the programme's frame, titled
+ * « Résultats Journée N », and per match: the division in a pill, the home
+ * team right-aligned against the score, the score in the middle, the visitors
+ * after it, the club's team in bold either side; then a house or a plane, and
+ * V / N / D in a disc for the club.
+ *
+ * A match without a result keeps its line, with a dash for a score and no
+ * disc: the flyer is the club's whole journée, entered or not yet.
+ */
+export function roundResultsFlyerLayout(round: RoundShare, { hasLogo }: { hasLogo: boolean }): FlyerLayout {
+  const S = FLYER_SIZE
+  const shapes = flyerFrame(round, `Résultats Journée ${round.number}`, hasLogo)
+  const count = round.games.length
+  const { top, rowH } = flyerRows(count)
+
+  const pillX = 40
+  const pillW = 150
+  const badgeSize = rowH * 0.64
+  const badgeX = S - 40 - badgeSize
+  const iconSize = rowH * 0.5
+  const iconX = badgeX - 22 - iconSize
+  const scoreX = 572
+  const scoreHalf = 74
+  const homeRight = scoreX - scoreHalf - 10
+  const homeMax = homeRight - (pillX + pillW + 20)
+  const awayLeft = scoreX + scoreHalf + 10
+  const awayMax = iconX - 20 - awayLeft
+
+  const nameSpans = (g: RoundShareGame, side: 'home' | 'away'): FlyerSpan[] => {
+    const own = g.clubIsHome === (side === 'home')
+    return [{ text: side === 'home' ? g.home : g.away, weight: own ? 700 : 400, color: own ? INK : INK_SOFT }]
+  }
+  // One size for every name where it can be, as on the programme; no name
+  // pulls the others below three quarters of full.
+  const fullSize = rowH * 0.42
+  const fits = round.games.flatMap((g) => [
+    fitSize(nameSpans(g, 'home'), fullSize, homeMax),
+    fitSize(nameSpans(g, 'away'), fullSize, awayMax),
+  ])
+  const common = Math.max(fullSize * 0.75, Math.min(fullSize, ...fits))
+
+  round.games.forEach((g, i) => {
+    const y = top + i * rowH
+    const cy = y + rowH / 2
+    const pillH = rowH * 0.7
+    shapes.push({ kind: 'rect', x: pillX, y: cy - pillH / 2, w: pillW, h: pillH, r: pillH / 2, fill: PILL })
+    if (g.divisionShort) {
+      const div: FlyerSpan[] = [{ text: g.divisionShort, weight: 700, color: INK }]
+      const size = fitSize(div, rowH * 0.38, pillW - 24)
+      shapes.push({
+        kind: 'text', x: pillX + pillW / 2, y: cy + size * 0.35, anchor: 'middle',
+        size, font: 'display', spans: div, maxWidth: pillW - 24,
+      })
+    }
+
+    const home = nameSpans(g, 'home')
+    const away = nameSpans(g, 'away')
+    const homeSize = Math.min(common, fitSize(home, fullSize, homeMax))
+    const awaySize = Math.min(common, fitSize(away, fullSize, awayMax))
+    shapes.push(
+      { kind: 'text', x: homeRight, y: cy + homeSize * 0.35, anchor: 'end', size: homeSize, font: 'body', spans: home, maxWidth: homeMax },
+      { kind: 'text', x: awayLeft, y: cy + awaySize * 0.35, anchor: 'start', size: awaySize, font: 'body', spans: away, maxWidth: awayMax },
+    )
+
+    const score: FlyerSpan[] = g.score
+      ? [{ text: formatScore(g.score), weight: 800, color: INK }]
+      : [{ text: '–', weight: 600, color: MUTED }]
+    const scoreSize = fitSize(score, rowH * 0.56, scoreHalf * 2)
+    shapes.push({
+      kind: 'text', x: scoreX, y: cy + scoreSize * 0.36, anchor: 'middle', size: scoreSize, font: 'display',
+      spans: score, maxWidth: scoreHalf * 2,
+    })
+
+    shapes.push({
+      kind: 'path', d: g.clubIsHome ? HOME_ICON : AWAY_ICON, fill: g.clubIsHome ? HOME_RED : AWAY_BLUE,
+      x: iconX, y: cy - iconSize / 2, scale: iconSize / 24,
+    })
+    if (g.outcome) {
+      shapes.push({
+        kind: 'rect', x: badgeX, y: cy - badgeSize / 2, w: badgeSize, h: badgeSize, r: badgeSize / 2,
+        fill: OUTCOME_FILL[g.outcome], stroke: '#ffffff',
+      })
+      const letter: FlyerSpan[] = [{ text: g.outcome, weight: 800, color: '#ffffff' }]
+      const size = badgeSize * 0.5
+      shapes.push({
+        kind: 'text', x: badgeX + badgeSize / 2, y: cy + size * 0.36, anchor: 'middle', size, font: 'display',
+        spans: letter, maxWidth: badgeSize,
+      })
+    }
+    if (i < count - 1) {
+      shapes.push({ kind: 'line', x1: pillX + pillW + 20, y1: y + rowH, x2: S - 40, y2: y + rowH, stroke: 'rgba(15,23,42,0.08)', width: 1.5 })
+    }
+  })
+
+  shapes.push(FOOTER)
+  return { size: S, shapes }
+}
+
+/** The flyer of either kind. */
+export function roundFlyer(round: RoundShare, kind: RoundShareKind, opts: { hasLogo: boolean }): FlyerLayout {
+  return kind === 'resultats' ? roundResultsFlyerLayout(round, opts) : roundFlyerLayout(round, opts)
 }
 
 /** A paddle and its ball, outlined, in the bottom-right corner. */
