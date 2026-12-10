@@ -44,18 +44,8 @@ const FIELD_CLASS =
  *
  * Nothing at all before the day of the match unless a score is already there:
  * a form for a match not yet played is a question nobody can answer.
- *
- * `inDialog` is the Journées matrix's dialog (`GameResultCell`): no card of its
- * own, the form open straight away, and `onDone` once saved, cleared or
- * cancelled — the dialog was opened to do exactly one of those.
  */
-export function GameResult({ game, teamId, date, inDialog = false, onDone }: {
-  game: Game
-  teamId: string
-  date: string
-  inDialog?: boolean
-  onDone?: () => void
-}) {
+export function GameResult({ game, teamId, date }: { game: Game; teamId: string; date: string }) {
   const { user } = useAuth()
   const { teams, clubs, setGameScore } = useAppData()
   const score = gameScore(game)
@@ -67,9 +57,9 @@ export function GameResult({ game, teamId, date, inDialog = false, onDone }: {
   // hours of match day, east of Greenwich, as the day before.
   const played = date <= todayIso()
 
-  const [editing, setEditing] = useState(inDialog && !!score)
-  const [home, setHome] = useState(inDialog && score ? String(score.home) : '')
-  const [away, setAway] = useState(inDialog && score ? String(score.away) : '')
+  const [editing, setEditing] = useState(false)
+  const [home, setHome] = useState('')
+  const [away, setAway] = useState('')
 
   if (!score && !(canEdit && played)) return null
 
@@ -91,15 +81,14 @@ export function GameResult({ game, teamId, date, inDialog = false, onDone }: {
     if (!valid) return
     setGameScore(game.id, { home: parsedHome, away: parsedAway })
     setEditing(false)
-    onDone?.()
   }
 
   return (
-    <section aria-label="Résultat" className={inDialog ? '' : 'rounded-xl border border-slate-200 bg-white p-4'}>
-      {!inDialog && <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Résultat</h2>}
+    <section aria-label="Résultat" className="rounded-xl border border-slate-200 bg-white p-4">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Résultat</h2>
       {showForm ? (
         <form
-          className={inDialog ? '' : 'mt-3'}
+          className="mt-3"
           onSubmit={(e) => {
             e.preventDefault()
             save()
@@ -142,21 +131,13 @@ export function GameResult({ game, teamId, date, inDialog = false, onDone }: {
                   setHome('')
                   setAway('')
                   setEditing(false)
-                  onDone?.()
                 }}
               >
                 Effacer le résultat
               </button>
             )}
-            {(editing || inDialog) && (
-              <button
-                type="button"
-                className={NEUTRAL_BUTTON_CLASS}
-                onClick={() => {
-                  setEditing(false)
-                  onDone?.()
-                }}
-              >
+            {editing && (
+              <button type="button" className={NEUTRAL_BUTTON_CLASS} onClick={() => setEditing(false)}>
                 Annuler
               </button>
             )}

@@ -408,11 +408,16 @@ invisible dans le diff comme dans la revue.
 - Rien ne s'affiche **avant le jour du match** sauf un score déjà là : un
   formulaire pour un match pas joué est une question sans réponse. Web :
   `GameResult` (fenêtre du match et écran du match) ; app : `GameResultCard`.
-- **Sur un ordinateur, aussi dans la matrice des Journées** (`GameResultCell`),
-  sous l'adversaire de chaque en-tête : le score et sa pastille pour tous, un
-  bouton pour qui peut le saisir, qui ouvre `GameResult` dans un dialogue.
-  Aucune cellule de la matrice ne menait à un écran de match. Le bouton arrête
-  le clic : l'en-tête est lui-même le bouton du créneau d'un administrateur.
+- **Dans la matrice des Journées, l'en-tête d'un match ouvre sa fenêtre**
+  (`GameQuickView`, `fromMatrix`), pour tout le monde : celle de l'accueil et
+  de la fiche équipe — résultat, dispos, composition. Aucune cellule ne menait
+  à un match, et l'en-tête n'ouvrait que l'éditeur du créneau, à un
+  administrateur. Celui-ci est maintenant **« Modifier le match »** dans la
+  fenêtre (`onEdit`), offert à qui peut déplacer le créneau (#294) ; un
+  administrateur de club sur un match à l'extérieur lit pourquoi il n'y est
+  pas. Plus de « Détails » depuis la matrice : il y ramenait. Une journée sans
+  match ouvre toujours la création. Sous l'adversaire, le score et sa pastille
+  (`GameScoreLine`), en lecture.
 - **Un match « miroir » retourné à l'import retourne aussi son score**
   (`home_score = away_score, away_score = home_score` : SQLite lit les membres
   de droite avant d'écrire).

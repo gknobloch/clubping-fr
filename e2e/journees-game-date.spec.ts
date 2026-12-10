@@ -37,14 +37,24 @@ test.describe('Journées — provenance and who may reschedule', () => {
     await loginAs(page, 'club.admin')
     await page.goto('/journees')
 
-    // PPA Rixheim 1's J8 (g1-8) is at home — its header is actionable.
-    await expect(page.getByRole('button').filter({ hasText: g18Date })).toHaveCount(1)
+    // Every match header opens the match window (#793). PPA Rixheim 1's J8
+    // (g1-8) is at home: the window offers « Modifier le match », which
+    // opens the slot editor.
+    await page.getByRole('button').filter({ hasText: g18Date }).click()
+    const window = page.getByRole('dialog', { name: 'Détails du match' })
+    await window.getByRole('button', { name: 'Modifier le match' }).click()
+    await expect(window).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Modifier le match' })).toBeVisible()
+    await page.keyboard.press('Escape')
 
     // J6 and J7 are away (opp-moussey-1 / opp-anould-2 are the home clubs):
-    // the headers render, but not as something you can open.
+    // the window opens, without « Modifier le match », and says why.
     for (const opponent of ['Moussey 1', 'Anould 2']) {
-      await expect(page.getByText(opponent).first()).toBeVisible()
-      await expect(page.getByRole('button').filter({ hasText: opponent })).toHaveCount(0)
+      await page.getByRole('button').filter({ hasText: opponent }).filter({ visible: true }).first().click()
+      const away = page.getByRole('dialog', { name: 'Détails du match' })
+      await expect(away.getByText('fixées par le club recevant')).toBeVisible()
+      await expect(away.getByRole('button', { name: 'Modifier le match' })).toHaveCount(0)
+      await away.getByRole('button', { name: 'Fermer' }).click()
     }
   })
 })
