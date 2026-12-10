@@ -200,9 +200,10 @@ export function defaultRoundShareKind(round: RoundShare): RoundShareKind {
 const OUTCOME_EMOJI: Record<GameOutcome, string> = { V: '✅', N: '🤝', D: '❌' }
 
 /**
- * The journée's results as text (#793): a line per match — division, the
- * fixture home first, the score, and an emoji for what it means for the club
- * (« GE Elite : Anould 2 - PPA Rixheim 1 : 7-7 🤝 ») — then the link. A match
+ * The journée's results as text (#793): a line per match — the fixture home
+ * first, the score, and an emoji for what it means for the club
+ * (« Anould 2 - PPA Rixheim 1 : 7-7 🤝 ») — then the link. No division: the
+ * flyer carries it, and in a chat it only pushes the score further. A match
  * nobody has entered yet says so rather than vanishing: the list is the
  * club's whole journée either way.
  */
@@ -210,11 +211,10 @@ export function roundResultsMessage(round: RoundShare, url: string): string {
   const title = [round.clubName, `Résultats de la journée ${round.number}`].filter(Boolean).join(' · ')
   const lines = round.games.map((g) => {
     const fixture = `${g.home} - ${g.away}`
-    const head = g.division ? `${g.division} : ${fixture}` : fixture
     const result = g.score
       ? `${g.score.home}-${g.score.away}${g.outcome ? ` ${OUTCOME_EMOJI[g.outcome]}` : ''}`
       : 'résultat à venir ⏳'
-    return `${head} : ${result}`
+    return `${fixture} : ${result}`
   })
   return [title, ...lines, url].filter(Boolean).join('\n')
 }

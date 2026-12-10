@@ -160,7 +160,7 @@ describe('les résultats', () => {
     mockSharePng.mockResolvedValue('shared')
     open()
     expect(screen.getByTestId('share-round-message').props.children).toBe(
-      'PPA Rixheim · Résultats de la journée 1\nGE 5 : PPA Rixheim 1 - Kembs TT 2 : 8-6 ✅',
+      'PPA Rixheim · Résultats de la journée 1\nPPA Rixheim 1 - Kembs TT 2 : 8-6 ✅',
     )
     fireEvent.press(screen.getByTestId('share-round-flyer-share'))
     await waitFor(() => expect(mockSharePng).toHaveBeenCalledWith('BASE64', 'resultats-journee-1.png', 'Résultats journée 1'))
