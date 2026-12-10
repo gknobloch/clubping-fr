@@ -214,7 +214,7 @@ export function roundResultsMessage(round: RoundShare, url: string): string {
     const result = g.score
       ? `${g.score.home}-${g.score.away}${g.outcome ? ` ${OUTCOME_EMOJI[g.outcome]}` : ''}`
       : 'résultat à venir ⏳'
-    return `${fixture} : ${result}`
+    return `• ${fixture} : ${result}`
   })
   return [title, ...lines, url].filter(Boolean).join('\n')
 }

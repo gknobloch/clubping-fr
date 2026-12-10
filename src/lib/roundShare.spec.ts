@@ -221,9 +221,9 @@ describe('the results', () => {
   it('writes a bullet per match, the score between the teams, and a match not yet entered', () => {
     expect(roundResultsMessage(played(), 'https://clubping.fr/j')).toBe([
       'PPA Rixheim · Résultats de la journée 5',
-      'PPA Rixheim 1 - Bergheim CSS 1 : 7-7 🤝',
-      'Ensisheim TTMC 2 - PPA Rixheim 6 : 4-10 💪',
-      'PPA Rixheim 7 - Kembs TT 2 : résultat à venir ⏳',
+      '• PPA Rixheim 1 - Bergheim CSS 1 : 7-7 🤝',
+      '• Ensisheim TTMC 2 - PPA Rixheim 6 : 4-10 💪',
+      '• PPA Rixheim 7 - Kembs TT 2 : résultat à venir ⏳',
       'https://clubping.fr/j',
     ].join('\n'))
   })
