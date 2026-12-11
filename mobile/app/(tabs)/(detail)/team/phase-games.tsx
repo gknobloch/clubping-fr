@@ -14,6 +14,7 @@ import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
 import { Switcher } from '@/components/Switcher'
 import { MatchHeader } from '@/components/MatchHeader'
+import { GameResult } from '@/components/GameResult'
 import { useOpenPlayer, useOpenTeam } from '@/utils/openFiche'
 import { PhaseAvailabilityPanel, PhaseAvailabilitySheet } from '@/components/PhaseAvailabilitySheet'
 import type { Player } from '@shared/types'
@@ -302,6 +303,7 @@ export default function PhaseGamesScreen() {
                   matchDayDate={gameDate(g, md)}
                   time={gameTime(g, md, teams.find((t) => t.id === g.homeTeamId)) || undefined}
                   confirmed={isSlotConfirmed(g, md, teams.find((t) => t.id === g.homeTeamId))}
+                  result={<GameResult game={g} teamId={team.id} date={gameDate(g, md)} />}
                 />
                 {gamePlayers.length > 0 && (
                   <View style={styles.gamePlayers}>

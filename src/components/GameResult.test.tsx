@@ -46,59 +46,72 @@ function renderAs(user: Record<string, unknown>, games: Game[] = mockGames) {
   )
 }
 
-const result = () => screen.queryByRole('region', { name: 'Résultat' })
 const withScore = mockGames.map((g) => (g.id === GAME_ID ? { ...g, homeScore: 4, awayScore: 10 } : g))
+const dialog = () => screen.getByRole('dialog', { name: 'Résultat du match' })
 
-describe('GameResult (#793)', () => {
-  it('lets the captain enter the score, then shows it with V for an away win', () => {
+// #801 — the score under the title, a dialog to enter it, and the total of a
+// four-a-side division (14) holding the two halves together.
+describe('GameResult (#793, #801)', () => {
+  it('lets the captain enter the score, deducing the other half, then shows it', () => {
     renderAs(captain)
-    const section = result()!
-    const [home, away] = within(section).getAllByRole('textbox')
-    const save = within(section).getByRole('button', { name: 'Enregistrer' })
-    expect(save).toBeDisabled()
-
+    fireEvent.click(screen.getByRole('button', { name: 'Saisir le résultat' }))
+    const [home, away] = within(dialog()).getAllByRole('textbox')
     fireEvent.change(home, { target: { value: '4' } })
-    fireEvent.change(away, { target: { value: '10' } })
-    fireEvent.click(save)
+    fireEvent.blur(home)
+    expect(away).toHaveValue('10')
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
 
-    expect(within(section).getByText('4 – 10')).toBeInTheDocument()
-    expect(within(section).getByLabelText('Victoire')).toHaveTextContent('V')
-    expect(within(section).queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Résultat du match' })).toBeNull()
+    expect(screen.getByText('4 – 10')).toBeInTheDocument()
+    // An away win, from team-1's side.
+    expect(screen.getAllByRole('img', { name: 'Victoire' }).length).toBeGreaterThan(0)
   })
 
-  it('lets a club admin change it back to a draw, or clear it', () => {
+  it('saves straight from a field by deducing from the side typed last', () => {
     renderAs(clubAdmin, withScore)
-    const section = result()!
-    fireEvent.click(within(section).getByRole('button', { name: 'Modifier' }))
-    const [home, away] = within(section).getAllByRole('textbox')
-    expect(home).toHaveValue('4')
-    fireEvent.change(away, { target: { value: '4' } })
-    fireEvent.click(within(section).getByRole('button', { name: 'Enregistrer' }))
-    expect(within(section).getByLabelText('Match nul')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /modifier le résultat/ }))
+    const fields = within(dialog()).getAllByRole('textbox')
+    expect(fields[0]).toHaveValue('4')
+    fireEvent.change(fields[1], { target: { value: '7' } })
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+    expect(screen.getByText('7 – 7')).toBeInTheDocument()
+    expect(screen.getAllByRole('img', { name: 'Match nul' }).length).toBeGreaterThan(0)
+  })
 
-    fireEvent.click(within(section).getByRole('button', { name: 'Modifier' }))
-    fireEvent.click(within(section).getByRole('button', { name: 'Effacer le résultat' }))
-    // Cleared: the captain's empty form is back, the score is gone.
-    expect(within(section).getAllByRole('textbox')[0]).toHaveValue('')
-    expect(within(section).queryByText('4 – 4')).toBeNull()
+  it('refuses a score the total cannot hold', () => {
+    renderAs(captain)
+    fireEvent.click(screen.getByRole('button', { name: 'Saisir le résultat' }))
+    const [home] = within(dialog()).getAllByRole('textbox')
+    fireEvent.change(home, { target: { value: '15' } })
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+    expect(within(dialog()).getByRole('alert')).toHaveTextContent('14 parties')
+  })
+
+  it('lets a club admin clear it', () => {
+    renderAs(clubAdmin, withScore)
+    fireEvent.click(screen.getByRole('button', { name: /modifier le résultat/ }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Effacer le résultat' }))
+    expect(screen.queryByText('4 – 10')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Saisir le résultat' })).toBeInTheDocument()
   })
 
   it('keeps letters out of a field', () => {
     renderAs(captain)
-    const [home] = within(result()!).getAllByRole('textbox')
+    fireEvent.click(screen.getByRole('button', { name: 'Saisir le résultat' }))
+    const [home] = within(dialog()).getAllByRole('textbox')
     fireEvent.change(home, { target: { value: '7a' } })
     expect(home).toHaveValue('7')
   })
 
   it('shows a team-mate the score, and no way to change it', () => {
     renderAs(mate, withScore)
-    const section = result()!
-    expect(within(section).getByText('4 – 10')).toBeInTheDocument()
-    expect(within(section).queryByRole('button', { name: 'Modifier' })).toBeNull()
+    expect(screen.getByText('4 – 10')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /modifier le résultat/ })).toBeNull()
   })
 
-  it('shows a team-mate nothing before a score is in', () => {
+  it('tells a team-mate the result is to come, once the match is played', () => {
     renderAs(mate)
-    expect(result()).toBeNull()
+    expect(screen.getByText('Résultat à venir')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Saisir le résultat' })).toBeNull()
   })
 })

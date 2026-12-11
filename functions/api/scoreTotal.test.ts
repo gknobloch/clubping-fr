@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import { app } from './[[path]]'
+import { sessionKey } from './auth'
+import { addMember, migratedD1 } from './migratedD1.testkit'
+
+// #801 — a result adds up to the games its division plays. The route reads
+// the division through the journée and the poule: a join that a fake would
+// record happily whatever its columns, so it runs on every migration here.
+
+async function world(playersPerGame: number) {
+  const d1 = migratedD1()
+  addMember(d1.exec, { id: 'ga', firstName: 'Jade', email: 'jade@example.fr', clubId: null, role: 'general_admin' })
+  d1.exec("INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('c1', '', 'Rixheim', 0), ('c2', '', 'Kembs', 0)")
+  d1.exec("INSERT INTO seasons (id, display_name, status) VALUES ('27', '2026/2027', 'active')")
+  d1.exec("INSERT INTO phases (id, season_id, name, display_name, status) VALUES ('phase-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active')")
+  d1.exec('INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived) VALUES (?, ?, ?, 1, ?, 0)',
+    'd1', 'phase-27-1', 'GE 5', playersPerGame)
+  d1.exec(`INSERT INTO groups (id, division_id, number, team_ids, is_archived) VALUES ('g1', 'd1', 22, '["t1","t2"]', 0)`)
+  d1.exec(`INSERT INTO teams (id, club_id, phase_id, number, group_id) VALUES
+    ('t1', 'c1', 'phase-27-1', 4, 'g1'), ('t2', 'c2', 'phase-27-1', 1, 'g1')`)
+  d1.exec("INSERT INTO match_days (id, group_id, number, date) VALUES ('md1', 'g1', 7, '2026-12-09')")
+  d1.exec("INSERT INTO games (id, match_day_id, home_team_id, away_team_id) VALUES ('gm1', 'md1', 't1', 't2')")
+  d1.exec('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, 0, ?)',
+    await sessionKey('token-ga'), 'ga', Date.now() + 3_600_000)
+  const post = (homeScore: number | null, awayScore: number | null) => app.fetch(new Request('http://localhost/api/games/gm1/score', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer token-ga', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ homeScore, awayScore }),
+  }), { DB: d1.db })
+  const stored = () => d1.rows<{ home_score: number | null; away_score: number | null }>(
+    "SELECT home_score, away_score FROM games WHERE id = 'gm1'")[0]
+  return { post, stored }
+}
+
+describe('POST /games/:id/score — the total (#801), on a migrated D1', () => {
+  it('takes a result that adds up to the division’s games', async () => {
+    const w = await world(4)
+    expect((await w.post(3, 11)).status).toBe(200)
+    expect(w.stored()).toEqual({ home_score: 3, away_score: 11 })
+  })
+
+  it('refuses one that does not, and keeps what was there', async () => {
+    const w = await world(3)
+    expect((await w.post(6, 4)).status).toBe(200)
+    const res = await w.post(6, 3)
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'score_total', total: 10 })
+    expect(w.stored()).toEqual({ home_score: 6, away_score: 4 })
+  })
+
+  it('clears a result', async () => {
+    const w = await world(6)
+    await w.post(12, 8)
+    expect((await w.post(null, null)).status).toBe(200)
+    expect(w.stored()).toEqual({ home_score: null, away_score: null })
+  })
+})

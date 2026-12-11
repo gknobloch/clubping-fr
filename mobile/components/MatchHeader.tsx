@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { colors } from '@/constants/colors'
@@ -51,6 +52,7 @@ export function MatchHeader({
   label,
   labelMine,
   onShare,
+  result,
 }: {
   matchDayNumber: number
   divisionLabel?: string
@@ -83,6 +85,11 @@ export function MatchHeader({
    * « Ajouter à mon agenda » lives in its menu now, not beside it (#416, #426).
    */
   onShare?: () => void
+  /**
+   * The match's result (#801), right under the title whose order it follows —
+   * `GameResult`, which says nothing before the day of the match.
+   */
+  result?: ReactNode
 }) {
   const dateLabel = new Date(matchDayDate + 'T12:00:00').toLocaleDateString('fr-FR', {
     weekday: 'long', day: 'numeric', month: 'long',
@@ -122,6 +129,8 @@ export function MatchHeader({
         />
         <Text style={s.title}>{title}</Text>
       </View>
+
+      {result}
 
       <View style={s.metaBlock}>
         <View style={s.metaLines}>
@@ -181,7 +190,7 @@ export function MatchHeader({
 }
 
 const s = StyleSheet.create({
-  wrap: { gap: 6 },
+  wrap: { gap: 8 },
   badgeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   badges: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
   badge: {

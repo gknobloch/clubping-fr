@@ -131,6 +131,12 @@ export function GameQuickView({
           </Link>
         </div>
         <h2 className="mt-2 font-display text-lg font-semibold text-slate-800">{matchup}</h2>
+        {/* The result (#793, #801), under the title whose order it follows:
+            read by all, entered by either side's captain or club admin, in a
+            dialog above this one. */}
+        <div className="mt-2">
+          <GameResult game={game} teamId={team.id} date={date} large dialogZ={50} />
+        </div>
         {/* The slot, and the one-click way to block it in one's own agenda
             (#426) — the same pairing as the mobile match header. */}
         <div className="mt-1 flex items-center justify-between gap-2">
@@ -145,11 +151,6 @@ export function GameQuickView({
               on a computer this dialog is the only match screen — its
               « Détails » goes to the matrix. Above this dialog, hence z 50. */}
           <ShareGameButton game={game} matchDay={matchDay} team={team} z={50} />
-        </div>
-
-        {/* The result (#793): read by all, entered by either side's captain or club admin. */}
-        <div className="mt-4">
-          <GameResult game={game} teamId={team.id} date={date} />
         </div>
 
         {/* Availabilities + line-up */}

@@ -1,7 +1,7 @@
 // Shared domain logic — the result of a match (#793). Imported by the web app
 // (@/lib/gameScore), the mobile app (@shared/lib/gameScore) and the API, so
 // keep it free of any browser/RN/Node deps.
-import type { Game } from '../types'
+import type { Division, Game, Group, MatchDay } from '../types'
 import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
 
 /** A result, home first like the fixture. */
@@ -63,6 +63,48 @@ export function parseScoreField(text: string): number | null {
  */
 export function mayEnterScore(viewer: AuthorityViewer, teams: AuthorityTeam[]): boolean {
   return teams.some((team) => mayManageTeam(viewer, team))
+}
+
+/**
+ * How many games a match of `playersPerGame` a side is played in (#801): three
+ * players play 10, four play 14, six play 20. A result whose two halves do not
+ * add up to it was mistyped. `null` for any other count, which is checked by
+ * nothing rather than guessed — a division that plays a format we do not know
+ * must still be able to record its result.
+ */
+export const SCORE_TOTALS: Readonly<Record<number, number>> = { 3: 10, 4: 14, 6: 20 }
+
+export function scoreTotalFor(playersPerGame: number | null | undefined): number | null {
+  return playersPerGame != null ? SCORE_TOTALS[playersPerGame] ?? null : null
+}
+
+/** The total `game` is played in, read on its division through its journée and poule. */
+export function gameScoreTotal(
+  game: Pick<Game, 'matchDayId'>,
+  data: {
+    matchDays: Pick<MatchDay, 'id' | 'groupId'>[]
+    groups: Pick<Group, 'id' | 'divisionId'>[]
+    divisions: Pick<Division, 'id' | 'playersPerGame'>[]
+  },
+): number | null {
+  const md = data.matchDays.find((m) => m.id === game.matchDayId)
+  const group = md ? data.groups.find((g) => g.id === md.groupId) : undefined
+  const division = group ? data.divisions.find((d) => d.id === group.divisionId) : undefined
+  return scoreTotalFor(division?.playersPerGame)
+}
+
+/** Whether `score` adds up to `total` — always, when no total is known. */
+export function scoreFitsTotal(score: GameScore, total: number | null): boolean {
+  return total === null || score.home + score.away === total
+}
+
+/**
+ * The other side's points, deduced from one side's as the form leaves its
+ * field: 3 of 14 is 11. `null` when there is nothing to deduce — no total, or
+ * a value the total cannot hold.
+ */
+export function otherSideScore(value: number | null, total: number | null): number | null {
+  return value !== null && total !== null && value <= total ? total - value : null
 }
 
 /** `game` with `score` as its result — or with none, for `null`. */

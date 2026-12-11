@@ -406,8 +406,8 @@ invisible dans le diff comme dans la revue.
   admins : déplacer un match est l'affaire du club, mais c'est le capitaine qui
   est à la table quand le score tombe.
 - Rien ne s'affiche **avant le jour du match** sauf un score déjà là : un
-  formulaire pour un match pas joué est une question sans réponse. Web :
-  `GameResult` (fenêtre du match et écran du match) ; app : `GameResultCard`.
+  formulaire pour un match pas joué est une question sans réponse. Web et
+  app : `GameResult` (#801, ci-dessous).
 - **Dans la matrice des Journées, l'en-tête d'un match ouvre sa fenêtre**
   (`GameQuickView`, `fromMatrix`), pour tout le monde : celle de l'accueil et
   de la fiche équipe — résultat, dispos, composition. Aucune cellule ne menait
@@ -432,6 +432,41 @@ invisible dans le diff comme dans la revue.
   💪 / 🤝 / 😕. **Pas de division** (l'affiche la porte), et **pas de pastilles
   de couleur** 🟢🟡🔴 : un daltonien ne les distingue pas, une forme se lit
   sans couleur. Sans score : « résultat à venir ⏳ ».
+
+### Le score sous le titre, et une saisie qui tient le total (#801)
+- **Le résultat est une ligne sous le titre de la rencontre**, pas une carte à
+  part : l'icône, puis « 3 – 11 » dans l'ordre du titre (recevant d'abord).
+  **Pas de mot, pas de noms** — le titre juste au-dessus les donne, dans le
+  même ordre. Partout où le match est montré : en-tête du match (une bande
+  teintée, qui ouvre la saisie), cartes des Journées, « Tous les matchs »,
+  « Mes matchs » (le `result` de `MatchHeader` dans l'app) ; fenêtre et écran
+  du match, en-tête de la matrice sur le web. `GameResult` des deux côtés.
+- **Les icônes sont celles du texte partagé (#799)** — 💪 🤝 😕 — en trait comme
+  Domicile / Extérieur, sur une pastille teintée vert / ambre / rouge :
+  `OUTCOME_GLYPHS` (`src/lib/outcomeGlyphs.ts`), des chemins SVG dessinés par
+  le web et par react-native-svg. **Pas de police d'icônes** pour trois
+  glyphes : MaterialCommunityIcons pèse ~1 Mo dans chaque mise à jour.
+- **Joué, sans score** : « Saisir le score » pour qui peut saisir
+  (`mayEnterScore`), « Résultat à venir » pour les autres. Sur une carte des
+  Journées, la ligne prend la place de « 4 dispo · Compo 4/4 » dès le jour du
+  match : dispos et composition ne sont plus une question.
+- **Une ligne par club dans la saisie**, son score au bout : un nom long
+  (« Troyes OS - Noës TT 1 ») y a toute la largeur, et chaque nombre est à
+  côté de son club.
+- **Le total est celui de la division** (`playersPerGame`) : 3 joueurs → 10
+  parties, 4 → 14, 6 → 20 (`SCORE_TOTALS`, `gameScoreTotal`). **En quittant un
+  champ, l'autre est déduit** (`otherSideScore`) — dans les deux sens, du
+  dernier tapé. Enregistrer directement depuis un champ ne le « quitte » pas
+  pour React Native : la sauvegarde déduit donc aussi, depuis le côté tapé en
+  dernier (`lastEdited`). Seul un score que le total ne peut pas contenir
+  (15 sur 14) est refusé, et dit.
+- **Un autre nombre de joueurs n'est contrôlé par rien** : une division d'un
+  format qu'on ne connaît pas doit pouvoir enregistrer son résultat. Pas de
+  défaut à 4 comme `playersRequired` : il refuserait chaque bon score d'une
+  division à trois.
+- **L'API refuse aussi** (`POST /games/:id/score`, 400 `score_total` avec le
+  total), la division lue par la journée et la poule — testé sur un SQLite
+  migré (`scoreTotal.test.ts`), une jointure ne se vérifiant pas sur un faux.
 
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci

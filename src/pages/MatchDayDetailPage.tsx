@@ -214,6 +214,11 @@ export function MatchDayDetailPage() {
         <p className="mt-1 text-sm text-slate-600">
           {isHome ? 'Reçoit' : 'Se déplace à'} {getTeamLabel(opponentId)}
         </p>
+        {/* The result (#793, #801), right under the fixture: after the match
+            it is the first thing anyone opening this screen wants. */}
+        <div className="mt-2 empty:hidden">
+          <GameResult game={game} teamId={team.id} date={date} large />
+        </div>
         {/* When and where in one column beside the calendar icon, as in the
             app's match header: stacked under the icon's 44px row instead, the
             venue pushed «Composer l'équipe» off a phone screen (#611). */}
@@ -245,10 +250,6 @@ export function MatchDayDetailPage() {
           </span>
         </div>
       </div>
-
-      {/* The result (#793), under the summary: after the match it is the
-          first thing anyone opening this screen wants. */}
-      <GameResult game={game} teamId={team.id} date={date} />
 
       {/* The line-up as it stands, not only as it is being made (#488): nobody
           reopens the sheet to check, and this is the screen a captain lands on

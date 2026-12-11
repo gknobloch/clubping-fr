@@ -323,31 +323,69 @@ describe("Détail d'un match — partager (#747)", () => {
   })
 })
 
-// #793 — the result, on the match screen.
+// #793, #801 — the result, under the match's title.
 describe("Détail d'un match — le résultat", () => {
   beforeEach(() => mockData.setGameScore.mockClear())
 
-  it('lets the captain enter it once the match is played', () => {
+  it('lets the captain enter it once the match is played, from the header', () => {
     render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByText('Saisir le résultat'))
     fireEvent.changeText(screen.getByTestId('score-home'), '10')
-    fireEvent.changeText(screen.getByTestId('score-away'), '4')
-    fireEvent.press(screen.getByText('Enregistrer'))
+    fireEvent(screen.getByTestId('score-home'), 'endEditing')
+    // Four players a side: 14 games, so the other half is deduced.
+    expect(screen.getByTestId('score-away').props.value).toBe('4')
+    fireEvent.press(screen.getByTestId('score-save'))
     expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 10, away: 4 })
   })
 
-  it('shows the score and V / N / D to a member who cannot change it', () => {
+  it('deduces from the side typed last, and saves the pair that adds up', () => {
+    mockData.games = [{ ...game, homeScore: 3, awayScore: 11 }]
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('game-score'))
+    // Straight from the field to « Enregistrer », without leaving it.
+    fireEvent.changeText(screen.getByTestId('score-away'), '9')
+    fireEvent.press(screen.getByTestId('score-save'))
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 5, away: 9 })
+  })
+
+  it('refuses a score the total cannot hold, and says why', () => {
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByText('Saisir le résultat'))
+    fireEvent.changeText(screen.getByTestId('score-home'), '15')
+    fireEvent.press(screen.getByTestId('score-save'))
+    expect(mockData.setGameScore).not.toHaveBeenCalled()
+    expect(screen.getByTestId('score-total-error')).toBeTruthy()
+  })
+
+  it('clears a result', () => {
+    mockData.games = [{ ...game, homeScore: 7, awayScore: 7 }]
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('game-score'))
+    fireEvent.press(screen.getByTestId('score-clear'))
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', null)
+  })
+
+  it('shows the score and its icon to a member who cannot change it', () => {
     mockAuth.user = { ...player, id: 'p9', role: 'player', isPlayer: true }
     mockData.games = [{ ...game, homeScore: 6, awayScore: 8 }]
     render(<MatchDetailScreen />)
     expect(screen.getByText('6 – 8')).toBeTruthy()
-    expect(screen.getByLabelText('Défaite')).toBeTruthy()
-    expect(screen.queryByText('Modifier')).toBeNull()
+    expect(screen.getByTestId('outcome-D')).toBeTruthy()
+    fireEvent.press(screen.getByTestId('game-score'))
     expect(screen.queryByTestId('score-home')).toBeNull()
   })
 
-  it('says nothing to that member before a score is in', () => {
+  it('tells that member the result is to come, once the match is played', () => {
     mockAuth.user = { ...player, id: 'p9', role: 'player', isPlayer: true }
     render(<MatchDetailScreen />)
-    expect(screen.queryByTestId('game-result')).toBeNull()
+    expect(screen.getByText('Résultat à venir')).toBeTruthy()
+    expect(screen.queryByText('Saisir le résultat')).toBeNull()
+  })
+
+  it('says nothing before the day of the match', () => {
+    mockData.matchDays = [{ ...matchDay, date: '2999-09-17' }]
+    render(<MatchDetailScreen />)
+    expect(screen.queryByTestId('enter-score')).toBeNull()
+    expect(screen.queryByTestId('game-result-pending')).toBeNull()
   })
 })
