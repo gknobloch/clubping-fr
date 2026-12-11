@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { formatScore, gameScore, mayEnterScore, outcomeFor, parseScoreField } from './gameScore'
+import {
+  formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  scoreFitsTotal, scoreTotalFor,
+} from './gameScore'
 
 describe('gameScore (#793)', () => {
   it('is the result only when both sides are known', () => {
@@ -50,5 +53,41 @@ describe('withScore', () => {
     expect(withScore(g, { home: 7, away: 7 })).toEqual({ id: 'g', homeScore: 7, awayScore: 7 })
     expect(withScore(g, null)).toEqual({ id: 'g' })
     expect(g).toEqual({ id: 'g', homeScore: 1, awayScore: 2 })
+  })
+})
+
+describe('the total a match is played in (#801)', () => {
+  it('is 10, 14 or 20 for three, four or six players, and unknown otherwise', () => {
+    expect(scoreTotalFor(3)).toBe(10)
+    expect(scoreTotalFor(4)).toBe(14)
+    expect(scoreTotalFor(6)).toBe(20)
+    expect(scoreTotalFor(5)).toBeNull()
+    expect(scoreTotalFor(undefined)).toBeNull()
+  })
+
+  it('is read on the division, through the journée and its poule', () => {
+    const data = {
+      matchDays: [{ id: 'md', groupId: 'g' }],
+      groups: [{ id: 'g', divisionId: 'd' }],
+      divisions: [{ id: 'd', playersPerGame: 3 }],
+    }
+    expect(gameScoreTotal({ matchDayId: 'md' }, data)).toBe(10)
+    expect(gameScoreTotal({ matchDayId: 'elsewhere' }, data)).toBeNull()
+  })
+
+  it('accepts a result that adds up, and any result when no total is known', () => {
+    expect(scoreFitsTotal({ home: 3, away: 11 }, 14)).toBe(true)
+    expect(scoreFitsTotal({ home: 7, away: 7 }, 14)).toBe(true)
+    expect(scoreFitsTotal({ home: 9, away: 4 }, 14)).toBe(false)
+    expect(scoreFitsTotal({ home: 9, away: 4 }, null)).toBe(true)
+  })
+
+  it('deduces the other side, and nothing it cannot', () => {
+    expect(otherSideScore(3, 14)).toBe(11)
+    expect(otherSideScore(0, 10)).toBe(10)
+    expect(otherSideScore(14, 14)).toBe(0)
+    expect(otherSideScore(15, 14)).toBeNull()
+    expect(otherSideScore(3, null)).toBeNull()
+    expect(otherSideScore(null, 14)).toBeNull()
   })
 })

@@ -1,0 +1,369 @@
+import { useRef, useState } from 'react'
+import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import Svg, { Path } from 'react-native-svg'
+import { useAuth } from '@/contexts/AuthContext'
+import { useAppData } from '@/contexts/DataContext'
+import { colors } from '@/constants/colors'
+import { fonts } from '@/constants/typography'
+import { Sheet } from '@/components/Sheet'
+import { SelectionActions, selection } from '@/components/Selection'
+import { getTeamName } from '@/utils/roles'
+import { todayIso } from '@/utils/weeks'
+import {
+  formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  scoreFitsTotal, type GameOutcome, type GameScore,
+} from '@shared/lib/gameScore'
+import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
+import type { Game } from '@shared/types'
+
+// ---------------------------------------------------------------------------
+// A match's result (#793, laid out again in #801): one line under the
+// fixture's title wherever the match is shown — the match screen's header, a
+// Journées card, a team's list of matches — and a sheet to enter it.
+//
+// The line is the outcome's icon, then the score in the title's order (home
+// first). No word and no names: the title just above already says who played,
+// in the same order.
+// ---------------------------------------------------------------------------
+
+/**
+ * The icons of the shared results text (#799) — 💪 🤝 😕 — drawn as line
+ * glyphs like home / away, on a tinted disc: `OUTCOME_GLYPHS`, the web's too.
+ */
+export function OutcomeIcon({ outcome, size = 26 }: { outcome: GameOutcome; size?: number }) {
+  const { color, tint } = OUTCOME_COLORS[outcome]
+  const glyph = Math.round(size * 0.6)
+  return (
+    <View
+      style={[styles.disc, { width: size, height: size, borderRadius: size / 2, backgroundColor: tint }]}
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={OUTCOME_LABELS[outcome]}
+      testID={`outcome-${outcome}`}
+    >
+      <Svg width={glyph} height={glyph} viewBox="0 0 24 24" fill="none" stroke={color}
+        strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        {OUTCOME_GLYPHS[outcome].map((d) => <Path key={d} d={d} />)}
+      </Svg>
+    </View>
+  )
+}
+
+/**
+ * The score line. `large` is the match screen's header, a tinted strip that
+ * opens the sheet for whoever may change it (`onEdit`).
+ */
+export function ScoreLine({ score, side, large = false, onEdit }: {
+  score: GameScore
+  side: 'home' | 'away'
+  large?: boolean
+  onEdit?: () => void
+}) {
+  const outcome = outcomeFor(score, side)
+  const label = `${OUTCOME_LABELS[outcome]}, ${formatScore(score)}`
+  if (!large) {
+    return (
+      <View style={styles.line} accessible accessibilityLabel={label} testID="game-score">
+        <OutcomeIcon outcome={outcome} size={24} />
+        <Text style={styles.score}>{formatScore(score)}</Text>
+      </View>
+    )
+  }
+  const o = OUTCOME_COLORS[outcome]
+  const body = (
+    <>
+      <OutcomeIcon outcome={outcome} size={34} />
+      <Text style={styles.scoreLarge}>{formatScore(score)}</Text>
+      {onEdit ? <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} style={styles.pencil} /> : null}
+    </>
+  )
+  return onEdit ? (
+    <TouchableOpacity
+      style={[styles.strip, { backgroundColor: o.soft, borderColor: o.tint }]}
+      onPress={onEdit}
+      accessibilityRole="button"
+      accessibilityLabel={`${label} — modifier le résultat`}
+      testID="game-score"
+    >
+      {body}
+    </TouchableOpacity>
+  ) : (
+    <View
+      style={[styles.strip, { backgroundColor: o.soft, borderColor: o.tint }]}
+      accessible
+      accessibilityLabel={label}
+      testID="game-score"
+    >
+      {body}
+    </View>
+  )
+}
+
+/**
+ * Everything a match shows of its result, from `teamId`'s side: the score
+ * once there is one; once the match is played and there is none, a button to
+ * enter it for whoever runs either team (`mayEnterScore`) and « Résultat à
+ * venir » for everyone else; nothing before the day of the match.
+ *
+ * The sheet lives here, so a card and the match screen open the same one.
+ */
+export function GameResult({ game, teamId, date, large = false }: {
+  game: Game
+  teamId: string
+  /** The match's own date — the result is a question from that day on. */
+  date: string
+  large?: boolean
+}) {
+  const { user } = useAuth()
+  const { teams } = useAppData()
+  const [entering, setEntering] = useState(false)
+  const score = gameScore(game)
+  const side = game.homeTeamId === teamId ? 'home' : 'away'
+  const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
+  const canEdit = !!user && mayEnterScore(user, fixture)
+  // Civil dates on both sides (#561).
+  const played = date <= todayIso()
+
+  if (!score && !played) return null
+
+  const sheet = entering ? (
+    <GameScoreSheet game={game} teamId={teamId} onClose={() => setEntering(false)} />
+  ) : null
+
+  if (score) {
+    return (
+      <>
+        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering(true) : undefined} />
+        {sheet}
+      </>
+    )
+  }
+  if (!canEdit) {
+    return <Text style={styles.pending} testID="game-result-pending">Résultat à venir</Text>
+  }
+  return (
+    <>
+      <TouchableOpacity
+        style={large ? styles.enterLarge : styles.enter}
+        onPress={() => setEntering(true)}
+        accessibilityRole="button"
+        testID="enter-score"
+      >
+        <Ionicons name="add" size={large ? 20 : 17} color={colors.accent} />
+        <Text style={large ? styles.enterLargeTxt : styles.enterTxt}>
+          {large ? 'Saisir le résultat' : 'Saisir le score'}
+        </Text>
+      </TouchableOpacity>
+      {sheet}
+    </>
+  )
+}
+
+/**
+ * Entering a result: one row per club, its points at the end. The total is
+ * the division's (#801) — 10, 14 or 20 games for three, four or six players —
+ * so leaving one field fills in the other (3 → 11), whichever was typed last;
+ * a total that still does not add up is said, and not saved.
+ */
+export function GameScoreSheet({ game, teamId, onClose }: {
+  game: Game
+  teamId: string
+  onClose: () => void
+}) {
+  const { teams, clubs, matchDays, groups, divisions, setGameScore } = useAppData()
+  const score = gameScore(game)
+  const total = gameScoreTotal(game, { matchDays, groups, divisions })
+  const [home, setHome] = useState(score ? String(score.home) : '')
+  const [away, setAway] = useState(score ? String(score.away) : '')
+  // Typed `null | TextInput`: the source tests split files on the JSX tag.
+  const awayRef = useRef<null | TextInput>(null)
+
+  const nameOf = (id: string) => {
+    const t = teams.find((x) => x.id === id)
+    return t ? getTeamName(t, clubs) : '?'
+  }
+  const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
+  const [refused, setRefused] = useState(false)
+  // The field that has just been entered keeps its whole value selected until
+  // a key is typed, so a digit replaces the score rather than joining it.
+  // `selectTextOnFocus` alone is not enough on iOS: it selects late, and the
+  // other field is rewritten by the deduction right as one moves into it,
+  // which leaves the cursor in the middle of « 11 ».
+  const [selecting, setSelecting] = useState<'home' | 'away' | null>(null)
+  const h = parseScoreField(home)
+  const a = parseScoreField(away)
+
+  /** The pair the total leaves when `from` is the side that was typed. */
+  const deduced = (from: 'home' | 'away'): GameScore | null => {
+    const value = from === 'home' ? h : a
+    const other = otherSideScore(value, total)
+    if (value === null || other === null) return null
+    return from === 'home' ? { home: value, away: other } : { home: other, away: value }
+  }
+
+  /**
+   * On leaving the field just typed in, the other is what the total leaves.
+   * Only that one: passing through a field without typing must not undo what
+   * was typed in the other.
+   */
+  const deduce = (from: 'home' | 'away') => {
+    if (lastEdited !== from) return
+    const pair = deduced(from)
+    if (!pair) return
+    setHome(String(pair.home))
+    setAway(String(pair.away))
+  }
+
+  // Pressing « Enregistrer » straight from a field leaves it too, without the
+  // field hearing of it: the side typed last decides, as on leaving it.
+  const save = () => {
+    const typed = h !== null && a !== null ? { home: h, away: a } : null
+    const pair = typed && scoreFitsTotal(typed, total)
+      ? typed
+      : lastEdited ? deduced(lastEdited) : null
+    if (!pair) {
+      setRefused(true)
+      return
+    }
+    void setGameScore(game.id, pair)
+    onClose()
+  }
+
+  const md = matchDays.find((m) => m.id === game.matchDayId)
+  const rows: { side: 'home' | 'away'; value: string; set: (v: string) => void }[] = [
+    { side: 'home', value: home, set: setHome },
+    { side: 'away', value: away, set: setAway },
+  ]
+
+  return (
+    <Sheet onClose={onClose} testID="score-sheet">
+      <Text style={selection.title}>Résultat du match</Text>
+      {md ? <Text style={styles.subtitle}>Journée {md.number}</Text> : null}
+
+      <View style={styles.rows}>
+        {rows.map((row, i) => {
+          const id = row.side === 'home' ? game.homeTeamId : game.awayTeamId
+          const name = nameOf(id)
+          const mine = id === teamId
+          return (
+            <View key={row.side} style={[styles.row, i > 0 && styles.rowDivider]}>
+              <Ionicons
+                name={row.side === 'home' ? 'home' : 'paper-plane-outline'}
+                size={16}
+                color={colors.textSecondary}
+              />
+              <View style={styles.rowName}>
+                <Text style={[styles.club, mine && styles.clubMine]} numberOfLines={2}>{name}</Text>
+                <Text style={styles.role}>{row.side === 'home' ? 'Recevant' : 'Visiteur'}</Text>
+              </View>
+              <TextInput
+                ref={row.side === 'away' ? awayRef : undefined}
+                style={styles.field}
+                value={row.value}
+                onChangeText={(t) => {
+                  row.set(t.replace(/\D/g, ''))
+                  setLastEdited(row.side)
+                  setRefused(false)
+                  setSelecting(null)
+                }}
+                onFocus={() => setSelecting(row.side)}
+                onBlur={() => setSelecting((s) => (s === row.side ? null : s))}
+                selection={selecting === row.side ? { start: 0, end: row.value.length } : undefined}
+                onEndEditing={() => deduce(row.side)}
+                onSubmitEditing={() => row.side === 'home' && awayRef.current?.focus()}
+                keyboardType="number-pad"
+                returnKeyType={row.side === 'home' ? 'next' : 'done'}
+                maxLength={2}
+                selectTextOnFocus
+                autoFocus={row.side === 'home' && !score}
+                accessibilityLabel={`Points de ${name}`}
+                testID={`score-${row.side}`}
+              />
+            </View>
+          )
+        })}
+      </View>
+
+      {refused ? (
+        <View style={styles.error} accessibilityRole="alert" testID="score-total-error">
+          <Ionicons name="warning-outline" size={18} color="#b91c1c" />
+          <Text style={styles.errorTxt}>
+            {total !== null
+              ? `Une rencontre de cette division se joue en ${total} parties : un score va de 0 à ${total}.`
+              : 'Saisissez les points des deux équipes.'}
+          </Text>
+        </View>
+      ) : null}
+
+      {score ? (
+        <TouchableOpacity
+          style={styles.clear}
+          onPress={() => {
+            void setGameScore(game.id, null)
+            onClose()
+          }}
+          accessibilityRole="button"
+          testID="score-clear"
+        >
+          <Text style={styles.clearTxt}>Effacer le résultat</Text>
+        </TouchableOpacity>
+      ) : null}
+
+      <SelectionActions onCancel={onClose} onSave={save} saveDisabled={h === null && a === null} saveTestID="score-save" />
+    </Sheet>
+  )
+}
+
+const styles = StyleSheet.create({
+  disc: { alignItems: 'center', justifyContent: 'center' },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  score: {
+    fontSize: 17, fontFamily: fonts.bold, color: colors.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  strip: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    borderWidth: 1, borderRadius: 12, minHeight: 52, paddingLeft: 10, paddingRight: 6,
+  },
+  scoreLarge: {
+    flex: 1, fontSize: 24, fontFamily: fonts.bold, color: colors.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  pencil: { padding: 12 },
+  pending: { fontSize: 13, fontStyle: 'italic', color: colors.textSecondary },
+  enter: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start',
+    minHeight: 44, paddingHorizontal: 14, borderRadius: 10,
+    borderWidth: 1.5, borderColor: colors.accent, backgroundColor: colors.card,
+  },
+  enterTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.accent },
+  enterLarge: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    minHeight: 52, borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed',
+    borderColor: colors.accent, backgroundColor: colors.accentSoft,
+  },
+  enterLargeTxt: { fontSize: 15, fontFamily: fonts.semiBold, color: colors.accent },
+  subtitle: { fontSize: 13, color: colors.textSecondary, marginTop: -4, marginBottom: 12 },
+  rows: { borderWidth: 1, borderColor: colors.border, borderRadius: 14, marginBottom: 12 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 14, paddingRight: 10 },
+  rowDivider: { borderTopWidth: 1, borderTopColor: colors.border },
+  rowName: { flex: 1, minWidth: 0 },
+  club: { fontSize: 16, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  clubMine: { fontFamily: fonts.bold },
+  role: { fontSize: 12, color: colors.textSecondary },
+  field: {
+    width: 72, height: 56, borderRadius: 12, borderWidth: 1.5, borderColor: '#cbd5e1',
+    textAlign: 'center', fontSize: 28, fontFamily: fonts.bold, color: colors.primary,
+    backgroundColor: colors.card,
+    // iOS invents a letter-spacing otherwise (#118).
+    letterSpacing: 0,
+  },
+  error: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: '#fef2f2', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, marginBottom: 12,
+  },
+  errorTxt: { flex: 1, fontSize: 14, color: '#991b1b' },
+  clear: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, marginBottom: 4 },
+  clearTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.danger },
+})

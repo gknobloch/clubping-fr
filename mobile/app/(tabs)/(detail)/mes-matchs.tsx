@@ -12,6 +12,7 @@ import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
 import { Switcher } from '@/components/Switcher'
 import { MatchHeader } from '@/components/MatchHeader'
+import { GameResult } from '@/components/GameResult'
 import { gameDate, gameTime, isSlotConfirmed } from '@/utils/matchdays'
 import type { Game, MatchDay, Team } from '@shared/types'
 import { activeTeamOf } from '@shared/lib/activeTeam'
@@ -183,6 +184,7 @@ export default function MesMatchsScreen() {
                       time={gameTime(game, md, teams.find((t) => t.id === game.homeTeamId)) || undefined}
                       confirmed={isSlotConfirmed(game, md, teams.find((t) => t.id === game.homeTeamId))}
                       label={isRenfort ? 'Renfort' : undefined}
+                      result={<GameResult game={game} teamId={team.id} date={gameDate(game, md)} />}
                     />
                   </View>
                   <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />

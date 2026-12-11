@@ -16,7 +16,7 @@ import { groupNameTaken, normalizeGroupName } from '../../src/lib/memberGroups'
 import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEventUid } from '../../src/lib/trainings'
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
-import { isScoreValue, mayEnterScore } from '../../src/lib/gameScore'
+import { isScoreValue, mayEnterScore, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
 import {
   fixtureOverride, mayAnswerOnFixture, mayManageTeam,
   type AuthorityPlayer, type AuthorityTeam, type AuthorityViewer,
@@ -7063,6 +7063,24 @@ app.post('/games/:id/score', async (c) => {
     const teams = await fixtureTeams(c.env.DB, id)
     if (!teams.length) return c.json(notFound, 404)
     if (!mayEnterScore(viewer, teams)) return c.json(notAllowed, 403)
+  }
+  // A result adds up to the games its division plays (#801): 3 of 14 and 11
+  // of 14, never 3 and 10. The screens deduce the other half and refuse a
+  // wrong total; this is the net. A division of a format we do not know is
+  // checked by nothing, as on the screens.
+  if (!clearing) {
+    const division = await c.env.DB.prepare(
+      `SELECT d.players_per_game AS players_per_game
+         FROM games g
+         JOIN match_days m ON m.id = g.match_day_id
+         JOIN groups gr ON gr.id = m.group_id
+         JOIN divisions d ON d.id = gr.division_id
+        WHERE g.id = ?`,
+    ).bind(id).first<{ players_per_game: number | null }>()
+    const total = scoreTotalFor(division?.players_per_game)
+    if (!scoreFitsTotal({ home: b.homeScore as number, away: b.awayScore as number }, total)) {
+      return c.json({ error: 'score_total', total }, 400)
+    }
   }
   await c.env.DB.prepare('UPDATE games SET home_score = ?, away_score = ? WHERE id = ?')
     .bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, id).run()

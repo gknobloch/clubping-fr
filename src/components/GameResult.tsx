@@ -1,170 +1,292 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { ModalShell } from '@/components/ModalShell'
 import { BASE_BUTTON_CLASS, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
-import { formatScore, gameScore, mayEnterScore, outcomeFor, parseScoreField, type GameOutcome } from '@/lib/gameScore'
+import { AwayIcon, EditIcon, HomeIcon, PlusIcon } from '@/components/icons'
+import {
+  formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  scoreFitsTotal, type GameOutcome, type GameScore,
+} from '@/lib/gameScore'
+import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@/lib/outcomeGlyphs'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
 import type { Game } from '@/types'
 
-const OUTCOME_STYLE: Record<GameOutcome, { className: string; label: string }> = {
-  V: { className: 'bg-green-700 text-white', label: 'Victoire' },
-  N: { className: 'bg-amber-700 text-white', label: 'Match nul' },
-  D: { className: 'bg-red-700 text-white', label: 'Défaite' },
-}
+// A match's result (#793, laid out again in #801): one line under the
+// fixture's title — the outcome's icon, then the score in the title's order
+// (home first), no word and no names — and a dialog to enter it. The app has
+// the same pieces (mobile/components/GameResult.tsx), drawn from the same
+// glyphs and the same rules.
 
-/** The V / N / D disc, as the results flyer draws it (#793). */
-export function OutcomeBadge({ outcome, size = 'md', className = '' }: {
-  outcome: GameOutcome
-  /** `sm` for the Journées matrix header, where a line is one row of xs text. */
-  size?: 'sm' | 'md'
-  className?: string
-}) {
-  const { className: tone, label } = OUTCOME_STYLE[outcome]
-  const box = size === 'sm' ? 'h-5 w-5 text-[10px]' : 'h-7 w-7 text-xs'
+/** 💪 🤝 😕 as line glyphs on a tinted disc (`OUTCOME_GLYPHS`, shared with the app). */
+export function OutcomeIcon({ outcome, size = 'md' }: { outcome: GameOutcome; size?: 'sm' | 'md' | 'lg' }) {
+  const { color, tint } = OUTCOME_COLORS[outcome]
+  const box = { sm: 'h-5 w-5', md: 'h-6 w-6', lg: 'h-8 w-8' }[size]
+  const glyph = { sm: 'h-3 w-3', md: 'h-3.5 w-3.5', lg: 'h-5 w-5' }[size]
   return (
     <span
-      className={`inline-flex ${box} shrink-0 items-center justify-center rounded-full font-bold ${tone} ${className}`}
-      title={label}
-      aria-label={label}
+      role="img"
+      aria-label={OUTCOME_LABELS[outcome]}
+      title={OUTCOME_LABELS[outcome]}
+      className={`inline-flex ${box} shrink-0 items-center justify-center rounded-full`}
+      style={{ backgroundColor: tint, color }}
     >
-      {outcome}
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={glyph} aria-hidden="true">
+        {OUTCOME_GLYPHS[outcome].map((d) => <path key={d} d={d} />)}
+      </svg>
     </span>
   )
 }
 
-const FIELD_CLASS =
-  'h-11 w-16 rounded-lg border border-slate-300 text-center font-display text-xl font-semibold text-slate-900 ' +
-  'focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20'
+/**
+ * The score line. `large` is a match's header: a tinted strip, which opens
+ * the dialog for whoever may change the result (`onEdit`).
+ */
+export function ScoreLine({ score, side, large = false, onEdit }: {
+  score: GameScore
+  side: 'home' | 'away'
+  large?: boolean
+  onEdit?: () => void
+}) {
+  const outcome = outcomeFor(score, side)
+  if (!large) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <OutcomeIcon outcome={outcome} size="sm" />
+        <span className="font-semibold tabular-nums text-slate-800">
+          <span className="sr-only">Résultat </span>
+          {formatScore(score)}
+        </span>
+      </span>
+    )
+  }
+  const { soft, tint } = OUTCOME_COLORS[outcome]
+  const body = (
+    <>
+      <OutcomeIcon outcome={outcome} size="lg" />
+      <span className="flex-1 text-left font-display text-2xl font-bold tabular-nums text-slate-900">
+        <span className="sr-only">Résultat </span>
+        {formatScore(score)}
+      </span>
+      {onEdit && <EditIcon className="h-4 w-4 text-slate-500" />}
+    </>
+  )
+  const className = 'flex min-h-[52px] w-full items-center gap-3 rounded-xl border pl-2.5 pr-3'
+  return onEdit ? (
+    <button
+      type="button"
+      className={`${className} hover:brightness-[0.98]`}
+      style={{ backgroundColor: soft, borderColor: tint }}
+      onClick={onEdit}
+      aria-label={`${OUTCOME_LABELS[outcome]}, ${formatScore(score)} — modifier le résultat`}
+    >
+      {body}
+    </button>
+  ) : (
+    <div className={className} style={{ backgroundColor: soft, borderColor: tint }}>{body}</div>
+  )
+}
 
 /**
- * A match's result (#793), from `teamId`'s side: the score with V / N / D for
- * everyone, and the form to enter, change or clear it for whoever runs either
- * team (`mayEnterScore`).
- *
- * Nothing at all before the day of the match unless a score is already there:
- * a form for a match not yet played is a question nobody can answer.
+ * Everything a match shows of its result, from `teamId`'s side: the score
+ * once there is one; once the match is played and there is none, a button to
+ * enter it for whoever runs either team (`mayEnterScore`) and « Résultat à
+ * venir » for everyone else; nothing before the day of the match.
  */
-export function GameResult({ game, teamId, date }: { game: Game; teamId: string; date: string }) {
+export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: {
+  game: Game
+  teamId: string
+  date: string
+  large?: boolean
+  /** The dialog's stacking level: 50 above the match window. */
+  dialogZ?: 30 | 40 | 50
+}) {
   const { user } = useAuth()
-  const { teams, clubs, setGameScore } = useAppData()
+  const { teams } = useAppData()
+  const [entering, setEntering] = useState(false)
   const score = gameScore(game)
-  const homeTeam = teams.find((t) => t.id === game.homeTeamId)
-  const awayTeam = teams.find((t) => t.id === game.awayTeamId)
-  const fixture = [homeTeam, awayTeam].filter((t): t is NonNullable<typeof t> => !!t)
+  const side = game.homeTeamId === teamId ? 'home' : 'away'
+  const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
   const canEdit = !!user && mayEnterScore(user, fixture)
   // Civil dates on both sides (#561): toISOString() would read the first
   // hours of match day, east of Greenwich, as the day before.
   const played = date <= todayIso()
 
-  const [editing, setEditing] = useState(false)
-  const [home, setHome] = useState('')
-  const [away, setAway] = useState('')
+  if (!score && !played) return null
 
-  if (!score && !(canEdit && played)) return null
+  const dialog = entering ? (
+    <GameScoreDialog game={game} teamId={teamId} z={dialogZ} onClose={() => setEntering(false)} />
+  ) : null
 
-  const side = game.homeTeamId === teamId ? 'home' : 'away'
-  const homeName = homeTeam ? getTeamName(homeTeam, clubs) : '?'
-  const awayName = awayTeam ? getTeamName(awayTeam, clubs) : '?'
-  const showForm = canEdit && (editing || !score)
-  const parsedHome = parseScoreField(home)
-  const parsedAway = parseScoreField(away)
-  const valid = parsedHome !== null && parsedAway !== null
+  if (score) {
+    return (
+      <>
+        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering(true) : undefined} />
+        {dialog}
+      </>
+    )
+  }
+  if (!canEdit) return <p className="text-sm italic text-slate-500">Résultat à venir</p>
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setEntering(true)}
+        className={large
+          ? 'flex min-h-[52px] w-full items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-accent-500 bg-accent-50 font-semibold text-accent-600 hover:bg-accent-100'
+          : `${BASE_BUTTON_CLASS} border-[1.5px] border-accent-500 text-accent-600 hover:bg-accent-50`}
+      >
+        <PlusIcon className="h-4 w-4" />
+        {large ? 'Saisir le résultat' : 'Saisir le score'}
+      </button>
+      {dialog}
+    </>
+  )
+}
 
-  const startEditing = () => {
-    setHome(score ? String(score.home) : '')
-    setAway(score ? String(score.away) : '')
-    setEditing(true)
+const FIELD_CLASS =
+  'h-14 w-[72px] shrink-0 rounded-xl border-[1.5px] border-slate-300 text-center font-display text-3xl font-bold text-slate-900 ' +
+  'focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/20'
+
+/**
+ * Entering a result: one row per club, its points at the end. The total is
+ * the division's (#801) — 10, 14 or 20 games for three, four or six players —
+ * so leaving one field fills in the other (3 → 11), whichever was typed last,
+ * and saving straight from a field does the same. A score the total cannot
+ * hold is refused, and said.
+ */
+export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
+  game: Game
+  teamId: string
+  z?: 30 | 40 | 50
+  onClose: () => void
+}) {
+  const { teams, clubs, matchDays, groups, divisions, setGameScore } = useAppData()
+  const titleId = useId()
+  const score = gameScore(game)
+  const total = gameScoreTotal(game, { matchDays, groups, divisions })
+  const [home, setHome] = useState(score ? String(score.home) : '')
+  const [away, setAway] = useState(score ? String(score.away) : '')
+  const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
+  const [refused, setRefused] = useState(false)
+  const h = parseScoreField(home)
+  const a = parseScoreField(away)
+
+  const nameOf = (id: string) => {
+    const t = teams.find((x) => x.id === id)
+    return t ? getTeamName(t, clubs) : '?'
+  }
+
+  /** The pair the total leaves when `from` is the side that was typed. */
+  const deduced = (from: 'home' | 'away'): GameScore | null => {
+    const value = from === 'home' ? h : a
+    const other = otherSideScore(value, total)
+    if (value === null || other === null) return null
+    return from === 'home' ? { home: value, away: other } : { home: other, away: value }
+  }
+
+  const deduce = (from: 'home' | 'away') => {
+    const pair = deduced(from)
+    if (!pair) return
+    setHome(String(pair.home))
+    setAway(String(pair.away))
   }
 
   const save = () => {
-    if (!valid) return
-    setGameScore(game.id, { home: parsedHome, away: parsedAway })
-    setEditing(false)
+    const typed = h !== null && a !== null ? { home: h, away: a } : null
+    const pair = typed && scoreFitsTotal(typed, total)
+      ? typed
+      : lastEdited ? deduced(lastEdited) : null
+    if (!pair) {
+      setRefused(true)
+      return
+    }
+    setGameScore(game.id, pair)
+    onClose()
   }
 
+  const md = matchDays.find((m) => m.id === game.matchDayId)
+  const rows = [
+    { side: 'home' as const, id: game.homeTeamId, value: home, set: setHome },
+    { side: 'away' as const, id: game.awayTeamId, value: away, set: setAway },
+  ]
+
   return (
-    <section aria-label="Résultat" className="rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Résultat</h2>
-      {showForm ? (
-        <form
-          className="mt-3"
-          onSubmit={(e) => {
-            e.preventDefault()
-            save()
-          }}
-        >
-          <div className="grid grid-cols-[1fr_auto_auto_auto_1fr] items-center gap-2">
-            <label htmlFor={`score-home-${game.id}`} className="truncate text-right text-sm text-slate-700">
-              {homeName}
-            </label>
-            <input
-              id={`score-home-${game.id}`}
-              className={FIELD_CLASS}
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={2}
-              value={home}
-              onChange={(e) => setHome(e.target.value.replace(/\D/g, ''))}
-            />
-            <span className="text-slate-400" aria-hidden>–</span>
-            <input
-              id={`score-away-${game.id}`}
-              className={FIELD_CLASS}
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={2}
-              value={away}
-              onChange={(e) => setAway(e.target.value.replace(/\D/g, ''))}
-            />
-            <label htmlFor={`score-away-${game.id}`} className="truncate text-sm text-slate-700">
-              {awayName}
-            </label>
-          </div>
-          <div className="mt-3 flex flex-wrap justify-end gap-2">
-            {score && (
-              <button
-                type="button"
-                className={`${BASE_BUTTON_CLASS} text-red-700 hover:bg-red-50`}
-                onClick={() => {
-                  setGameScore(game.id, null)
-                  setHome('')
-                  setAway('')
-                  setEditing(false)
-                }}
-              >
-                Effacer le résultat
-              </button>
-            )}
-            {editing && (
-              <button type="button" className={NEUTRAL_BUTTON_CLASS} onClick={() => setEditing(false)}>
-                Annuler
-              </button>
-            )}
-            <button type="submit" className={PRIMARY_BUTTON_CLASS} disabled={!valid}>
-              Enregistrer
-            </button>
-          </div>
-        </form>
-      ) : score ? (
-        <div className="mt-2 flex items-center gap-3">
-          <p className="flex min-w-0 flex-1 items-center justify-center gap-3 text-sm">
-            <span className={`truncate text-right ${side === 'home' ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>
-              {homeName}
-            </span>
-            <span className="shrink-0 font-display text-2xl font-bold text-slate-900">{formatScore(score)}</span>
-            <span className={`truncate ${side === 'away' ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>
-              {awayName}
-            </span>
+    <ModalShell onClose={onClose} closeOnBackdrop labelledBy={titleId} z={z}>
+      <form
+        className="w-full max-w-sm rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault()
+          save()
+        }}
+      >
+        <h2 id={titleId} className="font-display text-lg font-semibold text-slate-900">Résultat du match</h2>
+        {md && <p className="text-sm text-slate-500">Journée {md.number}</p>}
+
+        <div className="mt-4 divide-y divide-slate-200 rounded-xl border border-slate-200">
+          {rows.map((row) => {
+            const name = nameOf(row.id)
+            const fieldId = `${titleId}-${row.side}`
+            return (
+              <div key={row.side} className="flex items-center gap-3 py-2.5 pl-3.5 pr-2.5">
+                <span className="text-slate-500">
+                  {row.side === 'home' ? <HomeIcon className="h-4 w-4" /> : <AwayIcon className="h-4 w-4" />}
+                </span>
+                <label htmlFor={fieldId} className="min-w-0 flex-1">
+                  <span className={`block text-base text-slate-800 ${row.id === teamId ? 'font-bold' : 'font-semibold'}`}>{name}</span>
+                  <span className="block text-xs text-slate-500">{row.side === 'home' ? 'Recevant' : 'Visiteur'}</span>
+                </label>
+                <input
+                  id={fieldId}
+                  className={FIELD_CLASS}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={2}
+                  autoFocus={row.side === 'home'}
+                  value={row.value}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => {
+                    row.set(e.target.value.replace(/\D/g, ''))
+                    setLastEdited(row.side)
+                    setRefused(false)
+                  }}
+                  onBlur={() => deduce(row.side)}
+                  aria-label={`Points de ${name}`}
+                />
+              </div>
+            )
+          })}
+        </div>
+
+        {refused && (
+          <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
+            {total !== null
+              ? `Une rencontre de cette division se joue en ${total} parties : un score va de 0 à ${total}.`
+              : 'Saisissez les points des deux équipes.'}
           </p>
-          <OutcomeBadge outcome={outcomeFor(score, side)} />
-          {canEdit && (
-            <button type="button" className={`${BASE_BUTTON_CLASS} text-accent-700 hover:bg-accent-50`} onClick={startEditing}>
-              Modifier
+        )}
+
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+          {score && (
+            <button
+              type="button"
+              className={`${BASE_BUTTON_CLASS} mr-auto text-red-700 hover:bg-red-50`}
+              onClick={() => {
+                setGameScore(game.id, null)
+                onClose()
+              }}
+            >
+              Effacer le résultat
             </button>
           )}
+          <button type="button" className={NEUTRAL_BUTTON_CLASS} onClick={onClose}>Annuler</button>
+          <button type="submit" className={PRIMARY_BUTTON_CLASS} disabled={h === null && a === null}>
+            Enregistrer
+          </button>
         </div>
-      ) : null}
-    </section>
+      </form>
+    </ModalShell>
   )
 }

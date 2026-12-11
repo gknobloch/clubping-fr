@@ -12,6 +12,8 @@ import { mayPlayBothInRound } from '@shared/lib/matchdays'
 import { getPhaseMatchDays, activeMatchDayNumber, formatMatchDayRange, gameDate, gameTime, isSlotConfirmed } from '@/utils/matchdays'
 import { Screen, contentWidth } from '@/components/Screen'
 import { MatchHeader } from '@/components/MatchHeader'
+import { GameResult } from '@/components/GameResult'
+import { todayIso } from '@/utils/weeks'
 import { Switcher } from '@/components/Switcher'
 import { ShareRoundSheet } from '@/components/ShareRoundSheet'
 import { AvailabilitySheet } from '@/components/AvailabilitySheet'
@@ -46,9 +48,10 @@ import { activeSeasonId } from '@shared/lib/season'
 // Match card — consistent with the Accueil next-match header
 // ---------------------------------------------------------------------------
 function MatchCard({
-  team, teamName, label, mine, divisionLabel, poolLabel, playersPerGame,
+  game, team, teamName, label, mine, divisionLabel, poolLabel, playersPerGame,
   matchDayNumber, matchDayDate, time, confirmed, opponentName, isHome, selectedCount, availableCount, onPress,
 }: {
+  game: Game
   team: Team; teamName: string; label?: string; mine?: boolean
   divisionLabel?: string; poolLabel?: string; playersPerGame: number
   matchDayNumber: number; matchDayDate: string
@@ -59,6 +62,9 @@ function MatchCard({
   selectedCount: number; availableCount: number | null; onPress: () => void
 }) {
   const short = selectedCount < playersPerGame || (availableCount !== null && availableCount < playersPerGame)
+  // Once the match is played, its result says what the availabilities and the
+  // line-up no longer need to (#801).
+  const played = matchDayDate <= todayIso()
   return (
     <TouchableOpacity style={[mc.card, mine && mc.cardMine]} onPress={onPress} activeOpacity={0.7}>
       <View style={mc.body}>
@@ -76,10 +82,13 @@ function MatchCard({
           confirmed={confirmed}
           label={label}
           labelMine={!!mine && label === 'Mon équipe'}
+          result={<GameResult game={game} teamId={team.id} date={matchDayDate} />}
         />
-        <Text style={[mc.status, short && mc.statusWarn]}>
-          {availableCount !== null ? `${availableCount} dispo · ` : ''}Compo {selectedCount}/{playersPerGame}
-        </Text>
+        {!played && (
+          <Text style={[mc.status, short && mc.statusWarn]}>
+            {availableCount !== null ? `${availableCount} dispo · ` : ''}Compo {selectedCount}/{playersPerGame}
+          </Text>
+        )}
       </View>
       <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
     </TouchableOpacity>
@@ -627,6 +636,7 @@ export default function JourneesScreen() {
     return (
       <MatchCard
         key={game.id}
+        game={game}
         team={team}
         teamName={getTeamName(team, clubs)}
         label={mineLabel.get(team.id)}

@@ -48,7 +48,7 @@ const awayTeam: TeamFixture = { id: AWAY, club_id: OTHER, captain_id: 'cap-b' }
  * team lookups these routes now make, and for the previous-answer read the
  * captain's ping needs (#495) — recording every write.
  */
-function fakeDb(users: UserRow[], viewerId: string | null, teams = [homeTeam, awayTeam]) {
+function fakeDb(users: UserRow[], viewerId: string | null, teams = [homeTeam, awayTeam], playersPerGame: number | null = 4) {
   const writes: { sql: string; params: unknown[] }[] = []
   const db = {
     prepare(sql: string) {
@@ -67,6 +67,10 @@ function fakeDb(users: UserRow[], viewerId: string | null, teams = [homeTeam, aw
           }
           if (sql.includes('FROM teams WHERE id = ?')) {
             return teams.find((t) => t.id === params[0]) ?? null
+          }
+          // The division a result is checked against (#801).
+          if (sql.includes('players_per_game')) {
+            return params[0] === GAME && playersPerGame !== null ? { players_per_game: playersPerGame } : null
           }
           // The previous availability, read before the upsert overwrites it.
           if (sql.includes('FROM game_availabilities')) return null
@@ -424,5 +428,32 @@ describe('POST /games/:id/score — entering a result', () => {
   it('answers 404 for a fixture it has never heard of', async () => {
     const { db } = fakeDb([captain], 'cap')
     expect((await send(db, '/games/no-such-game/score', 'POST', score)).status).toBe(404)
+  })
+
+  // #801 — the two halves add up to the games the division plays.
+  it.each([[3, 6, 4], [4, 9, 5], [6, 12, 8]])(
+    'accepts a result that adds up for %i players (%i–%i)',
+    async (players, home, away) => {
+      const { db } = fakeDb([captain], 'cap', undefined, players)
+      expect((await send(db, `/games/${GAME}/score`, 'POST', { homeScore: home, awayScore: away })).status).toBe(200)
+    },
+  )
+
+  it('refuses a result that does not add up, names the total, and writes nothing', async () => {
+    const { db, writes } = fakeDb([captain], 'cap')
+    const res = await send(db, `/games/${GAME}/score`, 'POST', { homeScore: 9, awayScore: 4 })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'score_total', total: 14 })
+    expect(featureWrites(writes)).toEqual([])
+  })
+
+  it('checks nothing for a format it does not know', async () => {
+    const { db } = fakeDb([captain], 'cap', undefined, 5)
+    expect((await send(db, `/games/${GAME}/score`, 'POST', { homeScore: 9, awayScore: 4 })).status).toBe(200)
+  })
+
+  it('clears a result whatever the division', async () => {
+    const { db } = fakeDb([captain], 'cap', undefined, 3)
+    expect((await send(db, `/games/${GAME}/score`, 'POST', { homeScore: null, awayScore: null })).status).toBe(200)
   })
 })
