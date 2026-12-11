@@ -1,3 +1,7 @@
+// @vitest-environment node
+//
+// `node:sqlite`, every migration: the total is read through the journée,
+// the poule and the division, a join only a real database can check.
 import { describe, expect, it } from 'vitest'
 import { app } from './[[path]]'
 import { sessionKey } from './auth'
