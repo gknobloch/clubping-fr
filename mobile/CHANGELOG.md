@@ -56,6 +56,14 @@ Mises à jour du 10 décembre 2026 (sans passer par les magasins) :
 - toucher l'adresse d'un match ouvre Google Maps ou Waze quand Plans n'est
   pas sur l'iPhone.
 
+Mises à jour du 11 décembre 2026 (sans passer par les magasins) :
+
+- le score d'un match s'affiche juste sous son titre, avec une icône pour la
+  victoire, le nul ou la défaite — sur l'écran du match, sur les cartes des
+  Journées et dans la liste des matchs d'une équipe ;
+- saisir le score : une ligne par club, et le second se remplit tout seul
+  d'après le premier (3 donne 11 quand une rencontre se joue en 14 parties).
+
 ### Play
 
 Partager une journée, et noter l'app.
