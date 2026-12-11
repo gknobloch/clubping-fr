@@ -185,6 +185,12 @@ export function GameScoreSheet({ game, teamId, onClose }: {
   }
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
   const [refused, setRefused] = useState(false)
+  // The field that has just been entered keeps its whole value selected until
+  // a key is typed, so a digit replaces the score rather than joining it.
+  // `selectTextOnFocus` alone is not enough on iOS: it selects late, and the
+  // other field is rewritten by the deduction right as one moves into it,
+  // which leaves the cursor in the middle of « 11 ».
+  const [selecting, setSelecting] = useState<'home' | 'away' | null>(null)
   const h = parseScoreField(home)
   const a = parseScoreField(away)
 
@@ -196,8 +202,13 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     return from === 'home' ? { home: value, away: other } : { home: other, away: value }
   }
 
-  /** On leaving one field, the other is what the total leaves. */
+  /**
+   * On leaving the field just typed in, the other is what the total leaves.
+   * Only that one: passing through a field without typing must not undo what
+   * was typed in the other.
+   */
   const deduce = (from: 'home' | 'away') => {
+    if (lastEdited !== from) return
     const pair = deduced(from)
     if (!pair) return
     setHome(String(pair.home))
@@ -254,7 +265,11 @@ export function GameScoreSheet({ game, teamId, onClose }: {
                   row.set(t.replace(/\D/g, ''))
                   setLastEdited(row.side)
                   setRefused(false)
+                  setSelecting(null)
                 }}
+                onFocus={() => setSelecting(row.side)}
+                onBlur={() => setSelecting((s) => (s === row.side ? null : s))}
+                selection={selecting === row.side ? { start: 0, end: row.value.length } : undefined}
                 onEndEditing={() => deduce(row.side)}
                 onSubmitEditing={() => row.side === 'home' && awayRef.current?.focus()}
                 keyboardType="number-pad"

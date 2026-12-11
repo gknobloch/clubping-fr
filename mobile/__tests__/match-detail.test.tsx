@@ -348,6 +348,19 @@ describe("Détail d'un match — le résultat", () => {
     expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 5, away: 9 })
   })
 
+  it('deduces only from the field typed in, and selects a field on entering it', () => {
+    mockData.games = [{ ...game, homeScore: 3, awayScore: 11 }]
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('game-score'))
+    fireEvent.changeText(screen.getByTestId('score-away'), '15')
+    // Passing through the home field without typing leaves the 15 alone.
+    fireEvent(screen.getByTestId('score-home'), 'focus')
+    expect(screen.getByTestId('score-home').props.selection).toEqual({ start: 0, end: 1 })
+    fireEvent(screen.getByTestId('score-home'), 'endEditing')
+    expect(screen.getByTestId('score-away').props.value).toBe('15')
+    expect(screen.getByTestId('score-home').props.value).toBe('3')
+  })
+
   it('refuses a score the total cannot hold, and says why', () => {
     render(<MatchDetailScreen />)
     fireEvent.press(screen.getByText('Saisir le résultat'))
