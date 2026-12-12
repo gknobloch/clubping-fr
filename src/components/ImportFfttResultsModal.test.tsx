@@ -25,7 +25,7 @@ const clubAdmin = { id: 'admin', role: 'club_admin', isPlayer: false, clubId: CL
 const mate = { id: 'p2-player-3', role: 'player', isPlayer: true, clubId: CLUB }
 
 // g1-1: no score yet. g1-2: typed 8-6, the FFTT says 9-5. g1-3: already 7-7.
-const games: Game[] = mockGames.map((g) =>
+const fixtureGames: Game[] = mockGames.map((g) =>
   g.id === 'g1-2' ? { ...g, homeScore: 8, awayScore: 6 }
     : g.id === 'g1-3' ? { ...g, homeScore: 7, awayScore: 7 }
       : g)
@@ -58,7 +58,7 @@ function renderAs(user: Record<string, unknown>) {
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
-        games, gameAvailabilities: mockGameAvailabilities,
+        games: fixtureGames, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
         <ImportFfttResultsModal groupIds={['group-1']} context="Saison 2025/2026" onClose={() => {}} />
