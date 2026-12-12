@@ -3,11 +3,12 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { BASE_BUTTON_CLASS, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
-import { AwayIcon, EditIcon, HomeIcon, PlusIcon } from '@/components/icons'
+import { AwayIcon, DownloadIcon, EditIcon, HomeIcon, PlusIcon } from '@/components/icons'
 import {
   formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@/lib/gameScore'
+import { fetchFfttGameScore, ffttFetchMessage, ffttResultsGroupOf, type FfttFetch } from '@/lib/ffttResults'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@/lib/outcomeGlyphs'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
@@ -155,6 +156,10 @@ const FIELD_CLASS =
  * so leaving one field fills in the other (3 → 11), whichever was typed last,
  * and saving straight from a field does the same. A score the total cannot
  * hold is refused, and said.
+ *
+ * In an FFTT poule, « Récupérer depuis la FFTT » (#804) fills both fields
+ * with the score the FFTT publishes; nothing is saved until « Enregistrer »,
+ * so an imported result is checked like a typed one.
  */
 export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   game: Game
@@ -162,7 +167,7 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   z?: 30 | 40 | 50
   onClose: () => void
 }) {
-  const { teams, clubs, matchDays, groups, divisions, setGameScore } = useAppData()
+  const { teams, clubs, matchDays, groups, divisions, competitions, setGameScore, fetchFfttResults } = useAppData()
   const titleId = useId()
   const score = gameScore(game)
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
@@ -170,6 +175,8 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   const [away, setAway] = useState(score ? String(score.away) : '')
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
   const [refused, setRefused] = useState(false)
+  const ffttGroupId = ffttResultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  const [fftt, setFftt] = useState<FfttFetch>({ state: 'idle' })
   const h = parseScoreField(home)
   const a = parseScoreField(away)
 
@@ -191,6 +198,19 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
     if (!pair) return
     setHome(String(pair.home))
     setAway(String(pair.away))
+  }
+
+  const fetchFromFftt = async () => {
+    if (!ffttGroupId) return
+    setFftt({ state: 'loading' })
+    setRefused(false)
+    const result = await fetchFfttGameScore(game, ffttGroupId, total, fetchFfttResults)
+    if (result.state === 'found') {
+      setHome(String(result.score.home))
+      setAway(String(result.score.away))
+      setLastEdited(null)
+    }
+    setFftt(result)
   }
 
   const save = () => {
@@ -260,6 +280,23 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
           })}
         </div>
 
+        {ffttGroupId && (
+          <div className="mt-3">
+            <button
+              type="button"
+              className={`${BASE_BUTTON_CLASS} -ml-2 text-accent-600 hover:bg-accent-50`}
+              onClick={fetchFromFftt}
+              disabled={fftt.state === 'loading'}
+            >
+              <DownloadIcon className="h-4 w-4" />
+              {fftt.state === 'loading' ? 'Recherche du résultat…' : 'Récupérer depuis la FFTT'}
+            </button>
+            {fftt.state !== 'idle' && fftt.state !== 'loading' && (
+              <p role="status" className="mt-1 text-sm text-slate-600">{ffttFetchMessage(fftt, total)}</p>
+            )}
+          </div>
+        )}
+
         {refused && (
           <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
             {total !== null
@@ -290,3 +327,4 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
     </ModalShell>
   )
 }
+

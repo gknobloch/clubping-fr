@@ -15,6 +15,10 @@ import {
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
+import {
+  fetchFfttGameScore, fetchFfttResults, ffttFetchMessage, ffttResultsGroupOf, type FfttFetch,
+} from '@shared/lib/ffttResults'
+import { fetchTextFromBrowser } from '@shared/lib/ffttClient'
 import type { Game } from '@shared/types'
 
 // ---------------------------------------------------------------------------
@@ -165,15 +169,21 @@ export function GameResult({ game, teamId, date, large = false }: {
  * the division's (#801) — 10, 14 or 20 games for three, four or six players —
  * so leaving one field fills in the other (3 → 11), whichever was typed last;
  * a total that still does not add up is said, and not saved.
+ *
+ * In an FFTT poule, « Récupérer depuis la FFTT » (#804) fills both fields
+ * with the score the FFTT publishes, fetched from the phone as the web does
+ * from the browser; nothing is saved until « Enregistrer ».
  */
 export function GameScoreSheet({ game, teamId, onClose }: {
   game: Game
   teamId: string
   onClose: () => void
 }) {
-  const { teams, clubs, matchDays, groups, divisions, setGameScore } = useAppData()
+  const { teams, clubs, matchDays, groups, divisions, competitions, games, setGameScore } = useAppData()
   const score = gameScore(game)
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
+  const ffttGroupId = ffttResultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  const [fftt, setFftt] = useState<FfttFetch>({ state: 'idle' })
   const [home, setHome] = useState(score ? String(score.home) : '')
   const [away, setAway] = useState(score ? String(score.away) : '')
   // Typed `null | TextInput`: the source tests split files on the JSX tag.
@@ -213,6 +223,21 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     if (!pair) return
     setHome(String(pair.home))
     setAway(String(pair.away))
+  }
+
+  const fetchFromFftt = async () => {
+    if (!ffttGroupId) return
+    setFftt({ state: 'loading' })
+    setRefused(false)
+    const result = await fetchFfttGameScore(game, ffttGroupId, total, (ids) =>
+      fetchFfttResults(ids, { groups, divisions, matchDays, games, teams, clubs }, fetchTextFromBrowser))
+    if (result.state === 'found') {
+      setHome(String(result.score.home))
+      setAway(String(result.score.away))
+      setLastEdited(null)
+      setSelecting(null)
+    }
+    setFftt(result)
   }
 
   // Pressing « Enregistrer » straight from a field leaves it too, without the
@@ -284,6 +309,26 @@ export function GameScoreSheet({ game, teamId, onClose }: {
           )
         })}
       </View>
+
+      {ffttGroupId ? (
+        <View style={styles.fftt}>
+          <TouchableOpacity
+            style={styles.ffttBtn}
+            onPress={() => void fetchFromFftt()}
+            disabled={fftt.state === 'loading'}
+            accessibilityRole="button"
+            testID="score-fftt"
+          >
+            <Ionicons name="cloud-download-outline" size={18} color={colors.accent} />
+            <Text style={styles.ffttTxt}>
+              {fftt.state === 'loading' ? 'Recherche du résultat…' : 'Récupérer depuis la FFTT'}
+            </Text>
+          </TouchableOpacity>
+          {fftt.state !== 'idle' && fftt.state !== 'loading' ? (
+            <Text style={styles.ffttStatus} testID="score-fftt-status">{ffttFetchMessage(fftt, total)}</Text>
+          ) : null}
+        </View>
+      ) : null}
 
       {refused ? (
         <View style={styles.error} accessibilityRole="alert" testID="score-total-error">
@@ -364,6 +409,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#fef2f2', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, marginBottom: 12,
   },
   errorTxt: { flex: 1, fontSize: 14, color: '#991b1b' },
+  fftt: { marginTop: -4, marginBottom: 12 },
+  ffttBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 44 },
+  ffttTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.accent },
+  ffttStatus: { fontSize: 13, color: colors.textSecondary },
   clear: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, marginBottom: 4 },
   clearTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.danger },
 })

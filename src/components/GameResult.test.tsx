@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { DataProvider } from '@/contexts/DataContext'
@@ -8,6 +8,7 @@ import {
   mockUsers, mockCompetitions,
 } from '@/mock/data'
 import type { Game } from '@/types'
+import { ETIVAL_1, RIXHEIM_1, stubDafunker, tour } from '@/test/ffttResultsFixture'
 
 // #793 — entering a match's result from the match window.
 const authState = vi.hoisted(() => ({ user: null as Record<string, unknown> | null }))
@@ -113,5 +114,53 @@ describe('GameResult (#793, #801)', () => {
     renderAs(mate)
     expect(screen.getByText('Résultat à venir')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Saisir le résultat' })).toBeNull()
+  })
+})
+
+// #804 — the score the FFTT publishes, fetched into the same dialog: it fills
+// the fields, and saving is still the member's.
+describe('GameScoreDialog — « Récupérer depuis la FFTT » (#804)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const open = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Saisir le résultat' }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Récupérer depuis la FFTT' }))
+  }
+
+  it('fills both fields with the published score, and saves only when asked', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['4', '10'])])
+    renderAs(captain)
+    open()
+    expect(await within(dialog()).findByRole('status')).toHaveTextContent('Score publié par la FFTT : 4 – 10')
+    const [home, away] = within(dialog()).getAllByRole('textbox')
+    expect(home).toHaveValue('4')
+    expect(away).toHaveValue('10')
+    expect(screen.queryByText('4 – 10', { selector: 'span' })).toBeNull()
+
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+    expect(screen.getByText('4 – 10')).toBeInTheDocument()
+  })
+
+  it('says when the FFTT has not published it yet', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1)])
+    renderAs(captain)
+    open()
+    expect(await within(dialog()).findByRole('status')).toHaveTextContent("La FFTT n'a pas encore publié ce résultat.")
+    expect(within(dialog()).getAllByRole('textbox')[0]).toHaveValue('')
+  })
+
+  it('does not type in a score the division cannot hold', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['0', '0'])])
+    renderAs(captain)
+    open()
+    expect(await within(dialog()).findByRole('status')).toHaveTextContent('à saisir à la main')
+    expect(within(dialog()).getAllByRole('textbox')[0]).toHaveValue('')
+  })
+
+  it('says when the FFTT does not answer', async () => {
+    stubDafunker(null)
+    renderAs(captain)
+    open()
+    expect(await within(dialog()).findByRole('status')).toHaveTextContent('La FFTT ne répond pas')
   })
 })

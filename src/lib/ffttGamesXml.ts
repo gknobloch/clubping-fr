@@ -43,7 +43,8 @@
 //     be fetched from the browser; this /v1/proxy/ XML twin does.)
 // The XML declares encoding="ISO-8859-1" but the body is actually UTF-8
 // (confirmed by inspecting raw bytes); the browser's default UTF-8 text
-// decoding is correct as-is. Scores are never imported (app-wide policy).
+// decoding is correct as-is. The calendar import ignores scores; the results
+// (#804) are read from this same endpoint by ffttResults.ts.
 
 import { teamNumberFromName, type FfttMatch, type FfttMatchTeam, type FfttPool } from './ffttGames'
 
