@@ -1,0 +1,185 @@
+import { useState } from 'react'
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { useAuth } from '@/contexts/AuthContext'
+import { useAppData } from '@/contexts/DataContext'
+import { colors } from '@/constants/colors'
+import { fonts } from '@/constants/typography'
+import { todayIso } from '@/utils/weeks'
+import { fetchTextFromBrowser } from '@shared/lib/ffttClient'
+import { ffttResultsGroupOf } from '@shared/lib/ffttResults'
+import {
+  checkLineup, fetchPlayedGame, matchSheetPlayers, playedGameMessage,
+  type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
+} from '@shared/lib/ffttGameSheet'
+import { mayManageTeam } from '@shared/lib/teamAuthority'
+import type { Game, Team } from '@shared/types'
+
+// ---------------------------------------------------------------------------
+// « Qui a joué » (#807): a played FFTT rencontre's sheet, read from the
+// phone on demand — each side's players, their points and their singles —
+// and, for the team on screen, the sheet against its line-up. Whoever runs
+// the team can take the sheet as the line-up: the brûlage counts line-ups
+// (#651). Nothing is rewritten without that press. The web draws the same
+// (src/components/PlayedLineup.tsx), from the same rules.
+// ---------------------------------------------------------------------------
+export function PlayedLineup({ game, team, date }: { game: Game; team: Team; date: string }) {
+  const { user } = useAuth()
+  const {
+    groups, divisions, competitions, matchDays, games, teams, clubs, players, gameSelections,
+    setGameSelection,
+  } = useAppData()
+  const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
+  const [updated, setUpdated] = useState(false)
+
+  const groupId = ffttResultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  // A civil date against a civil date (#561).
+  if (!groupId || date > todayIso()) return null
+
+  const open = async () => {
+    setFetch('loading')
+    setFetch(await fetchPlayedGame(game, groupId, { groups, divisions, matchDays, games, teams, clubs }, fetchTextFromBrowser))
+  }
+
+  const selection = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)?.playerIds ?? []
+  const nameOf = (id: string) => {
+    const p = players.find((x) => x.id === id)
+    return p ? `${p.firstName} ${p.lastName}` : '?'
+  }
+
+  if (fetch === 'idle' || fetch === 'loading') {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Qui a joué</Text>
+        <TouchableOpacity
+          style={styles.fetch}
+          onPress={() => void open()}
+          disabled={fetch === 'loading'}
+          accessibilityRole="button"
+          testID="played-fetch"
+        >
+          <Ionicons name="cloud-download-outline" size={18} color={colors.accent} />
+          <Text style={styles.fetchTxt}>
+            {fetch === 'loading' ? 'Lecture de la feuille…' : 'Voir la feuille de la FFTT'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    )
+  }
+
+  if (fetch.state !== 'found') {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Qui a joué</Text>
+        <Text style={styles.note} testID="played-status">{playedGameMessage(fetch)}</Text>
+      </View>
+    )
+  }
+
+  const ours = game.homeTeamId === team.id ? 'home' : 'away'
+  const members = players.filter((p) => p.clubId === team.clubId)
+  const matches = matchSheetPlayers(fetch.played[ours], members, new Set([...selection, ...team.playerIds]))
+  const check = checkLineup(matches, selection)
+  const mayManage = !!user && mayManageTeam(user, team)
+  const nobody = check.unknown.filter((m) => !m.ambiguous)
+  const several = check.unknown.filter((m) => m.ambiguous)
+
+  const lines: string[] = updated
+    ? ['Composition mise à jour d’après la feuille.']
+    : check.agrees
+      ? ['La composition correspond à la feuille.']
+      : [
+        ...(selection.length === 0 ? ['Aucune composition n’avait été faite.'] : []),
+        ...(check.missing.length > 0 ? [`A joué sans être dans la composition : ${check.missing.map(nameOf).join(', ')}.`] : []),
+        ...(check.extra.length > 0 && selection.length > 0
+          ? [`Dans la composition sans avoir joué : ${check.extra.map(nameOf).join(', ')}.`] : []),
+        ...(nobody.length > 0 ? [`Personne au club sous ce nom : ${nobody.map((m) => m.name).join(', ')} — à ajouter à la main.`] : []),
+        ...(several.length > 0 ? [`Plusieurs membres du club portent ce nom : ${several.map((m) => m.name).join(', ')} — à choisir à la main.`] : []),
+      ]
+
+  return (
+    <View style={styles.card} testID="played-lineup">
+      <Text style={styles.sectionTitle}>Qui a joué</Text>
+      <SideList side={fetch.played.home} label="Recevant" matches={ours === 'home' ? matches : undefined} testID="played-home" />
+      <SideList side={fetch.played.away} label="Visiteur" matches={ours === 'away' ? matches : undefined} testID="played-away" />
+      <View style={styles.check} testID="played-status">
+        {lines.map((line) => <Text key={line} style={styles.checkTxt}>{line}</Text>)}
+      </View>
+      {!updated && !check.agrees && mayManage && check.playedIds.length > 0 ? (
+        <TouchableOpacity
+          style={styles.update}
+          onPress={() => {
+            // The app's setter takes the team first.
+            void setGameSelection(team.id, game.id, check.playedIds)
+            setUpdated(true)
+          }}
+          accessibilityRole="button"
+          testID="played-update"
+        >
+          <Text style={styles.updateTxt}>Mettre la composition à jour</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  )
+}
+
+function SideList({ side, label, matches, testID }: {
+  side: PlayedSide
+  label: string
+  matches?: SheetPlayerMatch[]
+  testID: string
+}) {
+  return (
+    <View style={styles.side} testID={testID}>
+      <View style={styles.sideHead}>
+        <Text style={styles.team} numberOfLines={1}>{side.teamName}</Text>
+        <Text style={styles.meta}>{label}{side.score !== null ? ` · ${side.score}` : ''}</Text>
+      </View>
+      {side.players.map((p, i) => {
+        const unknown = matches && !matches[i]?.playerId
+        return (
+          <View key={`${p.name}-${i}`} style={styles.player}>
+            <Text style={[styles.name, unknown && styles.unknown]} numberOfLines={1}>{p.name}</Text>
+            <Text style={styles.meta}>
+              {p.points !== null ? `${p.points} pts · ` : ''}{p.wins}/{p.singles}
+            </Text>
+          </View>
+        )
+      })}
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: colors.card, borderRadius: 12,
+    borderWidth: 1, borderColor: colors.border, padding: 14, gap: 8,
+  },
+  sectionTitle: {
+    fontSize: 12, fontFamily: fonts.semiBold, color: colors.textSecondary,
+    textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 2,
+  },
+  fetch: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 44 },
+  fetchTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.accent },
+  note: { fontSize: 14, color: colors.textSecondary },
+  side: { borderWidth: 1, borderColor: colors.border, borderRadius: 10 },
+  sideHead: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8,
+    paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border,
+  },
+  team: { flex: 1, minWidth: 0, fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  player: {
+    flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8,
+    paddingHorizontal: 12, paddingVertical: 6,
+  },
+  name: { flex: 1, minWidth: 0, fontSize: 14, color: colors.textPrimary },
+  unknown: { fontStyle: 'italic', color: colors.warningText },
+  meta: { fontSize: 12, color: colors.textSecondary, fontVariant: ['tabular-nums'] },
+  check: { backgroundColor: '#f8fafc', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, gap: 4 },
+  checkTxt: { fontSize: 14, color: colors.textPrimary },
+  update: {
+    alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16,
+    borderRadius: 10, backgroundColor: colors.accent,
+  },
+  updateTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: '#fff' },
+})

@@ -11,6 +11,7 @@ import { Pill } from '@/components/icons'
 import { ModalShell } from '@/components/ModalShell'
 import { ShareGameButton } from '@/components/ShareGameButton'
 import { GameResult } from '@/components/GameResult'
+import { PlayedLineup } from '@/components/PlayedLineup'
 import { MatchDate } from '@/components/MatchDate'
 import { getTeamName } from '@/lib/teamName'
 import { getMatchVenue } from '@/lib/venue'
@@ -206,6 +207,9 @@ export function GameQuickView({
             </li>
           ))}
         </ul>
+
+        {/* Who played, from the FFTT's sheet (#807), against the line-up above. */}
+        <PlayedLineup key={game.id} game={game} team={team} date={date} />
 
         {editNote && !onEdit && <p className="mt-5 text-xs text-slate-500">{editNote}</p>}
 

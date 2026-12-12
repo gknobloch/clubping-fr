@@ -14,6 +14,7 @@ import { clubLicences } from '@/lib/seasonLicences'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import { ShareGameButton } from '@/components/ShareGameButton'
 import { GameResult } from '@/components/GameResult'
+import { PlayedLineup } from '@/components/PlayedLineup'
 import { MatchVenueLink } from '@/components/MatchVenueLink'
 import { getMatchVenue } from '@/lib/venue'
 import { MatchDate } from '@/components/MatchDate'
@@ -323,6 +324,12 @@ export function MatchDayDetailPage() {
             })}
           </ul>
         )}
+      </div>
+
+      {/* Who played, from the FFTT's sheet (#807) — once the match is played,
+          in an FFTT poule; nothing at all otherwise, card included. */}
+      <div className="rounded-xl border border-slate-200 bg-white px-4 pb-4 empty:hidden [&>section]:mt-4">
+        <PlayedLineup key={game.id} game={game} team={team} date={date} />
       </div>
 
       {/* Shortcuts, in the native app's order. "Feuille de match" is app-only

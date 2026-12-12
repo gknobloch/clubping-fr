@@ -1,0 +1,292 @@
+// Who played a rencontre, from the FFTT's sheet (#807). Shared by the web
+// (@/lib/ffttGameSheet) and the app (@shared/lib/ffttGameSheet), so it has no
+// DOM, like the results it builds on (#804).
+//
+// dafunker serves the sheet of a played rencontre from its FFTT match id
+// alone: xml_chp_renc.php?renc_id=…, the `lien` of xml_result_equ.php cut
+// down to its first parameter. What it carries decides how it is read:
+//   - each side's players by NAME and points only — « LOTZ Enzo »,
+//     « M 1607pts » — never a licence number, so a player is found among the
+//     club's members by name (`sheetNameKey`), and two of the same name are a
+//     question, never a guess;
+//   - its A side is not the home side: Illzach 2 receiving Rixheim 1 came
+//     back with Rixheim as A. The sides are told apart by team name.
+//
+// Like a result (#804), the sheet only ever PROPOSES: the line-up is the
+// captain's, and is rewritten only when they ask, through the line-up route
+// (`mayManageTeam`). It matters beyond the screen: the brûlage counts
+// line-ups (#651), so one that does not say who played skews the journées
+// after it.
+
+import type { Club, Division, Game, Group, MatchDay, Player, Team } from '../types'
+import { parseFlatXmlRecords } from './ffttPlayers'
+import { fetchFfttResultFixtures, ffttResultsTargets, matchFfttFixtures, type FfttResultFixture } from './ffttResults'
+
+const SHEET_URL = 'https://fftt.dafunker.com/v1/proxy/xml_chp_renc.php'
+
+/** The dafunker URL of a rencontre's sheet, from its FFTT match id. */
+export function dafunkerGameSheetUrl(rencId: string): string {
+  return `${SHEET_URL}?renc_id=${rencId.replace(/\D/g, '') || '0'}`
+}
+
+// ---------------------------------------------------------------------------
+// Parsing
+// ---------------------------------------------------------------------------
+
+export interface SheetPlayer {
+  /** As printed: « LOTZ Enzo », surname in capitals first. */
+  name: string
+  /** « M 1607pts » → 1607; null when the sheet prints none. */
+  points: number | null
+}
+
+export interface SheetSide {
+  teamName: string
+  score: number | null
+  players: SheetPlayer[]
+}
+
+/** One game of the rencontre: a single (one name a side) or a double (two). */
+export interface SheetGame {
+  a: string[]
+  b: string[]
+  winner: 'a' | 'b' | null
+}
+
+/** The sheet as the FFTT prints it, side A first — which is not the home side. */
+export interface FfttGameSheet {
+  a: SheetSide
+  b: SheetSide
+  games: SheetGame[]
+}
+
+/** The scanner does not know CDATA; dafunker wraps some leaves in it. */
+function unwrapCdata(xml: string): string {
+  return xml.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, inner: string) =>
+    inner.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+  )
+}
+
+const POINTS_RE = /(\d+)\s*pts/i
+
+function points(raw: string | undefined): number | null {
+  const m = (raw ?? '').match(POINTS_RE)
+  return m ? Number(m[1]) : null
+}
+
+function count(raw: string | undefined): number | null {
+  const t = (raw ?? '').trim()
+  return /^\d{1,2}$/.test(t) ? Number(t) : null
+}
+
+/** « CANAQUE Gregory et COLLE Quentin » → both names; a single stays one. */
+function names(raw: string | undefined): string[] {
+  return (raw ?? '').split(/\s+et\s+/).map((n) => n.replace(/\s+/g, ' ').trim()).filter(Boolean)
+}
+
+/**
+ * Parse an xml_chp_renc.php response. `null` for a sheet with no players —
+ * a rencontre not played yet, or a forfeit, both of which dafunker answers
+ * with a header and nothing under it.
+ */
+export function parseFfttGameSheet(xml: string): FfttGameSheet | null {
+  const clean = unwrapCdata(xml)
+  const result = parseFlatXmlRecords(clean, 'resultat')[0]
+  if (!result) return null
+  const a: SheetSide = { teamName: tidy(result.equa), score: count(result.resa), players: [] }
+  const b: SheetSide = { teamName: tidy(result.equb), score: count(result.resb), players: [] }
+  for (const row of parseFlatXmlRecords(clean, 'joueur')) {
+    const nameA = tidy(row.xja)
+    const nameB = tidy(row.xjb)
+    if (nameA) a.players.push({ name: nameA, points: points(row.xca) })
+    if (nameB) b.players.push({ name: nameB, points: points(row.xcb) })
+  }
+  if (a.players.length === 0 && b.players.length === 0) return null
+  const games = parseFlatXmlRecords(clean, 'partie').map((row): SheetGame => ({
+    a: names(row.ja),
+    b: names(row.jb),
+    winner: (row.scorea ?? '').trim() === '1' ? 'a' : (row.scoreb ?? '').trim() === '1' ? 'b' : null,
+  }))
+  return { a, b, games }
+}
+
+const tidy = (raw: string | undefined) => (raw ?? '').replace(/\s+/g, ' ').trim()
+
+// ---------------------------------------------------------------------------
+// Home and away
+// ---------------------------------------------------------------------------
+
+export interface PlayedPlayer extends SheetPlayer {
+  /** Singles won and played: a double says nothing of one player. */
+  wins: number
+  singles: number
+}
+
+export interface PlayedSide {
+  teamName: string
+  score: number | null
+  players: PlayedPlayer[]
+}
+
+/** The sheet in our game's order: home and away as we hold them. */
+export interface PlayedGame {
+  home: PlayedSide
+  away: PlayedSide
+}
+
+/** Team names compared as the FFTT writes them twice: case, accents and spacing apart. */
+const teamKey = (name: string) =>
+  name.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()
+
+function played(side: SheetSide, games: SheetGame[], letter: 'a' | 'b'): PlayedSide {
+  return {
+    teamName: side.teamName,
+    score: side.score,
+    players: side.players.map((p) => {
+      const singles = games.filter((g) => g[letter].length === 1 && g[letter][0] === p.name)
+      return { ...p, singles: singles.length, wins: singles.filter((g) => g.winner === letter).length }
+    }),
+  }
+}
+
+/**
+ * Turn the sheet to our game's order. Its A side is whichever team the FFTT
+ * names first, so it is told by name against the calendar's rencontre; and a
+ * game we hold the other way round (`flipped`) swaps once more. `null` when
+ * neither of the sheet's teams is the rencontre's — not this match's sheet.
+ */
+export function orientGameSheet(
+  sheet: FfttGameSheet,
+  fixture: Pick<FfttResultFixture, 'home' | 'away'>,
+  flipped: boolean,
+): PlayedGame | null {
+  const home = teamKey(fixture.home.teamName)
+  const away = teamKey(fixture.away.teamName)
+  const a = teamKey(sheet.a.teamName)
+  const b = teamKey(sheet.b.teamName)
+  let aIsHome: boolean
+  if (a === home || b === away) aIsHome = true
+  else if (a === away || b === home) aIsHome = false
+  else return null
+  const sideA = played(sheet.a, sheet.games, 'a')
+  const sideB = played(sheet.b, sheet.games, 'b')
+  const ffttHome = aIsHome ? sideA : sideB
+  const ffttAway = aIsHome ? sideB : sideA
+  return flipped ? { home: ffttAway, away: ffttHome } : { home: ffttHome, away: ffttAway }
+}
+
+// ---------------------------------------------------------------------------
+// Fetching
+// ---------------------------------------------------------------------------
+
+export type PlayedGameFetch =
+  | { state: 'unreachable' | 'not_found' | 'not_played' }
+  | { state: 'found'; played: PlayedGame }
+
+/**
+ * The sheet of one of our games: its rencontre found in its poule, the way
+ * results are (#804) — which also gives the FFTT's team names the sheet is
+ * oriented by — then the sheet itself.
+ */
+export async function fetchPlayedGame(
+  game: Pick<Game, 'id' | 'matchDayId'>,
+  groupId: string,
+  data: {
+    groups: Group[]
+    divisions: Pick<Division, 'id' | 'phaseId'>[]
+    matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
+    games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
+    teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'groupId'>[]
+    clubs: Pick<Club, 'id' | 'affiliationNumber'>[]
+  },
+  fetchText: (url: string) => Promise<string | null>,
+): Promise<PlayedGameFetch> {
+  const targets = ffttResultsTargets([groupId], data)
+  const byGroup = await fetchFfttResultFixtures(targets, fetchText)
+  if (!byGroup) return { state: 'unreachable' }
+  const group = data.groups.find((g) => g.id === groupId)
+  const phaseId = data.divisions.find((d) => d.id === group?.divisionId)?.phaseId
+  if (!phaseId) return { state: 'not_found' }
+  const match = matchFfttFixtures(byGroup.get(groupId) ?? [], { ...data, groupId, phaseId })
+    .find((m) => m.gameId === game.id)
+  if (!match) return { state: 'not_found' }
+  if (!match.fixture.score) return { state: 'not_played' }
+  const xml = await fetchText(dafunkerGameSheetUrl(match.fixture.rencId))
+  if (xml === null) return { state: 'unreachable' }
+  const sheet = parseFfttGameSheet(xml)
+  if (!sheet) return { state: 'not_played' }
+  const oriented = orientGameSheet(sheet, match.fixture, match.flipped)
+  return oriented ? { state: 'found', played: oriented } : { state: 'not_found' }
+}
+
+// ---------------------------------------------------------------------------
+// The sheet against the line-up
+// ---------------------------------------------------------------------------
+
+/**
+ * A name as a key that ignores order, case, accents and hyphens: the sheet
+ * prints « DA COSTA Agathe », the club holds Agathe / Da Costa.
+ */
+export function sheetNameKey(name: string): string {
+  return name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .split(/[^a-z]+/).filter(Boolean).sort().join(' ')
+}
+
+export interface SheetPlayerMatch extends PlayedPlayer {
+  /** The club member it is; null when none, or more than one, has that name. */
+  playerId: string | null
+  /** More than one member of the club has this name: a question for the captain. */
+  ambiguous: boolean
+}
+
+/**
+ * Each of a side's players among the club's members, by name. Two members of
+ * one name are told apart only by the line-up or the squad holding exactly
+ * one of them (`prefer`); otherwise the line stays a question.
+ */
+export function matchSheetPlayers(
+  side: PlayedSide,
+  members: Pick<Player, 'id' | 'firstName' | 'lastName'>[],
+  prefer: ReadonlySet<string> = new Set(),
+): SheetPlayerMatch[] {
+  return side.players.map((p) => {
+    const key = sheetNameKey(p.name)
+    const same = members.filter((m) => sheetNameKey(`${m.firstName} ${m.lastName}`) === key)
+    const preferred = same.filter((m) => prefer.has(m.id))
+    const pick = same.length === 1 ? same[0] : preferred.length === 1 ? preferred[0] : undefined
+    return { ...p, playerId: pick?.id ?? null, ambiguous: !pick && same.length > 1 }
+  })
+}
+
+export interface LineupCheck {
+  /** Who the sheet says played, as club members. */
+  playedIds: string[]
+  /** On the sheet, not in the line-up. */
+  missing: string[]
+  /** In the line-up, not on the sheet. */
+  extra: string[]
+  /** Names on the sheet no member of the club answers to (or several do). */
+  unknown: SheetPlayerMatch[]
+  /** The line-up says exactly who played. */
+  agrees: boolean
+}
+
+export function checkLineup(matches: SheetPlayerMatch[], selection: string[]): LineupCheck {
+  const playedIds = matches.flatMap((m) => (m.playerId ? [m.playerId] : []))
+  const picked = new Set(selection)
+  const playedSet = new Set(playedIds)
+  const missing = playedIds.filter((id) => !picked.has(id))
+  const extra = selection.filter((id) => !playedSet.has(id))
+  const unknown = matches.filter((m) => !m.playerId)
+  return { playedIds, missing, extra, unknown, agrees: missing.length === 0 && extra.length === 0 && unknown.length === 0 }
+}
+
+/** What the sheet's fetch came to, in words — the web and the app say the same. */
+export function playedGameMessage(fetch: PlayedGameFetch): string {
+  switch (fetch.state) {
+    case 'unreachable': return 'La FFTT ne répond pas. Réessayez plus tard.'
+    case 'not_found': return 'La FFTT ne connaît pas cette rencontre.'
+    case 'not_played': return "La FFTT n'a pas encore publié la feuille de cette rencontre."
+    default: return ''
+  }
+}

@@ -497,6 +497,35 @@ invisible dans le diff comme dans la revue.
 - **Poules FFTT seulement** (`isFfttResultsGroup`) : une division de l'AGR, ou
   créée à la main, n'a pas d'id que dafunker connaisse.
 
+### Qui a joué (#807)
+- **La feuille de la rencontre, lue à la demande** : « Voir la feuille de la
+  FFTT » (section « Qui a joué ») sur l'écran du match et dans sa fenêtre
+  (`GameQuickView`) sur le web, sur l'écran du match dans l'app
+  (`PlayedLineup` des deux côtés). Chaque côté, ses joueurs, leurs points et
+  leurs simples gagnés, puis la feuille **contre la composition** de l'équipe
+  à l'écran.
+- `xml_chp_renc.php?renc_id=` (dafunker, depuis le navigateur ou le téléphone,
+  comme #804) ; le `renc_id` vient du rapprochement de l'import des résultats
+  (`matchFfttFixtures`, qui rend aussi les rencontres sans score).
+  `src/lib/ffttGameSheet.ts` est la seule dérivation, sans DOM.
+- **Le côté A de la feuille n'est pas le recevant** : Illzach 2 recevait
+  Rixheim 1, et la feuille imprimait Rixheim en A. Les côtés se reconnaissent
+  au **nom d'équipe** (`orientGameSheet`), jamais à leur place ; aucun nom
+  reconnu, rien n'est montré.
+- **La feuille ne porte aucune licence** : un joueur se rapproche par son
+  nom, mots triés, sans accents ni casse (`sheetNameKey`), parmi les membres
+  du club de l'équipe, la composition et l'effectif d'abord
+  (`matchSheetPlayers`). Personne : « à ajouter à la main ». Plusieurs :
+  « à choisir à la main » — un homonyme reste une question (#566).
+- **« Mettre la composition à jour » réécrit la composition d'après la
+  feuille**, pour qui dirige l'équipe (`mayManageTeam`), et seulement sur ce
+  geste : le brûlage compte les compositions (#651), donc la feuille est ce
+  qui doit y être. Les noms non rapprochés n'y entrent pas — la phrase le dit.
+- Rien avant le jour du match, rien hors d'une poule FFTT
+  (`ffttResultsGroupOf`). Attention à l'ordre des arguments :
+  `setGameSelection(gameId, teamId, …)` sur le web, `(teamId, gameId, …)` dans
+  l'app.
+
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci
   lit toute la phase pour une seule.** Demande d'un capitaine : le planning

@@ -1,0 +1,156 @@
+import { useState } from 'react'
+import { useAuth } from '@/contexts/AuthContext'
+import { useAppData } from '@/contexts/DataContext'
+import { BASE_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
+import { DownloadIcon } from '@/components/icons'
+import { fetchTextFromBrowser } from '@/lib/ffttClient'
+import { ffttResultsGroupOf } from '@/lib/ffttResults'
+import {
+  checkLineup, fetchPlayedGame, matchSheetPlayers, playedGameMessage,
+  type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
+} from '@/lib/ffttGameSheet'
+import { mayManageTeam } from '@/lib/teamAuthority'
+import { todayIso } from '@/lib/weeks'
+import type { Game, Team } from '@/types'
+
+/**
+ * « Qui a joué » (#807): a played FFTT rencontre's sheet, fetched on demand —
+ * each side's players, their points and their singles — and, for the team
+ * on screen, the sheet against its line-up. Whoever runs the team
+ * (`mayManageTeam`) can take the sheet as the line-up: the brûlage counts
+ * line-ups (#651), so one that does not say who played skews the journées
+ * after it. Nothing is rewritten without that press.
+ *
+ * The app draws the same (mobile/components/PlayedLineup.tsx), from the same
+ * rules (`@/lib/ffttGameSheet`).
+ */
+export function PlayedLineup({ game, team, date }: { game: Game; team: Team; date: string }) {
+  const { user } = useAuth()
+  const {
+    groups, divisions, competitions, matchDays, games, teams, clubs, players, gameSelections,
+    setGameSelection,
+  } = useAppData()
+  const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
+  const [updated, setUpdated] = useState(false)
+
+  const groupId = ffttResultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  // A civil date against a civil date (#561).
+  if (!groupId || date > todayIso()) return null
+
+  const open = async () => {
+    setFetch('loading')
+    setFetch(await fetchPlayedGame(game, groupId, { groups, divisions, matchDays, games, teams, clubs }, fetchTextFromBrowser))
+  }
+
+  const selection = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)?.playerIds ?? []
+  const nameOf = (id: string) => {
+    const p = players.find((x) => x.id === id)
+    return p ? `${p.firstName} ${p.lastName}` : '?'
+  }
+
+  return (
+    <section aria-label="Qui a joué" className="mt-5">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Qui a joué</h3>
+      {fetch === 'idle' || fetch === 'loading' ? (
+        <button
+          type="button"
+          className={`${BASE_BUTTON_CLASS} -ml-2 mt-1 text-accent-600 hover:bg-accent-50`}
+          onClick={open}
+          disabled={fetch === 'loading'}
+        >
+          <DownloadIcon className="h-4 w-4" />
+          {fetch === 'loading' ? 'Lecture de la feuille…' : 'Voir la feuille de la FFTT'}
+        </button>
+      ) : fetch.state !== 'found' ? (
+        <p role="status" className="mt-1 text-sm text-slate-600">{playedGameMessage(fetch)}</p>
+      ) : (() => {
+        const ours = game.homeTeamId === team.id ? 'home' : 'away'
+        const ourSide = fetch.played[ours]
+        const members = players.filter((p) => p.clubId === team.clubId)
+        const matches = matchSheetPlayers(ourSide, members, new Set([...selection, ...team.playerIds]))
+        const check = checkLineup(matches, selection)
+        const mayManage = !!user && mayManageTeam(user, team)
+        return (
+          <>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              <SheetSideList side={fetch.played.home} label="Recevant" matches={ours === 'home' ? matches : undefined} />
+              <SheetSideList side={fetch.played.away} label="Visiteur" matches={ours === 'away' ? matches : undefined} />
+            </div>
+
+            <div role="status" className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+              {updated ? (
+                'Composition mise à jour d’après la feuille.'
+              ) : check.agrees ? (
+                'La composition correspond à la feuille.'
+              ) : (
+                <>
+                  {selection.length === 0 && <p>Aucune composition n’avait été faite.</p>}
+                  {check.missing.length > 0 && (
+                    <p>A joué sans être dans la composition : {check.missing.map(nameOf).join(', ')}.</p>
+                  )}
+                  {check.extra.length > 0 && selection.length > 0 && (
+                    <p>Dans la composition sans avoir joué : {check.extra.map(nameOf).join(', ')}.</p>
+                  )}
+                  {check.unknown.some((m) => !m.ambiguous) && (
+                    <p>
+                      Personne au club sous ce nom : {check.unknown.filter((m) => !m.ambiguous).map((m) => m.name).join(', ')}
+                      {' '}— à ajouter à la main.
+                    </p>
+                  )}
+                  {check.unknown.some((m) => m.ambiguous) && (
+                    <p>
+                      Plusieurs membres du club portent ce nom : {check.unknown.filter((m) => m.ambiguous).map((m) => m.name).join(', ')}
+                      {' '}— à choisir à la main.
+                    </p>
+                  )}
+                  {mayManage && check.playedIds.length > 0 && (
+                    <button
+                      type="button"
+                      className={`${PRIMARY_BUTTON_CLASS} mt-2`}
+                      onClick={() => {
+                        setGameSelection(game.id, team.id, check.playedIds)
+                        setUpdated(true)
+                      }}
+                    >
+                      Mettre la composition à jour
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </>
+        )
+      })()}
+    </section>
+  )
+}
+
+function SheetSideList({ side, label, matches }: {
+  side: PlayedSide
+  label: string
+  /** For the team on screen: each player as a club member, or a question. */
+  matches?: SheetPlayerMatch[]
+}) {
+  return (
+    <div className="rounded-lg border border-slate-200">
+      <p className="flex items-baseline justify-between gap-2 border-b border-slate-100 px-3 py-2">
+        <span className="min-w-0 truncate text-sm font-semibold text-slate-800">{side.teamName}</span>
+        <span className="shrink-0 text-xs text-slate-500">{label}{side.score !== null ? ` · ${side.score}` : ''}</span>
+      </p>
+      <ul className="divide-y divide-slate-100">
+        {side.players.map((p, i) => {
+          const unknown = matches && !matches[i]?.playerId
+          return (
+            <li key={`${p.name}-${i}`} className="flex items-baseline justify-between gap-2 px-3 py-1.5 text-sm">
+              <span className={`min-w-0 truncate ${unknown ? 'italic text-amber-700' : 'text-slate-800'}`}>{p.name}</span>
+              <span className="shrink-0 tabular-nums text-slate-500">
+                {p.points !== null ? `${p.points} pts · ` : ''}
+                <span title="Simples gagnés / joués">{p.wins}/{p.singles}</span>
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}

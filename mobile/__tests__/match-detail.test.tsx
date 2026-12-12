@@ -1,5 +1,5 @@
 import { Alert, Linking } from 'react-native'
-import { fireEvent, screen, waitFor } from '@testing-library/react-native'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react-native'
 import { render } from '@/__tests__/support/render'
 import type { Club, Division, Game, Group, MatchDay, Player, Team, User } from '@shared/types'
 import MatchDetailScreen from '@/app/(tabs)/(detail)/match/[id]'
@@ -472,5 +472,110 @@ describe("Détail d'un match — récupérer le résultat de la FFTT", () => {
     render(<MatchDetailScreen />)
     fireEvent.press(screen.getByText('Saisir le résultat'))
     expect(screen.queryByTestId('score-fftt')).toBeNull()
+  })
+})
+
+// #807 — who played, read from the FFTT's sheet of the rencontre, checked
+// against the line-up; the captain may take the sheet as the line-up.
+describe("Détail d'un match — qui a joué (#807)", () => {
+  const realFetch = global.fetch
+  const tour =
+    '<tour><libelle>Poule 1 - tour n°1 du 20/09/2025</libelle>' +
+    '<scorea>9</scorea><scoreb>5</scoreb>' +
+    '<lien><![CDATA[renc_id=6490001&is_retour=0&phase=1' +
+    '&equip_1=RIXHEIM+PPA+4&equip_2=MULHOUSE+TT+6&equip_id1=9001&equip_id2=9002' +
+    '&clubnum_1=06680123&clubnum_2=06680456]]></lien></tour>'
+  // Side A is the visitor here: the sheet does not print the home side first.
+  const sheet =
+    '<liste><resultat><equa>MULHOUSE TT 6</equa><equb>RIXHEIM PPA 4</equb><resa>5</resa><resb>9</resb></resultat>' +
+    '<joueur><xja>DUPONT Luc</xja><xca>M 1200pts</xca><xjb>COLLE Ana</xjb><xcb>F 1350pts</xcb></joueur>' +
+    '<joueur><xja>DURAND Max</xja><xca>M 1100pts</xca><xjb>LOTZ Enzo</xjb><xcb>M 1607pts</xcb></joueur>' +
+    '<joueur><xja>PETIT Leo</xja><xca>M 1000pts</xca><xjb>INCONNU Paul</xjb><xcb>M 900pts</xcb></joueur>' +
+    '<partie><ja>DUPONT Luc</ja><scorea>-</scorea><jb>COLLE Ana</jb><scoreb>1</scoreb><detail/></partie>' +
+    '</liste>'
+  const dafunker = (online = true, published = true) => {
+    global.fetch = jest.fn(async (url: string) => {
+      if (!online) throw new TypeError('Network request failed')
+      const body = url.includes('xml_chp_renc.php')
+        ? (published ? sheet : '<liste/>')
+        : url.includes('xml_equipe.php')
+          ? '<liste><equipe><libdivision>GE 5 Poule 1</libdivision>' +
+            '<liendivision><![CDATA[cx_poule=4242&D1=198609]]></liendivision></equipe></liste>'
+          : url.includes('cx_poule=4242') ? `<liste>${tour}</liste>` : '<liste/>'
+      return { ok: true, text: async () => body }
+    }) as never
+  }
+  const ana: Player = { ...player, id: 'p2', firstName: 'Ana', lastName: 'Colle', licenseNumber: '681002' }
+  const enzo: Player = { ...player, id: 'p3', firstName: 'Enzo', lastName: 'Lotz', licenseNumber: '681003' }
+
+  beforeEach(() => {
+    mockData.setGameSelection.mockClear()
+    mockData.divisions = [
+      { id: '198609', phaseId: 'ph1', displayName: 'GE 5', rank: 5, playersPerGame: 4, isArchived: false },
+    ]
+    mockData.groups = [{ id: 'grp1', divisionId: '198609', number: 1, teamIds: ['t1', 't2'], isArchived: false }]
+    mockData.players = [player, ana, enzo]
+    mockData.teams = [{ ...team, playerIds: ['p1', 'p2'] }, opponent]
+    mockData.gameSelections = [{ gameId: 'g1', teamId: 't1', playerIds: ['p1', 'p2'] }] as never
+  })
+  afterEach(() => {
+    global.fetch = realFetch
+    mockData.gameSelections = []
+  })
+
+  it('shows both sides, home first, and the line-up against the sheet', async () => {
+    dafunker()
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
+    expect(within(screen.getByTestId('played-home')).getByText('RIXHEIM PPA 4')).toBeTruthy()
+    expect(within(screen.getByTestId('played-home')).getByText('LOTZ Enzo')).toBeTruthy()
+    expect(within(screen.getByTestId('played-away')).getByText('DUPONT Luc')).toBeTruthy()
+    const status = within(screen.getByTestId('played-status'))
+    expect(status.getByText('A joué sans être dans la composition : Enzo Lotz.')).toBeTruthy()
+    expect(status.getByText('Dans la composition sans avoir joué : Bo Martin.')).toBeTruthy()
+    expect(status.getByText(/Personne au club sous ce nom : INCONNU Paul/)).toBeTruthy()
+  })
+
+  it('lets the captain take the sheet as the line-up', async () => {
+    dafunker()
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-update')).toBeTruthy())
+    fireEvent.press(screen.getByTestId('played-update'))
+    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', expect.arrayContaining(['p2', 'p3']))
+    expect(mockData.setGameSelection.mock.calls[0][2]).toHaveLength(2)
+    expect(screen.getByText('Composition mise à jour d’après la feuille.')).toBeTruthy()
+    expect(screen.queryByTestId('played-update')).toBeNull()
+  })
+
+  it('offers no update to a teammate', async () => {
+    mockAuth.user = { ...ana, role: 'player', isPlayer: true }
+    dafunker()
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
+    expect(screen.queryByTestId('played-update')).toBeNull()
+  })
+
+  it('says when the sheet is not published, or the FFTT does not answer', async () => {
+    dafunker(true, false)
+    const { unmount } = render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-status').props.children)
+      .toBe("La FFTT n'a pas encore publié la feuille de cette rencontre."))
+    unmount()
+    dafunker(false)
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-status').props.children)
+      .toContain('La FFTT ne répond pas'))
+  })
+
+  it('is not offered outside an FFTT poule', () => {
+    mockData.divisions = [{ id: 'd1', phaseId: 'ph1', displayName: 'GE 5', rank: 5, playersPerGame: 4, isArchived: false }]
+    mockData.groups = [{ id: 'grp1', divisionId: 'd1', number: 1, teamIds: ['t1', 't2'], isArchived: false }]
+    render(<MatchDetailScreen />)
+    expect(screen.queryByTestId('played-fetch')).toBeNull()
   })
 })
