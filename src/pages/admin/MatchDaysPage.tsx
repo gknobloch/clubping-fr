@@ -40,8 +40,10 @@ import { federationOfPhase } from '@/lib/federations'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { PageHeader } from '@/components/PageHeader'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
+import { ImportFfttResultsModal } from '@/components/ImportFfttResultsModal'
+import { isFfttResultsGroup } from '@/lib/ffttResults'
 import { ModalShell } from '@/components/ModalShell'
-import { ImportIcon, ShareIcon } from '@/components/icons'
+import { DownloadIcon, ImportIcon, ShareIcon } from '@/components/icons'
 import { PhasePager } from '@/components/PhasePager'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import {
@@ -237,6 +239,7 @@ export function MatchDaysPage() {
     () => (openedPhaseId && phases.some((p) => p.id === openedPhaseId) ? openedPhaseId : scope.defaultPhase?.id ?? ''),
   )
   const [importGamesOpen, setImportGamesOpen] = useState(false)
+  const [importResultsOpen, setImportResultsOpen] = useState(false)
   const [highlight, setHighlight] = useState<{ teamId: string; matchDayId: string } | null>(null)
 
   /** Groups of the selected phase that contain at least one team — the FFTT
@@ -247,6 +250,17 @@ export function MatchDaysPage() {
       phaseId: selectedPhaseId, divisions, competitions, groups, teams, clubId: importScopeClubId,
     }),
     [divisions, competitions, groups, teams, selectedPhaseId, importScopeClubId],
+  )
+
+  /** The FFTT poules whose results this viewer may import (#804): those with
+   *  a team they run — captain, club admin, general admin (`mayEnterScore`). */
+  const resultsGroupIds = useMemo(
+    () => importableGroupIds.filter((gid) => {
+      const group = groups.find((g) => g.id === gid)
+      return !!user && !!group && isFfttResultsGroup(group, { divisions, competitions })
+        && teams.some((t) => t.groupId === gid && !t.isArchived && mayManageTeam(user, t))
+    }),
+    [importableGroupIds, groups, divisions, competitions, teams, user],
   )
 
   /** All teams of the user's club in the selected phase (one block per team; each team has its own group's match-days). */
@@ -941,7 +955,7 @@ export function MatchDaysPage() {
         title="Journées"
         club={scopedClub}
         actions={
-          canShareRound || (isAdmin && importableGroupIds.length > 0) ? (
+          canShareRound || resultsGroupIds.length > 0 || (isAdmin && importableGroupIds.length > 0) ? (
             <>
               {/* Every member shares (#783): it is the club's calendar, which
                   every member already reads here. */}
@@ -951,6 +965,15 @@ export function MatchDaysPage() {
                   icon={<ShareIcon />}
                   label="Partager la journée"
                   onClick={() => setShareRoundOpen(true)}
+                />
+              )}
+              {/* Beside the score typed on a match (#804), not instead of it. */}
+              {resultsGroupIds.length > 0 && (
+                <HeaderAction
+                  variant="secondary"
+                  icon={<DownloadIcon />}
+                  label="Résultats FFTT"
+                  onClick={() => setImportResultsOpen(true)}
                 />
               )}
               {isAdmin && importableGroupIds.length > 0 && (
@@ -1094,6 +1117,14 @@ export function MatchDaysPage() {
           numbers={matchDayGroups.map((g) => g.number)}
           initialNumber={effectiveMatchDayNumber}
           onClose={() => setShareRoundOpen(false)}
+        />
+      )}
+
+      {importResultsOpen && (
+        <ImportFfttResultsModal
+          groupIds={resultsGroupIds}
+          context={selectedPhase ? `Saison ${selectedPhase.displayName}` : ''}
+          onClose={() => setImportResultsOpen(false)}
         />
       )}
 

@@ -402,3 +402,75 @@ describe("Détail d'un match — le résultat", () => {
     expect(screen.queryByTestId('game-result-pending')).toBeNull()
   })
 })
+
+// #804 — the score the FFTT publishes, fetched from the phone into the same
+// sheet: it fills the fields, and saving is still the captain's.
+describe("Détail d'un match — récupérer le résultat de la FFTT", () => {
+  const realFetch = global.fetch
+  const tour = (score: [string, string]) =>
+    '<tour><libelle>Poule 1 - tour n°1 du 20/09/2025</libelle>' +
+    `<scorea>${score[0]}</scorea><scoreb>${score[1]}</scoreb>` +
+    '<lien><![CDATA[renc_id=6490001&is_retour=0&phase=1' +
+    '&equip_1=RIXHEIM+PPA+4&equip_2=MULHOUSE+TT+6&equip_id1=9001&equip_id2=9002' +
+    '&clubnum_1=06680123&clubnum_2=06680456]]></lien></tour>'
+  const dafunker = (tours: string | null) => {
+    global.fetch = jest.fn(async (url: string) => {
+      if (tours === null) throw new TypeError('Network request failed')
+      const body = url.includes('xml_equipe.php')
+        ? '<liste><equipe><libdivision>GE 5 Poule 1</libdivision>' +
+          '<liendivision><![CDATA[cx_poule=4242&D1=198609]]></liendivision></equipe></liste>'
+        : url.includes('cx_poule=4242') ? `<liste>${tours}</liste>` : '<liste/>'
+      return { ok: true, text: async () => body }
+    }) as never
+  }
+
+  beforeEach(() => {
+    mockData.setGameScore.mockClear()
+    // An FFTT division, known to dafunker by its id.
+    mockData.divisions = [
+      { id: '198609', phaseId: 'ph1', displayName: 'GE 5', rank: 5, playersPerGame: 4, isArchived: false },
+    ]
+    mockData.groups = [{ id: 'grp1', divisionId: '198609', number: 1, teamIds: ['t1', 't2'], isArchived: false }]
+  })
+  afterEach(() => { global.fetch = realFetch })
+
+  it('fills the fields with the published score, saved only on « Enregistrer »', async () => {
+    dafunker(tour(['10', '4']))
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByText('Saisir le résultat'))
+    fireEvent.press(screen.getByTestId('score-fftt'))
+    await waitFor(() => expect(screen.getByTestId('score-fftt-status').props.children)
+      .toContain('Score publié par la FFTT : 10 – 4'))
+    expect(screen.getByTestId('score-home').props.value).toBe('10')
+    expect(screen.getByTestId('score-away').props.value).toBe('4')
+    expect(mockData.setGameScore).not.toHaveBeenCalled()
+    fireEvent.press(screen.getByTestId('score-save'))
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 10, away: 4 })
+  })
+
+  it('says when the FFTT has not published it yet', async () => {
+    dafunker(tour(['', '']))
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByText('Saisir le résultat'))
+    fireEvent.press(screen.getByTestId('score-fftt'))
+    await waitFor(() => expect(screen.getByTestId('score-fftt-status').props.children)
+      .toBe("La FFTT n'a pas encore publié ce résultat."))
+  })
+
+  it('says when there is no network', async () => {
+    dafunker(null)
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByText('Saisir le résultat'))
+    fireEvent.press(screen.getByTestId('score-fftt'))
+    await waitFor(() => expect(screen.getByTestId('score-fftt-status').props.children)
+      .toContain('La FFTT ne répond pas'))
+  })
+
+  it('is not offered outside an FFTT poule', () => {
+    mockData.divisions = [{ id: 'd1', phaseId: 'ph1', displayName: 'GE 5', rank: 5, playersPerGame: 4, isArchived: false }]
+    mockData.groups = [{ id: 'grp1', divisionId: 'd1', number: 1, teamIds: ['t1', 't2'], isArchived: false }]
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByText('Saisir le résultat'))
+    expect(screen.queryByTestId('score-fftt')).toBeNull()
+  })
+})

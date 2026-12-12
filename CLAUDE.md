@@ -468,6 +468,35 @@ invisible dans le diff comme dans la revue.
   total), la division lue par la journée et la poule — testé sur un SQLite
   migré (`scoreTotal.test.ts`), une jointure ne se vérifiant pas sur un faux.
 
+### Résultats FFTT (#804)
+- **Un résultat se saisit ou s'importe, et l'un ne remplace pas l'autre en
+  silence.** La FFTT publie le score sur le point d'accès que lit déjà
+  l'import du calendrier (`xml_result_equ.php`, `scorea` / `scoreb`, ou
+  `res_1` / `res_2` dans le lien) ; l'import du calendrier l'ignore toujours.
+- **Deux entrées.** Dans la saisie du score (`GameScoreDialog` sur le web,
+  `GameScoreSheet` dans l'app — donc partout où l'en-tête d'un match l'ouvre,
+  la matrice des Journées comprise), « Récupérer depuis la FFTT » **remplit
+  les champs** ; rien n'est écrit avant « Enregistrer ». Sur Journées (web),
+  « Résultats FFTT » (`ImportFfttResultsModal`) revoit tous les résultats
+  publiés des poules où le membre dirige une équipe, puis les écrit.
+- **Un blanc se remplit ; un score saisi autrement est montré**, et remplacé
+  seulement si on le demande — la règle des dates (#289). **Un score qui ne
+  tient pas le total de la division (#801) n'est jamais écrit** : un forfait
+  s'y publie souvent ainsi, et l'API le refuserait.
+- **Rien de neuf côté API** : chaque résultat passe par `POST
+  /games/:id/score`, sous `mayEnterScore` et le contrôle du total, comme une
+  saisie. La revue ne propose que les matchs que le membre peut saisir : les
+  autres rencontres d'une poule sont l'affaire d'autres clubs.
+- `src/lib/ffttResults.ts` est la seule dérivation, **sans DOM** (le scanner
+  de #555), partagée par le web et l'app : l'app lit la FFTT depuis le
+  téléphone comme le web depuis le navigateur (la FFTT bloque Cloudflare). Le
+  rapprochement est celui de l'import du calendrier — l'id FFTT du match,
+  sinon la paire d'équipes sur la journée — et un match « miroir » reçoit le
+  score retourné. La poule se trouve par `xml_equipe.php`, sinon par son id
+  FFTT ; pas de repli sur apiv2, dont la requête ne porte aucun score.
+- **Poules FFTT seulement** (`isFfttResultsGroup`) : une division de l'AGR, ou
+  créée à la main, n'a pas d'id que dafunker connaisse.
+
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci
   lit toute la phase pour une seule.** Demande d'un capitaine : le planning

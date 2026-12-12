@@ -2319,7 +2319,8 @@ app.post('/fftt/games-preview', async (c) => {
 // POST /games/import — re-fetches from FFTT (never trusts a client list),
 // auto-creates missing opponent clubs/teams, and inserts the games not
 // already present (matched by FFTT match id, or same pairing on the same
-// journée for manually created ones). Scores are not imported (#231); manual
+// journée for manually created ones). Scores are not imported here (#231) —
+// results come from « Résultats FFTT » (#804), through /games/:id/score; manual
 // game times are never touched. Each game owns its own date (#271); a
 // journée's (match_day's) date is derived — recomputed from its games by
 // matchDayDateRecomputeStmt — so a round staggered across several real dates
