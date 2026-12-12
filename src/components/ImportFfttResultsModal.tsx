@@ -4,7 +4,7 @@ import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { ffttResultLines, type FfttResultLine } from '@/lib/ffttResults'
-import { formatScore, gameScoreTotal, mayEnterScore } from '@/lib/gameScore'
+import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
 import type { Game } from '@/types'
 
@@ -22,9 +22,11 @@ type State =
  * (the dates' rule, #289); a score the division's total cannot hold (#801) is
  * listed and never written.
  *
- * Only the games the viewer may score (`mayEnterScore`) are offered: a
- * poule's other fixtures are other clubs' business. Each result is written by
- * `setGameScore`, i.e. `POST /games/:id/score`, which checks both again.
+ * Every fixture of the poule, the other clubs' included (#806): its standings
+ * are computed from the scores we hold, so they need all of them, and a
+ * captain of an FFTT poule may write them (`mayEnterPoolScore`). Each result
+ * is written by `setGameScore`, i.e. `POST /games/:id/score`, which checks the
+ * rule and the total again.
  */
 export function ImportFfttResultsModal({ groupIds, context, onClose }: {
   groupIds: string[]
@@ -45,8 +47,16 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
     fetchFfttResults(groupIds).then((results) => {
       if (cancelled) return
       if (!results) return setState({ phase: 'unreachable' })
-      const scorable = games.filter((g) => !!user && mayEnterScore(user,
-        teams.filter((t) => t.id === g.homeTeamId || t.id === g.awayTeamId)))
+      const groupOf = new Map(matchDays.map((m) => [m.id, m.groupId]))
+      const scorable = games.filter((g) => {
+        const groupId = groupOf.get(g.matchDayId)
+        return !!user && !!groupId && groupIds.includes(groupId) && mayEnterPoolScore(
+          user,
+          teams.filter((t) => t.id === g.homeTeamId || t.id === g.awayTeamId),
+          // The poules handed here are the FFTT's (`isFfttResultsGroup`).
+          { teams: teams.filter((t) => t.groupId === groupId), fftt: true },
+        )
+      })
       const lines = ffttResultLines(results, scorable, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
       setState({ phase: 'review', lines: sortLines(lines, matchDays) })
     })
@@ -102,7 +112,7 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
           {state.phase === 'review' && (
             <>
               {of.new.length === 0 && of.differs.length === 0 && (
-                <p role="status">Aucun nouveau résultat publié par la FFTT pour vos matchs.</p>
+                <p role="status">Aucun nouveau résultat publié par la FFTT pour ces poules.</p>
               )}
 
               {of.new.length > 0 && (

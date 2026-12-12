@@ -526,6 +526,40 @@ invisible dans le diff comme dans la revue.
   `setGameSelection(gameId, teamId, …)` sur le web, `(teamId, gameId, …)` dans
   l'app.
 
+### Classement d'une poule (#806)
+- **Calculé à partir des scores en base, pas lu chez la FFTT** : il dit
+  exactement ce que l'app sait, et un score saisi à la table compte dès qu'il
+  est enregistré. `poolStandings` (`src/lib/poolStandings.ts`, sans DOM) est
+  la seule dérivation, web et app ; les équipes sont la composition de la
+  poule (`teamIds`, #422).
+- **Victoire 3, nul 2, défaite 1** (forfait 0, mais un score seul ne le dit
+  pas — la FFTT le publie hors du total, et #804 ne l'écrit jamais). Égalité :
+  les points des rencontres entre équipes à égalité, puis leur quotient de
+  parties entre elles, puis le quotient sur toute la poule ; un sous-ensemble
+  encore à égalité se départage de nouveau entre ses seules équipes. Manches
+  et points-jeu n'existent pas dans un score : au-delà, le rang est partagé.
+- **Les rencontres jouées sans score sont comptées et dites** (« 3
+  rencontres jouées n'ont pas encore de résultat ») : un classement qui les
+  sauterait en silence se lirait comme complet.
+- **Poules FFTT seulement** (`hasStandings`) : l'AGR compte à sa façon, et
+  sans API ses poules n'ont que les résultats que leurs clubs ont saisis.
+- **Les autres rencontres de la poule s'écrivent** (`mayEnterPoolScore`) : un
+  classement calculé les demande toutes. Qui dirige une équipe d'une poule
+  FFTT peut écrire le score de n'importe laquelle de ses rencontres — c'est
+  « Résultats FFTT » qui les importe, sur Journées comme sur le classement.
+  Pas à l'AGR : là, un résultat reste celui de ses deux clubs. La saisie à la
+  main (`GameResult`) reste offerte aux deux côtés seuls (`mayEnterScore`).
+  L'API lit les équipes de la poule par `teams.group_id` (#577), seulement
+  quand les deux côtés n'admettent pas déjà l'appelant ; testé sur un SQLite
+  migré (`poolScore.test.ts`).
+- **Où** : sur la fiche équipe (web et app), la poule de la phase à l'écran,
+  l'équipe mise en avant ; sur Journées (web), « Classement » ouvre un tableau
+  par équipe du club. Chacun offre « Résultats FFTT » à qui peut importer
+  (`mayImportPoolResults`). Dans l'app, l'import ne remplit que les blancs :
+  un score contredit par la FFTT est compté, gardé, et se revoit sur le site.
+- Sur un téléphone, le web masque V / N / D ; l'app ne les montre pas
+  (rang, équipe, points, joués, parties) mais VoiceOver les lit sur la ligne.
+
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci
   lit toute la phase pour une seule.** Demande d'un capitaine : le planning

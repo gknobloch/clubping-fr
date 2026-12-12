@@ -28,6 +28,7 @@ import { Screen, contentWidth } from '@/components/Screen'
 import { ClubLogo } from '@/components/ClubLogo'
 import { TeamColorBadge } from '@/components/TeamColorBadge'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
+import { PoolStandings } from '@/components/PoolStandings'
 import { MODAL_ORIENTATIONS } from '@/components/Sheet'
 import type { Player } from '@shared/types'
 import { fonts } from '@/constants/typography'
@@ -318,6 +319,9 @@ export function TeamDetail({
             ))}
           </View>
         ) : null}
+
+        {/* The poule's standings (#806), computed from the scores we hold. */}
+        {group ? <PoolStandings key={group.id} groupId={group.id} highlightTeamId={team.id} /> : null}
 
         {/* All matches for this team (phase switcher lives on the target screen) */}
         {hasGames && (

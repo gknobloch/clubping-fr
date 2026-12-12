@@ -16,7 +16,7 @@ import { groupNameTaken, normalizeGroupName } from '../../src/lib/memberGroups'
 import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEventUid } from '../../src/lib/trainings'
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
-import { isScoreValue, mayEnterScore, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
+import { isScoreValue, mayEnterPoolScore, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
 import {
   fixtureOverride, mayAnswerOnFixture, mayManageTeam,
   type AuthorityPlayer, type AuthorityTeam, type AuthorityViewer,
@@ -7051,6 +7051,9 @@ app.patch('/games/:id', async (c) => {
  * to clear it. A captain or club admin of either side may (`mayEnterScore`),
  * which is not the rule of PATCH /games/:id — moving a fixture is the club's
  * business, but the captain is the one at the table when the score is known.
+ * In an FFTT poule, so may whoever runs another team of it (#806): its
+ * standings are computed from every fixture's score, imported from the FFTT
+ * by a captain of the poule (`mayEnterPoolScore`).
  */
 app.post('/games/:id/score', async (c) => {
   const id = c.req.param('id')
@@ -7059,26 +7062,38 @@ app.post('/games/:id/score', async (c) => {
   if (!b || (!clearing && !(isScoreValue(b.homeScore) && isScoreValue(b.awayScore)))) {
     return c.json({ error: 'invalid_params' }, 400)
   }
+  const fixture = await c.env.DB.prepare(
+    `SELECT m.group_id AS group_id, d.players_per_game AS players_per_game,
+            coalesce(co.federation_id, 'fftt') AS federation_id
+       FROM games g
+       JOIN match_days m ON m.id = g.match_day_id
+       LEFT JOIN groups gr ON gr.id = m.group_id
+       LEFT JOIN divisions d ON d.id = gr.division_id
+       LEFT JOIN competitions co ON co.id = d.competition_id
+      WHERE g.id = ?`,
+  ).bind(id).first<{ group_id: string; players_per_game: number | null; federation_id: string }>()
+  if (!fixture) return c.json(notFound, 404)
   const viewer = authorityViewer(c)
   if (viewer) {
     const teams = await fixtureTeams(c.env.DB, id)
     if (!teams.length) return c.json(notFound, 404)
-    if (!mayEnterScore(viewer, teams)) return c.json(notAllowed, 403)
+    // The poule's teams, read only when the fixture's own sides do not
+    // already admit the viewer — the common case costs no second query.
+    const fftt = fixture.federation_id === 'fftt'
+    const poolTeams = fftt && !mayEnterPoolScore(viewer, teams, { teams: [], fftt })
+      ? (await c.env.DB.prepare(
+          'SELECT id, club_id, captain_id FROM teams WHERE group_id = ?',
+        ).bind(fixture.group_id).all<{ id: string; club_id: string; captain_id: string | null }>())
+          .results.map((t) => ({ id: t.id, clubId: t.club_id, captainId: t.captain_id ?? '' }))
+      : []
+    if (!mayEnterPoolScore(viewer, teams, { teams: poolTeams, fftt })) return c.json(notAllowed, 403)
   }
   // A result adds up to the games its division plays (#801): 3 of 14 and 11
   // of 14, never 3 and 10. The screens deduce the other half and refuse a
   // wrong total; this is the net. A division of a format we do not know is
   // checked by nothing, as on the screens.
   if (!clearing) {
-    const division = await c.env.DB.prepare(
-      `SELECT d.players_per_game AS players_per_game
-         FROM games g
-         JOIN match_days m ON m.id = g.match_day_id
-         JOIN groups gr ON gr.id = m.group_id
-         JOIN divisions d ON d.id = gr.division_id
-        WHERE g.id = ?`,
-    ).bind(id).first<{ players_per_game: number | null }>()
-    const total = scoreTotalFor(division?.players_per_game)
+    const total = scoreTotalFor(fixture.players_per_game)
     if (!scoreFitsTotal({ home: b.homeScore as number, away: b.awayScore as number }, total)) {
       return c.json({ error: 'score_total', total }, 400)
     }
