@@ -20,6 +20,7 @@ import { CaptainSelectionSheet } from '@/components/CaptainSelectionSheet'
 import { MatchSheet } from '@/components/MatchSheet'
 import { ShareGameSheet } from '@/components/ShareGameSheet'
 import { GameResult } from '@/components/GameResult'
+import { PlayedLineup } from '@/components/PlayedLineup'
 import { buildMatchEvent } from '@/utils/calendar'
 import { openMatchInCalendar } from '@/utils/addToCalendar'
 import { gameDate, gameTime, isSlotConfirmed, playersCommittedElsewhere } from '@/utils/matchdays'
@@ -339,6 +340,10 @@ export function MatchDetail({
               />
             ))}
           </View>
+
+          {/* Who played, from the FFTT's sheet (#807) — keyed on the game, so a
+              sheet read for one match does not follow a swipe to the next. */}
+          <PlayedLineup key={`played-${game.id}`} game={game} team={team} date={thisGameDate} />
 
           {/* Compose (captain / club-admin) */}
           {canManage && !gameDatePast && (

@@ -28,15 +28,31 @@ const CLUB_TEAMS_XML =
   '<liendivision><![CDATA[cx_poule=4242&D1=198609&organisme_pere=14]]></liendivision></equipe>' +
   '</liste>'
 
-/** Stub `fetch` as dafunker answering with these rencontres; null: no network. */
-export function stubDafunker(tours: string[] | null) {
+/**
+ * A rencontre's sheet as xml_chp_renc.php prints it: side A first, which is
+ * not necessarily the home side (#807). Each player wins their first single.
+ */
+export function sheet(a: { team: string; score: number; players: string[] }, b: { team: string; score: number; players: string[] }) {
+  const rows = Array.from({ length: Math.max(a.players.length, b.players.length) }, (_, i) =>
+    `<joueur><xja>${a.players[i] ?? ''}</xja><xca>M 1500pts</xca><xjb>${b.players[i] ?? ''}</xjb><xcb>M 1500pts</xcb></joueur>`)
+  const games = a.players.map((name, i) =>
+    `<partie><ja>${name}</ja><scorea>1</scorea><jb>${b.players[i] ?? ''}</jb><scoreb>-</scoreb><detail>05 05 05</detail></partie>`)
+  return '<?xml version="1.0" encoding="ISO-8859-1"?><liste>' +
+    `<resultat><equa>${a.team}</equa><equb>${b.team}</equb><resa>${a.score}</resa><resb>${b.score}</resb></resultat>` +
+    rows.join('') + games.join('') + '</liste>'
+}
+
+/** Stub `fetch` as dafunker answering with these rencontres (and this sheet); null: no network. */
+export function stubDafunker(tours: string[] | null, gameSheet?: string) {
   const fetchMock = vi.fn(async (url: string) => {
     if (tours === null) throw new TypeError('Failed to fetch')
-    const body = url.includes('xml_equipe.php')
-      ? CLUB_TEAMS_XML
-      : url.includes('cx_poule=4242')
-        ? `<?xml version="1.0" encoding="ISO-8859-1"?><liste>${tours.join('')}</liste>`
-        : '<liste/>'
+    const body = url.includes('xml_chp_renc.php')
+      ? gameSheet ?? '<liste/>'
+      : url.includes('xml_equipe.php')
+        ? CLUB_TEAMS_XML
+        : url.includes('cx_poule=4242')
+          ? `<?xml version="1.0" encoding="ISO-8859-1"?><liste>${tours.join('')}</liste>`
+          : '<liste/>'
     return { ok: true, text: async () => body } as Response
   })
   vi.stubGlobal('fetch', fetchMock)

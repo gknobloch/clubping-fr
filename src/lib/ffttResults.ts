@@ -251,26 +251,30 @@ export interface FfttGameResult {
   score: GameScore
 }
 
+/** Which FFTT rencontre one of our games is, and whether we hold it the other way round. */
+export interface FfttFixtureMatch {
+  gameId: string
+  fixture: FfttResultFixture
+  /** Our home side is the FFTT's away side — a « miroir » flipped at import (#793). */
+  flipped: boolean
+}
+
+type MatchContext = {
+  groupId: string
+  phaseId: string
+  matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
+  games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
+  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId'>[]
+  clubs: Pick<Club, 'id' | 'affiliationNumber'>[]
+}
+
 /**
- * Lay a poule's FFTT scores on our games, the calendar import's way (#289):
- * by FFTT match id, else by the pairing on the same journée. The FFTT side is
- * our team when the ids line up (an FFTT-imported team), else by club and
- * team number in the phase — the import's own fallback (#275).
- *
- * A game we hold the other way round — a « miroir » flipped at import (#793)
- * — gets the score flipped with it: our home side gets its own points.
+ * Find our game for each FFTT rencontre of a poule, the calendar import's way
+ * (#289): by FFTT match id, else by the pairing on the same journée. The FFTT
+ * side is our team when the ids line up (an FFTT-imported team), else by club
+ * and team number in the phase — the import's own fallback (#275).
  */
-export function matchFfttResults(
-  fixtures: FfttResultFixture[],
-  ctx: {
-    groupId: string
-    phaseId: string
-    matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
-    games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
-    teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId'>[]
-    clubs: Pick<Club, 'id' | 'affiliationNumber'>[]
-  },
-): FfttGameResult[] {
+export function matchFfttFixtures(fixtures: FfttResultFixture[], ctx: MatchContext): FfttFixtureMatch[] {
   const groupMatchDays = ctx.matchDays.filter((m) => m.groupId === ctx.groupId)
   const mdIds = new Set(groupMatchDays.map((m) => m.id))
   const groupGames = ctx.games.filter((g) => mdIds.has(g.matchDayId))
@@ -289,7 +293,6 @@ export function matchFfttResults(
 
   const seen = new Set<string>()
   return fixtures.flatMap((f) => {
-    if (!f.score) return []
     const homeId = resolve(f.home)
     const awayId = resolve(f.away)
     const md = groupMatchDays.find((m) => m.number === f.round)
@@ -302,7 +305,20 @@ export function matchFfttResults(
     if (!game || seen.has(game.id)) return []
     seen.add(game.id)
     const flipped = !!homeId && !!awayId && game.homeTeamId === awayId && game.awayTeamId === homeId
-    return [{ gameId: game.id, score: flipped ? { home: f.score.away, away: f.score.home } : f.score }]
+    return [{ gameId: game.id, fixture: f, flipped }]
+  })
+}
+
+/**
+ * Lay a poule's FFTT scores on our games (`matchFfttFixtures`). A game we hold
+ * the other way round gets the score flipped with it: our home side gets its
+ * own points.
+ */
+export function matchFfttResults(fixtures: FfttResultFixture[], ctx: MatchContext): FfttGameResult[] {
+  return matchFfttFixtures(fixtures, ctx).flatMap(({ gameId, fixture, flipped }) => {
+    const score = fixture.score
+    if (!score) return []
+    return [{ gameId, score: flipped ? { home: score.away, away: score.home } : score }]
   })
 }
 
