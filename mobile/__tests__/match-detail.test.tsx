@@ -579,3 +579,27 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     expect(screen.queryByTestId('played-fetch')).toBeNull()
   })
 })
+
+// On a tablet the screen is wide enough for two columns (#820): the match and
+// who answered on the left, the line-up and its sheets on the right.
+describe("Détail d'un match — deux colonnes sur une tablette", () => {
+  const layoutAt = (width: number) =>
+    fireEvent(screen.getByTestId('match-scroll'), 'layout', { nativeEvent: { layout: { width, height: 900, x: 0, y: 0 } } })
+
+  it('keeps one column on a phone', () => {
+    render(<MatchDetailScreen />)
+    layoutAt(390)
+    expect(screen.queryByTestId('match-columns')).toBeNull()
+    expect(screen.getByTestId('match-sheet-open')).toBeTruthy()
+  })
+
+  it('splits once two columns fit', () => {
+    render(<MatchDetailScreen />)
+    layoutAt(1032)
+    const left = screen.getByTestId('match-column-left')
+    const right = screen.getByTestId('match-column-right')
+    expect(within(left).getByText('Disponibilités')).toBeTruthy()
+    expect(within(right).getByTestId('match-sheet-open')).toBeTruthy()
+    expect(within(left).queryByTestId('match-sheet-open')).toBeNull()
+  })
+})

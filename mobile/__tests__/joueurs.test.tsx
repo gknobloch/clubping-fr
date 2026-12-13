@@ -164,6 +164,20 @@ describe('Joueurs — la fiche à côté de la liste (#466)', () => {
     expect(screen.getByText(PLACEHOLDER)).toBeTruthy()
   })
 
+  // #820: a member who is on the list opens on their own fiche — the tap the
+  // invitation nearly always asked for. Only theirs: the admin above is not
+  // on it, and is still asked.
+  it('opens on the viewer’s own fiche when the list holds them', () => {
+    mockAuth.user = { id: 'p1', role: 'player', isPlayer: true, clubId: 'c1' }
+    setWindowSize(TABLET_SMALL)
+
+    render(<JoueursScreen />, { metrics: TABLET })
+
+    expect(screen.queryByText(PLACEHOLDER)).toBeNull()
+    expect(screen.getByText(FICHE_SECTION)).toBeTruthy()
+    expect(screen.getByTestId('player-row-p1').props.accessibilityState).toEqual({ selected: true })
+  })
+
   it('shows the fiche beside the list instead of over it', () => {
     signIn('club_admin')
     setWindowSize(TABLET_SMALL)

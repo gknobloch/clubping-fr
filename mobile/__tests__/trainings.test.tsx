@@ -146,6 +146,17 @@ describe('la liste des séances', () => {
     render(<TrainingsScreen />)
     expect(screen.queryByTestId('training-cancel-t-mardi-2026-09-29')).toBeNull()
   })
+  // Two days side by side once the screen is wide enough (#820), as the
+  // accueil shows its sessions two to a page.
+  it('range les jours sur deux colonnes quand elles tiennent', () => {
+    render(<TrainingsScreen />)
+    const layoutAt = (width: number) => fireEvent(screen.getByTestId('trainings-list'), 'layout',
+      { nativeEvent: { layout: { width, height: 900, x: 0, y: 0 } } })
+    layoutAt(390)
+    expect(screen.queryByTestId('trainings-grid')).toBeNull()
+    layoutAt(1032)
+    expect(within(screen.getByTestId('trainings-grid')).getByTestId('training-t-mardi-2026-09-29')).toBeTruthy()
+  })
 })
 
 describe('la liste, dix par dix', () => {
