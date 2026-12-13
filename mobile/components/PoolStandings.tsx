@@ -8,14 +8,21 @@ import { fonts } from '@/constants/typography'
 import { getTeamName } from '@/utils/roles'
 import { todayIso } from '@/utils/weeks'
 import { fetchTextFromBrowser } from '@shared/lib/ffttClient'
-import { fetchFfttResults, ffttResultLines, mayImportPoolResults } from '@shared/lib/ffttResults'
-import { gameScoreTotal } from '@shared/lib/gameScore'
+import { fetchFfttResults, ffttResultLines, mayImportPoolResults, type FfttResultLine } from '@shared/lib/ffttResults'
+import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
 import { hasStandings, poolStandings } from '@shared/lib/poolStandings'
 import { poolTitle } from '@shared/lib/poolLabel'
+import type { Game } from '@shared/types'
 
 type Import =
   | { state: 'idle' | 'loading' | 'unreachable' }
-  | { state: 'done'; written: number; kept: number }
+  | {
+    state: 'done'
+    written: number
+    /** Scores entered otherwise than the FFTT's, shown until replaced. */
+    differs: FfttResultLine<Game>[]
+    replaced: number
+  }
 
 /**
  * A poule's standings (#806), computed from the scores we hold — the web's
@@ -24,8 +31,9 @@ type Import =
  * fixtures still lack a score, and offers to fetch them from the FFTT to
  * whoever runs a team of the poule (`mayImportPoolResults`).
  *
- * The phone's import fills blanks only: a score the FFTT contradicts is
- * counted and kept, and replacing it is a review — the web's.
+ * A blank fills; a score entered otherwise is shown — ours struck through,
+ * the FFTT's beside it — and replaced only when asked (#812), the web
+ * review's rule: one « Les remplacer par le score de la FFTT » for them all.
  */
 export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   groupId: string
@@ -57,8 +65,16 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     const lines = ffttResultLines(results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
     const fresh = lines.filter((l) => l.status === 'new')
     for (const line of fresh) void setGameScore(line.game.id, line.score)
-    setFetch({ state: 'done', written: fresh.length, kept: lines.filter((l) => l.status === 'differs').length })
+    setFetch({ state: 'done', written: fresh.length, differs: lines.filter((l) => l.status === 'differs'), replaced: 0 })
   }
+
+  const replaceDiffering = () => {
+    if (fetch.state !== 'done') return
+    for (const line of fetch.differs) void setGameScore(line.game.id, line.score)
+    setFetch({ ...fetch, differs: [], replaced: fetch.replaced + fetch.differs.length })
+  }
+
+  const fixtureOf = (game: Game) => `${nameOf(game.homeTeamId)} – ${nameOf(game.awayTeamId)}`
 
   const note = standings.missing > 0
     ? `${standings.missing === 1 ? '1 rencontre jouée n’a' : `${standings.missing} rencontres jouées n’ont`} pas encore de résultat : le classement ne ${standings.missing === 1 ? 'la' : 'les'} compte pas.`
@@ -70,8 +86,8 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
       ? [
         fetch.written === 0 ? 'Aucun nouveau résultat.'
           : fetch.written === 1 ? '1 résultat importé.' : `${fetch.written} résultats importés.`,
-        ...(fetch.kept > 0
-          ? [`${fetch.kept === 1 ? '1 résultat saisi autrement que la FFTT, gardé' : `${fetch.kept} résultats saisis autrement que la FFTT, gardés`} — à revoir sur le site.`]
+        ...(fetch.replaced > 0
+          ? [fetch.replaced === 1 ? '1 résultat remplacé par celui de la FFTT.' : `${fetch.replaced} résultats remplacés par ceux de la FFTT.`]
           : []),
       ].join(' ')
       : null
@@ -126,6 +142,37 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
           {importStatus ? (
             <Text style={styles.importStatus} testID="pool-standings-import-status">{importStatus}</Text>
           ) : null}
+          {fetch.state === 'done' && fetch.differs.length > 0 ? (
+            <View style={styles.differs} testID="pool-standings-differs">
+              <Text style={styles.differsTitle}>
+                {fetch.differs.length === 1
+                  ? '1 résultat saisi autrement que la FFTT'
+                  : `${fetch.differs.length} résultats saisis autrement que la FFTT`}
+              </Text>
+              {fetch.differs.map((line) => (
+                <View
+                  key={line.game.id}
+                  style={styles.differsRow}
+                  testID={`pool-standings-differs-${line.game.id}`}
+                  accessible
+                  accessibilityLabel={`${fixtureOf(line.game)} : ${line.stored ? formatScore(line.stored) : '—'} enregistré, ${formatScore(line.score)} à la FFTT`}
+                >
+                  <Text style={styles.differsFixture} numberOfLines={2}>{fixtureOf(line.game)}</Text>
+                  {line.stored ? <Text style={styles.differsStored}>{formatScore(line.stored)}</Text> : null}
+                  <Text style={styles.differsScore}>{formatScore(line.score)}</Text>
+                </View>
+              ))}
+              <TouchableOpacity
+                style={styles.importBtn}
+                onPress={replaceDiffering}
+                accessibilityRole="button"
+                testID="pool-standings-replace"
+              >
+                <Ionicons name="swap-horizontal-outline" size={18} color={colors.accent} />
+                <Text style={styles.importTxt}>Les remplacer par le score de la FFTT</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -162,4 +209,12 @@ const styles = StyleSheet.create({
   importBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 44 },
   importTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.accent },
   importStatus: { fontSize: 13, color: colors.textPrimary },
+  differs: { gap: 4, paddingTop: 6 },
+  differsTitle: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  differsRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  differsFixture: { flex: 1, minWidth: 0, fontSize: 13, color: colors.textPrimary },
+  differsStored: {
+    fontSize: 13, color: colors.textSecondary, textDecorationLine: 'line-through', fontVariant: ['tabular-nums'],
+  },
+  differsScore: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.textPrimary, fontVariant: ['tabular-nums'] },
 })

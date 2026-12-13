@@ -388,6 +388,40 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 })
   })
 
+  it('shows a score entered otherwise, and replaces it only when asked (#812)', async () => {
+    mockAuth.user = asUser(captain)
+    // The FFTT has Rixheim 3 – Mulhouse 6 at 9–5; we hold 10–4.
+    global.fetch = jest.fn(async (url: string) => {
+      const body = url.includes('xml_equipe.php')
+        ? '<liste><equipe><libdivision>GE 5 Poule 1</libdivision>' +
+          '<liendivision><![CDATA[cx_poule=4242&D1=198609]]></liendivision></equipe></liste>'
+        : url.includes('cx_poule=4242')
+          ? '<liste><tour><libelle>Poule 1 - tour n°1 du 20/09/2025</libelle><scorea>9</scorea><scoreb>5</scoreb>' +
+            '<lien><![CDATA[renc_id=6490001&is_retour=0&phase=1&equip_1=RIXHEIM+PPA+3&equip_2=MULHOUSE+TT+6' +
+            '&equip_id1=9001&equip_id2=9002&clubnum_1=06680123&clubnum_2=06680456]]></lien></tour>' +
+            '<tour><libelle>Poule 1 - tour n°2 du 04/10/2025</libelle><scorea>6</scorea><scoreb>8</scoreb>' +
+            '<lien><![CDATA[renc_id=6490002&is_retour=0&phase=1&equip_1=MULHOUSE+TT+6&equip_2=KEMBS+TT+1' +
+            '&equip_id1=9002&equip_id2=9003&clubnum_1=06680456&clubnum_2=06680789]]></lien></tour></liste>'
+          : '<liste/>'
+      return { ok: true, text: async () => body }
+    }) as never
+    render(<TeamDetailScreen />)
+    fireEvent.press(screen.getByTestId('pool-standings-import'))
+    await waitFor(() => expect(screen.getByTestId('pool-standings-differs')).toBeTruthy())
+
+    // The blank fills; ours stays until asked, struck through beside the FFTT's.
+    expect(mockData.setGameScore.mock.calls).toEqual([['gm2', { home: 6, away: 8 }]])
+    expect(screen.getByText('1 résultat saisi autrement que la FFTT')).toBeTruthy()
+    expect(screen.getByTestId('pool-standings-differs-gm1').props.accessibilityLabel)
+      .toBe('Rixheim PPA 3 – Mulhouse TT 6 : 10 – 4 enregistré, 9 – 5 à la FFTT')
+
+    fireEvent.press(screen.getByTestId('pool-standings-replace'))
+    expect(mockData.setGameScore).toHaveBeenLastCalledWith('gm1', { home: 9, away: 5 })
+    expect(screen.queryByTestId('pool-standings-differs')).toBeNull()
+    expect(screen.getByTestId('pool-standings-import-status').props.children)
+      .toBe('1 résultat importé. 1 résultat remplacé par celui de la FFTT.')
+  })
+
   it('offers no import to a teammate', () => {
     render(<TeamDetailScreen />)
     expect(screen.getByTestId('pool-standings')).toBeTruthy()
