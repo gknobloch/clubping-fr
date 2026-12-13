@@ -683,6 +683,29 @@ invisible dans le diff comme dans la revue.
   ou cinq journées et la feuille invite à le tourner ; couché, sept tiennent.
   Sur le web, une section de la fiche équipe.
 
+### Tablette : un volet qui s'ouvre sur quelque chose, deux colonnes (#820)
+- **Équipes et Joueurs ne s'ouvrent plus sur « Choisissez… »** quand une
+  réponse s'impose : Équipes sur l'équipe du membre dans la phase à l'écran,
+  sinon l'équipe 1 du club (`paneDefault`, `utils/paneSelection.ts`) ;
+  Joueurs sur **sa propre fiche seulement** — le premier nom de l'alphabet
+  n'est personne en particulier (#466), donc un administrateur qui ne joue pas
+  est encore invité à choisir. Un administrateur général, dont la liste est
+  celle de tous les clubs, aussi.
+- **Le défaut se dérive, il ne s'écrit pas dans la route** : un choix du
+  membre est celui de la route et l'emporte ; le défaut revient quand ce choix
+  ne nomme plus une ligne de la liste (une autre phase, une équipe
+  supprimée). Joueurs le calcule avant la recherche, sinon la fiche
+  changerait à chaque lettre tapée, et l'amène une fois dans la vue.
+- **L'écran d'un match et Entraînements passent à deux colonnes** dès que la
+  largeur **donnée** à l'écran les tient (`TWO_COLUMNS_MIN_WIDTH`, 760 pt) —
+  mesurée (`onLayout`), pas lue sur la fenêtre : le volet de « Tous les
+  matchs » est plus étroit que la fenêtre où il est. Le match : en-tête,
+  points et disponibilités à gauche ; avertissements de composition, « Qui a
+  joué », composer, feuille de match à droite. Le balayage d'un match à
+  l'autre est inchangé. Entraînements : les jours deux par deux, comme
+  l'accueil montre ses séances. Une colonne plus large aurait étiré chaque
+  ligne — un nom à un bout, sa réponse à l'autre.
+
 ### Lieu d'un match (#611)
 - **Là où l'on regarde un match, on voit où il se joue, en entier** : le nom
   de la salle, puis l'adresse, et un toucher ouvre le plan — Plans sur iOS,

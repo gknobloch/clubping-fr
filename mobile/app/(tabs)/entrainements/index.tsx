@@ -3,6 +3,7 @@ import { Alert, ScrollView, View, Text, StyleSheet, RefreshControl, TouchableOpa
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { Screen, contentWidth } from '@/components/Screen'
+import { CONTENT_MAX_WIDTH, TWO_COLUMNS_MIN_WIDTH } from '@/constants/layout'
 import { TrainingCard, CancelTrainingSheet } from '@/components/TrainingCard'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
@@ -47,6 +48,16 @@ export default function TrainingsScreen() {
   const occurrences = upcomingOccurrences(data, clubId, today)
   // Ten at a time (#608): a weekly slot alone is fifty evenings a year.
   const [limit, setLimit] = useState(LIST_PAGE_SIZE)
+  // Two days side by side on a tablet (#820), as the accueil shows its
+  // sessions two to a page: one column of 640 pt left half a landscape iPad
+  // empty. Measured, like the match screen, rather than read off the window.
+  const [width, setWidth] = useState(0)
+  const twoColumns = width >= TWO_COLUMNS_MIN_WIDTH
+  const PADDING = 16
+  const GUTTER = 16
+  const dayWidth = twoColumns
+    ? (Math.min(width, CONTENT_MAX_WIDTH * 2) - 2 * PADDING - GUTTER) / 2
+    : undefined
 
   const byDate = useMemo(() => {
     const out = new Map<string, TrainingOccurrence[]>()
@@ -63,7 +74,8 @@ export default function TrainingsScreen() {
     <Screen>
       <ScrollView
         testID="trainings-list"
-        contentContainerStyle={[s.scroll, contentWidth()]}
+        contentContainerStyle={[s.scroll, contentWidth(twoColumns ? 2 : 1)]}
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
       >
         {byDate.length === 0 ? (
@@ -73,49 +85,51 @@ export default function TrainingsScreen() {
               : 'Aucune séance à venir.'}
           </Text>
         ) : (
-          byDate.map(([date, list]) => (
-            <View key={date} style={s.day}>
-              <Text style={s.dayTitle}>
-                {date === today ? `Aujourd’hui — ${longDate(date)}` : upperFirst(longDate(date))}
-              </Text>
-              {list.map((o) => {
-                const ids = expectedMemberIds(o.training, groups, users)
-                return (
-                  <TrainingCard
-                    key={occurrenceKey(o.training.id, o.date)}
-                    occurrence={o}
-                    place={placeLabel(trainingAddress(o.training, clubs))}
-                    audience={audienceLabel(o.training, groups)}
-                    expected={sortByName(named.filter((u) => ids.includes(u.id)))}
-                    answers={trainingAvailabilities}
-                    viewerId={user?.id}
-                    // Per series (#608): a guided one's own managers run its dates.
-                    canManage={mayManageSchedule(user, o.training)}
-                    onAddToCalendar={() => offerTrainingCalendar(o, trainingAddress(o.training, clubs))}
-                    onAnswer={(status) => user && setTrainingAvailability(o.training.id, o.date, user.id, status)}
-                    onCancel={() => setCancelling(o)}
-                    onRestore={() => clubId && setTrainingSessionState(clubId, o.training.id, o.date, { cancelled: false })}
-                    // A guided date entered by mistake — asked first, as on the web.
-                    onRemoveDate={() =>
-                      Alert.alert(
-                        `Retirer la séance du ${longDate(o.date)} ?`,
-                        'Les réponses déjà données pour cette date sont retirées avec elle.',
-                        [
-                          // Not « Annuler »: next to « Annuler la séance », it would
-                          // read as the other action.
-                          { text: 'Garder', style: 'cancel' },
-                          {
-                            text: 'Retirer',
-                            style: 'destructive',
-                            onPress: () => clubId && deleteTrainingDate(clubId, o.training.id, o.date),
-                          },
-                        ],
-                      )}
-                  />
-                )
-              })}
-            </View>
-          ))
+          <View style={twoColumns ? s.grid : s.stack} testID={twoColumns ? 'trainings-grid' : undefined}>
+            {byDate.map(([date, list]) => (
+              <View key={date} style={[s.day, dayWidth !== undefined && { width: dayWidth }]}>
+                <Text style={s.dayTitle}>
+                  {date === today ? `Aujourd’hui — ${longDate(date)}` : upperFirst(longDate(date))}
+                </Text>
+                {list.map((o) => {
+                  const ids = expectedMemberIds(o.training, groups, users)
+                  return (
+                    <TrainingCard
+                      key={occurrenceKey(o.training.id, o.date)}
+                      occurrence={o}
+                      place={placeLabel(trainingAddress(o.training, clubs))}
+                      audience={audienceLabel(o.training, groups)}
+                      expected={sortByName(named.filter((u) => ids.includes(u.id)))}
+                      answers={trainingAvailabilities}
+                      viewerId={user?.id}
+                      // Per series (#608): a guided one's own managers run its dates.
+                      canManage={mayManageSchedule(user, o.training)}
+                      onAddToCalendar={() => offerTrainingCalendar(o, trainingAddress(o.training, clubs))}
+                      onAnswer={(status) => user && setTrainingAvailability(o.training.id, o.date, user.id, status)}
+                      onCancel={() => setCancelling(o)}
+                      onRestore={() => clubId && setTrainingSessionState(clubId, o.training.id, o.date, { cancelled: false })}
+                      // A guided date entered by mistake — asked first, as on the web.
+                      onRemoveDate={() =>
+                        Alert.alert(
+                          `Retirer la séance du ${longDate(o.date)} ?`,
+                          'Les réponses déjà données pour cette date sont retirées avec elle.',
+                          [
+                            // Not « Annuler »: next to « Annuler la séance », it would
+                            // read as the other action.
+                            { text: 'Garder', style: 'cancel' },
+                            {
+                              text: 'Retirer',
+                              style: 'destructive',
+                              onPress: () => clubId && deleteTrainingDate(clubId, o.training.id, o.date),
+                            },
+                          ],
+                        )}
+                    />
+                  )
+                })}
+              </View>
+            ))}
+          </View>
         )}
         {occurrences.length > limit && (
           <TouchableOpacity
@@ -144,6 +158,8 @@ export default function TrainingsScreen() {
 const s = StyleSheet.create({
   scroll: { padding: 16, gap: 18 },
   empty: { fontSize: 14, color: colors.textSecondary, textAlign: 'center', paddingVertical: 32 },
+  stack: { gap: 18 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 16, rowGap: 18 },
   day: { gap: 8 },
   dayTitle: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
   moreButton: {

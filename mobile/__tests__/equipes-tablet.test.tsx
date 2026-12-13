@@ -125,12 +125,33 @@ describe('on a phone', () => {
 })
 
 describe('on a tablet', () => {
-  it('opens on the list and an invitation, not on an arbitrary team', () => {
+  // The pane used to open on an invitation whose answer was nearly always the
+  // same tap (#820): it opens on the viewer's own team now.
+  it('opens on the viewer’s own team', () => {
+    mockData.teams = [{ ...team1, playerIds: [], captainId: '' }, { ...team2, playerIds: ['p1'] }, laterTeam]
     setWindowSize(TABLET_SMALL)
 
     render(<EquipesScreen />, { metrics: TABLET })
 
-    expect(screen.getByText(TEAM_2)).toBeTruthy()
+    expect(screen.queryByText(PLACEHOLDER)).toBeNull()
+    expect(screen.getByTestId('team-row-t2').props.accessibilityState).toEqual({ selected: true })
+  })
+
+  it('opens on team 1 for a member who plays in none', () => {
+    mockAuth.user = { id: 'a1', role: 'club_admin', isPlayer: false, clubId: 'c1' } as User
+    setWindowSize(TABLET_SMALL)
+
+    render(<EquipesScreen />, { metrics: TABLET })
+
+    expect(screen.getByTestId('team-row-t1').props.accessibilityState).toEqual({ selected: true })
+  })
+
+  it('still asks a general admin, whose list is every club’s', () => {
+    mockAuth.user = { id: 'ga', role: 'general_admin', isPlayer: false } as User
+    setWindowSize(TABLET_SMALL)
+
+    render(<EquipesScreen />, { metrics: TABLET })
+
     expect(screen.getByText(PLACEHOLDER)).toBeTruthy()
   })
 
@@ -163,19 +184,21 @@ describe('on a tablet', () => {
 
   it('lets go of a team the switcher has left behind', () => {
     // The pane must not go on showing a fiche from a phase that is no longer
-    // on screen — and must find it again on the way back.
+    // on screen — it shows that phase's own default (#820) — and must find
+    // the chosen one again on the way back.
     setWindowSize(TABLET_SMALL)
 
     render(<EquipesScreen />, { metrics: TABLET })
     fireEvent.press(screen.getByTestId('team-row-t2'))
-    expect(screen.queryByText(PLACEHOLDER)).toBeNull()
+    expect(screen.getAllByText(TEAM_2)).toHaveLength(2)
 
     fireEvent.press(screen.getByTestId('icon-chevron-forward'))
-    expect(screen.getByText(PLACEHOLDER)).toBeTruthy()
+    expect(screen.queryByText(TEAM_2)).toBeNull()
+    expect(screen.getByTestId('team-row-t3').props.accessibilityState).toEqual({ selected: true })
 
     fireEvent.press(screen.getByTestId('icon-chevron-back'))
-    expect(screen.queryByText(PLACEHOLDER)).toBeNull()
-    expect(screen.getByText('Joueurs (1)')).toBeTruthy()
+    expect(screen.getByTestId('team-row-t2').props.accessibilityState).toEqual({ selected: true })
+    expect(screen.getAllByText(TEAM_2)).toHaveLength(2)
   })
 
   it('keeps the two panes when the slab turns', () => {
@@ -232,17 +255,19 @@ describe('une sélection venue d’ailleurs', () => {
     fireEvent.press(screen.getByTestId('icon-chevron-back'))
 
     expect(screen.getByText('Saison 2026/2027 Phase 1')).toBeTruthy()
-    expect(screen.getByText(PLACEHOLDER)).toBeTruthy()
+    // This phase's default, not the team named on arrival (#820).
+    expect(screen.getByTestId('team-row-t1').props.accessibilityState).toEqual({ selected: true })
   })
 
   it('ignore une équipe qui n’existe pas', () => {
-    // A stale link, or a team deleted since. The invitation stands.
+    // A stale link, or a team deleted since: the pane opens as if nothing
+    // had been named (#820).
     setWindowSize(TABLET_SMALL)
     givenParams({ selected: 'disparue' })
 
     render(<EquipesScreen />, { metrics: TABLET })
 
-    expect(screen.getByText(PLACEHOLDER)).toBeTruthy()
+    expect(screen.getByTestId('team-row-t1').props.accessibilityState).toEqual({ selected: true })
   })
 })
 

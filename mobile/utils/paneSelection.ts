@@ -63,3 +63,22 @@ export function usePaneSelection({
 
   return { selectedId, select }
 }
+
+/**
+ * What a two-pane list shows before anything is chosen (#820): the viewer's
+ * own row if the list holds one, and otherwise the first. A pane that opened
+ * on « Choisissez une équipe » asked for a tap whose answer was nearly always
+ * the same. Only for a list whose first row means something — a club's team
+ * 1; not the first licensee of the alphabet, which is why Joueurs looks for
+ * the viewer's own fiche alone.
+ *
+ * Derived, never written to the route: a selection the member makes is the
+ * route's, and this one gives way to it — and comes back when it no longer
+ * names a row of the list (another phase, say).
+ */
+export function paneDefault<T extends { id: string }>(
+  items: readonly T[],
+  isOwn: (item: T) => boolean,
+): T | null {
+  return items.find(isOwn) ?? items[0] ?? null
+}

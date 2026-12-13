@@ -16,7 +16,7 @@ import { PoolStandingsSheet } from '@/components/PoolStandingsSheet'
 import { teamsWithStandings } from '@shared/lib/poolStandings'
 import { colors } from '@/constants/colors'
 import { LIST_PANE_WIDTH, useLayout } from '@/constants/layout'
-import { usePaneSelection } from '@/utils/paneSelection'
+import { paneDefault, usePaneSelection } from '@/utils/paneSelection'
 import type { Team } from '@shared/types'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fonts } from '@/constants/typography'
@@ -127,9 +127,16 @@ export default function EquipesScreen() {
 
   // Read from the list rather than held apart from it: the switcher moves the
   // list to another phase, where the selected team does not exist. Deriving it
-  // means the pane empties on its own instead of showing a fiche from a phase
-  // that is no longer on screen — and fills again on the way back.
-  const selectedTeam = phaseTeams.find((t) => t.id === selectedId) ?? null
+  // means the pane leaves a fiche from a phase that is no longer on screen —
+  // for this phase's default, below — and finds it again on the way back.
+  //
+  // Nothing chosen (#820), the viewer's own team of this phase, else its
+  // first — for a member of a club. A general admin's list is every club's,
+  // where « the first » would be nobody's, so the pane still asks.
+  const selectedTeam = phaseTeams.find((t) => t.id === selectedId) ??
+    (isTwoPane && user?.clubId
+      ? paneDefault(phaseTeams, (t) => t.captainId === user.id || t.playerIds.includes(user.id))
+      : null)
 
   function openTeam(id: string) {
     if (isTwoPane) select(id)

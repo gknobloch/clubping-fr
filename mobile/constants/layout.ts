@@ -41,6 +41,14 @@ export const TABLET_MIN_SIDE = 600
 export const CONTENT_MAX_WIDTH = 640
 
 /**
+ * From this width, the match screen and Entraînements split into two columns
+ * (#820): two of ~360 pt, a phone's column each, with the screen's padding and
+ * gutter. Compared with the width the screen is *given* (measured), not the
+ * window's: a pane beside a list is narrower than the window it sits in.
+ */
+export const TWO_COLUMNS_MIN_WIDTH = 760
+
+/**
  * The list pane of a two-pane section (#447). Wide enough for a team card —
  * badge, name and level — and no wider: every point it takes is one the fiche
  * beside it does not get.

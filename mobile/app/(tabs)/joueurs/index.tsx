@@ -139,11 +139,11 @@ export default function JoueursScreen() {
   const followUp = requestedFollowUp === 'connexion' && !showLastSeen ? undefined : requestedFollowUp
   const clearFilters = () => router.setParams({ groupes: '', mode: '', suivi: '' })
 
-  const filtered = roster.filter((p) => {
+  // What the list is narrowed to before any search — a group, a follow-up.
+  const narrowed = roster.filter((p) => inGroups(p.id) && matchesFollowUp(followUp, p, unlicensed(p)))
+  const filtered = narrowed.filter((p) => {
     const q = query.toLowerCase()
     return (
-      inGroups(p.id) &&
-      matchesFollowUp(followUp, p, unlicensed(p)) &&
       (p.firstName.toLowerCase().includes(q) ||
         p.lastName.toLowerCase().includes(q) ||
         p.email?.toLowerCase().includes(q))
@@ -156,7 +156,16 @@ export default function JoueursScreen() {
   // list to find the next person must not blank the fiche being read. The
   // switch that hides the archived ones does empty it, which is right — that
   // one is a change of who this list is about.
-  const selectedPlayer = roster.find((p) => p.id === selectedId) ?? null
+  //
+  // Nothing chosen (#820), the viewer's own fiche — if the list, as a group
+  // or a follow-up narrows it, holds them; never as the search does, which
+  // would swap the fiche at every letter typed. Only their own: the first
+  // name of the alphabet is nobody in particular, so a member who does not
+  // play is still asked (#466).
+  const ownDefault = isTwoPane && !selectedId && user
+    ? narrowed.find((p) => p.id === user.id) ?? null
+    : null
+  const selectedPlayer = roster.find((p) => p.id === selectedId) ?? ownDefault
 
   // A club of sixty is the case this exists for: a licensee named from another
   // tab is otherwise selected forty rows below the fold, on a list that looks
@@ -170,6 +179,15 @@ export default function JoueursScreen() {
     listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.5 })
     setPendingScroll(null)
   }, [pendingScroll, filtered])
+
+  // The default is a selection this screen did not make, so it is brought
+  // into view like one — once: the member scrolls freely after that.
+  const scrolledToDefault = useRef(false)
+  useEffect(() => {
+    if (scrolledToDefault.current || !ownDefault) return
+    scrolledToDefault.current = true
+    setPendingScroll(ownDefault.id)
+  }, [ownDefault])
 
   function openPlayer(id: string) {
     if (isTwoPane) select(id)

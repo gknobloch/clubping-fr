@@ -11,6 +11,7 @@ import { answerOverride, mayAnswerFor, mayManageTeam } from '@shared/lib/teamAut
 import { declinedPicks, declinedPicksWarning } from '@shared/lib/declinedPicks'
 import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
+import { TWO_COLUMNS_MIN_WIDTH } from '@/constants/layout'
 import { MatchHeader } from '@/components/MatchHeader'
 import { GamePager } from '@/components/GamePager'
 import { usePagerSwipe } from '@/components/Pager'
@@ -78,6 +79,11 @@ export function MatchDetail({
   const [showSheet, setShowSheet] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [quickViewPlayer, setQuickViewPlayer] = useState<Player | null>(null)
+  // The width the screen is given — the window when pushed, the pane beside
+  // « Tous les matchs » when embedded — measured rather than read off the
+  // window, so both split only when two columns actually fit (#820).
+  const [paneWidth, setPaneWidth] = useState(0)
+  const twoColumns = paneWidth >= TWO_COLUMNS_MIN_WIDTH
   const game = games.find((g) => g.id === id)
   const team = teams.find((t) => t.id === teamId)
   const matchDay = game ? matchDays.find((md) => md.id === game.matchDayId) : undefined
@@ -243,180 +249,211 @@ export function MatchDetail({
     venueLabel: getVenue(homeTeam, clubs),
   })
 
+  // The screen's blocks, laid out below in one column or two (#820).
+  const summary = (
+    <>
+      {/* Summary */}
+      <View style={styles.card}>
+        <MatchHeader
+          matchDayNumber={matchDay.number}
+          divisionLabel={div?.displayName}
+          poolLabel={poolBadge(team, groups, { divisions, competitions })}
+          teamColor={team.color}
+          teamNumber={team.number}
+          isHome={isHome}
+          teamName={teamName}
+          opponentName={opponentName}
+          matchDayDate={thisGameDate}
+          time={thisGameTime || undefined}
+          confirmed={slotConfirmed}
+          venue={venue}
+          onShare={() => setSharing(true)}
+          // The result (#793, #801), under the title: read by all, entered
+          // by either side's captain or club admin — keyed on the game, so
+          // a sheet left open does not follow a swipe to the next match.
+          result={<GameResult key={`result-${game.id}`} game={game} teamId={team.id} date={thisGameDate} large />}
+        />
+      </View>
+
+      {/* Under the card, where the accueil's carousel puts its own dots —
+          they belong to the header they page, not to the availabilities
+          below. */}
+      {pager && <GamePager neighbours={pager} />}
+    </>
+  )
+  const lineupWarnings = (
+    <>
+      {/* The line-up as it stands, not only as it is being made (#488):
+          nobody reopens the sheet to check, and this is the screen a captain
+          lands on the morning of the match. */}
+      {pickedUnlicensed.length > 0 && (
+        <View style={styles.card}>
+          <Text style={styles.licenceWarning}>
+            {pickedUnlicensed.length === 1
+              ? `${pickedUnlicensed[0]} est aligné sans licence validée pour cette saison à la FFTT.`
+              : `${pickedUnlicensed.length} joueurs alignés n’ont pas de licence validée pour cette saison à la FFTT : ${pickedUnlicensed.join(', ')}.`}
+            {' '}Vérifiez avant la rencontre.
+          </Text>
+        </View>
+      )}
+
+      {/* #816 — a fact, not a form: whoever may answer for the player has
+          the OUI of their row just below, which is the confirmation. */}
+      {declined.length > 0 && (
+        <View style={[styles.card, styles.declinedCard]} testID="match-declined">
+          <Text style={styles.licenceWarning}>
+            {declinedPicksWarning(declined.map((p) => `${p.firstName} ${p.lastName}`))}
+          </Text>
+        </View>
+      )}
+
+    </>
+  )
+  const availabilities = (
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Disponibilités</Text>
+        {roster.map((p) => {
+          const lockedTeam = !selection.includes(p.id) ? committed.get(p.id) : undefined
+          if (lockedTeam !== undefined) {
+            return (
+              <PlayerRow
+                key={p.id}
+                player={p}
+                availability={undefined}
+                selected={false}
+                isMe={p.id === myPlayerId}
+                canEdit={false}
+                gameDatePast={gameDatePast}
+                lockedReason={`Joue en Équipe ${lockedTeam}`}
+                unlicensed={unlicensed.has(p.id)}
+                onPickAvailability={() => {}}
+                onClear={() => {}}
+                onPressName={() => setQuickViewPlayer(p)}
+              />
+            )
+          }
+          // `canManage` is the line-up rule; answering has its own, which
+          // stops one step short of a general administrator (#462).
+          const canEdit = !!user && mayAnswerFor(user, team, p) && !gameDatePast
+          return (
+            <PlayerRow
+              key={p.id}
+              player={p}
+              availability={getAvail(p.id)}
+              selected={selection.includes(p.id)}
+              isMe={p.id === myPlayerId}
+              canEdit={canEdit}
+              unlicensed={unlicensed.has(p.id)}
+              gameDatePast={gameDatePast}
+              onPickAvailability={(status) =>
+                setAvailability(
+                  p.id,
+                  game.id,
+                  status,
+                  user ? answerOverride(user, team, p) : undefined,
+                )
+              }
+              onClear={() => clearAvailability(p.id, game.id)}
+              onPressName={() => setQuickViewPlayer(p)}
+            />
+          )
+        })}
+        {borrowedSelected.map((p) => (
+          <PlayerRow
+            key={p.id}
+            player={p}
+            availability={undefined}
+            selected
+            isMe={p.id === myPlayerId}
+            canEdit={false}
+            gameDatePast={gameDatePast}
+            borrowed
+            onPickAvailability={() => {}}
+            onClear={() => {}}
+            onPressName={() => setQuickViewPlayer(p)}
+          />
+        ))}
+      </View>
+  )
+  const lineup = (
+    <>
+      {/* Who played, from the FFTT's sheet (#807) — keyed on the game, so a
+          sheet read for one match does not follow a swipe to the next. */}
+      <PlayedLineup key={`played-${game.id}`} game={game} team={team} date={thisGameDate} />
+
+      {/* Compose (captain / club-admin) */}
+      {canManage && !gameDatePast && (
+        <TouchableOpacity testID="match-compose" style={styles.compose} onPress={() => setShowCompose(true)}>
+          <View style={styles.composeLeft}>
+            <Ionicons name="people-outline" size={16} color={colors.textSecondary} />
+            <Text style={styles.composeTxt}>Composer l'équipe</Text>
+          </View>
+          <View style={styles.composeRight}>
+            <Text style={[styles.composeCount, { color: selection.length >= playersPerGame && declined.length === 0 ? colors.success : colors.warning }]}>
+              {selection.length}/{playersPerGame}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+          </View>
+        </TouchableOpacity>
+      )}
+
+      {/* Feuille de match — read-only, for everyone */}
+      <TouchableOpacity testID="match-sheet-open" style={styles.compose} onPress={() => setShowSheet(true)}>
+        <View style={styles.composeLeft}>
+          <Ionicons name="document-text-outline" size={16} color={colors.textSecondary} />
+          <Text style={styles.composeTxt}>Feuille de match</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+      </TouchableOpacity>
+
+      {/* Jump to the team's full phase view (roster + all matches).
+          Absent dans un volet : c'est l'écran où l'on se trouve déjà, et
+          le rail à côté *est* cette liste (#585). */}
+      {!embedded && (
+        <TouchableOpacity
+          testID="match-phase-games"
+          style={styles.compose}
+          onPress={() =>
+            router.push({
+              pathname: '/team/phase-games',
+              params: { teamId: team.id },
+            })
+          }
+        >
+          <View style={styles.composeLeft}>
+            <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
+            <Text style={styles.composeTxt}>Tous les matchs de l&apos;équipe</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+        </TouchableOpacity>
+      )}
+    </>
+  )
 
   return (
     <Screen pane={embedded}>
       <View style={styles.pan} {...(embedded ? {} : swipe)}>
         {/* Keyed on the game so paging lands at the top of the next match rather
             than halfway down it, where the finger left this one. */}
-        <ScrollView key={game.id} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll, contentWidth()]}>
-          {/* Summary */}
-          <View style={styles.card}>
-            <MatchHeader
-              matchDayNumber={matchDay.number}
-              divisionLabel={div?.displayName}
-              poolLabel={poolBadge(team, groups, { divisions, competitions })}
-              teamColor={team.color}
-              teamNumber={team.number}
-              isHome={isHome}
-              teamName={teamName}
-              opponentName={opponentName}
-              matchDayDate={thisGameDate}
-              time={thisGameTime || undefined}
-              confirmed={slotConfirmed}
-              venue={venue}
-              onShare={() => setSharing(true)}
-              // The result (#793, #801), under the title: read by all, entered
-              // by either side's captain or club admin — keyed on the game, so
-              // a sheet left open does not follow a swipe to the next match.
-              result={<GameResult key={`result-${game.id}`} game={game} teamId={team.id} date={thisGameDate} large />}
-            />
-          </View>
-
-          {/* Under the card, where the accueil's carousel puts its own dots —
-              they belong to the header they page, not to the availabilities
-              below. */}
-          {pager && <GamePager neighbours={pager} />}
-
-          {/* Availabilities + line-up (check = selected) */}
-          {/* The line-up as it stands, not only as it is being made (#488):
-              nobody reopens the sheet to check, and this is the screen a captain
-              lands on the morning of the match. */}
-          {pickedUnlicensed.length > 0 && (
-            <View style={styles.card}>
-              <Text style={styles.licenceWarning}>
-                {pickedUnlicensed.length === 1
-                  ? `${pickedUnlicensed[0]} est aligné sans licence validée pour cette saison à la FFTT.`
-                  : `${pickedUnlicensed.length} joueurs alignés n’ont pas de licence validée pour cette saison à la FFTT : ${pickedUnlicensed.join(', ')}.`}
-                {' '}Vérifiez avant la rencontre.
-              </Text>
+        <ScrollView
+          key={game.id}
+          testID="match-scroll"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[styles.scroll, contentWidth(twoColumns ? 2 : 1)]}
+          onLayout={(e) => setPaneWidth(e.nativeEvent.layout.width)}
+        >
+          {twoColumns ? (
+            // Two columns on a tablet (#820): the match and who answered on
+            // the left, the line-up and its sheets on the right. One column
+            // of 640 pt left half a landscape iPad empty, and a wider one
+            // would only stretch each row — a name at one end, its answer at
+            // the other.
+            <View style={styles.columns} testID="match-columns">
+              <View style={styles.column} testID="match-column-left">{summary}{availabilities}</View>
+              <View style={styles.column} testID="match-column-right">{lineupWarnings}{lineup}</View>
             </View>
-          )}
-
-          {/* #816 — a fact, not a form: whoever may answer for the player has
-              the OUI of their row just below, which is the confirmation. */}
-          {declined.length > 0 && (
-            <View style={[styles.card, styles.declinedCard]} testID="match-declined">
-              <Text style={styles.licenceWarning}>
-                {declinedPicksWarning(declined.map((p) => `${p.firstName} ${p.lastName}`))}
-              </Text>
-            </View>
-          )}
-
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Disponibilités</Text>
-            {roster.map((p) => {
-              const lockedTeam = !selection.includes(p.id) ? committed.get(p.id) : undefined
-              if (lockedTeam !== undefined) {
-                return (
-                  <PlayerRow
-                    key={p.id}
-                    player={p}
-                    availability={undefined}
-                    selected={false}
-                    isMe={p.id === myPlayerId}
-                    canEdit={false}
-                    gameDatePast={gameDatePast}
-                    lockedReason={`Joue en Équipe ${lockedTeam}`}
-                    unlicensed={unlicensed.has(p.id)}
-                    onPickAvailability={() => {}}
-                    onClear={() => {}}
-                    onPressName={() => setQuickViewPlayer(p)}
-                  />
-                )
-              }
-              // `canManage` is the line-up rule; answering has its own, which
-              // stops one step short of a general administrator (#462).
-              const canEdit = !!user && mayAnswerFor(user, team, p) && !gameDatePast
-              return (
-                <PlayerRow
-                  key={p.id}
-                  player={p}
-                  availability={getAvail(p.id)}
-                  selected={selection.includes(p.id)}
-                  isMe={p.id === myPlayerId}
-                  canEdit={canEdit}
-                  unlicensed={unlicensed.has(p.id)}
-                  gameDatePast={gameDatePast}
-                  onPickAvailability={(status) =>
-                    setAvailability(
-                      p.id,
-                      game.id,
-                      status,
-                      user ? answerOverride(user, team, p) : undefined,
-                    )
-                  }
-                  onClear={() => clearAvailability(p.id, game.id)}
-                  onPressName={() => setQuickViewPlayer(p)}
-                />
-              )
-            })}
-            {borrowedSelected.map((p) => (
-              <PlayerRow
-                key={p.id}
-                player={p}
-                availability={undefined}
-                selected
-                isMe={p.id === myPlayerId}
-                canEdit={false}
-                gameDatePast={gameDatePast}
-                borrowed
-                onPickAvailability={() => {}}
-                onClear={() => {}}
-                onPressName={() => setQuickViewPlayer(p)}
-              />
-            ))}
-          </View>
-
-          {/* Who played, from the FFTT's sheet (#807) — keyed on the game, so a
-              sheet read for one match does not follow a swipe to the next. */}
-          <PlayedLineup key={`played-${game.id}`} game={game} team={team} date={thisGameDate} />
-
-          {/* Compose (captain / club-admin) */}
-          {canManage && !gameDatePast && (
-            <TouchableOpacity testID="match-compose" style={styles.compose} onPress={() => setShowCompose(true)}>
-              <View style={styles.composeLeft}>
-                <Ionicons name="people-outline" size={16} color={colors.textSecondary} />
-                <Text style={styles.composeTxt}>Composer l'équipe</Text>
-              </View>
-              <View style={styles.composeRight}>
-                <Text style={[styles.composeCount, { color: selection.length >= playersPerGame && declined.length === 0 ? colors.success : colors.warning }]}>
-                  {selection.length}/{playersPerGame}
-                </Text>
-                <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-              </View>
-            </TouchableOpacity>
-          )}
-
-          {/* Feuille de match — read-only, for everyone */}
-          <TouchableOpacity testID="match-sheet-open" style={styles.compose} onPress={() => setShowSheet(true)}>
-            <View style={styles.composeLeft}>
-              <Ionicons name="document-text-outline" size={16} color={colors.textSecondary} />
-              <Text style={styles.composeTxt}>Feuille de match</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-          </TouchableOpacity>
-
-          {/* Jump to the team's full phase view (roster + all matches).
-              Absent dans un volet : c'est l'écran où l'on se trouve déjà, et
-              le rail à côté *est* cette liste (#585). */}
-          {!embedded && (
-            <TouchableOpacity
-              testID="match-phase-games"
-              style={styles.compose}
-              onPress={() =>
-                router.push({
-                  pathname: '/team/phase-games',
-                  params: { teamId: team.id },
-                })
-              }
-            >
-              <View style={styles.composeLeft}>
-                <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
-                <Text style={styles.composeTxt}>Tous les matchs de l&apos;équipe</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-            </TouchableOpacity>
+          ) : (
+            <>{summary}{lineupWarnings}{availabilities}{lineup}</>
           )}
         </ScrollView>
       </View>
@@ -515,6 +552,8 @@ const styles = StyleSheet.create({
   // Holds the swipe for the whole screen, scroller included — the gesture is
   // only claimed once it is clearly sideways (see usePagerSwipe).
   pan: { flex: 1 },
+  columns: { flexDirection: 'row', alignItems: 'flex-start', gap: 16 },
+  column: { flex: 1, minWidth: 0, gap: 12 },
   licenceWarning: { fontSize: 13, color: '#92400E' },
   declinedCard: { backgroundColor: '#FEF3C7', borderColor: '#FDE68A', gap: 6 },
   notFound: { padding: 24, color: colors.textSecondary, textAlign: 'center' },
