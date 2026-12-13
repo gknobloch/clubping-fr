@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
@@ -27,6 +27,7 @@ import { federationOfTeam, licenceOf } from '@/lib/licences'
 import { agrPickNote } from '@/lib/brulage'
 import { affiliationNumberIn } from '@/lib/federations'
 import { declinedPicks, declinedPicksWarning } from '@/lib/declinedPicks'
+import { gameViewTeamId } from '@/lib/gameShare'
 
 /**
  * One team's view of one game: the roster laid out vertically with its
@@ -40,8 +41,8 @@ import { declinedPicks, declinedPicksWarning } from '@/lib/declinedPicks'
  */
 export function MatchDayDetailPage() {
   const { gameId } = useParams<{ gameId: string }>()
-  const [searchParams] = useSearchParams()
-  const teamId = searchParams.get('equipe')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedTeamId = searchParams.get('equipe')
 
   const { user } = useAuth()
   const {
@@ -51,6 +52,11 @@ export function MatchDayDetailPage() {
   } = useAppData()
 
   const game = games.find((g) => g.id === gameId)
+  // A link without `?equipe=`, or naming neither side, still opens the match
+  // (#819): on the viewer's side, else their club's, else the home team's.
+  const teamId = game
+    ? gameViewTeamId({ game, teams, gameSelections, viewer: user, requested: requestedTeamId })
+    : null
   const team = teams.find((t) => t.id === teamId)
   const matchDay = game ? matchDays.find((md) => md.id === game.matchDayId) : undefined
 
@@ -65,6 +71,17 @@ export function MatchDayDetailPage() {
     setGameAvailability,
     clearGameAvailability,
   } = useMatchDayEditing(team?.phaseId ?? null)
+
+  // Say which side is shown, in place: sharing and reloading then name it.
+  useEffect(() => {
+    if (teamId && teamId !== requestedTeamId) {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev)
+        next.set('equipe', teamId)
+        return next
+      }, { replace: true })
+    }
+  }, [teamId, requestedTeamId, setSearchParams])
 
   const [composing, setComposing] = useState(false)
   const [showingSheet, setShowingSheet] = useState(false)

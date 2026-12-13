@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  gameShareMessage, gameSharePath, gameShareUrl, parseGameSharePath, sharedGameOpening, whatsAppShareUrl,
+  gameShareMessage, gameSharePath, gameShareUrl, gameViewTeamId, parseGameSharePath, sharedGameOpening,
+  whatsAppShareUrl,
 } from './gameShare'
 import type { Club, Game, GameSelection, MatchDay, Profile, Team } from '@/types'
 
@@ -142,5 +143,45 @@ describe('whose profile opens a shared match', () => {
     expect(sharedGameOpening({
       shared: { gameId: 'g-1' }, game, teams, gameSelections: [], profiles: [], currentProfile: me,
     })).toEqual({ kind: 'open', profileId: 'me', teamId: 'rix-1' })
+  })
+})
+
+describe('which side a match screen shows without ?equipe= (#819)', () => {
+  const view = (opts: {
+    teams: Team[]
+    viewer: Profile | null
+    requested?: string | null
+    selections?: GameSelection[]
+  }) => gameViewTeamId({
+    game, teams: opts.teams, gameSelections: opts.selections ?? [],
+    viewer: opts.viewer, requested: opts.requested,
+  })
+
+  it('keeps a requested team that is one of the two sides', () => {
+    const teams = [team('rix-1', 'rix', 1, { playerIds: ['me'] }), team('kembs-2', 'kembs', 2)]
+    expect(view({ teams, viewer: profile('me', 'rix'), requested: 'kembs-2' })).toBe('kembs-2')
+  })
+
+  it('opens on the side the viewer plays on, away included', () => {
+    const teams = [team('rix-1', 'rix', 1), team('kembs-2', 'kembs', 2, { playerIds: ['me'] })]
+    expect(view({ teams, viewer: profile('me', 'kembs') })).toBe('kembs-2')
+  })
+
+  it('counts a renfort named in the line-up as playing', () => {
+    const teams = [team('rix-1', 'rix', 1), team('kembs-2', 'kembs', 2)]
+    const selections = [{ gameId: 'g-1', teamId: 'kembs-2', playerIds: ['me'] }]
+    expect(view({ teams, viewer: profile('me', 'kembs'), selections })).toBe('kembs-2')
+  })
+
+  it("falls back on the viewer's club, then on the home team", () => {
+    const teams = [team('rix-1', 'rix', 1), team('kembs-2', 'kembs', 2)]
+    expect(view({ teams, viewer: profile('admin', 'kembs') })).toBe('kembs-2')
+    expect(view({ teams, viewer: profile('elsewhere', 'landser') })).toBe('rix-1')
+    expect(view({ teams, viewer: null })).toBe('rix-1')
+  })
+
+  it('ignores a requested team that is not in the match', () => {
+    const teams = [team('rix-1', 'rix', 1), team('kembs-2', 'kembs', 2, { captainId: 'me' })]
+    expect(view({ teams, viewer: profile('me', 'kembs'), requested: 'rix-8' })).toBe('kembs-2')
   })
 })
