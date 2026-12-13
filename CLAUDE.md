@@ -557,7 +557,11 @@ invisible dans le diff comme dans la revue.
   par équipe du club (`PoolStandingsModal`, `PoolStandingsSheet`) : dans l'app, une icône
   sur la saison d'un téléphone (un classement est celui d'une phase, pas
   d'une journée), un bouton libellé sur la ligne de la saison d'une tablette,
-  à côté de « Partager ». Chacun offre « Résultats FFTT » à qui peut importer
+  à côté de « Partager » ; sur Équipes (app), la même feuille, une icône sur
+  la saison à toute largeur — à côté de la fiche, la liste est trop étroite
+  pour un libellé —, pour les équipes du club seulement : un administrateur
+  général, sans club, n'y a rien. `teamsWithStandings` dit lesquelles, pour
+  les trois écrans. Chacun offre « Résultats FFTT » à qui peut importer
   (`mayImportPoolResults`). Dans l'app, l'import ne remplit que les blancs :
   un score contredit par la FFTT est compté, gardé, et se revoit sur le site.
 - Sur un téléphone, le web masque V / N / D ; l'app ne les montre pas

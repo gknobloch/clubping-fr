@@ -1,6 +1,6 @@
 // Shared by the web (@/lib/poolStandings), the app (@shared/lib/poolStandings)
 // and nothing else: keep it free of any browser/RN deps.
-import type { Competition, Division, Game, Group, MatchDay } from '../types'
+import type { Competition, Division, Game, Group, MatchDay, Team } from '../types'
 import { federationOfDivision } from './federations'
 
 // ---------------------------------------------------------------------------
@@ -56,6 +56,24 @@ export function hasStandings(
   if (!group) return false
   const division = data.divisions.find((d) => d.id === group.divisionId)
   return !!division && federationOfDivision(division, data.competitions) === 'fftt'
+}
+
+/**
+ * The teams a « Classement » lists (#806): the given ones — a club's, in the
+ * phase on screen — still active and in a poule that gets standings, in the
+ * order of their numbers. Journées (web and app) and Équipes (app) ask it.
+ */
+export function teamsWithStandings<T extends Pick<Team, 'number' | 'groupId' | 'isArchived'>>(
+  teams: T[],
+  data: {
+    groups: Pick<Group, 'id' | 'divisionId'>[]
+    divisions: Pick<Division, 'id' | 'competitionId'>[]
+    competitions: Pick<Competition, 'id' | 'federationId'>[]
+  },
+): T[] {
+  return teams
+    .filter((t) => !t.isArchived && hasStandings(data.groups.find((g) => g.id === t.groupId), data))
+    .sort((a, b) => a.number - b.number)
 }
 
 type Scored = { home: string; away: string; hs: number; as: number }
