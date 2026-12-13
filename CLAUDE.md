@@ -2598,20 +2598,32 @@ invisible dans le diff comme dans la revue.
   et la saveur du React core préconstruit. **Devant un plantage qui n'arrive
   que sur l'appareil, comparer d'abord les versions d'OS des deux côtés** :
   trente secondes, et cela désigne la bonne famille de causes.
-- Expo 57 livre `ExpoAppSceneDelegate` exprès, et le dit dans son propre
-  commentaire, mais son gabarit de prebuild génère encore l'`AppDelegate`
-  d'avant les scènes et n'offre aucun interrupteur. D'où
-  `plugins/withSceneLifecycle.js`, qui refait les trois gestes de la migration
-  à chaque prebuild : le `UIApplicationSceneManifest`, un `SceneDelegate`
-  ajouté à la cible, et le retrait de la fenêtre de l'`AppDelegate` — sous les
-  scènes elle vient de la `UIWindowScene` qui se connecte, et en bâtir une au
-  `didFinishLaunchingWithOptions` en laisserait une seconde, vide.
-- **Le greffon lève si le gabarit cesse de correspondre**, au lieu de ne rien
-  faire : un no-op silencieux livrerait une app qui meurt au lancement sur tout
-  appareil en iOS 27, depuis un prebuild d'apparence saine.
-- À supprimer le jour où Expo génère les scènes lui-même — en le vérifiant par
-  un prebuild **propre** et sur un appareil en **iOS 27**, jamais sur un
-  simulateur resté en 26.
+- Expo 57 livre `ExpoAppSceneDelegate` exprès, mais son gabarit de prebuild
+  génère encore l'`AppDelegate` d'avant les scènes. Un greffon à nous
+  (`withSceneLifecycle.js`) en a fait la migration jusqu'à ce qu'Expo l'offre
+  lui-même : **`ios.enableSceneSupport` d'`expo-build-properties`** (#787,
+  57.0.24 ; sans objet à partir du SDK 58, dont le gabarit adopte les scènes).
+  Il fait les mêmes gestes — `UIApplicationSceneManifest`, `AppDelegate` en
+  `ExpoReactNativeFactoryProvider`, fenêtre et démarrage de React Native
+  retirés — et nomme directement `EXExpoAppSceneDelegate`, la classe dont
+  notre `SceneDelegate` n'était qu'une sous-classe vide. Les liens (URL du
+  démarrage à froid, liens universels de #747) passent par elle, de la scène
+  vers l'`AppDelegate`, comme avant.
+- **Les deux ne cohabitent pas** : l'option d'Expo lève si l'app déclare déjà
+  un manifeste de scènes. Elle lève aussi si l'`AppDelegate` ne ressemble plus
+  au gabarit du SDK 57 — un échec au prebuild est le comportement voulu, pas
+  une panne à contourner : un no-op silencieux livrerait une app qui meurt au
+  lancement sur tout appareil en iOS 27.
+- **Le SDK iOS 27 vient de l'image de build EAS, pas d'Expo** (#787) : sans
+  `image`, EAS prend `auto`, qui est pour le SDK 57 `macos-tahoe-26.5-xcode-26.6`
+  — d'où l'avertissement ITMS-90725 d'Apple à la 1.10.0 (« built with the iOS
+  26.5 SDK »), bloquant à partir d'avril 2027. `eas.json` épingle
+  `macos-tahoe-26.6-xcode-27.2` sur les trois profils : un nom complet, pas
+  `latest`, qui change à chaque image et pointait sur une RC (27.1) ce
+  jour-là. La liste est sur la page « Build infrastructure » de la doc Expo.
+- **Le premier build sur cette image se vérifie sur un appareil en iOS 27**
+  (TestFlight), avant toute soumission aux stores — jamais sur un simulateur
+  resté en 26.
 - Corollaire pour toute vérification sur simulateur : `xcrun simctl list
   runtimes` dit sur quel iOS on regarde vraiment. Un parc de simulateurs en
   retard d'une version ne prouve rien de ce que fait l'app sur le dernier iOS.

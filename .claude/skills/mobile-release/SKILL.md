@@ -187,6 +187,16 @@ predates it, and a `--non-interactive` build reuses that profile and fails in
 Xcode ("doesn't include the Associated Domains capability"). Plan the iOS build
 of that release as interactive and handed to the user from the start (step 5).
 
+**The first release built on the Xcode 27 image (#787) is checked on an iOS 27
+device before the stores.** `eas.json` pins `macos-tahoe-26.6-xcode-27.2`, and
+the scene life cycle now comes from `expo-build-properties`'
+`ios.enableSceneSupport` instead of our own plugin. An app built with the iOS
+27 SDK without scenes dies at launch with no message (#588), and a simulator
+still on iOS 26 launches it fine. So for that release: build `preview` (or
+TestFlight) first, open it on a device running iOS 27 — sign in, open a match
+from a shared link — and only then submit. A failing prebuild there is the
+guard working, not something to work around.
+
 ## 5. Build and submit
 
 **First, check the credentials — before either build starts:**
