@@ -12,6 +12,8 @@ import { Screen, contentWidth } from '@/components/Screen'
 import { Switcher } from '@/components/Switcher'
 import { TeamColorBadge } from '@/components/TeamColorBadge'
 import { TeamDetail } from '@/components/TeamDetail'
+import { PoolStandingsSheet } from '@/components/PoolStandingsSheet'
+import { teamsWithStandings } from '@shared/lib/poolStandings'
 import { colors } from '@/constants/colors'
 import { LIST_PANE_WIDTH, useLayout } from '@/constants/layout'
 import { usePaneSelection } from '@/utils/paneSelection'
@@ -100,6 +102,18 @@ export default function EquipesScreen() {
     [visibleTeams, phase],
   )
 
+  // « Classement » (#806): the standings of the poules the viewer's club
+  // plays in this phase — the sheet Journées opens. The club's teams only, so
+  // a general admin, who sees every team and has no club, is offered none.
+  const [standingsOpen, setStandingsOpen] = useState(false)
+  const standingTeams = useMemo(
+    () => teamsWithStandings(
+      phaseTeams.filter((t) => !!user?.clubId && t.clubId === user.clubId),
+      { groups, divisions, competitions },
+    ),
+    [phaseTeams, user?.clubId, groups, divisions, competitions],
+  )
+
   // Brought to the middle rather than the top: a team named from the Journées
   // matrix lands where the eye already is, with its neighbours either side to
   // say where in the list it sits.
@@ -139,6 +153,13 @@ export default function EquipesScreen() {
             onNext={
               phaseIndex < orderedPhases.length - 1
                 ? () => selectPhase(phaseIndex + 1)
+                : undefined
+            }
+            // On the season it ranks — an icon at every width: beside the
+            // fiche the list pane is too narrow for a labelled button.
+            titleAction={
+              standingTeams.length > 0
+                ? { icon: 'trophy-outline', label: 'Classement', onPress: () => setStandingsOpen(true), testID: 'standings-button' }
                 : undefined
             }
           />
@@ -188,7 +209,15 @@ export default function EquipesScreen() {
     />
   )
 
-  if (!isTwoPane) return <Screen>{list}</Screen>
+  const standingsSheet = standingsOpen && phase ? (
+    <PoolStandingsSheet
+      teams={standingTeams}
+      context={`Saison ${phase.displayName}`}
+      onClose={() => setStandingsOpen(false)}
+    />
+  ) : null
+
+  if (!isTwoPane) return <Screen>{list}{standingsSheet}</Screen>
 
   return (
     // One frame for the two panes: `Screen` takes the window's side insets
@@ -207,6 +236,7 @@ export default function EquipesScreen() {
           </View>
         )}
       </View>
+      {standingsSheet}
     </Screen>
   )
 }

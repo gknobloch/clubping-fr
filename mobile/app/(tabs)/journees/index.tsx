@@ -17,7 +17,7 @@ import { todayIso } from '@/utils/weeks'
 import { Switcher } from '@/components/Switcher'
 import { ShareRoundSheet } from '@/components/ShareRoundSheet'
 import { PoolStandingsSheet } from '@/components/PoolStandingsSheet'
-import { hasStandings } from '@shared/lib/poolStandings'
+import { teamsWithStandings } from '@shared/lib/poolStandings'
 import { AvailabilitySheet } from '@/components/AvailabilitySheet'
 import { CompositionSheet, type CompositionOption } from '@/components/CompositionSheet'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
@@ -265,7 +265,7 @@ export default function JourneesScreen() {
   // tablet, a labelled button in the season row beside « Partager ».
   const [standingsOpen, setStandingsOpen] = useState(false)
   const standingTeams = useMemo(
-    () => clubTeams.filter((t) => !t.isArchived && hasStandings(groups.find((g) => g.id === t.groupId), { divisions, competitions })),
+    () => teamsWithStandings(clubTeams, { groups, divisions, competitions }),
     [clubTeams, groups, divisions, competitions],
   )
   const standingsButton = standingTeams.length > 0 ? (

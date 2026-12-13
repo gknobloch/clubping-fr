@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasStandings, poolStandings } from './poolStandings'
+import { hasStandings, poolStandings, teamsWithStandings } from './poolStandings'
 
 // #806 — a poule's standings, computed from the scores we hold.
 const group = { id: 'g', teamIds: ['A', 'B', 'C', 'D'] }
@@ -104,5 +104,23 @@ describe('hasStandings (#806)', () => {
     expect(hasStandings({ divisionId: 'd1' }, { divisions: [{ id: 'd1' }], competitions })).toBe(true)
     expect(hasStandings({ divisionId: 'd2' }, { divisions: [{ id: 'd2', competitionId: 'agr-ph' }], competitions })).toBe(false)
     expect(hasStandings(undefined, { divisions: [], competitions })).toBe(false)
+  })
+})
+
+describe('teamsWithStandings', () => {
+  const data = {
+    groups: [{ id: 'gF', divisionId: 'dF' }, { id: 'gA', divisionId: 'dA' }],
+    divisions: [{ id: 'dF' }, { id: 'dA', competitionId: 'agr' }],
+    competitions: [{ id: 'agr', federationId: 'agr' }],
+  }
+  it('keeps the active teams of an FFTT poule, by number', () => {
+    const teams = [
+      { id: 'b', number: 3, groupId: 'gF', isArchived: false },
+      { id: 'a', number: 1, groupId: 'gF', isArchived: false },
+      { id: 'agr', number: 2, groupId: 'gA', isArchived: false },
+      { id: 'old', number: 4, groupId: 'gF', isArchived: true },
+      { id: 'none', number: 5, groupId: '', isArchived: false },
+    ]
+    expect(teamsWithStandings(teams, data).map((t) => t.id)).toEqual(['a', 'b'])
   })
 })

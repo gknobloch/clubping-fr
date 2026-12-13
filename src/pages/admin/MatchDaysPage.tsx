@@ -42,7 +42,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
 import { ImportFfttResultsModal } from '@/components/ImportFfttResultsModal'
 import { PoolStandingsModal } from '@/components/PoolStandingsModal'
-import { hasStandings } from '@/lib/poolStandings'
+import { teamsWithStandings } from '@/lib/poolStandings'
 import { mayImportPoolResults } from '@/lib/ffttResults'
 import { ModalShell } from '@/components/ModalShell'
 import { DownloadIcon, ImportIcon, ShareIcon, TrophyIcon } from '@/components/icons'
@@ -282,7 +282,7 @@ export function MatchDaysPage() {
 
   // The club's teams whose poule has standings (#806): FFTT poules.
   const standingTeams = useMemo(
-    () => myClubTeamsInPhase.filter((t) => !t.isArchived && hasStandings(groups.find((g) => g.id === t.groupId), { divisions, competitions })),
+    () => teamsWithStandings(myClubTeamsInPhase, { groups, divisions, competitions }),
     [myClubTeamsInPhase, groups, divisions, competitions],
   )
 

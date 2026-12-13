@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react-native'
+import { fireEvent, screen, within } from '@testing-library/react-native'
 import { render, TABLET } from '@/__tests__/support/render'
 import {
   givenParams,
@@ -243,5 +243,53 @@ describe('une sélection venue d’ailleurs', () => {
     render(<EquipesScreen />, { metrics: TABLET })
 
     expect(screen.getByText(PLACEHOLDER)).toBeTruthy()
+  })
+})
+
+describe('classement (#806)', () => {
+  beforeEach(() => {
+    mockData.groups = [{ id: 'g1', divisionId: 'd1', number: 1, teamIds: ['t1', 't2'], isArchived: false }]
+  })
+  afterEach(() => {
+    mockData.groups = []
+  })
+
+  it('est une icône sur la saison, et ouvre une poule par équipe du club', () => {
+    setWindowSize(PHONE_WIDTH)
+    render(<EquipesScreen />)
+
+    const button = screen.getByTestId('standings-button')
+    expect(button.props.accessibilityLabel).toBe('Classement')
+    fireEvent.press(button)
+
+    const sheet = within(screen.getByTestId('pool-standings-sheet'))
+    expect(sheet.getByText('Saison 2026/2027 Phase 1')).toBeTruthy()
+    expect(sheet.getByText('Rixheim PPA 1 · Départementale 2')).toBeTruthy()
+    expect(sheet.getByText('Rixheim PPA 2 · Départementale 2')).toBeTruthy()
+    fireEvent.press(sheet.getByTestId('pool-standings-close'))
+    expect(screen.queryByTestId('pool-standings-sheet')).toBeNull()
+  })
+
+  it('reste une icône à côté de la fiche, sur une tablette', () => {
+    setWindowSize(TABLET_SMALL)
+    render(<EquipesScreen />, { metrics: TABLET })
+
+    fireEvent.press(screen.getByTestId('standings-button'))
+    expect(screen.getByTestId('pool-standings-sheet')).toBeTruthy()
+  })
+
+  it('n’est pas offert sans poule qui ait un classement', () => {
+    mockData.groups = []
+    setWindowSize(PHONE_WIDTH)
+    render(<EquipesScreen />)
+    expect(screen.queryByTestId('standings-button')).toBeNull()
+  })
+
+  it('n’est pas offert à un administrateur général, qui n’a pas de club', () => {
+    mockAuth.user = { ...captain, clubId: '', role: 'general_admin', isPlayer: false } as User
+    setWindowSize(PHONE_WIDTH)
+    render(<EquipesScreen />)
+    expect(screen.getByTestId('team-row-t1')).toBeTruthy()
+    expect(screen.queryByTestId('standings-button')).toBeNull()
   })
 })
