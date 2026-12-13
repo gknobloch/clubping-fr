@@ -294,3 +294,30 @@ describe('HomePage — the generic view’s next journées', () => {
     expect(mockPhases.some((p) => p.id === url.searchParams.get('phase'))).toBe(true)
   })
 })
+
+// A player with no team this phase got the generic view headed by the season's
+// name (#818): it read as a home that had failed to load their matches.
+describe('HomePage — a player with no team (#818)', () => {
+  const FREE = { id: 'p-free', role: 'player', isPlayer: true, clubId: CLUB_ID }
+
+  it('says so instead of the season’s name, and points at the club’s journées', () => {
+    renderAs(FREE)
+
+    const note = screen.getByTestId('accueil-no-team')
+    expect(note).toHaveTextContent("Vous n'êtes dans aucune équipe cette phase")
+    expect(note).toHaveTextContent("Vos matchs s'afficheront ici dès que vous ferez partie d'une équipe.")
+    expect(within(note).getByRole('link', { name: 'Journées du club' })).toHaveAttribute('href', '/journees')
+    expect(screen.queryByText('Saison en cours')).toBeNull()
+  })
+
+  it('offers the trainings only when the club publishes some', () => {
+    renderAs(FREE)
+    expect(within(screen.getByTestId('accueil-no-team')).queryByRole('link', { name: 'Entraînements' })).toBeNull()
+  })
+
+  it('leaves a club admin who does not play the season’s name', () => {
+    renderAs({ id: 'user-2', role: 'club_admin', isPlayer: false, clubId: CLUB_ID })
+    expect(screen.queryByTestId('accueil-no-team')).toBeNull()
+    expect(screen.getByText('Saison en cours')).toBeInTheDocument()
+  })
+})

@@ -33,13 +33,13 @@ import { forgetReturnPath, readReturnPath, rememberReturnPath } from '@/lib/retu
 /**
  * /competitions is the general admin's global configuration. A club's side of
  * it — which group each competition is reserved to — is a section of /club
- * since #604, so an old link or bookmark lands there.
+ * since #604, so an old link or bookmark lands there; for a member, on the
+ * club itself, the section being its admins' only (#818).
  */
 function CompetitionsRoute() {
   const { user } = useAuth()
-  return user?.role === 'general_admin'
-    ? <CompetitionsPage />
-    : <Navigate to="/club#competitions" replace />
+  if (user?.role === 'general_admin') return <CompetitionsPage />
+  return <Navigate to={user?.role === 'club_admin' ? '/club#competitions' : '/club'} replace />
 }
 
 function AuthLoading() {

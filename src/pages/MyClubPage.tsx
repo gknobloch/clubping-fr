@@ -151,8 +151,11 @@ export function MyClubPage() {
       <ClubMemberGroups clubId={currentClub.id} idPrefix="my-club" variant="section" />
 
       {/* Which group each competition is reserved to (#604) — after the groups,
-          since that is what it chooses among. Its own screen until #604. */}
-      <ClubCompetitions clubId={currentClub.id} idPrefix="my-club" variant="section" />
+          since that is what it chooses among. Its own screen until #604. The
+          admins' only (#818): its table — who each team already fields, who
+          the group leaves out — is for sorting members into a group, and a
+          member reading it learnt nothing about themselves. */}
+      {canEdit && <ClubCompetitions clubId={currentClub.id} idPrefix="my-club" variant="section" />}
 
       {/* The club's training series (#608): what it trains, when, where and
           for whom. Their sessions are on the Entraînements page. */}

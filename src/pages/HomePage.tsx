@@ -30,7 +30,8 @@ import {
 } from '@/lib/matchdays'
 import type { AvailabilityStatus, Team } from '@/types'
 import { NextTrainings } from '@/components/NextTrainings'
-import { activeTeamOf } from '@/lib/activeTeam'
+import { activeTeamOf, NO_TEAM_BODY, NO_TEAM_TITLE } from '@/lib/activeTeam'
+import { clubTrainings } from '@/lib/trainings'
 import { AccueilTodoCard } from '@/components/AccueilTodoCard'
 import { availabilityToGiveLabel } from '@/lib/accueilTodos'
 import { todayIso } from '@/lib/weeks'
@@ -41,7 +42,7 @@ export function HomePage() {
     clubs, seasons, teams, players, phases, divisions, groups,
     matchDays, games, gameAvailabilities, gameSelections,
     competitions, competitionGroups, memberGroups, playerSeasonCategories, playerSeasonLicences,
-    setGameAvailability, clearGameAvailability, setGameSelection,
+    setGameAvailability, clearGameAvailability, setGameSelection, trainings,
   } = useAppData()
   const [quickGame, setQuickGame] = useState<{ gameId: string; teamId: string } | null>(null)
   const [matchIndex, setMatchIndex] = useState(0)
@@ -493,9 +494,27 @@ export function HomePage() {
           </div>
         </>
       ) : (
-        /* Generic view for non-players (admins) */
+        /* Generic view: non-players (admins), and players with no team */
         <>
-          {activeSeason && (
+          {myPlayerId ? (
+            // A player with no team this phase (#818): the season's name said
+            // nothing, and the empty home read as matches that failed to load.
+            // What is still theirs follows — the club's journées, its trainings.
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" data-testid="accueil-no-team">
+              <h2 className="text-base font-semibold text-slate-800">{NO_TEAM_TITLE}</h2>
+              <p className="mt-1 text-sm text-slate-600">{NO_TEAM_BODY}</p>
+              <div className="mt-3 flex flex-wrap gap-x-5">
+                <Link to="/journees" className={`text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}>
+                  Journées du club
+                </Link>
+                {clubTrainings(trainings, user?.clubId).length > 0 && (
+                  <Link to="/entrainements" className={`text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}>
+                    Entraînements
+                  </Link>
+                )}
+              </div>
+            </section>
+          ) : activeSeason && (
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Saison en cours</h2>
               <p className="mt-1 text-lg font-semibold text-slate-800">{activeSeason.displayName}</p>

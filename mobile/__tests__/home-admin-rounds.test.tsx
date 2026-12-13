@@ -169,3 +169,49 @@ it('opens the journée in the Journées screen', () => {
 
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/journee', params: { phase: 'ph1', journee: '1' } })
 })
+
+// A player with no team this phase (#818) got this same generic view, headed by
+// the season's name: it read as a home that had failed to load their matches.
+describe('a player with no team', () => {
+  beforeEach(() => {
+    mockAuth.user = { id: 'p-free', role: 'player', isPlayer: true, clubId: 'c-mine' } as User
+  })
+  afterEach(() => { mockData.trainings = [] })
+
+  it('is told so, instead of the season’s name', () => {
+    render(<HomeScreen />)
+
+    expect(screen.getByTestId('home-no-team')).toHaveTextContent(
+      /Vous n'êtes dans aucune équipe cette phase.*Vos matchs s'afficheront ici dès que vous ferez partie d'une équipe\./,
+    )
+    expect(screen.queryByText('Saison en cours')).toBeNull()
+    // The club's journées stay listed below.
+    expect(rounds()).toEqual(['Journée 1'])
+  })
+
+  it('is pointed at the club’s journées, pushed with their chevron', () => {
+    render(<HomeScreen />)
+    fireEvent.press(screen.getByTestId('home-no-team-journees'))
+    expect(mockPush).toHaveBeenCalledWith('/journee')
+  })
+
+  it('and at its trainings, only when the club publishes some', () => {
+    render(<HomeScreen />)
+    expect(screen.queryByTestId('home-no-team-trainings')).toBeNull()
+
+    ;(mockData as { trainings: unknown[] }).trainings = [{
+      id: 'tr1', clubId: 'c-mine', kind: 'regular', displayName: 'Libre', weekday: 2,
+      startTime: '20:00', memberGroupIds: [], managerIds: [],
+    }]
+    render(<HomeScreen />)
+    fireEvent.press(screen.getByTestId('home-no-team-trainings'))
+    expect(mockPush).toHaveBeenCalledWith('/seances')
+  })
+
+  it('leaves a club admin who does not play the season’s name', () => {
+    mockAuth.user = { id: 'u1', role: 'club_admin', isPlayer: false, clubId: 'c-mine' } as User
+    render(<HomeScreen />)
+    expect(screen.queryByTestId('home-no-team')).toBeNull()
+    expect(screen.getByText('Saison en cours')).toBeTruthy()
+  })
+})

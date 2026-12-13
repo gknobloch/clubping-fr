@@ -31,3 +31,14 @@ export function activeTeamOf<T extends Pick<Team, 'id' | 'phaseId' | 'playerIds'
   const isFftt = (t: T) => federationOfPhase(active.get(t.phaseId)!) === FFTT_FEDERATION_ID
   return [...mine].sort((a, b) => nextDate(a).localeCompare(nextDate(b)) || Number(isFftt(b)) - Number(isFftt(a)))[0]
 }
+
+/**
+ * What the home says to a player with no team in any active phase (#818), on
+ * the web and in the app alike. The generic view used to greet them with the
+ * season's name and nothing else, which read as a home that had failed to
+ * load their matches. Stated as a fact about the member, then about the app —
+ * never who should add them: a captain or an admin may, and naming one would
+ * be a guess.
+ */
+export const NO_TEAM_TITLE = "Vous n'êtes dans aucune équipe cette phase"
+export const NO_TEAM_BODY = "Vos matchs s'afficheront ici dès que vous ferez partie d'une équipe."
