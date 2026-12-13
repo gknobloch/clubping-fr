@@ -13,14 +13,14 @@ test.describe('Player — Accueil', () => {
     await expect(page.getByText(/PPA Rixheim 1 – Etival 1/)).toBeVisible()
   })
 
-  test('setting availability updates the "À confirmer" tile', async ({ page }) => {
+  test('setting availability updates the "Dispo à donner" tile', async ({ page }) => {
     await expect(page.getByText('1 match', { exact: true })).toBeVisible()
     // Scoped: from md: up the card carries the team's answers too, so a bare
     // "OUI" is two controls — mine, and my own row in the roster (#461). And
     // to the matches: a guided training below asks « Ma disponibilité » too (#608).
     await page.getByRole('region', { name: 'Prochains matchs' })
       .getByRole('group', { name: 'Ma disponibilité' }).getByRole('button', { name: 'OUI' }).click()
-    await expect(page.getByText('0 matchs')).toBeVisible()
+    await expect(page.getByText('Aucune', { exact: true })).toBeVisible()
   })
 
   // #461 — the card carries the team from md: up, so the button that used to
@@ -73,9 +73,9 @@ test.describe('Player — Accueil', () => {
     await expect(page.getByRole('button', { name: /Composer l'équipe/ })).toHaveCount(0)
   })
 
-  test('shows "Matchs joués" beside "À confirmer"', async ({ page }) => {
+  test('shows "Matchs joués" beside "Dispo à donner"', async ({ page }) => {
     await expect(page.getByText('Matchs joués')).toBeVisible()
-    await expect(page.getByText('À confirmer')).toBeVisible()
+    await expect(page.getByText('Dispo à donner')).toBeVisible()
   })
 })
 

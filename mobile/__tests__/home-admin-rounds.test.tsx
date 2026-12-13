@@ -39,6 +39,8 @@ const mockData = {
   trainings: [], trainingSessions: [], trainingAvailabilities: [],
   users: [],
   memberGroups: [],
+  // Read by « À faire » (#817) for a club admin.
+  playerSeasonLicences: [],
 }
 
 jest.mock('@/contexts/AuthContext', () => ({ useAuth: () => mockAuth }))

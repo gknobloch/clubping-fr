@@ -35,6 +35,8 @@ import type { AvailabilityStatus, Game, MatchDay, Player, Team } from '@shared/t
 import { fonts } from '@/constants/typography'
 import { activeSeasonId } from '@shared/lib/season'
 import { activeTeamOf } from '@shared/lib/activeTeam'
+import { availabilityToGiveLabel } from '@shared/lib/accueilTodos'
+import { AccueilTodoCard } from '@/components/AccueilTodoCard'
 
 // ---------------------------------------------------------------------------
 // Home screen — player dashboard
@@ -305,6 +307,10 @@ export default function HomeScreen() {
           club={myClub}
         />
 
+        {/* What this member has to do — a captain's teams, an admin's club
+            (#817). Renders nothing when there is nothing. */}
+        <AccueilTodoCard today={today} />
+
         {/* ── Player dashboard ── */}
         {isPlayer && myActiveTeam && (
           <>
@@ -404,9 +410,11 @@ export default function HomeScreen() {
                 <Text style={styles.tileValue}>{playedCount} / {playedTotal}</Text>,
               )}
               {counter(
-                'À confirmer',
+                // « À confirmer » did not say whose answer (#817): it is the
+                // member's own, on the upcoming matches not answered yet.
+                'Dispo à donner',
                 <Text style={[styles.tileValue, toConfirm > 0 && { color: colors.warning }]}>
-                  {toConfirm} match{toConfirm !== 1 ? 's' : ''}
+                  {availabilityToGiveLabel(toConfirm)}
                 </Text>,
               )}
             </View>

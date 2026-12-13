@@ -34,7 +34,7 @@ const mockData: {
   playerPhasePoints: never[]
   // Per-season facts about a licensee (#482, #488) — none in these fixtures.
   playerSeasonCategories: never[]
-  playerSeasonLicences: never[]
+  playerSeasonLicences: { seasonId: string; playerId: string }[]
   // A club's groups (#602) — none unless a test gives some.
   memberGroups: MemberGroup[]
 } = {
@@ -83,6 +83,7 @@ beforeEach(() => {
   mockData.teams = []
   mockData.phases = []
   mockData.seasons = []
+  mockData.playerSeasonLicences = []
 })
 
 describe('Joueurs — joueurs actifs uniquement (#438)', () => {
@@ -299,5 +300,53 @@ describe('une sélection venue d’ailleurs', () => {
     render(<JoueursScreen />, { metrics: TABLET })
 
     expect(screen.getByText(PLACEHOLDER)).toBeTruthy()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Arriving from the accueil's « À faire » (#817): the row pushes this list
+// narrowed to whom it counts, and says so by the count.
+// ---------------------------------------------------------------------------
+describe('Joueurs — suivi depuis l’accueil (#817)', () => {
+  const never: Player = {
+    id: 'p3', firstName: 'Jamais', lastName: 'Venu', licenseNumber: '681111',
+    phone: '', status: 'active', clubId: 'c1',
+  }
+  beforeEach(() => {
+    signIn('club_admin')
+    mockData.players = [{ ...active, lastSeenAt: '2026-12-01T10:00:00Z' }, archived, never]
+    mockData.seasons = [{ id: 's1', displayName: '2026/2027', status: 'active' }]
+  })
+
+  it('keeps the licences the federation did not list, tagged', () => {
+    mockData.playerSeasonLicences = [{ seasonId: 's1', playerId: 'p1' }]
+    givenParams({ suivi: 'licence' })
+    render(<JoueursScreen />)
+
+    expect(screen.queryByText('Joris Szulc')).toBeNull()
+    expect(screen.getByText('Jamais Venu')).toBeTruthy()
+    expect(screen.getByTestId('players-follow-up')).toBeTruthy()
+    expect(screen.getByText('Licence non validée')).toBeTruthy()
+    expect(screen.getByText('Sans licence')).toBeTruthy()
+  })
+
+  it('keeps who never signed in, and « Effacer » lifts it', () => {
+    givenParams({ suivi: 'connexion' })
+    render(<JoueursScreen />)
+
+    expect(screen.queryByText('Joris Szulc')).toBeNull()
+    expect(screen.getByText('Jamais Venu')).toBeTruthy()
+
+    fireEvent.press(screen.getByTestId('group-filter-clear'))
+    expect(screen.getByText('Joris Szulc')).toBeTruthy()
+  })
+
+  it('does not narrow on sign-ins for a member, who cannot see them', () => {
+    signIn('player')
+    givenParams({ suivi: 'connexion' })
+    render(<JoueursScreen />)
+
+    expect(screen.getByText('Joris Szulc')).toBeTruthy()
+    expect(screen.queryByTestId('players-follow-up')).toBeNull()
   })
 })

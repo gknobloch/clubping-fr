@@ -32,6 +32,10 @@ import { clubAffiliations } from '@shared/lib/federations'
 import { canManageClub } from '@/utils/roles'
 import { PLAYER_SEARCH_LABEL } from '@shared/lib/playerSearch'
 import { clubMemberGroups, memberGroupFilter, type GroupMatch } from '@shared/lib/memberGroups'
+import { MEMBER_FOLLOW_UP_LABELS, matchesFollowUp, memberFollowUpFromParam } from '@shared/lib/accueilTodos'
+import { clubLicences } from '@shared/lib/seasonLicences'
+import { activeSeasonId } from '@shared/lib/season'
+import { LicenceTag } from '@/components/LicenceTag'
 
 const STATUS_LABELS = {
   active: 'Actif',
@@ -51,7 +55,7 @@ const STATUS_LABELS = {
 // what the search box at the top says this tab is for.
 // ---------------------------------------------------------------------------
 export default function JoueursScreen() {
-  const { players, clubs, memberGroups, federations } = useAppData()
+  const { players, clubs, memberGroups, federations, seasons, playerSeasonLicences } = useAppData()
   const { user } = useAuth()
   const router = useRouter()
   const [query, setQuery] = useState('')
@@ -98,7 +102,7 @@ export default function JoueursScreen() {
   // club tab opens this list already narrowed to one of its groups. Cleared
   // with the empty string rather than `undefined`, which is the one value a
   // merge cannot be trusted to drop.
-  const params = useLocalSearchParams<{ groupes?: string; mode?: string }>()
+  const params = useLocalSearchParams<{ groupes?: string; mode?: string; suivi?: string }>()
   const selectedGroupIds = (params.groupes ?? '').split(',').filter(Boolean)
   const groupMatch: GroupMatch = params.mode === 'tous' ? 'all' : 'any'
   const setGroupFilter = (ids: string[], mode: GroupMatch) =>
@@ -111,10 +115,35 @@ export default function JoueursScreen() {
   const filterGroups = clubMemberGroups(memberGroups, groupClubId)
   const inGroups = memberGroupFilter(filterGroups, selectedGroupIds, groupMatch)
 
+  // Whose licence the federation did not list this season (#488), judged per
+  // club as on the web: one club's import says nothing of another's.
+  const seasonId = activeSeasonId(seasons)
+  const licencesByClub = new Map<string, ReturnType<typeof clubLicences>>()
+  const unlicensed = (p: Player) => {
+    let licences = licencesByClub.get(p.clubId)
+    if (!licences) {
+      licences = clubLicences(
+        playerSeasonLicences,
+        seasonId,
+        clubPlayers.filter((m) => m.clubId === p.clubId).map((m) => m.id),
+      )
+      licencesByClub.set(p.clubId, licences)
+    }
+    return licences.statusOf(p.id) === 'missing'
+  }
+
+  // The accueil's « À faire » rows (#817) push this list narrowed to whom
+  // they count (`suivi`). « Jamais connectés » reads `lastSeenAt`, which only
+  // reaches those who administer the members (#406): not offered otherwise.
+  const requestedFollowUp = memberFollowUpFromParam(params.suivi)
+  const followUp = requestedFollowUp === 'connexion' && !showLastSeen ? undefined : requestedFollowUp
+  const clearFilters = () => router.setParams({ groupes: '', mode: '', suivi: '' })
+
   const filtered = roster.filter((p) => {
     const q = query.toLowerCase()
     return (
       inGroups(p.id) &&
+      matchesFollowUp(followUp, p, unlicensed(p)) &&
       (p.firstName.toLowerCase().includes(q) ||
         p.lastName.toLowerCase().includes(q) ||
         p.email?.toLowerCase().includes(q))
@@ -221,10 +250,15 @@ export default function JoueursScreen() {
           <Text style={styles.resultCount} testID="players-count">
             {filtered.length} joueur{filtered.length > 1 ? 's' : ''}
           </Text>
-          {filterGroups.some((g) => selectedGroupIds.includes(g.id)) && (
+          {followUp && (
+            <View style={styles.followUp} testID="players-follow-up">
+              <Text style={styles.followUpText}>{MEMBER_FOLLOW_UP_LABELS[followUp]}</Text>
+            </View>
+          )}
+          {(followUp || filterGroups.some((g) => selectedGroupIds.includes(g.id))) && (
             <TouchableOpacity
               testID="group-filter-clear"
-              onPress={() => setGroupFilter([], groupMatch)}
+              onPress={followUp ? clearFilters : () => setGroupFilter([], groupMatch)}
               hitSlop={{ top: 14, bottom: 14, left: 12, right: 12 }}
               accessibilityRole="button"
             >
@@ -265,7 +299,11 @@ export default function JoueursScreen() {
                 size={40}
               />
               <View style={styles.cardBody}>
-                <Text style={styles.name}>{p.firstName} {p.lastName}</Text>
+                <View style={styles.nameRow}>
+                  <Text style={styles.name}>{p.firstName} {p.lastName}</Text>
+                  {/* With the name, as everywhere a name is listed (#488). */}
+                  {unlicensed(p) && <LicenceTag />}
+                </View>
                 <Text style={styles.meta} numberOfLines={1}>
                   {club?.displayName}
                   {showLastSeen && (
@@ -339,6 +377,10 @@ const styles = StyleSheet.create({
   countRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8 },
   resultCount: { fontSize: 13, color: colors.textSecondary },
   clearText: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.accent },
+  // The amber of `LicenceTag`: the app's palette has no warning tint yet.
+  followUp: { borderRadius: 999, backgroundColor: '#FEF3C7', paddingHorizontal: 8, paddingVertical: 2 },
+  followUpText: { fontSize: 12, fontFamily: fonts.semiBold, color: '#92400E' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   filterLabel: { fontSize: 13, color: colors.textSecondary },
   list: { padding: 12, gap: 8 },
 
