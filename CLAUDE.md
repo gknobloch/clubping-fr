@@ -1999,6 +1999,33 @@ invisible dans le diff comme dans la revue.
   saisie de disponibilité impossible en local — exactement ce que l'échappatoire
   de #138 existe pour éviter.
 
+### Aligner un joueur qui a répondu « Non » (#816)
+- **Permis, jamais en silence.** Un joueur a pu dire oui par un autre canal
+  (message, à la table) : la composition l'accepte, mais rien ne doit plus
+  afficher « Compo 4/4 » en vert pour une composition qui compte un « Non ».
+  `declinedPicks` (`src/lib/declinedPicks.ts`) est la seule dérivation, web et
+  app ; seul « Non » compte — « Peut-être » et l'absence de réponse ne sont pas
+  un refus.
+- **En l'alignant, la question** : « Sa présence a-t-elle été confirmée
+  depuis ? » — « Présence confirmée » passe sa réponse à « Oui », « Laisser
+  « Non » » non ; **dans les deux cas il est aligné**. Posée à qui peut
+  répondre pour lui (`mayAnswerFor`, donc jamais l'administrateur général), et
+  jamais à lui-même : sa propre réponse se change sur sa ligne. Les autres
+  voient l'avertissement sans question.
+- **La confirmation s'écrit avec la composition** : gardée dans la feuille,
+  envoyée à « Enregistrer » (en dérogation, comme toute réponse donnée pour
+  quelqu'un, #569), perdue à « Annuler ». L'avertissement en tête de la feuille
+  offre aussi « Présence confirmée » pour un joueur déjà aligné.
+- **Partout où l'on aligne** : la feuille de composition (écran du match,
+  accueil, web et app), et la matrice des Journées — web et tablette — où le
+  choix de l'équipe pose la même question.
+- **Sur l'écran du match web, pas de bandeau** : la pastille « Compo » passe à
+  l'ambre et porte « · ⚠ 1 « Non » », et la ligne du joueur dit « ⚠
+  Sélectionné », à côté du OUI qui confirme. Le bandeau de licence (#488)
+  prend déjà la seule ligne qu'un téléphone laisse avant que « Composer
+  l'équipe » ne sorte de l'écran (`journees-mobile.spec.ts`), et un second l'en
+  sortait. Dans l'app, qui défile de toute façon, une carte le dit en phrase.
+
 ### Groupes de membres (#602)
 - **« Groupe » est déjà pris** : dans le code, `groups` / `Group` sont les
   poules d'une division. Les groupes d'un club sont donc `member_groups` /

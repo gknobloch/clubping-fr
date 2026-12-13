@@ -35,6 +35,8 @@ import { categoryFromIndex, seasonCategoryIndex } from '@/lib/seasonCategories'
 import { teamEligibility } from '@/lib/competitionEligibility'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@/lib/teamAuthority'
 import { unlicensedIds } from '@/lib/seasonLicences'
+import { declinedPickQuestion } from '@/lib/declinedPicks'
+import { useConfirm } from '@/components/useConfirm'
 import { phaseScope } from '@/lib/phaseScope'
 import { federationOfPhase } from '@/lib/federations'
 import { FederationSwitch } from '@/components/FederationSwitch'
@@ -622,6 +624,30 @@ export function MatchDaysPage() {
     if (updates.length > 0) setGameSelectionBatch(updates)
   }
 
+  // Fielding somebody who answered « Non » for that game is allowed — they may
+  // have confirmed some other way — but whoever composes is asked first, and
+  // « Présence confirmée » turns the answer to « Oui » (#816). Either answer
+  // keeps the pick; the question only decides the availability.
+  const [confirm, confirmDialog] = useConfirm()
+  const pickForMatchDay = async (matchDayId: string, playerId: string, teamId: string | null) => {
+    if (teamId && teamId !== getSelectedTeamForMatchDay(matchDayId, playerId)) {
+      const roundIds = getCorrespondingMatchDayIds(matchDayId)
+      const game = games.find(
+        (g) => roundIds.includes(g.matchDayId) && (g.homeTeamId === teamId || g.awayTeamId === teamId),
+      )
+      const player = players.find((p) => p.id === playerId)
+      if (game && player && getAvailability(game.id, playerId) === 'unavailable'
+        && playerId !== user?.id && canEditAvailability(playerId, teamId)) {
+        const yes = await confirm({
+          ...declinedPickQuestion(`${player.firstName} ${player.lastName}`),
+          tone: 'accent',
+        })
+        if (yes) setGameAvailability(game.id, playerId, 'available', isOverride(playerId, teamId))
+      }
+    }
+    setPlayerSelectedForMatchDay(matchDayId, playerId, teamId)
+  }
+
   // --- Mobile view (#306) -------------------------------------------------
   // Below md: the matrix is replaced by one card per team for a single
   // journée, so the two paginators collapse into one switcher over journée
@@ -957,6 +983,7 @@ export function MatchDaysPage() {
 
   return (
     <div className="flex flex-col gap-6">
+      {confirmDialog}
       <PageHeader
         title="Journées"
         club={scopedClub}
@@ -1542,7 +1569,7 @@ export function MatchDaysPage() {
                                         <TeamSelect
                                           value={selectedTeamId}
                                           onChange={(v) =>
-                                            setPlayerSelectedForMatchDay(md.id, player.id, v)
+                                            void pickForMatchDay(md.id, player.id, v)
                                           }
                                           optionIds={orderedTeamOptionIds(team.id, player.id, md.id, selectedTeamId)}
                                           getLabel={getTeamSelectLabel}
@@ -1591,7 +1618,7 @@ export function MatchDaysPage() {
                                       <TeamSelect
                                         value={selectedTeamId}
                                         onChange={(v) =>
-                                          setPlayerSelectedForMatchDay(md.id, player.id, v)
+                                          void pickForMatchDay(md.id, player.id, v)
                                         }
                                         optionIds={orderedTeamOptionIds(team.id, player.id, md.id, selectedTeamId)}
                                         getLabel={getTeamSelectLabel}
@@ -1876,7 +1903,7 @@ export function MatchDaysPage() {
                                 <TeamSelect
                                   value={selectedTeamId}
                                   onChange={(v) =>
-                                    setPlayerSelectedForMatchDay(md.id, player.id, v)
+                                    void pickForMatchDay(md.id, player.id, v)
                                   }
                                   optionIds={orderedTeamOptionIds(null, player.id, md.id, selectedTeamId)}
                                   getLabel={getTeamSelectLabel}

@@ -52,7 +52,7 @@ test.describe('Licence non validée (#488)', () => {
     await page.getByRole('link', { name: 'Détails' }).click()
     await expect(page).toHaveURL(/\/journees\//)
 
-    await expect(page.getByRole('alert'))
+    await expect(page.getByRole('alert').filter({ hasText: 'licence' }))
       .toContainText(`${LACH} — licence non validée cette saison`)
     // And the tag rides next to his name in the roster itself.
     await expect(page.getByRole('listitem').filter({ hasText: LACH }))

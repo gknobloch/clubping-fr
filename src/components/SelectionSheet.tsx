@@ -10,6 +10,11 @@ import {
 import { selectablePlayers } from '@/lib/playerVisibility'
 import { LicenceBadge } from '@/components/LicenceBadge'
 import { agrTitularityWarning, type AgrPickNote } from '@/lib/brulage'
+import {
+  CONFIRM_PRESENCE_LABEL, declinedPickQuestion, declinedPicks, declinedPicksWarning,
+} from '@/lib/declinedPicks'
+import { useConfirm } from '@/components/useConfirm'
+import { NEUTRAL_BUTTON_CLASS } from '@/components/Button'
 import type { AvailabilityStatus, Player } from '@/types'
 
 /**
@@ -37,6 +42,8 @@ export function SelectionSheet({
   /** Those the federation has not listed a licence for this season (#488). */
   unlicensed,
   pickNote,
+  mayConfirmPresence,
+  onConfirmPresence,
   onSave,
   onClose,
 }: {
@@ -50,12 +57,29 @@ export function SelectionSheet({
   unlicensed?: ReadonlySet<string>
   /** At the AGR, what fielding a player above their team counts toward (#683). */
   pickNote?: (playerId: string) => AgrPickNote | null
+  /**
+   * Whether the viewer may turn this player's « Non » into « Oui » (#816) —
+   * `mayAnswerFor`, which stops short of a general administrator (#462).
+   * Absent, nobody is asked and the warning has no button.
+   */
+  mayConfirmPresence?: (playerId: string) => boolean
+  /** The picked players whose presence was confirmed: written before the line-up. */
+  onConfirmPresence?: (playerIds: string[]) => void
   onSave: (playerIds: string[]) => void
   onClose: () => void
 }) {
   const [selection, setSelection] = useState<string[]>(initialSelection)
   const [limitHit, setLimitHit] = useState(false)
   const [query, setQuery] = useState('')
+  // « Présence confirmée », held like the line-up itself: written on
+  // Enregistrer, dropped on Annuler (#816).
+  const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(() => new Set())
+  const [confirm, confirmDialog] = useConfirm()
+
+  const statusOf = (playerId: string): AvailabilityStatus | undefined =>
+    confirmed.has(playerId) && selection.includes(playerId) ? 'available' : availabilityOf(playerId)
+  const confirmPresence = (playerId: string) =>
+    setConfirmed((prev) => new Set(prev).add(playerId))
 
   const full = selection.length >= playersPerGame
 
@@ -80,8 +104,26 @@ export function SelectionSheet({
       }))
   }, [pickNote, selection, roster, others])
 
-  const toggle = (playerId: string) => {
+  // Someone who answered « Non » is still picked — they may have confirmed some
+  // other way — but whoever composes is asked first (#816). Either answer
+  // keeps the pick; the question only decides the availability.
+  const declined = useMemo(
+    () => declinedPicks(
+      [...roster, ...others].filter((p) => selection.includes(p.id)),
+      (id) => (confirmed.has(id) ? 'available' : availabilityOf(id)),
+    ),
+    [roster, others, selection, confirmed, availabilityOf],
+  )
+
+  const toggle = async (playerId: string) => {
     setLimitHit(false)
+    const adding = !selection.includes(playerId) && selection.length < playersPerGame
+    if (adding && availabilityOf(playerId) === 'unavailable' && !confirmed.has(playerId)
+      && mayConfirmPresence?.(playerId)) {
+      const player = [...roster, ...others].find((p) => p.id === playerId)
+      const name = player ? `${player.firstName} ${player.lastName}` : 'Ce joueur'
+      if (await confirm({ ...declinedPickQuestion(name), tone: 'accent' })) confirmPresence(playerId)
+    }
     setSelection((prev) => {
       if (prev.includes(playerId)) return prev.filter((id) => id !== playerId)
       // The web has no native alert to fall back on, and #375 established we do
@@ -114,7 +156,7 @@ export function SelectionSheet({
     const picked = selection.includes(player.id)
     const lockedTeam = picked ? undefined : committedElsewhere.get(player.id)
     const locked = lockedTeam !== undefined
-    const status = availabilityOf(player.id)
+    const status = statusOf(player.id)
     const note = locked ? null : pickNote?.(player.id)
     return (
       <SelectionRow
@@ -122,7 +164,7 @@ export function SelectionSheet({
         picked={picked}
         disabled={locked}
         dimmed={locked}
-        onToggle={() => toggle(player.id)}
+        onToggle={() => void toggle(player.id)}
         label={`${player.firstName} ${player.lastName}`}
         badge={(unlicensed?.has(player.id) || note) && (
           <>
@@ -166,6 +208,27 @@ export function SelectionSheet({
               {' '}Vérifiez avant la rencontre.
             </p>
           )}
+          {declined.length > 0 && (
+            <div role="status" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <p>{declinedPicksWarning(declined.map((p) => `${p.firstName} ${p.lastName}`))}</p>
+              {declined.some((p) => mayConfirmPresence?.(p.id)) && (
+                <ul className="mt-1.5 flex flex-col gap-1.5">
+                  {declined.filter((p) => mayConfirmPresence?.(p.id)).map((p) => (
+                    <li key={p.id} className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate">{p.firstName} {p.lastName}</span>
+                      <button
+                        type="button"
+                        onClick={() => confirmPresence(p.id)}
+                        className={`${NEUTRAL_BUTTON_CLASS} shrink-0`}
+                      >
+                        {CONFIRM_PRESENCE_LABEL}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {titularityWarning && (
             <p role="status" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
               {titularityWarning}
@@ -184,6 +247,8 @@ export function SelectionSheet({
         : undefined}
       onCancel={onClose}
       onSave={() => {
+        const nowYes = selection.filter((id) => confirmed.has(id))
+        if (nowYes.length > 0) onConfirmPresence?.(nowYes)
         onSave(selection)
         onClose()
       }}
@@ -212,6 +277,7 @@ export function SelectionSheet({
           Aucun joueur ne correspond à « {query.trim()} ».
         </p>
       )}
+      {confirmDialog}
     </SelectionPanel>
   )
 }

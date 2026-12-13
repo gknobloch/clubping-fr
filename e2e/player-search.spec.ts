@@ -59,6 +59,8 @@ test.describe('Composer depuis un téléphone (#454)', () => {
 
     await expect(sheet.getByText('Christian Buchi')).toBeVisible()
     // The roster section is filtered too: to the captain it is one list.
-    await expect(sheet.getByText('Quentin Colle')).toBeHidden()
+    // (His row, not his name: he answered « Non » for this match, so the
+    // sheet's warning names him above the list whatever the search, #816.)
+    await expect(sheet.getByRole('button', { name: /Quentin Colle/ })).toBeHidden()
   })
 })

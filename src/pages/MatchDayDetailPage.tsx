@@ -26,6 +26,7 @@ import type { Player } from '@/types'
 import { federationOfTeam, licenceOf } from '@/lib/licences'
 import { agrPickNote } from '@/lib/brulage'
 import { affiliationNumberIn } from '@/lib/federations'
+import { declinedPicks, declinedPicksWarning } from '@/lib/declinedPicks'
 
 /**
  * One team's view of one game: the roster laid out vertically with its
@@ -186,6 +187,21 @@ export function MatchDayDetailPage() {
 
   const canEditSel = canEditGameSelection(team.id)
   const compoOk = selectedIds.length === playersPerGame
+  // Picked, yet answered « Non » (#816): still allowed — they may have
+  // confirmed some other way — but never a green « Compo 4/4 » in silence.
+  const declined = declinedPicks(
+    players.filter((p) => selectedIds.includes(p.id)),
+    (playerId) => getAvailability(game.id, playerId),
+  )
+  // Whoever may answer for them, except themselves: a player who said no and
+  // now plays just answers « Oui » on their own row.
+  const mayConfirmPresence = (playerId: string) =>
+    playerId !== user?.id && canEditAvailability(playerId, team.id)
+  const confirmPresence = (playerIds: string[]) => {
+    for (const playerId of playerIds) {
+      setGameAvailability(game.id, playerId, 'available', isOverride(playerId, team.id))
+    }
+  }
   const availOk = availableCount >= playersPerGame
 
   return (
@@ -245,9 +261,22 @@ export function MatchDayDetailPage() {
             {availableCount} dispo
           </span>
           <span
-            className={`rounded-full px-2.5 py-1 ${compoOk ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}
+            className={`rounded-full px-2.5 py-1 ${!compoOk ? 'bg-red-100 text-red-800' : declined.length > 0 ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}
           >
             Compo {selectedIds.length}/{playersPerGame}
+            {/* #816 — on the compo's own chip, not as a banner: the licence
+                banner (#488) already spends the one line a phone can give
+                before « Composer l'équipe » leaves the screen, and a chip of
+                its own wrapped. Who it is reads on their row below, beside the
+                OUI that confirms. */}
+            {declined.length > 0 && (
+              <span
+                role="alert"
+                aria-label={declinedPicksWarning(declined.map((p) => `${p.firstName} ${p.lastName}`))}
+              >
+                {' · '}⚠ {declined.length} « Non »
+              </span>
+            )}
           </span>
         </div>
       </div>
@@ -305,9 +334,11 @@ export function MatchDayDetailPage() {
                       )}
                       {unlicensed.has(player.id) && <LicenceBadge />}
                     </span>
-                    {isPicked && (
+                    {isPicked && (status === 'unavailable' ? (
+                      <span className="text-[11px] font-medium text-amber-700">⚠ Sélectionné</span>
+                    ) : (
                       <span className="text-[11px] font-medium text-green-700">Sélectionné</span>
-                    )}
+                    ))}
                   </span>
                   {canEditAv ? (
                     <AvailabilityButtons
@@ -343,7 +374,7 @@ export function MatchDayDetailPage() {
           >
             <span className="font-medium text-slate-800">Composer l'équipe</span>
             <span className="flex shrink-0 items-center gap-2">
-              <span className={`text-sm font-semibold ${compoOk ? 'text-green-700' : 'text-amber-600'}`}>
+              <span className={`text-sm font-semibold ${compoOk && declined.length === 0 ? 'text-green-700' : 'text-amber-600'}`}>
                 {selectedIds.length}/{playersPerGame}
               </span>
               <ChevronRightIcon className="h-5 w-5 shrink-0 text-slate-400" />
@@ -393,6 +424,8 @@ export function MatchDayDetailPage() {
             playerId, team, myClubTeamsInPhase, matchDays, games, gameSelections, matchDay.id,
             { teams, phases, divisions, competitions },
           )}
+          mayConfirmPresence={mayConfirmPresence}
+          onConfirmPresence={confirmPresence}
           onSave={(playerIds) => setGameSelection(game.id, team.id, playerIds)}
           onClose={() => setComposing(false)}
         />

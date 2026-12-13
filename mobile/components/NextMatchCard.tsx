@@ -66,6 +66,7 @@ export function NextMatchCard({
   availablePlayers,
   playersPerGame,
   selectedCount,
+  declinedCount = 0,
   isCaptain,
   onCompose,
   onOpenDetail,
@@ -97,6 +98,8 @@ export function NextMatchCard({
   availablePlayers: Player[]
   playersPerGame: number
   selectedCount: number
+  /** Picked yet answered « Non » (#816): the count stays amber, not green. */
+  declinedCount?: number
   isCaptain: boolean
   onCompose: () => void
   /** Open the match detail screen. */
@@ -112,7 +115,7 @@ export function NextMatchCard({
   const extra = Math.max(0, availableCount - stack.length)
   // Not enough confirmed players, or the line-up isn't filled yet.
   const enoughAvailable = availableCount >= playersPerGame
-  const lineupComplete = selectedCount >= playersPerGame
+  const lineupComplete = selectedCount >= playersPerGame && declinedCount === 0
 
   const splitRoster = wide && !!team
 

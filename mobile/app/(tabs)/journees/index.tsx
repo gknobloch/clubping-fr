@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
-import { ScrollView, View, Text, TouchableOpacity, StyleSheet, RefreshControl } from 'react-native'
+import { Alert, ScrollView, View, Text, TouchableOpacity, StyleSheet, RefreshControl } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
@@ -31,6 +31,7 @@ import {
 } from '@/components/MatchDayMatrix'
 import { useLayout } from '@/constants/layout'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@shared/lib/teamAuthority'
+import { declinedPickQuestion } from '@shared/lib/declinedPicks'
 import { sortByName } from '@shared/lib/sortByName'
 import { poolLabel as poolLabelOf } from '@shared/lib/poolLabel'
 import { PLAYER_SEARCH_THRESHOLD, filterPlayersBySearch } from '@shared/lib/playerSearch'
@@ -627,6 +628,32 @@ export default function JourneesScreen() {
    */
   async function compose(group: MatchDayGroup, playerId: string, targetTeamId: string | null) {
     setComposing(null)
+    // Fielding somebody who answered « Non » for that game is allowed — they
+    // may have confirmed some other way — but whoever composes is asked first,
+    // and « Présence confirmée » turns the answer to « Oui » (#816). Either
+    // answer, or dismissing the question, keeps the pick.
+    const target = clubTeams.find((t) => t.id === targetTeamId)
+    const targetGame = target ? teamGame(target, group.matchDays).game : undefined
+    const player = players.find((p) => p.id === playerId)
+    if (target && targetGame && player && user && playerId !== user.id
+      && selectedTeamIdFor(playerId, group) !== target.id
+      && availabilityOf(playerId, targetGame.id) === 'unavailable'
+      && mayAnswerFor(user, target, player)) {
+      const q = declinedPickQuestion(`${player.firstName} ${player.lastName}`)
+      const confirmed = await new Promise<boolean>((resolve) => {
+        Alert.alert(q.title, q.message, [
+          { text: q.cancelLabel, style: 'cancel', onPress: () => resolve(false) },
+          { text: q.confirmLabel, onPress: () => resolve(true) },
+        ], { cancelable: true, onDismiss: () => resolve(false) })
+      })
+      if (confirmed) {
+        await setAvailability(playerId, targetGame.id, 'available', answerOverride(user, target, player))
+      }
+    }
+    await writeLineUps(group, playerId, targetTeamId)
+  }
+
+  async function writeLineUps(group: MatchDayGroup, playerId: string, targetTeamId: string | null) {
     // At the AGR a second line-up of the same journée may be allowed (art. 30,
     // #651) — made from the match's sheet; picking a team here keeps it, as on
     // the web. Choosing none still clears them all.

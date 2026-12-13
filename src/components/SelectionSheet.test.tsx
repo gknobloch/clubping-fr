@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Player } from '@/types'
+import type { AvailabilityStatus, Player } from '@/types'
 import { SelectionSheet } from './SelectionSheet'
 
 function player(id: string, firstName: string, lastName: string, status: 'active' | 'archived' = 'active'): Player {
@@ -18,6 +18,9 @@ function renderSheet({
   initialSelection = [] as string[],
   unlicensed = undefined as ReadonlySet<string> | undefined,
   pickNote = undefined as Parameters<typeof SelectionSheet>[0]['pickNote'],
+  availability = {} as Record<string, AvailabilityStatus>,
+  mayConfirmPresence = undefined as ((id: string) => boolean) | undefined,
+  onConfirmPresence = vi.fn(),
   onSave = vi.fn(),
 } = {}) {
   render(
@@ -27,7 +30,9 @@ function renderSheet({
       roster={roster}
       others={others}
       initialSelection={initialSelection}
-      availabilityOf={() => undefined}
+      availabilityOf={(id) => availability[id]}
+      mayConfirmPresence={mayConfirmPresence}
+      onConfirmPresence={onConfirmPresence}
       committedElsewhere={new Map()}
       unlicensed={unlicensed}
       pickNote={pickNote}
@@ -35,7 +40,7 @@ function renderSheet({
       onClose={vi.fn()}
     />,
   )
-  return { onSave }
+  return { onSave, onConfirmPresence }
 }
 
 const manyOthers = [
@@ -192,5 +197,66 @@ describe('SelectionSheet at the AGR (#683)', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Léo Martin deviendra titulaire de l’équipe 3')
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
     expect(onSave).toHaveBeenCalledWith(['o2'])
+  })
+})
+
+describe('SelectionSheet — un joueur qui a répondu « Non » (#816)', () => {
+  const availability: Record<string, AvailabilityStatus> = { r2: 'unavailable' }
+
+  it('asks whether the presence was confirmed, and picks either way', async () => {
+    const user = userEvent.setup()
+    const { onSave, onConfirmPresence } = renderSheet({ availability, mayConfirmPresence: () => true })
+    await user.click(screen.getByRole('button', { name: /Bob Durand/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Bob Durand a répondu « Non »' })
+    await user.click(within(dialog).getByRole('button', { name: 'Laisser « Non »' }))
+    expect(screen.getByRole('status'))
+      .toHaveTextContent('Bob Durand est dans la composition mais a répondu « Non ».')
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(onSave).toHaveBeenCalledWith(['r2'])
+    expect(onConfirmPresence).not.toHaveBeenCalled()
+  })
+
+  it('turns the answer to « Oui » on save once the presence is confirmed', async () => {
+    const user = userEvent.setup()
+    const { onSave, onConfirmPresence } = renderSheet({ availability, mayConfirmPresence: () => true })
+    await user.click(screen.getByRole('button', { name: /Bob Durand/ }))
+    await user.click(within(screen.getByRole('dialog', { name: /a répondu « Non »/ }))
+      .getByRole('button', { name: 'Présence confirmée' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(onConfirmPresence).toHaveBeenCalledWith(['r2'])
+    expect(onSave).toHaveBeenCalledWith(['r2'])
+  })
+
+  it('offers the confirmation later, from the warning', async () => {
+    const user = userEvent.setup()
+    const { onConfirmPresence } = renderSheet({
+      availability, mayConfirmPresence: () => true, initialSelection: ['r2'],
+    })
+    expect(screen.getByRole('status')).toHaveTextContent('a répondu « Non »')
+    await user.click(within(screen.getByRole('status')).getByRole('button', { name: /Présence confirmée/ }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(onConfirmPresence).toHaveBeenCalledWith(['r2'])
+  })
+
+  it('only warns, without asking, when the viewer may not answer for the player', async () => {
+    const user = userEvent.setup()
+    const { onSave } = renderSheet({ availability, mayConfirmPresence: () => false })
+    await user.click(screen.getByRole('button', { name: /Bob Durand/ }))
+    expect(screen.queryByRole('dialog', { name: /a répondu « Non »/ })).not.toBeInTheDocument()
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('a répondu « Non »')
+    expect(within(status).queryByRole('button')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    expect(onSave).toHaveBeenCalledWith(['r2'])
+  })
+
+  it('does not ask about a « Peut-être »', async () => {
+    const user = userEvent.setup()
+    renderSheet({ availability: { r2: 'maybe' }, mayConfirmPresence: () => true })
+    await user.click(screen.getByRole('button', { name: /Bob Durand/ }))
+    expect(screen.queryByRole('dialog', { name: /a répondu « Non »/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 })

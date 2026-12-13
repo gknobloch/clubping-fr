@@ -359,6 +359,8 @@ export default function HomeScreen() {
                           availablePlayers={h.availablePlayers}
                           playersPerGame={getPlayersPerGame(myActiveTeam)}
                           selectedCount={h.selectedCount}
+                          declinedCount={getSelectedForGame(myActiveTeam.id, h.game.id)
+                            .filter((pid) => getAvailability(pid, h.game.id) === 'unavailable').length}
                           isCaptain={isCaptain}
                           wide={splitCard}
                           team={{
@@ -526,6 +528,13 @@ export default function HomeScreen() {
             // The AGR's brûlage counts the season (#651).
             teams,
             phases,
+          }}
+          // A pick who answered « Non » is asked about (#816).
+          mayConfirmPresence={(pid) => pid !== user?.id && answerableBy(myActiveTeam, pid)}
+          onConfirmPresence={(pids) => {
+            for (const pid of pids) {
+              void setAvailability(pid, composeGame.id, 'available', overrideFor(myActiveTeam, pid))
+            }
           }}
           onSave={(ids) => setGameSelection(myActiveTeam.id, composeGame.id, ids)}
           onClose={() => setComposeGameId(null)}
