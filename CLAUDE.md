@@ -553,8 +553,11 @@ invisible dans le diff comme dans la revue.
   quand les deux côtés n'admettent pas déjà l'appelant ; testé sur un SQLite
   migré (`poolScore.test.ts`).
 - **Où** : sur la fiche équipe (web et app), la poule de la phase à l'écran,
-  l'équipe mise en avant ; sur Journées (web), « Classement » ouvre un tableau
-  par équipe du club. Chacun offre « Résultats FFTT » à qui peut importer
+  l'équipe mise en avant ; sur Journées, « Classement » ouvre un tableau
+  par équipe du club (`PoolStandingsModal`, `PoolStandingsSheet`) : dans l'app, une icône
+  sur la saison d'un téléphone (un classement est celui d'une phase, pas
+  d'une journée), un bouton libellé sur la ligne de la saison d'une tablette,
+  à côté de « Partager ». Chacun offre « Résultats FFTT » à qui peut importer
   (`mayImportPoolResults`). Dans l'app, l'import ne remplit que les blancs :
   un score contredit par la FFTT est compté, gardé, et se revoit sur le site.
 - Sur un téléphone, le web masque V / N / D ; l'app ne les montre pas

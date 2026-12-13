@@ -16,6 +16,8 @@ import { GameResult } from '@/components/GameResult'
 import { todayIso } from '@/utils/weeks'
 import { Switcher } from '@/components/Switcher'
 import { ShareRoundSheet } from '@/components/ShareRoundSheet'
+import { PoolStandingsSheet } from '@/components/PoolStandingsSheet'
+import { hasStandings } from '@shared/lib/poolStandings'
 import { AvailabilitySheet } from '@/components/AvailabilitySheet'
 import { CompositionSheet, type CompositionOption } from '@/components/CompositionSheet'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
@@ -256,6 +258,35 @@ export default function JourneesScreen() {
         onClose={() => setSharingRound(false)}
       />
     ) : null
+
+  // « Classement » (#806): the standings of each FFTT poule the club plays in
+  // the phase on screen — the web's Journées dialog. Standings are a phase's,
+  // not a journée's, so on a phone the icon sits on the season switcher; on a
+  // tablet, a labelled button in the season row beside « Partager ».
+  const [standingsOpen, setStandingsOpen] = useState(false)
+  const standingTeams = useMemo(
+    () => clubTeams.filter((t) => !t.isArchived && hasStandings(groups.find((g) => g.id === t.groupId), { divisions, competitions })),
+    [clubTeams, groups, divisions, competitions],
+  )
+  const standingsButton = standingTeams.length > 0 ? (
+    <TouchableOpacity
+      testID="standings-button"
+      style={styles.shareBtn}
+      onPress={() => setStandingsOpen(true)}
+      accessibilityRole="button"
+      accessibilityLabel="Classement"
+    >
+      <Ionicons name="trophy-outline" size={18} color={colors.textSecondary} />
+      <Text style={styles.shareTxt}>Classement</Text>
+    </TouchableOpacity>
+  ) : null
+  const standingsSheet = standingsOpen && phase ? (
+    <PoolStandingsSheet
+      teams={standingTeams}
+      context={`Saison ${phase.displayName}`}
+      onClose={() => setStandingsOpen(false)}
+    />
+  ) : null
 
   function selectPhase(next: number) {
     const p = orderedPhases[next]
@@ -668,17 +699,22 @@ export default function JourneesScreen() {
   const federationSwitch = (
     <FederationSwitch options={scope.options} value={scope.federationId} onChange={selectFederation} />
   )
-  const seasonSwitcher = phase ? (
+  const seasonSwitcher = (withStandings: boolean) => phase ? (
     <Switcher
       title={`Saison ${phase.displayName}`}
       onPrev={phaseIndex > 0 ? () => selectPhase(phaseIndex - 1) : undefined}
       onNext={phaseIndex < orderedPhases.length - 1 ? () => selectPhase(phaseIndex + 1) : undefined}
+      titleAction={
+        withStandings && standingTeams.length > 0
+          ? { icon: 'trophy-outline', label: 'Classement', onPress: () => setStandingsOpen(true), testID: 'standings-button' }
+          : undefined
+      }
     />
   ) : null
   const phaseSwitcher = (
     <>
       {federationSwitch}
-      {seasonSwitcher}
+      {seasonSwitcher(true)}
     </>
   )
 
@@ -745,7 +781,8 @@ export default function JourneesScreen() {
             {/* The share button at the end of the season row, not a row of
                 its own above the grids. */}
             <View style={styles.seasonRow}>
-              <View style={styles.seasonSwitcher}>{seasonSwitcher}</View>
+              <View style={styles.seasonSwitcher}>{seasonSwitcher(false)}</View>
+              {standingsButton}
               {shareButton}
             </View>
 
@@ -835,6 +872,7 @@ export default function JourneesScreen() {
         {composeSheet}
         {quickView}
         {shareSheet}
+        {standingsSheet}
       </Screen>
     )
   }
@@ -878,6 +916,7 @@ export default function JourneesScreen() {
         {others.map(renderCard)}
       </ScrollView>
       {shareSheet}
+      {standingsSheet}
     </Screen>
   )
 }

@@ -203,6 +203,70 @@ describe('partager la journée (#783)', () => {
   })
 })
 
+describe('classement (#806)', () => {
+  /** Journée 1 played and scored: Rixheim 3 beat Kembs 4. */
+  function scoreFirstJournee() {
+    mockData.matchDays = mockData.matchDays.map((md) => (md.id === 'md1' ? { ...md, date: '2020-01-03' } : md))
+    mockData.games = mockData.games.map((g) => (g.id === 'g1' ? { ...g, homeScore: 9, awayScore: 5 } : g))
+  }
+
+  it('est une icône sur la saison du téléphone, et ouvre le classement de la poule', () => {
+    scoreFirstJournee()
+    setWindowSize(PHONE_WIDTH)
+    render(<JourneesScreen />)
+
+    // On the season it ranks, not on the journée: no label beside it.
+    const button = screen.getByTestId('standings-button')
+    expect(button.props.accessibilityLabel).toBe('Classement')
+    expect(screen.queryByText('Classement')).toBeNull()
+    fireEvent.press(button)
+
+    const sheet = within(screen.getByTestId('pool-standings-sheet'))
+    expect(sheet.getByText('Saison 2026/2027 Phase 1')).toBeTruthy()
+    // Named for the team it is listed for, the team standing out.
+    expect(sheet.getByText('Rixheim PPA 3 · GE 3')).toBeTruthy()
+    expect(sheet.getByTestId('standing-t1').props.accessibilityLabel).toMatch(/^1er, Rixheim PPA 3, 3 points/)
+
+    fireEvent.press(sheet.getByTestId('pool-standings-close'))
+    expect(screen.queryByTestId('pool-standings-sheet')).toBeNull()
+  })
+
+  it('liste une poule par équipe du club, dans l’ordre des numéros', () => {
+    addSecondClubTeam()
+    setWindowSize(PHONE_WIDTH)
+    render(<JourneesScreen />)
+
+    fireEvent.press(screen.getByTestId('standings-button'))
+    const sheet = within(screen.getByTestId('pool-standings-sheet'))
+    expect(sheet.getAllByText(/^Rixheim PPA \d · GE 3$/).map((t) => t.props.children))
+      .toEqual(['Rixheim PPA 3 · GE 3', 'Rixheim PPA 4 · GE 3'])
+  })
+
+  it('est un bouton libellé sur la ligne de la saison d’une tablette', () => {
+    setWindowSize(TABLET_SMALL)
+    render(<JourneesScreen />, { metrics: TABLET })
+
+    expect(screen.getByText('Classement')).toBeTruthy()
+    fireEvent.press(screen.getByTestId('standings-button'))
+    expect(screen.getByTestId('pool-standings-sheet')).toBeTruthy()
+  })
+
+  it('n’est pas offert hors d’une poule FFTT', () => {
+    // The AGR counts its own way (#806): no standings, so no button.
+    mockData.competitions = [
+      { id: 'agr-champ', displayName: 'Championnat AGR', federationId: 'agr', categories: [], sortOrder: 0, isArchived: false },
+    ] as never[]
+    mockData.divisions = mockData.divisions.map((d) => ({ ...d, competitionId: 'agr-champ' }))
+    try {
+      setWindowSize(PHONE_WIDTH)
+      render(<JourneesScreen />)
+      expect(screen.queryByTestId('standings-button')).toBeNull()
+    } finally {
+      mockData.competitions = []
+    }
+  })
+})
+
 describe('sur une tablette', () => {
   it('remplace les cartes par la matrice', () => {
     setWindowSize(TABLET_SMALL)

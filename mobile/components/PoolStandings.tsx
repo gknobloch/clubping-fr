@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, Text, TouchableOpacity, StyleSheet, type StyleProp, type ViewStyle } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
@@ -27,7 +27,13 @@ type Import =
  * The phone's import fills blanks only: a score the FFTT contradicts is
  * counted and kept, and replacing it is a review — the web's.
  */
-export function PoolStandings({ groupId, highlightTeamId }: { groupId: string; highlightTeamId?: string }) {
+export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
+  groupId: string
+  highlightTeamId?: string
+  /** Replaces « Classement · Poule N » — Journées names the team the poule is listed for. */
+  heading?: string
+  style?: StyleProp<ViewStyle>
+}) {
   const { user } = useAuth()
   const { groups, divisions, competitions, matchDays, games, teams, clubs, setGameScore } = useAppData()
   const [fetch, setFetch] = useState<Import>({ state: 'idle' })
@@ -71,8 +77,8 @@ export function PoolStandings({ groupId, highlightTeamId }: { groupId: string; h
       : null
 
   return (
-    <View style={styles.card} testID="pool-standings">
-      <Text style={styles.title}>Classement · {poolTitle(group, { divisions, competitions })}</Text>
+    <View style={[styles.card, style]} testID="pool-standings">
+      <Text style={styles.title}>{heading ?? `Classement · ${poolTitle(group, { divisions, competitions })}`}</Text>
       <View style={[styles.row, styles.head]}>
         <Text style={[styles.rank, styles.headTxt]}>Rg</Text>
         <Text style={[styles.team, styles.headTxt]}>Équipe</Text>
