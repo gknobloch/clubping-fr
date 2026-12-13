@@ -229,3 +229,38 @@ export function sharedGameOpening({
   const hinted = sides.find((t) => t.id === shared.teamId) ?? sides[0]
   return { kind: 'open', profileId: currentProfile.id, teamId: hinted?.id ?? game.homeTeamId }
 }
+
+/**
+ * The team a match screen shows when its link names none, or names a team
+ * that is not one of the two sides (#819).
+ *
+ * `/journees/<id>` is one team's view of a fixture (#552), and a link that
+ * lost its `?equipe=` used to answer « Match introuvable » for a match that
+ * exists. The side is the one `sharedGameOpening` would pick for the profile
+ * on screen alone — no switching here: the team the viewer plays on, then a
+ * team of their club, then the home team. A requested team that is one of
+ * the sides always wins.
+ */
+export function gameViewTeamId({
+  game, teams, gameSelections, viewer, requested,
+}: {
+  game: Game
+  teams: Team[]
+  gameSelections: GameSelection[]
+  viewer: Pick<Profile, 'id' | 'clubId'> | null
+  requested?: string | null
+}): string {
+  if (requested && (requested === game.homeTeamId || requested === game.awayTeamId)) return requested
+  if (!viewer) return game.homeTeamId
+  const opening = sharedGameOpening({
+    shared: { gameId: game.id },
+    game,
+    teams,
+    gameSelections,
+    profiles: [],
+    currentProfile: viewer,
+  })
+  // With the current profile alone, nothing can tie: one profile plays on one
+  // side at most, and belongs to one club.
+  return opening.kind === 'open' ? opening.teamId : opening.candidates[0].teamId
+}

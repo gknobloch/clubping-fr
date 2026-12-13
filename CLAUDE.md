@@ -264,6 +264,14 @@ invisible dans le diff comme dans la revue.
   matrice, et celui dans lequel les cartes du téléphone sont construites. Le
   match du membre qui regarde passe en tête de cette liste-là, mais c'est une
   mise en avant, pas un second ordre.
+- **Un lien sans `?equipe=` ouvre quand même le match** (#819) : il
+  répondait « Match introuvable » pour une rencontre qui existe.
+  `gameViewTeamId` (`src/lib/gameShare.ts`) choisit le côté comme
+  `sharedGameOpening` le ferait pour le seul profil à l'écran — l'équipe où
+  il joue, puis une équipe de son club, puis la recevante — et une équipe
+  demandée qui n'est pas du match compte pour aucune. L'URL est réécrite en
+  place pour nommer le côté choisi. « Introuvable » ne dit plus que la
+  rencontre n'existe pas.
 - **Le déplacement se fait en place** (`setParams`), jamais empilé : le retour
   doit ramener à la liste d'où l'on vient, pas rejouer les dix matchs
   traversés. Le scroller est clavé sur la rencontre, sans quoi on arrive au
