@@ -117,19 +117,19 @@ describe('HomePage — next-match card status and shortcuts (#385)', () => {
     expect(screen.queryByRole('link', { name: /Composer l'équipe/ })).not.toBeInTheDocument()
   })
 
-  it('shows "Matchs joués" alongside "À confirmer" at every width', () => {
+  it('shows "Matchs joués" alongside "Dispo à donner" at every width', () => {
     renderAs({ id: CAPTAIN_ID, role: 'player', isPlayer: true, clubId: CLUB_ID })
 
     const playedLabel = screen.getByText('Matchs joués')
     // Label and figure are the two ends of one line now — a footer under the
     // card rather than a column beside it (#461).
     expect(playedLabel.nextElementSibling).toHaveTextContent('2/7')
-    expect(screen.getByText('À confirmer')).toBeInTheDocument()
+    expect(screen.getByText('Dispo à donner')).toBeInTheDocument()
 
     // What matters is that neither tile is hidden at a breakpoint: they are
     // content, not a mobile affordance (#385). How the pair is *arranged* is
     // free to change, so this asserts visibility, not the grid's classes.
-    for (const el of [playedLabel, screen.getByText('À confirmer')]) {
+    for (const el of [playedLabel, screen.getByText('Dispo à donner')]) {
       expect(el.closest('.hidden')).toBeNull()
       expect(el.className).not.toMatch(/\bhidden\b/)
     }

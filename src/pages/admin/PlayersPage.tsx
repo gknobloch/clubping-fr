@@ -14,6 +14,7 @@ import { addressOwner, addressTakenMessage } from '@/lib/addressOwner'
 import { sortByName } from '@/lib/sortByName'
 import { PLAYER_SEARCH_LABEL } from '@/lib/playerSearch'
 import { formatLastSeen, hasVisited, lastSeenSentence } from '@/lib/lastSeen'
+import { MEMBER_FOLLOW_UP_LABELS, matchesFollowUp, memberFollowUpFromParam } from '@/lib/accueilTodos'
 import { ACTIVE_ONLY_LABEL, canSeeArchivedPlayers, visiblePlayers } from '@/lib/playerVisibility'
 import {
   PLAYER_CATEGORIES, categoryDisplay, orderedCategories, type PlayerCategory,
@@ -167,17 +168,35 @@ export function PlayersPage() {
     [filterGroups, selectedGroupIds, groupMatch],
   )
 
+  // The accueil's « À faire » rows (#817) land here narrowed to whom they
+  // count: `?suivi=licence` or `?suivi=connexion`. The second reads
+  // `lastSeenAt`, which only reaches those who administer the members (#406)
+  // — for anyone else it would keep everybody, so it is not offered.
+  const mayFollowSignIns = user?.role === 'club_admin' || user?.role === 'general_admin'
+  const requestedFollowUp = memberFollowUpFromParam(searchParams.get('suivi'))
+  const followUp = requestedFollowUp === 'connexion' && !mayFollowSignIns ? undefined : requestedFollowUp
+  const clearFilters = () =>
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.delete('groupes')
+      next.delete('mode')
+      next.delete('suivi')
+      return next
+    }, { replace: true })
+
   const filteredPlayers = useMemo(() => {
     const q = query.trim().toLowerCase()
     return playersByStatus.filter(
       (p) =>
         inGroups(p.id) &&
+        matchesFollowUp(followUp, p, unlicensed(p)) &&
         (!q ||
           p.lastName.toLowerCase().includes(q) ||
           p.firstName.toLowerCase().includes(q) ||
           p.email?.toLowerCase().includes(q)),
     )
-  }, [playersByStatus, query, inGroups])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `unlicensed` reads `licencesByClub`
+  }, [playersByStatus, query, inGroups, followUp, licencesByClub])
 
   const clubsForSelect =
     hasClubScope && adminClubIds.length
@@ -399,11 +418,16 @@ export function PlayersPage() {
         <div className="flex items-center gap-3">
           <p className="text-sm text-slate-500" data-testid="players-count">
             {filteredPlayers.length} joueur{filteredPlayers.length > 1 ? 's' : ''}
+            {followUp && (
+              <span data-testid="players-follow-up" className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                {MEMBER_FOLLOW_UP_LABELS[followUp]}
+              </span>
+            )}
           </p>
-          {filterGroups.some((g) => selectedGroupIds.includes(g.id)) && (
+          {(followUp || filterGroups.some((g) => selectedGroupIds.includes(g.id))) && (
             <button
               type="button"
-              onClick={() => setGroupFilter([], groupMatch)}
+              onClick={clearFilters}
               className={`text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}
             >
               Effacer

@@ -31,6 +31,9 @@ import {
 import type { AvailabilityStatus, Team } from '@/types'
 import { NextTrainings } from '@/components/NextTrainings'
 import { activeTeamOf } from '@/lib/activeTeam'
+import { AccueilTodoCard } from '@/components/AccueilTodoCard'
+import { availabilityToGiveLabel } from '@/lib/accueilTodos'
+import { todayIso } from '@/lib/weeks'
 
 export function HomePage() {
   const { user, displayName, roleLabel } = useAuth()
@@ -52,7 +55,8 @@ export function HomePage() {
     return new Set(clubIds.filter((id) => statusOf(id) === 'missing'))
   }, [players, user?.clubId, playerSeasonLicences, seasons])
 
-  const today = new Date().toISOString().slice(0, 10)
+  // The local calendar's date, never UTC's (#561).
+  const today = todayIso()
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups])
   const myPlayerId = user?.isPlayer ? user.id : undefined
   const me = myPlayerId ? players.find((p) => p.id === myPlayerId) : undefined
@@ -159,6 +163,10 @@ export function HomePage() {
       >
         <p className="text-slate-500">{myClub ? myClub.displayName : roleLabel}</p>
       </IdentityCard>
+
+      {/* What this member has to do — a captain's teams, an admin's club
+          (#817). Renders nothing when there is nothing. */}
+      <AccueilTodoCard today={today} />
 
       {isPlayerDashboard && myActiveTeam ? (
         <>
@@ -474,9 +482,12 @@ export function HomePage() {
               <p className="text-base font-bold tabular-nums text-slate-800">{playedCount}/{playedTotal}</p>
             </div>
             <div className="flex flex-col gap-0.5 rounded-2xl border border-slate-200 bg-white px-5 py-3 shadow-sm md:flex-row md:items-center md:justify-between md:gap-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">À confirmer</p>
+              {/* « À confirmer · 0 matchs » did not say whose answer, nor
+                  about what (#817): it is the member's own availability, on
+                  the upcoming matches they have not answered. */}
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Dispo à donner</p>
               <p className={`text-base font-bold ${toConfirm > 0 ? 'text-amber-600' : 'text-slate-800'}`}>
-                {toConfirm} match{toConfirm !== 1 ? 's' : ''}
+                {availabilityToGiveLabel(toConfirm)}
               </p>
             </div>
           </div>

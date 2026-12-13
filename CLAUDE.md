@@ -744,6 +744,45 @@ invisible dans le diff comme dans la revue.
   une plage de dates et non une date, parce que chaque poule a son propre
   créneau dans la semaine.
 
+### « À faire » sur l'accueil (#817)
+- **Ce que le membre a à faire, en tête de l'accueil, et rien quand il n'y a
+  rien** : une carte « Rien à faire » serait toujours là, donc plus lue. Un
+  capitaine y voit ses équipes, un administrateur de club son club ; un
+  administrateur général, sans club, rien. `accueilTodos`
+  (`src/lib/accueilTodos.ts`) est la seule dérivation, web
+  (`AccueilTodoCard`) et app (le même nom) ; `managedTeams` dit quelles
+  équipes : celles du club, en phase active de toute fédération, que
+  `mayManageTeam` admet.
+- **Une composition à revoir** : un match dans la semaine
+  (`LINEUP_HORIZON_DAYS`, l'avance du rappel de #495) dont la composition
+  n'a pas le compte de la division, ou nomme un « Non » (#816). Plus loin,
+  une composition pas encore faite n'est pas en retard.
+- **Un match joué sans score** : le lendemain, pas le soir même — et
+  seulement sur deux semaines (`SCORE_LOOKBACK_DAYS`). Au-delà, c'est un
+  arriéré (toute la phase d'un club qui saisit depuis #793), que « Résultats
+  FFTT » importe d'un coup ; la première version listait « 7 matchs joués
+  sans score » pour chacune des huit équipes de Rixheim.
+- **Plus de deux lignes d'un même genre se replient en une**
+  (`FOLD_ABOVE`), qui ouvre les Journées sur la journée (la première pour
+  les compositions, la dernière pour les résultats) : la matrice est
+  l'endroit où toutes se règlent.
+- **Le club, à son administrateur seul** : les licences non validées (#488)
+  et les licenciés qui n'ont jamais ouvert l'app (#406) — `lastSeenAt` ne
+  parvient qu'à qui administre le membre, donc pour quiconque d'autre tout le
+  monde se lirait « jamais connecté ».
+- **Chaque ligne mène à l'écran qui la règle** : l'écran du match ; ou la
+  liste des Joueurs filtrée, `?suivi=licence` / `?suivi=connexion`
+  (`memberFollowUpFromParam`, `matchesFollowUp`) — sur le web
+  `/joueurs?suivi=…`, dans l'app `(detail)/membres` poussé avec son chevron
+  (un onglet est une racine, #602). Le filtre se dit à côté du compte, et
+  « Effacer » le lève avec les groupes. « Jamais connectés » n'est appliqué
+  qu'à qui voit les visites. La liste de l'app porte maintenant « Sans
+  licence » à côté du nom, comme partout ailleurs (#488).
+- **La tuile « À confirmer » s'appelle « Dispo à donner »**, et dit
+  « Aucune » plutôt que « 0 matchs » (`availabilityToGiveLabel`) : seule,
+  elle ne disait ni la réponse de qui, ni à quoi. L'accueil web lit
+  `todayIso()`, plus `toISOString()` (#561).
+
 ### « Aujourd'hui », et ce qu'est une date (#561)
 
 - **Un match cesse d'être prochain le lendemain, pas le dimanche suivant.**
