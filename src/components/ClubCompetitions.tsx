@@ -37,9 +37,9 @@ type ClubPlayer = EligiblePlayer & { firstName: string; lastName: string }
  * narrow. So the table lists who the categories admit — in the group or not —
  * and, greyed, whoever the club put in the group but the categories refuse.
  *
- * A section of the club's page since #604 (it used to be its own screen), for
- * everyone in the club; the controls are the admins'. The competitions the
- * club does not play are folded away.
+ * A section of the club's page since #604 (it used to be its own screen), and
+ * the club's admins' only since #818: /club no longer shows it to a member.
+ * The competitions the club does not play are folded away.
  */
 export function ClubCompetitions({
   clubId,

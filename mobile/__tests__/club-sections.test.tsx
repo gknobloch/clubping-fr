@@ -148,6 +148,16 @@ describe('Administrateurs', () => {
 })
 
 describe('Compétitions', () => {
+  // Its table sorts members into a group (#818): a member read « Déjà dans
+  // l'équipe 8 » about everyone, and learnt nothing about themselves.
+  it('n’est pas montrée à un membre', () => {
+    signIn('player')
+    render(<ClubScreen />)
+    expect(screen.getByTestId('club-identity')).toBeTruthy()
+    expect(screen.queryByTestId('competition-comp-sen')).toBeNull()
+    expect(screen.queryByTestId('club-competitions-others')).toBeNull()
+  })
+
   it('montre celles que le club joue, et replie les autres', () => {
     render(<ClubScreen />)
     expect(screen.getByTestId('competition-comp-sen')).toBeTruthy()
@@ -226,5 +236,19 @@ describe('sur une tablette, un rail', () => {
     mockData.memberGroups = []
     render(<ClubScreen />, { metrics: TABLET })
     expect(screen.queryByTestId('club-rail-groupes')).toBeNull()
+  })
+
+  it('offre les Compétitions à un administrateur', () => {
+    render(<ClubScreen />, { metrics: TABLET })
+    expect(screen.getByTestId('club-rail-competitions')).toBeTruthy()
+  })
+
+  it('ne les offre pas à un membre (#818)', () => {
+    signIn('player')
+    setParams({ section: 'competitions' })
+    render(<ClubScreen />, { metrics: TABLET })
+    expect(screen.queryByTestId('club-rail-competitions')).toBeNull()
+    // A link to the section lands on the overview rather than on nothing.
+    expect(screen.getByTestId('club-identity')).toBeTruthy()
   })
 })

@@ -34,7 +34,8 @@ import { todayIso } from '@/utils/weeks'
 import type { AvailabilityStatus, Game, MatchDay, Player, Team } from '@shared/types'
 import { fonts } from '@/constants/typography'
 import { activeSeasonId } from '@shared/lib/season'
-import { activeTeamOf } from '@shared/lib/activeTeam'
+import { activeTeamOf, NO_TEAM_BODY, NO_TEAM_TITLE } from '@shared/lib/activeTeam'
+import { clubTrainings } from '@shared/lib/trainings'
 import { availabilityToGiveLabel } from '@shared/lib/accueilTodos'
 import { AccueilTodoCard } from '@/components/AccueilTodoCard'
 
@@ -49,7 +50,7 @@ export default function HomeScreen() {
     phases, divisions, groups,
     gameAvailabilities, gameSelections, playerSeasonLicences,
     playerSeasonCategories, competitions, competitionGroups, memberGroups,
-    setAvailability, clearAvailability, setGameSelection,
+    setAvailability, clearAvailability, setGameSelection, trainings,
     refreshing, refresh,
   } = useAppData()
 
@@ -435,10 +436,40 @@ export default function HomeScreen() {
           </>
         )}
 
-        {/* ── Generic view for non-players ── */}
+        {/* ── Generic view: non-players, and players with no team ── */}
         {!isPlayer && (
           <>
-            {activeSeason && (
+            {myPlayerId ? (
+              // A player with no team this phase (#818), as on the web: the
+              // season's name said nothing, and the empty home read as matches
+              // that failed to load. What is still theirs follows.
+              <View style={styles.card} testID="home-no-team">
+                <Text style={styles.noTeamTitle}>{NO_TEAM_TITLE}</Text>
+                <Text style={styles.noTeamBody}>{NO_TEAM_BODY}</Text>
+                <TouchableOpacity
+                  testID="home-no-team-journees"
+                  style={styles.matchDayRow}
+                  onPress={() => router.push('/journee')}
+                  accessibilityRole="link"
+                >
+                  <Ionicons name="calendar-outline" size={18} color={colors.textSecondary} />
+                  <Text style={[styles.matchDayName, styles.noTeamLink]}>Journées du club</Text>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                </TouchableOpacity>
+                {clubTrainings(trainings, user?.clubId).length > 0 && (
+                  <TouchableOpacity
+                    testID="home-no-team-trainings"
+                    style={styles.matchDayRow}
+                    onPress={() => router.push('/seances')}
+                    accessibilityRole="link"
+                  >
+                    <Ionicons name="barbell-outline" size={18} color={colors.textSecondary} />
+                    <Text style={[styles.matchDayName, styles.noTeamLink]}>Entraînements</Text>
+                    <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                )}
+              </View>
+            ) : activeSeason && (
               <View style={styles.card}>
                 <Text style={styles.cardTitle}>Saison en cours</Text>
                 <Text style={styles.seasonName}>{activeSeason.displayName}</Text>
@@ -609,6 +640,9 @@ const styles = StyleSheet.create({
   },
   matchDayBody: { flex: 1 },
   matchDayName: { fontSize: 15, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  noTeamTitle: { fontSize: 16, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  noTeamBody: { fontSize: 14, color: colors.textSecondary, marginBottom: 4 },
+  noTeamLink: { flex: 1 },
   matchDayDate: { fontSize: 13, color: colors.textSecondary, marginTop: 2 },
   matchCount: { fontSize: 13, color: colors.textSecondary },
 })

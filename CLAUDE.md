@@ -798,6 +798,24 @@ invisible dans le diff comme dans la revue.
   elle ne disait ni la réponse de qui, ni à quoi. L'accueil web lit
   `todayIso()`, plus `toISOString()` (#561).
 
+### Un licencié sans équipe (#818)
+- **L'accueil d'un joueur sans équipe dans aucune phase active le dit** :
+  « Vous n'êtes dans aucune équipe cette phase », puis que ses matchs
+  s'afficheront dès qu'il fera partie d'une équipe — jamais *qui* doit l'y
+  mettre, un capitaine ou un administrateur le peuvent. Il avait la vue
+  générique, coiffée du nom de la saison : un accueil vide qui se lisait comme
+  des matchs qui n'avaient pas chargé. `NO_TEAM_TITLE` / `NO_TEAM_BODY`
+  (`src/lib/activeTeam.ts`, à côté d'`activeTeamOf`) sont la phrase, web et
+  app. Suivent ce qui reste à lui : les journées du club (`/journees` ; dans
+  l'app `/journee`, poussé avec son chevron), les entraînements si le club en
+  publie (`/seances`), puis « Prochaines journées » comme avant. Un
+  administrateur qui ne joue pas garde la saison.
+- **La section Compétitions de `/club` est aux administrateurs du club**
+  (`canEdit` sur le web, `mayManageMemberGroups` dans l'app, rail compris).
+  Son tableau range des membres dans un groupe ; un membre y lisait « Déjà
+  dans l'équipe 8 » de tout le monde et rien de lui. `/competitions` mène un
+  membre à `/club`, sans l'ancre d'une section qu'il n'a pas.
+
 ### « Aujourd'hui », et ce qu'est une date (#561)
 
 - **Un match cesse d'être prochain le lendemain, pas le dimanche suivant.**

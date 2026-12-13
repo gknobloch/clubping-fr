@@ -74,9 +74,12 @@ export default function ClubScreen() {
   const series = clubTrainings(data.trainings, club.id)
   const canManageSeries = mayManageTrainings(user, club.id)
   // Likewise a club with no training, for whoever cannot create one.
+  // Compétitions is the admins' only (#818), as on the web: its table sorts
+  // members into a group, and told a member nothing about themselves.
   const sections = SECTIONS.filter((x) =>
     (x.id !== 'groupes' || groups.length > 0 || canManageGroups) &&
-    (x.id !== 'entrainements' || series.length > 0 || canManageSeries))
+    (x.id !== 'entrainements' || series.length > 0 || canManageSeries) &&
+    (x.id !== 'competitions' || canManageGroups))
   const selected: SectionId = sections.some((x) => x.id === params.section)
     ? (params.section as SectionId)
     : 'apercu'
