@@ -558,8 +558,10 @@ invisible dans le diff comme dans la revue.
   sur la saison d'un téléphone (un classement est celui d'une phase, pas
   d'une journée), un bouton libellé sur la ligne de la saison d'une tablette,
   à côté de « Partager ». Chacun offre « Résultats FFTT » à qui peut importer
-  (`mayImportPoolResults`). Dans l'app, l'import ne remplit que les blancs :
-  un score contredit par la FFTT est compté, gardé, et se revoit sur le site.
+  (`mayImportPoolResults`). Dans l'app aussi (#812), un blanc se remplit et
+  un score contredit par la FFTT est **montré** — le nôtre barré, le sien à
+  côté — puis remplacé par « Les remplacer par le score de la FFTT », un seul
+  bouton pour tous comme la case du web ; rien ne l'est sans lui.
 - Sur un téléphone, le web masque V / N / D ; l'app ne les montre pas
   (rang, équipe, points, joués, parties) mais VoiceOver les lit sur la ligne.
 
