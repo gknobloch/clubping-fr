@@ -1,0 +1,92 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { DataProvider } from '@/contexts/DataContext'
+import {
+  mockDivisions, mockClubs, mockSeasons, mockPhases, mockGroups, mockTeams,
+  mockPlayers, mockPlayerPhasePoints, mockPlayerSeasonCategories, mockPlayerSeasonLicences, mockMatchDays, mockGames,
+  mockGameAvailabilities, mockGameSelections, mockUsers, mockCompetitions,
+} from '@/mock/data'
+import type { Game } from '@/types'
+import { stubDafunker } from '@/test/ffttResultsFixture'
+
+// #806 — a poule's standings, computed from the scores we hold.
+const authState = vi.hoisted(() => ({ user: null as Record<string, unknown> | null }))
+vi.mock('@/contexts/AuthContext', () => ({
+  DEV_LOGIN: true,
+  useAuth: () => ({ user: authState.user }),
+}))
+
+const { PoolStandings } = await import('./PoolStandings')
+
+const CLUB = 'club-fftt-06680011'
+const clubAdmin = { id: 'admin', role: 'club_admin', isPlayer: false, clubId: CLUB }
+const mate = { id: 'p2-player-3', role: 'player', isPlayer: true, clubId: CLUB }
+
+// GE 1 poule 1: Rixheim 1 beat Etival 1 and drew at Rosenau 1; Etival 1 beat
+// Rosenau 1 in a fixture of two other clubs. Journées 3 and 4 are played and
+// unscored.
+const scored: Game[] = mockGames.map((g) =>
+  g.id === 'g1-1' ? { ...g, homeScore: 4, awayScore: 10 }
+    : g.id === 'g1-2' ? { ...g, homeScore: 7, awayScore: 7 }
+      : g)
+const games: Game[] = [
+  ...scored,
+  { id: 'g1-x', matchDayId: 'md-g1-1', homeTeamId: 'opp-etival-1', awayTeamId: 'opp-rosenau-1', homeScore: 8, awayScore: 6 },
+]
+
+function renderAs(user: Record<string, unknown>, groupId = 'group-1') {
+  authState.user = user
+  return render(
+    <MemoryRouter>
+      <DataProvider initialData={{
+        divisions: mockDivisions, clubs: mockClubs, seasons: mockSeasons, phases: mockPhases,
+        competitions: mockCompetitions, competitionGroups: [], federations: [],
+        groups: mockGroups, teams: mockTeams, players: mockPlayers,
+        playerSeasonCategories: mockPlayerSeasonCategories,
+        playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
+        playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
+        games, gameAvailabilities: mockGameAvailabilities,
+        gameSelections: mockGameSelections, users: mockUsers,
+      }}>
+        <PoolStandings groupId={groupId} highlightTeamId="team-1" clubId={CLUB} />
+      </DataProvider>
+    </MemoryRouter>,
+  )
+}
+
+const rows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1)
+
+describe('PoolStandings (#806)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('ranks the poule by points, the team on screen marked', () => {
+    renderAs(mate)
+    const [first, second, third] = rows()
+    expect(first).toHaveTextContent(/^1.*PPA Rixheim 1.*5.*2/)
+    expect(first).toHaveAttribute('aria-current', 'true')
+    expect(first).toHaveTextContent('17 – 11')
+    expect(second).toHaveTextContent(/^2.*Etival 1.*4.*2/)
+    expect(third).toHaveTextContent(/^3.*Rosenau/)
+    // Every team of the poule is listed, the unplayed sharing the last rank.
+    expect(rows()).toHaveLength(8)
+  })
+
+  it('says how many played fixtures it does not count', () => {
+    renderAs(mate)
+    expect(screen.getByText(/rencontres jouées n’ont pas encore de résultat : le classement ne les compte pas\./))
+      .toBeInTheDocument()
+  })
+
+  it('offers the poule’s import to whoever runs a team of it, and only to them', () => {
+    stubDafunker([])
+    renderAs(clubAdmin)
+    fireEvent.click(screen.getByRole('button', { name: 'Résultats FFTT' }))
+    expect(screen.getByRole('dialog', { name: 'Résultats FFTT' })).toBeInTheDocument()
+  })
+
+  it('offers no import to a teammate', () => {
+    renderAs(mate)
+    expect(screen.queryByRole('button', { name: 'Résultats FFTT' })).toBeNull()
+  })
+})

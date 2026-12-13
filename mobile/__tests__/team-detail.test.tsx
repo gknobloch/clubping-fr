@@ -1,5 +1,5 @@
 import { Linking } from 'react-native'
-import { fireEvent, screen, within } from '@testing-library/react-native'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react-native'
 import { render } from '@/__tests__/support/render'
 import type { Club, Competition, Division, Group, Phase, Player, Team, User } from '@shared/types'
 import TeamDetailScreen from '@/app/(tabs)/(detail)/team/[id]'
@@ -21,8 +21,8 @@ const mockData = {
   phases: [] as Phase[],
   divisions: [] as Division[],
   groups: [] as Group[],
-  matchDays: [],
-  games: [],
+  matchDays: [] as { id: string; groupId: string; number: number; date: string }[],
+  games: [] as Record<string, unknown>[],
   gameSelections: [],
   // Per-season facts about a licensee (#482, #488) — none in these fixtures.
   seasons: [] as { id: string; displayName: string; status: string }[],
@@ -34,6 +34,7 @@ const mockData = {
   competitionGroups: [] as { clubId: string; competitionId: string; groupId: string }[],
   memberGroups: [] as { id: string; clubId: string; displayName: string; memberIds: string[] }[],
   updateTeam,
+  setGameScore: jest.fn(),
 }
 
 jest.mock('@/contexts/AuthContext', () => ({ useAuth: () => mockAuth }))
@@ -320,5 +321,84 @@ describe('Fiche équipe — la note de la poule (#718)', () => {
     render(<TeamDetailScreen />)
 
     expect(screen.queryByTestId('team-pool-note')).toBeNull()
+  })
+})
+
+// #806 — the poule's standings, computed from the scores we hold, and the
+// FFTT's results fetched from the phone for whoever runs a team of it.
+describe('Fiche équipe — le classement de la poule (#806)', () => {
+  const realFetch = global.fetch
+  const other: Club = { ...club, id: 'c2', affiliationNumber: '06680456', displayName: 'Mulhouse TT' }
+  const third: Club = { ...club, id: 'c3', affiliationNumber: '06680789', displayName: 'Kembs TT' }
+  const t2: Team = { ...team, id: 't2', clubId: 'c2', number: 6, captainId: '', playerIds: [], whatsappLink: undefined }
+  const t3: Team = { ...team, id: 't3', clubId: 'c3', number: 1, captainId: '', playerIds: [], whatsappLink: undefined }
+
+  beforeEach(() => {
+    mockData.setGameScore.mockClear()
+    mockData.clubs = [club, other, third]
+    mockData.teams = [team, t2, t3]
+    // An FFTT division, known to dafunker by its id.
+    mockData.divisions = [{ id: '198609', phaseId: 'ph1', displayName: 'GE 5', rank: 5, playersPerGame: 4, isArchived: false }]
+    mockData.teams = mockData.teams.map((t) => ({ ...t, divisionId: '198609' }))
+    mockData.groups = [{ id: 'g1', divisionId: '198609', number: 1, teamIds: ['t1', 't2', 't3'], isArchived: false }]
+    mockData.matchDays = [
+      { id: 'md1', groupId: 'g1', number: 1, date: '2025-09-20' },
+      { id: 'md2', groupId: 'g1', number: 2, date: '2025-10-04' },
+    ]
+    mockData.games = [
+      { id: 'gm1', matchDayId: 'md1', homeTeamId: 't1', awayTeamId: 't2', homeScore: 10, awayScore: 4 },
+      // Mulhouse 6 – Kembs 1: two clubs this one does not run, still unscored.
+      { id: 'gm2', matchDayId: 'md2', homeTeamId: 't2', awayTeamId: 't3' },
+    ]
+  })
+  afterEach(() => {
+    global.fetch = realFetch
+    mockData.games = []
+    mockData.matchDays = []
+    mockData.groups = []
+  })
+
+  it('ranks the poule, and says what it does not count yet', () => {
+    render(<TeamDetailScreen />)
+    expect(screen.getByLabelText(/^1er, Rixheim PPA 3, 3 points, 1 joué, 1 victoire, 0 nul, 0 défaite$/)).toBeTruthy()
+    // A loss is a point: Mulhouse, beaten, ranks above Kembs, yet to play.
+    expect(screen.getByLabelText(/^2e, Mulhouse TT 6, 1 point, 1 joué/)).toBeTruthy()
+    expect(screen.getByLabelText(/^3e, Kembs TT 1, 0 point, 0 joué/)).toBeTruthy()
+    expect(screen.getByTestId('pool-standings-note').props.children)
+      .toBe('1 rencontre jouée n’a pas encore de résultat : le classement ne la compte pas.')
+  })
+
+  it('lets the captain fetch the poule’s results, the other clubs’ fixture included', async () => {
+    mockAuth.user = asUser(captain)
+    global.fetch = jest.fn(async (url: string) => {
+      const body = url.includes('xml_equipe.php')
+        ? '<liste><equipe><libdivision>GE 5 Poule 1</libdivision>' +
+          '<liendivision><![CDATA[cx_poule=4242&D1=198609]]></liendivision></equipe></liste>'
+        : url.includes('cx_poule=4242')
+          ? '<liste><tour><libelle>Poule 1 - tour n°2 du 04/10/2025</libelle><scorea>6</scorea><scoreb>8</scoreb>' +
+            '<lien><![CDATA[renc_id=6490002&is_retour=0&phase=1&equip_1=MULHOUSE+TT+6&equip_2=KEMBS+TT+1' +
+            '&equip_id1=9002&equip_id2=9003&clubnum_1=06680456&clubnum_2=06680789]]></lien></tour></liste>'
+          : '<liste/>'
+      return { ok: true, text: async () => body }
+    }) as never
+    render(<TeamDetailScreen />)
+    fireEvent.press(screen.getByTestId('pool-standings-import'))
+    await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
+      .toBe('1 résultat importé.'))
+    expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 })
+  })
+
+  it('offers no import to a teammate', () => {
+    render(<TeamDetailScreen />)
+    expect(screen.getByTestId('pool-standings')).toBeTruthy()
+    expect(screen.queryByTestId('pool-standings-import')).toBeNull()
+  })
+
+  it('shows no standings for a poule of another federation', () => {
+    mockData.competitions = [{ id: 'agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 0, isArchived: false }]
+    mockData.divisions = [{ ...mockData.divisions[0], competitionId: 'agr' }]
+    render(<TeamDetailScreen />)
+    expect(screen.queryByTestId('pool-standings')).toBeNull()
+    mockData.competitions = []
   })
 })

@@ -41,9 +41,11 @@ import { FederationSwitch } from '@/components/FederationSwitch'
 import { PageHeader } from '@/components/PageHeader'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
 import { ImportFfttResultsModal } from '@/components/ImportFfttResultsModal'
-import { isFfttResultsGroup } from '@/lib/ffttResults'
+import { PoolStandingsModal } from '@/components/PoolStandingsModal'
+import { hasStandings } from '@/lib/poolStandings'
+import { mayImportPoolResults } from '@/lib/ffttResults'
 import { ModalShell } from '@/components/ModalShell'
-import { DownloadIcon, ImportIcon, ShareIcon } from '@/components/icons'
+import { DownloadIcon, ImportIcon, ShareIcon, TrophyIcon } from '@/components/icons'
 import { PhasePager } from '@/components/PhasePager'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import {
@@ -255,11 +257,8 @@ export function MatchDaysPage() {
   /** The FFTT poules whose results this viewer may import (#804): those with
    *  a team they run — captain, club admin, general admin (`mayEnterScore`). */
   const resultsGroupIds = useMemo(
-    () => importableGroupIds.filter((gid) => {
-      const group = groups.find((g) => g.id === gid)
-      return !!user && !!group && isFfttResultsGroup(group, { divisions, competitions })
-        && teams.some((t) => t.groupId === gid && !t.isArchived && mayManageTeam(user, t))
-    }),
+    () => importableGroupIds.filter((gid) =>
+      mayImportPoolResults(user, groups.find((g) => g.id === gid), { teams, divisions, competitions })),
     [importableGroupIds, groups, divisions, competitions, teams, user],
   )
 
@@ -280,6 +279,12 @@ export function MatchDaysPage() {
         return nameA.localeCompare(nameB)
       })
   }, [teams, clubs, selectedPhaseId, userClubId])
+
+  // The club's teams whose poule has standings (#806): FFTT poules.
+  const standingTeams = useMemo(
+    () => myClubTeamsInPhase.filter((t) => !t.isArchived && hasStandings(groups.find((g) => g.id === t.groupId), { divisions, competitions })),
+    [myClubTeamsInPhase, groups, divisions, competitions],
+  )
 
   // --- Competition eligibility (#482) ----------------------------------------
   //
@@ -646,6 +651,7 @@ export function MatchDaysPage() {
   // one under the matrix, which shows three. Opens on the phase on screen,
   // hence the federation on screen (#645).
   const [shareRoundOpen, setShareRoundOpen] = useState(false)
+  const [standingsOpen, setStandingsOpen] = useState(false)
   const canShareRound = !!userClubId && myClubTeamsInPhase.length > 0 && effectiveMatchDayNumber !== null
 
   const mobileEntries = useMemo<MatchDayCardEntry[]>(() => {
@@ -955,7 +961,7 @@ export function MatchDaysPage() {
         title="Journées"
         club={scopedClub}
         actions={
-          canShareRound || resultsGroupIds.length > 0 || (isAdmin && importableGroupIds.length > 0) ? (
+          canShareRound || standingTeams.length > 0 || resultsGroupIds.length > 0 || (isAdmin && importableGroupIds.length > 0) ? (
             <>
               {/* Every member shares (#783): it is the club's calendar, which
                   every member already reads here. */}
@@ -965,6 +971,15 @@ export function MatchDaysPage() {
                   icon={<ShareIcon />}
                   label="Partager la journée"
                   onClick={() => setShareRoundOpen(true)}
+                />
+              )}
+              {/* The poules' standings, computed from the scores (#806). */}
+              {standingTeams.length > 0 && (
+                <HeaderAction
+                  variant="secondary"
+                  icon={<TrophyIcon />}
+                  label="Classement"
+                  onClick={() => setStandingsOpen(true)}
                 />
               )}
               {/* Beside the score typed on a match (#804), not instead of it. */}
@@ -1117,6 +1132,14 @@ export function MatchDaysPage() {
           numbers={matchDayGroups.map((g) => g.number)}
           initialNumber={effectiveMatchDayNumber}
           onClose={() => setShareRoundOpen(false)}
+        />
+      )}
+
+      {standingsOpen && (
+        <PoolStandingsModal
+          teams={standingTeams}
+          context={selectedPhase ? `Saison ${selectedPhase.displayName}` : ''}
+          onClose={() => setStandingsOpen(false)}
         />
       )}
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  formatScore, gameScore, gameScoreTotal, mayEnterPoolScore, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
   scoreFitsTotal, scoreTotalFor,
 } from './gameScore'
 
@@ -43,6 +43,30 @@ describe('gameScore (#793)', () => {
     expect(mayEnterScore({ id: 'x', role: 'general_admin' }, teams)).toBe(true)
     expect(mayEnterScore({ id: 'x', role: 'player', clubId: 'c1' }, teams)).toBe(false)
     expect(mayEnterScore({ id: 'x', role: 'club_admin', clubId: 'c3' }, teams)).toBe(false)
+  })
+})
+
+describe('mayEnterPoolScore (#806)', () => {
+  const fixture = [
+    { id: 'h', clubId: 'c1', captainId: 'cap1' },
+    { id: 'a', clubId: 'c2', captainId: 'cap2' },
+  ]
+  const teams = [...fixture, { id: 'm', clubId: 'c3', captainId: 'cap3' }]
+  const neighbour = { id: 'cap3', role: 'player' as const, clubId: 'c3' }
+
+  it('lets whoever runs a team of an FFTT poule write its other fixtures', () => {
+    expect(mayEnterPoolScore(neighbour, fixture, { teams, fftt: true })).toBe(true)
+    expect(mayEnterPoolScore({ id: 'x', role: 'club_admin', clubId: 'c3' }, fixture, { teams, fftt: true })).toBe(true)
+  })
+
+  it('not in a poule of another federation, nor anyone outside the poule', () => {
+    expect(mayEnterPoolScore(neighbour, fixture, { teams, fftt: false })).toBe(false)
+    expect(mayEnterPoolScore({ id: 'x', role: 'club_admin', clubId: 'c4' }, fixture, { teams, fftt: true })).toBe(false)
+    expect(mayEnterPoolScore({ id: 'x', role: 'player', clubId: 'c3' }, fixture, { teams, fftt: true })).toBe(false)
+  })
+
+  it('still lets the fixture’s own sides write it, in any poule', () => {
+    expect(mayEnterPoolScore({ id: 'cap1', role: 'player', clubId: 'c1' }, fixture, { teams, fftt: false })).toBe(true)
   })
 })
 

@@ -11,6 +11,7 @@ import { IdentityCard } from '@/components/IdentityCard'
 import { MatchDate } from '@/components/MatchDate'
 import { HomeIcon, AwayIcon, InfoIcon, PhaseSwitchButton } from '@/components/icons'
 import { PhaseAvailabilitySection } from '@/components/PhaseAvailabilitySection'
+import { PoolStandings } from '@/components/PoolStandings'
 import {
   EMPTY_PHASE_GRID,
   lentKeyTeam,
@@ -166,6 +167,9 @@ export function TeamDetailPage() {
           </ul>
         </section>
       )}
+
+      {/* The poule's standings (#806), computed from the scores we hold. */}
+      {group && <PoolStandings key={group.id} groupId={group.id} highlightTeamId={team.id} clubId={team.clubId} />}
 
       {/* No «Joueurs» list under the planning (#630): its rows were the
           grid's rows, its count the grid's «Sél.», its renforts the grid's

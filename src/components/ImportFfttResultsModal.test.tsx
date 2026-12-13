@@ -47,7 +47,7 @@ function Scores() {
   )
 }
 
-function renderAs(user: Record<string, unknown>) {
+function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames) {
   authState.user = user
   return render(
     <MemoryRouter>
@@ -58,7 +58,7 @@ function renderAs(user: Record<string, unknown>) {
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
-        games: fixtureGames, gameAvailabilities: mockGameAvailabilities,
+        games, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
         <ImportFfttResultsModal groupIds={['group-1']} context="Saison 2025/2026" onClose={() => {}} />
@@ -101,10 +101,20 @@ describe('ImportFfttResultsModal (#804)', () => {
     expect(screen.queryByRole('button', { name: /^Importer/ })).toBeNull()
   })
 
+  it('imports the poule’s other fixtures too, which its standings need (#806)', async () => {
+    // Etival 1 – Rosenau 1: two clubs the admin does not run.
+    const others: Game = { id: 'g1-x', matchDayId: 'md-g1-1', homeTeamId: 'opp-etival-1', awayTeamId: 'opp-rosenau-1' }
+    stubDafunker([...TOURS, tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['6', '8'])])
+    renderAs(clubAdmin, [...fixtureGames, others])
+    expect(await screen.findByText('2 résultats à ajouter')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 2 résultats' }))
+    expect(scores()).toContain('g1-x:6-8')
+  })
+
   it('offers nothing on games the viewer may not score', async () => {
     stubDafunker(TOURS)
     renderAs(mate)
-    expect(await screen.findByText('Aucun nouveau résultat publié par la FFTT pour vos matchs.')).toBeInTheDocument()
+    expect(await screen.findByText('Aucun nouveau résultat publié par la FFTT pour ces poules.')).toBeInTheDocument()
   })
 
   it('says when the FFTT does not answer', async () => {

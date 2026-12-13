@@ -15,14 +15,16 @@
 //     API would refuse it anyway, and a forfeit can be published that way.
 //
 // Writes go through `POST /games/:id/score`, one game at a time: who may
-// enter a result (`mayEnterScore`) and the total are checked there, exactly
-// as for a score typed by hand. Nothing here writes.
+// enter a result (`mayEnterScore`, or `mayEnterPoolScore` for a poule's other
+// fixtures, #806) and the total are checked there, exactly as for a score
+// typed by hand. Nothing here writes.
 
 import type { Club, Division, Game, Group, MatchDay, Team } from '../types'
 import { teamNumberFromName, type FfttMatchTeam } from './ffttGames'
 import { dafunkerClubTeamsUrl, dafunkerResultsUrl } from './ffttGamesXml'
 import { parseFlatXmlRecords } from './ffttPlayers'
 import { clubIdFromAffiliation } from './entityIds'
+import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
 import { FFTT_FEDERATION_ID, federationOfDivision } from './federations'
 import { formatScore, gameScore, isScoreValue, scoreFitsTotal, type GameScore } from './gameScore'
 
@@ -144,6 +146,20 @@ export function isFfttResultsGroup(group: Pick<Group, 'divisionId'>, data: Pick<
   return !!division
     && /^\d+$/.test(division.id)
     && federationOfDivision(division, data.competitions) === FFTT_FEDERATION_ID
+}
+
+/**
+ * Whether the viewer may import a poule's results from the FFTT: an FFTT
+ * poule where they run a team. All its fixtures, then — the other clubs'
+ * included, which its standings need (#806, `mayEnterPoolScore`).
+ */
+export function mayImportPoolResults(
+  viewer: AuthorityViewer | null | undefined,
+  group: Pick<Group, 'id' | 'divisionId'> | undefined,
+  data: { teams: (AuthorityTeam & Pick<Team, 'groupId' | 'isArchived'>)[] } & Pick<ResultData, 'divisions' | 'competitions'>,
+): boolean {
+  return !!viewer && !!group && isFfttResultsGroup(group, data)
+    && data.teams.some((t) => t.groupId === group.id && !t.isArchived && mayManageTeam(viewer, t))
 }
 
 /** The poule of `game` when the FFTT publishes its results, else null. */

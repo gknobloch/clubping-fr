@@ -66,6 +66,24 @@ export function mayEnterScore(viewer: AuthorityViewer, teams: AuthorityTeam[]): 
 }
 
 /**
+ * Who may write the result of a poule's OTHER fixtures (#806) — two clubs
+ * the viewer does not run: whoever runs a team of the same poule, and only
+ * in an FFTT poule. A poule's standings are computed from the scores we hold,
+ * so they need every fixture of it; the FFTT publishes them all, and it is a
+ * captain of the poule who imports them (« Résultats FFTT »). An AGR poule
+ * has no such source: there a result is still its own clubs' to type.
+ * `poolTeams` are the poule's teams (`teams.groupId`, #577); `fftt` whether
+ * the poule is the FFTT's.
+ */
+export function mayEnterPoolScore(
+  viewer: AuthorityViewer,
+  fixture: AuthorityTeam[],
+  pool: { teams: AuthorityTeam[]; fftt: boolean },
+): boolean {
+  return mayEnterScore(viewer, fixture) || (pool.fftt && mayEnterScore(viewer, pool.teams))
+}
+
+/**
  * How many games a match of `playersPerGame` a side is played in (#801): three
  * players play 10, four play 14, six play 20. A result whose two halves do not
  * add up to it was mistyped. `null` for any other count, which is checked by
