@@ -36,8 +36,11 @@ describe('poolStandings (#806)', () => {
     expect(s.rows[3].rank).toBe(3)
   })
 
-  it('breaks a tie by the game between the tied teams first, whatever the parties overall', () => {
-    // A and B on 4 points: B has the better parties overall, A beat B.
+  // #824 — I.202.2, « toutes les parties sont jouées »: the parties quotient
+  // over the whole poule comes before the games between the tied teams. #806
+  // had it the other way round (I.202.1, the Pro championship's rule).
+  it('breaks a tie by the parties quotient over the poule first, even against the game between them', () => {
+    // A and B on 4 points: A beat B, but B has the better parties overall.
     const s = standings([
       game('j1', 'A', 'B', [8, 6]),
       game('j2', 'B', 'D', [14, 0]),
@@ -46,16 +49,64 @@ describe('poolStandings (#806)', () => {
     ])
     const ab = s.rows.filter((r) => r.teamId === 'A' || r.teamId === 'B')
     expect(ab.map((r) => r.points)).toEqual([4, 4])
-    expect(ab.map((r) => r.teamId)).toEqual(['A', 'B'])
+    expect(ab.map((r) => r.teamId)).toEqual(['B', 'A'])
     expect(ab[0].rank).toBeLessThan(ab[1].rank)
   })
 
-  it('then by the parties quotient over the poule, when the tied teams have not met', () => {
+  it('then by the game between them, when the quotient over the poule is level', () => {
+    // A and B on 4 points and 14-14 each: A beat B.
     const s = standings([
-      game('j1', 'A', 'C', [10, 4]),
-      game('j1', 'B', 'D', [8, 6]),
+      game('j1', 'A', 'B', [8, 6]),
+      game('j2', 'A', 'C', [6, 8]),
+      game('j2', 'B', 'D', [8, 6]),
     ])
-    expect(order(s)).toEqual(['1A', '2B', '3D', '4C'])
+    const ab = s.rows.filter((r) => r.teamId === 'A' || r.teamId === 'B')
+    expect(ab.map((r) => [r.teamId, r.points, r.partiesFor, r.partiesAgainst])).toEqual([
+      ['A', 4, 14, 14], ['B', 4, 14, 14],
+    ])
+    expect(ab[0].rank).toBeLessThan(ab[1].rank)
+  })
+
+  it('reproduces a real poule: Saint-Louis above Issenheim on fifteen points, Rixheim above Kembs on thirteen', () => {
+    // Groupe 28, 2026: three teams on 15 points, two on 13. Only the
+    // quotients matter here, so each team's season is one aggregate line
+    // against a filler team — what the rule reads off them is the same.
+    const teamIds = ['ill', 'iss', 'stl', 'kem', 'rix', 'f1', 'f2', 'f3', 'f4', 'f5']
+    const g = { id: 'p', teamIds }
+    const md = [{ id: 'm', groupId: 'p', date: '2026-09-20' }]
+    let k = 0
+    const res = (home: string, away: string, hs: number, as: number) => ({
+      id: `p${k++}`, matchDayId: 'm', homeTeamId: home, awayTeamId: away, homeScore: hs, awayScore: as,
+    })
+    const s = poolStandings('p', {
+      groups: [g], matchDays: md,
+      games: [
+        // Same points everywhere a win is a win: one win each, so all five
+        // sit on 3 points, and the order is the quotient's alone.
+        res('ill', 'f1', 57, 41),
+        res('iss', 'f2', 49, 48), // 49-48 stands in for 49-49 (a win must win)
+        res('stl', 'f3', 51, 47),
+        res('kem', 'f4', 45, 44),
+        res('rix', 'f5', 46, 44),
+      ],
+    }, '2026-12-31')
+    const top = s.rows.slice(0, 5).map((r) => r.teamId)
+    expect(top).toEqual(['ill', 'stl', 'rix', 'kem', 'iss'])
+  })
+
+  it('shares the rank of teams level on the poule and on their own meeting', () => {
+    // A and B on 6 points and 21-21 each over the poule; they drew 7-7.
+    const s = standings([
+      game('j1', 'A', 'B', [7, 7]),
+      game('j1', 'C', 'D', [6, 8]),
+      game('j2', 'C', 'A', [8, 6]),
+      game('j2', 'B', 'D', [8, 6]),
+      game('j3', 'B', 'C', [6, 8]),
+      game('j3', 'A', 'D', [8, 6]),
+    ])
+    expect(s.rows.slice(0, 3).map((r) => [r.rank, r.teamId, r.points])).toEqual([
+      [1, 'C', 7], [2, 'A', 6], [2, 'B', 6],
+    ])
   })
 
   it('shares a rank the score cannot break', () => {
