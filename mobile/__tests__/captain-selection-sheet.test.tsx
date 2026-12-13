@@ -1,6 +1,7 @@
+import { Alert } from 'react-native'
 import { fireEvent, render, screen } from '@testing-library/react-native'
 import type {
-  Club, Competition, CompetitionGroup, MemberGroup, Division, MatchDay, Player,
+  AvailabilityStatus, Club, Competition, CompetitionGroup, MemberGroup, Division, MatchDay, Player,
   PlayerSeasonCategory, Team,
 } from '@shared/types'
 import { CaptainSelectionSheet } from '@/components/CaptainSelectionSheet'
@@ -93,6 +94,9 @@ function renderSheet({
   initialSelection = [] as string[],
   onSave = jest.fn(),
   eligibility = {} as Eligibility,
+  availability = {} as Record<string, AvailabilityStatus>,
+  mayConfirmPresence = undefined as ((pid: string) => boolean) | undefined,
+  onConfirmPresence = jest.fn(),
 } = {}) {
   render(
     <CaptainSelectionSheet
@@ -100,7 +104,9 @@ function renderSheet({
       teamPlayers={teamPlayers}
       clubs={[club]}
       playersPerGame={4}
-      getAvailability={() => undefined}
+      getAvailability={(pid) => availability[pid]}
+      mayConfirmPresence={mayConfirmPresence}
+      onConfirmPresence={onConfirmPresence}
       initialSelection={initialSelection}
       selectionData={{
         matchDayId: matchDay.id,
@@ -115,7 +121,7 @@ function renderSheet({
       onClose={jest.fn()}
     />,
   )
-  return { onSave }
+  return { onSave, onConfirmPresence }
 }
 
 describe('Feuille de sélection — joueurs archivés (#454)', () => {
@@ -302,5 +308,85 @@ describe('la case et le nom', () => {
     fireEvent.press(screen.getByText('Enregistrer'))
 
     expect(onSave).toHaveBeenCalledWith([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #816 — un joueur qui a répondu « Non » reste sélectionnable (il a pu dire oui
+// par un autre canal), mais le capitaine le voit, et peut le confirmer.
+// ---------------------------------------------------------------------------
+describe('Feuille de sélection — un joueur qui a répondu « Non » (#816)', () => {
+  const availability: Record<string, AvailabilityStatus> = { p2: 'unavailable' }
+  type AlertButtons = Parameters<typeof Alert.alert>[2]
+
+  /** Answers the question with the button carrying `label`. */
+  function answerWith(label: string) {
+    return jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons?: AlertButtons) => {
+      buttons?.find((b) => b.text === label)?.onPress?.()
+    })
+  }
+
+  afterEach(() => jest.restoreAllMocks())
+
+  it('demande si la présence a été confirmée, et retient le joueur dans les deux cas', () => {
+    const alert = answerWith('Laisser « Non »')
+    const { onSave, onConfirmPresence } = renderSheet({ availability, mayConfirmPresence: () => true })
+
+    fireEvent.press(screen.getByTestId('selection-toggle-p2'))
+
+    expect(alert).toHaveBeenCalledWith(
+      'David Schmitt a répondu « Non »', expect.any(String), expect.any(Array), expect.any(Object),
+    )
+    expect(screen.getByTestId('selection-declined')).toBeTruthy()
+    fireEvent.press(screen.getByText('Enregistrer'))
+    expect(onSave).toHaveBeenCalledWith(['p2'])
+    expect(onConfirmPresence).not.toHaveBeenCalled()
+  })
+
+  it('passe la réponse à « Oui » à l’enregistrement une fois la présence confirmée', () => {
+    answerWith('Présence confirmée')
+    const { onSave, onConfirmPresence } = renderSheet({ availability, mayConfirmPresence: () => true })
+
+    fireEvent.press(screen.getByTestId('selection-toggle-p2'))
+
+    expect(screen.queryByTestId('selection-declined')).toBeNull()
+    fireEvent.press(screen.getByText('Enregistrer'))
+    expect(onConfirmPresence).toHaveBeenCalledWith(['p2'])
+    expect(onSave).toHaveBeenCalledWith(['p2'])
+  })
+
+  it('offre la confirmation plus tard, depuis l’avertissement', () => {
+    const { onConfirmPresence } = renderSheet({
+      availability, mayConfirmPresence: () => true, initialSelection: ['p2'],
+    })
+
+    fireEvent.press(screen.getByTestId('selection-confirm-p2'))
+
+    expect(screen.queryByTestId('selection-declined')).toBeNull()
+    fireEvent.press(screen.getByText('Enregistrer'))
+    expect(onConfirmPresence).toHaveBeenCalledWith(['p2'])
+  })
+
+  it('avertit sans rien demander à qui ne peut pas répondre pour le joueur', () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    const { onSave } = renderSheet({ availability, mayConfirmPresence: () => false })
+
+    fireEvent.press(screen.getByTestId('selection-toggle-p2'))
+
+    expect(alert).not.toHaveBeenCalled()
+    expect(screen.getByTestId('selection-declined')).toBeTruthy()
+    expect(screen.queryByTestId('selection-confirm-p2')).toBeNull()
+    fireEvent.press(screen.getByText('Enregistrer'))
+    expect(onSave).toHaveBeenCalledWith(['p2'])
+  })
+
+  it('ne demande rien pour un « Peut-être »', () => {
+    const alert = jest.spyOn(Alert, 'alert')
+    renderSheet({ availability: { p2: 'maybe' }, mayConfirmPresence: () => true })
+
+    fireEvent.press(screen.getByTestId('selection-toggle-p2'))
+
+    expect(alert).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('selection-declined')).toBeNull()
   })
 })

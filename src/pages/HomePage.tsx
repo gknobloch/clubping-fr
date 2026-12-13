@@ -405,7 +405,7 @@ export function HomePage() {
                             <>
                               <span className="text-sm font-medium text-slate-800">Composer l'équipe</span>
                               <span className="flex shrink-0 items-center gap-2">
-                                <span className={`text-sm font-semibold ${selectedIds.length >= playersPerGame ? 'text-green-700' : 'text-amber-600'}`}>
+                                <span className={`text-sm font-semibold ${selectedIds.length >= playersPerGame && !selectedIds.some((id) => statusOf(g.id, id) === 'unavailable') ? 'text-green-700' : 'text-amber-600'}`}>
                                   {selectedIds.length}/{playersPerGame}
                                 </span>
                                 <ChevronRightIcon className="h-4 w-4 shrink-0 text-slate-400" />
@@ -446,6 +446,14 @@ export function HomePage() {
                           playerId, myActiveTeam, clubTeamsInActivePhase, matchDays, games, gameSelections, md.id,
                           { teams, phases, divisions, competitions },
                         )}
+                        // A pick who answered « Non » is asked about (#816).
+                        mayConfirmPresence={(playerId) =>
+                          playerId !== user?.id && canEditAvailability(playerId, myActiveTeam.id)}
+                        onConfirmPresence={(playerIds) => {
+                          for (const playerId of playerIds) {
+                            setGameAvailability(g.id, playerId, 'available', isOverride(playerId, myActiveTeam.id))
+                          }
+                        }}
                         onSave={(playerIds) => setGameSelection(g.id, myActiveTeam.id, playerIds)}
                         onClose={() => setComposing(false)}
                       />

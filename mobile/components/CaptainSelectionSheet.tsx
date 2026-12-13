@@ -15,6 +15,9 @@ import { clubLicences } from '@shared/lib/seasonLicences'
 import { categoryFromIndex, seasonCategoryIndex } from '@shared/lib/seasonCategories'
 import { teamEligibility } from '@shared/lib/competitionEligibility'
 import { LicenceTag } from '@/components/LicenceTag'
+import {
+  CONFIRM_PRESENCE_LABEL, declinedPickQuestion, declinedPicks, declinedPicksWarning,
+} from '@shared/lib/declinedPicks'
 import { playersCommittedElsewhere } from '@/utils/matchdays'
 import type {
   AvailabilityStatus, Club, Player, Team, MatchDay, Game, GameSelection, PlayerSeasonLicence,
@@ -60,6 +63,8 @@ export function CaptainSelectionSheet({
   getAvailability,
   initialSelection,
   selectionData,
+  mayConfirmPresence,
+  onConfirmPresence,
   onSave,
   onClose,
 }: {
@@ -70,11 +75,25 @@ export function CaptainSelectionSheet({
   getAvailability: (pid: string) => AvailabilityStatus | undefined
   initialSelection: string[]
   selectionData: SelectionData
+  /**
+   * Whether the viewer may turn this player's « Non » into « Oui » (#816) —
+   * `mayAnswerFor`, which stops short of a general administrator (#462).
+   * Absent, nobody is asked and the warning has no button.
+   */
+  mayConfirmPresence?: (playerId: string) => boolean
+  /** The picked players whose presence was confirmed: written before the line-up. */
+  onConfirmPresence?: (playerIds: string[]) => void
   onSave: (playerIds: string[]) => void
   onClose: () => void
 }) {
   const [selection, setSelection] = useState<string[]>(initialSelection)
   const [quickViewId, setQuickViewId] = useState<string | null>(null)
+  // « Présence confirmée », held like the line-up itself: written on
+  // Enregistrer, dropped on Annuler (#816).
+  const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(() => new Set())
+  const confirmPresence = (pid: string) => setConfirmed((prev) => new Set(prev).add(pid))
+  const answerOf = (pid: string): AvailabilityStatus | undefined =>
+    confirmed.has(pid) && selection.includes(pid) ? 'available' : getAvailability(pid)
 
   const [query, setQuery] = useState('')
   const {
@@ -170,8 +189,28 @@ export function CaptainSelectionSheet({
       return to ? [{ name: `${p.firstName} ${p.lastName}`, team: to }] : []
     }))
 
+  // Picked, yet answered « Non » (#816): still allowed — they may have
+  // confirmed some other way — but named, like an unvalidated licence.
+  const declined = declinedPicks(
+    allClubPlayers.filter((p) => selection.includes(p.id)),
+    (pid) => (confirmed.has(pid) ? 'available' : getAvailability(pid)),
+  )
+
   function toggle(pid: string) {
     if (committedElsewhere.has(pid) && !selection.includes(pid)) return
+    const adding = !selection.includes(pid) && selection.length < playersPerGame
+    if (adding && getAvailability(pid) === 'unavailable' && !confirmed.has(pid) && mayConfirmPresence?.(pid)) {
+      // Asked first; either answer keeps the pick, and so does dismissing it —
+      // the question only decides the availability.
+      const p = allClubPlayers.find((x) => x.id === pid)
+      const q = declinedPickQuestion(p ? `${p.firstName} ${p.lastName}` : 'Ce joueur')
+      const pick = () => setSelection((prev) => (prev.includes(pid) ? prev : [...prev, pid]))
+      Alert.alert(q.title, q.message, [
+        { text: q.cancelLabel, style: 'cancel', onPress: pick },
+        { text: q.confirmLabel, onPress: () => { confirmPresence(pid); pick() } },
+      ], { cancelable: true, onDismiss: pick })
+      return
+    }
     setSelection((prev) => {
       if (prev.includes(pid)) return prev.filter((id) => id !== pid)
       if (prev.length >= playersPerGame) {
@@ -183,7 +222,7 @@ export function CaptainSelectionSheet({
   }
 
   function renderPlayerRow(p: Player) {
-    const avail = getAvailability(p.id)
+    const avail = answerOf(p.id)
     const picked = selection.includes(p.id)
     const cfg = avail ? AVAIL[avail] : null
     const lockedTeam = !picked ? committedElsewhere.get(p.id) : undefined
@@ -250,6 +289,29 @@ export function CaptainSelectionSheet({
           {' '}Vérifiez avant la rencontre.
         </Text>
       )}
+      {declined.length > 0 && (
+        <View style={sel.declined} testID="selection-declined">
+          <Text style={sel.declinedTxt}>
+            {declinedPicksWarning(declined.map((p) => `${p.firstName} ${p.lastName}`))}
+          </Text>
+          {declined.filter((p) => mayConfirmPresence?.(p.id)).map((p) => (
+            <View key={p.id} style={sel.declinedRow}>
+              <Text style={[sel.declinedTxt, sel.declinedName]} numberOfLines={1}>
+                {p.firstName} {p.lastName}
+              </Text>
+              <TouchableOpacity
+                testID={`selection-confirm-${p.id}`}
+                style={sel.confirmBtn}
+                onPress={() => confirmPresence(p.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`${CONFIRM_PRESENCE_LABEL} — ${p.firstName} ${p.lastName}`}
+              >
+                <Text style={sel.confirmTxt}>{CONFIRM_PRESENCE_LABEL}</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
+      )}
       {titularityWarning && <Text style={sel.licenceWarning}>{titularityWarning}</Text>}
       {searchable && <SelectionSearch value={query} onChangeText={setQuery} />}
       <SelectionList>
@@ -272,7 +334,12 @@ export function CaptainSelectionSheet({
       <SelectionActions
         cancelTestID="selection-cancel"
         onCancel={onClose}
-        onSave={() => { onSave(selection); onClose() }}
+        onSave={() => {
+          const nowYes = selection.filter((id) => confirmed.has(id))
+          if (nowYes.length > 0) onConfirmPresence?.(nowYes)
+          onSave(selection)
+          onClose()
+        }}
       />
       {/* Rendu **dans** cette feuille, et non à côté d'elle : `Sheet` est un
           `Modal`, et iOS ne présente pas un second modal par-dessus un modal
@@ -309,6 +376,18 @@ const sel = StyleSheet.create({
   noAvail: { fontSize: 12, color: colors.border },
   playerRowLocked: { opacity: 0.45 },
   lockedTxt: { fontSize: 11, fontStyle: 'italic', color: colors.textSecondary },
+  declined: {
+    marginBottom: 8, borderRadius: 8, backgroundColor: '#FEF3C7',
+    paddingHorizontal: 12, paddingVertical: 8, gap: 6,
+  },
+  declinedTxt: { fontSize: 12, color: '#92400E' },
+  declinedRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  declinedName: { flexShrink: 1 },
+  confirmBtn: {
+    minHeight: 44, justifyContent: 'center', paddingHorizontal: 12,
+    borderRadius: 8, backgroundColor: colors.card,
+  },
+  confirmTxt: { fontSize: 13, fontFamily: fonts.semiBold, color: '#92400E', letterSpacing: 0 },
   pickNote: { fontSize: 11, color: colors.textSecondary, flexShrink: 0 },
   pickNoteFourth: { color: '#92400e', fontFamily: fonts.semiBold },
 })

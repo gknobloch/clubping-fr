@@ -8,6 +8,7 @@ import {
   getTeamName,
 } from '@/utils/roles'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@shared/lib/teamAuthority'
+import { declinedPicks, declinedPicksWarning } from '@shared/lib/declinedPicks'
 import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
 import { MatchHeader } from '@/components/MatchHeader'
@@ -212,6 +213,22 @@ export function MatchDetail({
   const getAvail = (pid: string) =>
     gameAvailabilities.find((a) => a.playerId === pid && a.gameId === game.id)?.status
 
+  // Picked, yet answered « Non » (#816): still allowed — they may have
+  // confirmed some other way — but never a full line-up in silence. Whoever
+  // may answer for them can turn it to « Oui »; not themselves, who just
+  // answer on their own row.
+  const declined = declinedPicks(selectedPlayers, (pid) => getAvail(pid))
+  const mayConfirmPresence = (pid: string) => {
+    const p = playerMap.get(pid)
+    return !!user && !!p && pid !== user.id && mayAnswerFor(user, team, p) && !gameDatePast
+  }
+  const confirmPresence = (pids: string[]) => {
+    for (const pid of pids) {
+      const p = playerMap.get(pid)
+      if (p) void setAvailability(pid, game.id, 'available', user ? answerOverride(user, team, p) : undefined)
+    }
+  }
+
   // Built out here rather than inside the handler: `game` and `matchDay` are
   // narrowed by the guard above, and that narrowing does not survive into a
   // nested function.
@@ -272,6 +289,16 @@ export function MatchDetail({
                   ? `${pickedUnlicensed[0]} est aligné sans licence validée pour cette saison à la FFTT.`
                   : `${pickedUnlicensed.length} joueurs alignés n’ont pas de licence validée pour cette saison à la FFTT : ${pickedUnlicensed.join(', ')}.`}
                 {' '}Vérifiez avant la rencontre.
+              </Text>
+            </View>
+          )}
+
+          {/* #816 — a fact, not a form: whoever may answer for the player has
+              the OUI of their row just below, which is the confirmation. */}
+          {declined.length > 0 && (
+            <View style={[styles.card, styles.declinedCard]} testID="match-declined">
+              <Text style={styles.licenceWarning}>
+                {declinedPicksWarning(declined.map((p) => `${p.firstName} ${p.lastName}`))}
               </Text>
             </View>
           )}
@@ -353,7 +380,7 @@ export function MatchDetail({
                 <Text style={styles.composeTxt}>Composer l'équipe</Text>
               </View>
               <View style={styles.composeRight}>
-                <Text style={[styles.composeCount, { color: selection.length >= playersPerGame ? colors.success : colors.warning }]}>
+                <Text style={[styles.composeCount, { color: selection.length >= playersPerGame && declined.length === 0 ? colors.success : colors.warning }]}>
                   {selection.length}/{playersPerGame}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
@@ -421,6 +448,8 @@ export function MatchDetail({
             teams,
             phases,
           }}
+          mayConfirmPresence={mayConfirmPresence}
+          onConfirmPresence={confirmPresence}
           onSave={(ids) => setGameSelection(team.id, game.id, ids)}
           onClose={() => setShowCompose(false)}
         />
@@ -487,6 +516,7 @@ const styles = StyleSheet.create({
   // only claimed once it is clearly sideways (see usePagerSwipe).
   pan: { flex: 1 },
   licenceWarning: { fontSize: 13, color: '#92400E' },
+  declinedCard: { backgroundColor: '#FEF3C7', borderColor: '#FDE68A', gap: 6 },
   notFound: { padding: 24, color: colors.textSecondary, textAlign: 'center' },
 
   card: {
