@@ -541,11 +541,18 @@ invisible dans le diff comme dans la revue.
   la seule dérivation, web et app ; les équipes sont la composition de la
   poule (`teamIds`, #422).
 - **Victoire 3, nul 2, défaite 1** (forfait 0, mais un score seul ne le dit
-  pas — la FFTT le publie hors du total, et #804 ne l'écrit jamais). Égalité :
-  les points des rencontres entre équipes à égalité, puis leur quotient de
-  parties entre elles, puis le quotient sur toute la poule ; un sous-ensemble
-  encore à égalité se départage de nouveau entre ses seules équipes. Manches
-  et points-jeu n'existent pas dans un score : au-delà, le rang est partagé.
+  pas — la FFTT le publie hors du total, et #804 ne l'écrit jamais).
+- **Égalité : l'article I.202.2, « toutes les parties sont jouées »** (#824) —
+  nos poules, un score y tenant le total de la division (#801). D'abord le
+  quotient des parties **sur toute la poule** (« départage général ») ; puis,
+  pour les équipes encore à égalité, les points des rencontres entre elles,
+  puis leur quotient de parties entre elles, et un sous-ensemble encore à
+  égalité recommence entre ses seules équipes. Manches et points-jeu
+  n'existent pas dans un score : au-delà, le rang est partagé. **Pas
+  I.202.1**, qui met les rencontres entre elles d'abord : c'est le cas d'une
+  rencontre arrêtée au score acquis, le seul championnat Pro (II.241.3).
+  #806 l'avait appliqué, et classait Issenheim 4 (49-49) devant Saint-Louis 3
+  (51-47) à quinze points chacun.
 - **Les rencontres jouées sans score sont comptées et dites** (« 3
   rencontres jouées n'ont pas encore de résultat ») : un classement qui les
   sauterait en silence se lirait comme complet.

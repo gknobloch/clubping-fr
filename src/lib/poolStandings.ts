@@ -8,13 +8,22 @@ import { federationOfDivision } from './federations'
 // the FFTT, so they say exactly what the app knows, and a result typed at the
 // table counts the minute it is saved.
 //
-// FFTT points: a win 3, a draw 2, a loss 1 (a forfeit 0, which a score alone
-// does not say: the FFTT publishes it as a score the division's total cannot
-// hold, and #804 never writes that one). Ties go, in turn, to the points of
-// the games between the tied teams, then to their parties quotient between
-// them, then to the parties quotient over the whole poule; still level, they
-// share the rank. Manches and points-jeu, the FFTT's last tie-breakers, are
-// not in a score.
+// FFTT points (règlements sportifs, I.201): a win 3, a draw 2, a loss 1 (a
+// forfeit 0, which a score alone does not say: the FFTT publishes it as a
+// score the division's total cannot hold, and #804 never writes that one).
+//
+// Ties follow I.202.2, « cas où toutes les parties sont jouées » — every
+// poule here: a score holds the division's whole total (#801). First the
+// parties quotient over the whole poule (« départage général »); teams still
+// level are then taken, in turn, by the points of the games between them and
+// by their parties quotient in those games, and a smaller set still level
+// starts that again among its own teams. Still level, they share the rank:
+// manches and points-jeu, the FFTT's last tie-breakers, are not in a score.
+//
+// Not I.202.1, which looks at the games between the tied teams first: that
+// one is for a match stopped at the score acquired, the Pro championship
+// alone (II.241.3). #806 applied it, and ranked Issenheim 4 (49-49) above
+// Saint-Louis 3 (51-47) on fifteen points each (#824).
 //
 // FFTT poules only (`hasStandings`): the AGR counts its own way, and with no
 // API its poules hold only the results their own clubs typed.
@@ -104,31 +113,49 @@ function compareQuotient(aFor: number, aAgainst: number, bFor: number, bAgainst:
   return bFor * aAgainst - aFor * bAgainst
 }
 
+/** Split teams sorted by `cmp` into the runs it cannot tell apart. */
+function stillLevel<K extends { id: string }>(sorted: K[], cmp: (a: K, b: K) => number): string[][] {
+  const out: string[][] = []
+  let prev: K | undefined
+  for (const k of sorted) {
+    if (prev && cmp(prev, k) === 0) out[out.length - 1].push(k.id)
+    else out.push([k.id])
+    prev = k
+  }
+  return out
+}
+
 /**
- * Rank a set of teams level on points, by the games between them, then by the
- * whole poule. Returns the sets of teams still level, in order.
+ * I.202.2 a) and b): teams still level after the général quotient, ranked by
+ * the games between them. A smaller set still level is decided again by the
+ * games between ITS teams — « recommencer la procédure » — not the larger
+ * set's.
  */
-function breakTie(tied: string[], scored: Scored[], overall: Map<string, Omit<StandingRow, 'rank'>>): string[][] {
+function breakByMeetings(tied: string[], scored: Scored[]): string[][] {
   if (tied.length < 2) return [tied]
   const among = new Set(tied)
   const h2h = tally(tied, scored.filter((g) => among.has(g.home) && among.has(g.away)))
-  const keyed = tied.map((id) => ({ id, h: h2h.get(id)!, o: overall.get(id)! }))
+  const keyed = tied.map((id) => ({ id, h: h2h.get(id)! }))
   const cmp = (a: typeof keyed[number], b: typeof keyed[number]) =>
     (b.h.points - a.h.points)
     || compareQuotient(a.h.partiesFor, a.h.partiesAgainst, b.h.partiesFor, b.h.partiesAgainst)
-    || compareQuotient(a.o.partiesFor, a.o.partiesAgainst, b.o.partiesFor, b.o.partiesAgainst)
   keyed.sort(cmp)
-  const out: string[][] = []
-  for (const k of keyed) {
-    const last = out[out.length - 1]
-    const prev = last && keyed.find((x) => x.id === last[0])!
-    if (prev && cmp(prev, k) === 0) last.push(k.id)
-    else out.push([k.id])
-  }
-  // A smaller set still level is decided again by the games between ITS
-  // teams — the FFTT's way, not the larger set's.
-  return out.flatMap((level) => level.length > 1 && level.length < tied.length
-    ? breakTie(level, scored, overall) : [level])
+  return stillLevel(keyed, cmp).flatMap((level) => level.length > 1 && level.length < tied.length
+    ? breakByMeetings(level, scored) : [level])
+}
+
+/**
+ * Rank a set of teams level on points (I.202.2): by the parties quotient over
+ * the whole poule, then by the games between those still level. Returns the
+ * sets of teams still level, in order.
+ */
+function breakTie(tied: string[], scored: Scored[], overall: Map<string, Omit<StandingRow, 'rank'>>): string[][] {
+  if (tied.length < 2) return [tied]
+  const keyed = tied.map((id) => ({ id, o: overall.get(id)! }))
+  const cmp = (a: typeof keyed[number], b: typeof keyed[number]) =>
+    compareQuotient(a.o.partiesFor, a.o.partiesAgainst, b.o.partiesFor, b.o.partiesAgainst)
+  keyed.sort(cmp)
+  return stillLevel(keyed, cmp).flatMap((level) => breakByMeetings(level, scored))
 }
 
 /**
