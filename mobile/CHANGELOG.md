@@ -27,6 +27,46 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
+## 1.11.0 — 14 décembre 2026
+
+Le classement des poules, les résultats de la FFTT, et ce qu'il vous reste à
+faire.
+
+- **Classement de la poule.** Sur la fiche d'une équipe, et depuis Journées
+  ou Équipes, le classement de chaque poule FFTT du club, calculé à partir
+  des scores : points, rencontres jouées, parties gagnées et perdues.
+- **Résultats FFTT.** Dans la saisie du score, « Récupérer depuis la FFTT »
+  remplit les deux champs avec le score publié. Depuis le classement, les
+  résultats de toute la poule s'importent d'un coup ; un score qui diffère de
+  celui de la FFTT vous est montré, et n'est remplacé que si vous le
+  demandez.
+- **Qui a joué.** Sur l'écran du match, la feuille de la FFTT : les joueurs
+  de chaque équipe, leurs points et leurs victoires, comparés à la
+  composition — que le capitaine peut mettre à jour d'après la feuille.
+- **À faire.** En tête de l'accueil, pour un capitaine ou un administrateur :
+  les compositions à revoir dans la semaine, les matchs joués sans score,
+  et pour le club les licences non validées et les licenciés qui n'ont
+  jamais ouvert l'app.
+- **Aligner un joueur qui a répondu « Non »** reste possible, mais l'app vous
+  demande d'abord si sa présence a été confirmée depuis.
+- Sur une tablette, Équipes s'ouvre sur votre équipe et Joueurs sur votre
+  fiche ; l'écran d'un match et les entraînements passent sur deux colonnes.
+- Un joueur sans équipe cette phase le lit sur son accueil, avec les
+  journées et les entraînements du club.
+- Corrections techniques, et compatibilité avec iOS 27.
+
+### Play
+
+Le classement des poules, les résultats FFTT, et ce qu'il vous reste à faire.
+
+- Classement de chaque poule FFTT du club, calculé à partir des scores.
+- « Récupérer depuis la FFTT » dans la saisie du score.
+- Qui a joué : la feuille de la FFTT, comparée à la composition.
+- « À faire » en tête de l'accueil pour les capitaines et les
+  administrateurs.
+- Une question avant d'aligner un joueur qui a répondu « Non ».
+- Corrections techniques.
+
 ## 1.10.0 — 28 novembre 2026
 
 Partager une journée, et noter l'app.
