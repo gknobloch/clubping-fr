@@ -16,9 +16,9 @@ import {
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
 import {
-  fetchFfttGameScore, fetchFfttResults, ffttFetchMessage, ffttResultsGroupOf, type FfttFetch,
-} from '@shared/lib/ffttResults'
-import { fetchTextFromBrowser } from '@shared/lib/ffttClient'
+  fetchGameScore, fetchPoolResults, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch,
+} from '@shared/lib/poolResults'
+import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import type { Game } from '@shared/types'
 
 // ---------------------------------------------------------------------------
@@ -170,9 +170,10 @@ export function GameResult({ game, teamId, date, large = false }: {
  * so leaving one field fills in the other (3 → 11), whichever was typed last;
  * a total that still does not add up is said, and not saved.
  *
- * In an FFTT poule, « Récupérer depuis la FFTT » (#804) fills both fields
- * with the score the FFTT publishes, fetched from the phone as the web does
- * from the browser; nothing is saved until « Enregistrer ».
+ * Where a poule's results are published, « Récupérer depuis la FFTT » (#804)
+ * or « … depuis l'AGR » (#831) fills both fields with the published score,
+ * fetched from the phone; nothing is saved until « Enregistrer ».
+ * (The `score-fftt` test ids predate the AGR, and name the control.)
  */
 export function GameScoreSheet({ game, teamId, onClose }: {
   game: Game
@@ -182,8 +183,8 @@ export function GameScoreSheet({ game, teamId, onClose }: {
   const { teams, clubs, matchDays, groups, divisions, competitions, games, setGameScore } = useAppData()
   const score = gameScore(game)
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
-  const ffttGroupId = ffttResultsGroupOf(game, { matchDays, groups, divisions, competitions })
-  const [fftt, setFftt] = useState<FfttFetch>({ state: 'idle' })
+  const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
   const [home, setHome] = useState(score ? String(score.home) : '')
   const [away, setAway] = useState(score ? String(score.away) : '')
   // Typed `null | TextInput`: the source tests split files on the JSX tag.
@@ -225,19 +226,19 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     setAway(String(pair.away))
   }
 
-  const fetchFromFftt = async () => {
-    if (!ffttGroupId) return
-    setFftt({ state: 'loading' })
+  const fetchPublished = async () => {
+    if (!published) return
+    setFetched({ state: 'loading' })
     setRefused(false)
-    const result = await fetchFfttGameScore(game, ffttGroupId, total, (ids) =>
-      fetchFfttResults(ids, { groups, divisions, matchDays, games, teams, clubs }, fetchTextFromBrowser))
+    const result = await fetchGameScore(game, published.groupId, total, (ids) =>
+      fetchPoolResults(ids, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS))
     if (result.state === 'found') {
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
       setSelecting(null)
     }
-    setFftt(result)
+    setFetched(result)
   }
 
   // Pressing « Enregistrer » straight from a field leaves it too, without the
@@ -310,22 +311,22 @@ export function GameScoreSheet({ game, teamId, onClose }: {
         })}
       </View>
 
-      {ffttGroupId ? (
+      {published ? (
         <View style={styles.fftt}>
           <TouchableOpacity
             style={styles.ffttBtn}
-            onPress={() => void fetchFromFftt()}
-            disabled={fftt.state === 'loading'}
+            onPress={() => void fetchPublished()}
+            disabled={fetched.state === 'loading'}
             accessibilityRole="button"
             testID="score-fftt"
           >
             <Ionicons name="cloud-download-outline" size={18} color={colors.accent} />
             <Text style={styles.ffttTxt}>
-              {fftt.state === 'loading' ? 'Recherche du résultat…' : 'Récupérer depuis la FFTT'}
+              {fetched.state === 'loading' ? 'Recherche du résultat…' : fetchScoreLabel(published.source)}
             </Text>
           </TouchableOpacity>
-          {fftt.state !== 'idle' && fftt.state !== 'loading' ? (
-            <Text style={styles.ffttStatus} testID="score-fftt-status">{ffttFetchMessage(fftt, total)}</Text>
+          {fetched.state !== 'idle' && fetched.state !== 'loading' ? (
+            <Text style={styles.ffttStatus} testID="score-fftt-status">{resultsFetchMessage(fetched, total, published.source)}</Text>
           ) : null}
         </View>
       ) : null}

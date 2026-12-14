@@ -3,7 +3,10 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
-import { ffttResultLines, type FfttResultLine } from '@/lib/ffttResults'
+import {
+  RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, poolResultLines, resultsSourceSubject,
+  type PoolResultLine, type ResultsSource,
+} from '@/lib/poolResults'
 import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
 import type { Game } from '@/types'
@@ -11,31 +14,34 @@ import type { Game } from '@/types'
 type State =
   | { phase: 'loading' }
   | { phase: 'unreachable' }
-  | { phase: 'review'; lines: FfttResultLine<Game>[] }
+  | { phase: 'review'; lines: PoolResultLine<Game>[] }
   | { phase: 'done'; written: number }
 
 /**
- * « Résultats FFTT » on Journées (#804): every result the FFTT publishes for
- * the given poules, reviewed before anything is written — beside the score
- * typed by hand, never instead of it. A blank is filled; a score already
- * entered that the FFTT contradicts is listed, and replaced only when asked
- * (the dates' rule, #289); a score the division's total cannot hold (#801) is
- * listed and never written.
+ * « Résultats FFTT » (#804) or « Résultats AGR » (#831), on Journées and under
+ * a poule's standings: every result the source publishes for the given
+ * poules, reviewed before anything is written — beside the score typed by
+ * hand, never instead of it. A blank is filled; a score already entered that
+ * the source contradicts is listed, and replaced only when asked (the dates'
+ * rule, #289); a score the division's total cannot hold (#801) is listed and
+ * never written.
  *
  * Every fixture of the poule, the other clubs' included (#806): its standings
  * are computed from the scores we hold, so they need all of them, and a
- * captain of an FFTT poule may write them (`mayEnterPoolScore`). Each result
- * is written by `setGameScore`, i.e. `POST /games/:id/score`, which checks the
- * rule and the total again.
+ * captain of a poule whose results are published may write them
+ * (`mayEnterPoolScore`). Each result is written by `setGameScore`, i.e.
+ * `POST /games/:id/score`, which checks the rule and the total again.
  */
-export function ImportFfttResultsModal({ groupIds, context, onClose }: {
+export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
+  /** Who publishes these poules' results — one source for all of them. */
+  source: ResultsSource
   groupIds: string[]
   /** What the dialog covers, e.g. « 2026/2027 — Phase 1 ». */
   context: string
   onClose: () => void
 }) {
   const { user } = useAuth()
-  const { games, teams, clubs, matchDays, groups, divisions, fetchFfttResults, setGameScore } = useAppData()
+  const { games, teams, clubs, matchDays, groups, divisions, fetchPoolResults, setGameScore } = useAppData()
   const titleId = useId()
   const [state, setState] = useState<State>({ phase: 'loading' })
   const [replace, setReplace] = useState(false)
@@ -44,7 +50,7 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
   // admin's eyes because a score they just wrote re-rendered the page.
   useEffect(() => {
     let cancelled = false
-    fetchFfttResults(groupIds).then((results) => {
+    fetchPoolResults(groupIds).then((results) => {
       if (cancelled) return
       if (!results) return setState({ phase: 'unreachable' })
       const groupOf = new Map(matchDays.map((m) => [m.id, m.groupId]))
@@ -53,11 +59,11 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
         return !!user && !!groupId && groupIds.includes(groupId) && mayEnterPoolScore(
           user,
           teams.filter((t) => t.id === g.homeTeamId || t.id === g.awayTeamId),
-          // The poules handed here are the FFTT's (`isFfttResultsGroup`).
-          { teams: teams.filter((t) => t.groupId === groupId), fftt: true },
+          // The poules handed here are published ones (`resultsSourceOf`).
+          { teams: teams.filter((t) => t.groupId === groupId), published: true },
         )
       })
-      const lines = ffttResultLines(results, scorable, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
+      const lines = poolResultLines(results, scorable, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
       setState({ phase: 'review', lines: sortLines(lines, matchDays) })
     })
     return () => { cancelled = true }
@@ -85,6 +91,9 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
     return `${n !== undefined ? `J${n} · ` : ''}${nameOf(game.homeTeamId)} - ${nameOf(game.awayTeamId)}`
   }
 
+  const name = RESULTS_SOURCE_NAME[source]
+  const who = RESULTS_SOURCE_ARTICLE[source]
+
   const apply = () => {
     for (const line of toWrite) setGameScore(line.game.id, line.score)
     setState({ phase: 'done', written: toWrite.length })
@@ -93,14 +102,14 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
   return (
     <ModalShell onClose={onClose} labelledBy={titleId}>
       <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl">
-        <h2 id={titleId} className="font-display text-lg font-semibold text-slate-900">Résultats FFTT</h2>
+        <h2 id={titleId} className="font-display text-lg font-semibold text-slate-900">Résultats {name}</h2>
         <p className="text-sm text-slate-500">{context}</p>
 
         <div className="mt-4 space-y-4 text-sm text-slate-700">
-          {state.phase === 'loading' && <p>Lecture des résultats publiés par la FFTT…</p>}
+          {state.phase === 'loading' && <p>Lecture des résultats publiés par {who}…</p>}
           {state.phase === 'unreachable' && (
             <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
-              La FFTT ne répond pas. Réessayez plus tard.
+              {resultsSourceSubject(source)} ne répond pas. Réessayez plus tard.
             </p>
           )}
           {state.phase === 'done' && (
@@ -112,7 +121,7 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
           {state.phase === 'review' && (
             <>
               {of.new.length === 0 && of.differs.length === 0 && (
-                <p role="status">Aucun nouveau résultat publié par la FFTT pour ces poules.</p>
+                <p role="status">Aucun nouveau résultat publié par {who} pour ces poules.</p>
               )}
 
               {of.new.length > 0 && (
@@ -128,13 +137,13 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
                 <section>
                   <h3 className="font-semibold text-slate-900">
                     {of.differs.length === 1
-                      ? '1 résultat saisi autrement que la FFTT'
-                      : `${of.differs.length} résultats saisis autrement que la FFTT`}
+                      ? `1 résultat saisi autrement que ${who}`
+                      : `${of.differs.length} résultats saisis autrement que ${who}`}
                   </h3>
                   <ResultList lines={of.differs} fixture={fixture} showStored />
                   <label className="mt-2 flex items-center gap-2">
                     <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-                    Les remplacer par le score de la FFTT
+                    Les remplacer par le score de {who}
                   </label>
                 </section>
               )}
@@ -143,7 +152,7 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
                 <section>
                   <h3 className="font-semibold text-slate-900">À saisir à la main</h3>
                   <p className="text-slate-500">
-                    Publiés par la FFTT sans faire le total de parties de la division — un forfait, souvent.
+                    Publiés par {who} sans faire le total de parties de la division — un forfait, souvent.
                   </p>
                   <ResultList lines={of.misfit} fixture={fixture} />
                 </section>
@@ -174,7 +183,7 @@ export function ImportFfttResultsModal({ groupIds, context, onClose }: {
 }
 
 function ResultList({ lines, fixture, showStored = false }: {
-  lines: FfttResultLine<Game>[]
+  lines: PoolResultLine<Game>[]
   fixture: (game: Game) => string
   showStored?: boolean
 }) {
@@ -195,8 +204,8 @@ function ResultList({ lines, fixture, showStored = false }: {
   )
 }
 
-/** By journée, then in the order the FFTT listed them. */
-function sortLines(lines: FfttResultLine<Game>[], matchDays: { id: string; number: number }[]) {
+/** By journée, then in the order the source listed them. */
+function sortLines(lines: PoolResultLine<Game>[], matchDays: { id: string; number: number }[]) {
   const round = (g: Game) => matchDays.find((m) => m.id === g.matchDayId)?.number ?? 0
   return lines.map((l, i) => ({ l, i }))
     .sort((a, b) => round(a.l.game) - round(b.l.game) || a.i - b.i)

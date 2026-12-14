@@ -55,18 +55,18 @@ describe('mayEnterPoolScore (#806)', () => {
   const neighbour = { id: 'cap3', role: 'player' as const, clubId: 'c3' }
 
   it('lets whoever runs a team of an FFTT poule write its other fixtures', () => {
-    expect(mayEnterPoolScore(neighbour, fixture, { teams, fftt: true })).toBe(true)
-    expect(mayEnterPoolScore({ id: 'x', role: 'club_admin', clubId: 'c3' }, fixture, { teams, fftt: true })).toBe(true)
+    expect(mayEnterPoolScore(neighbour, fixture, { teams, published: true })).toBe(true)
+    expect(mayEnterPoolScore({ id: 'x', role: 'club_admin', clubId: 'c3' }, fixture, { teams, published: true })).toBe(true)
   })
 
   it('not in a poule of another federation, nor anyone outside the poule', () => {
-    expect(mayEnterPoolScore(neighbour, fixture, { teams, fftt: false })).toBe(false)
-    expect(mayEnterPoolScore({ id: 'x', role: 'club_admin', clubId: 'c4' }, fixture, { teams, fftt: true })).toBe(false)
-    expect(mayEnterPoolScore({ id: 'x', role: 'player', clubId: 'c3' }, fixture, { teams, fftt: true })).toBe(false)
+    expect(mayEnterPoolScore(neighbour, fixture, { teams, published: false })).toBe(false)
+    expect(mayEnterPoolScore({ id: 'x', role: 'club_admin', clubId: 'c4' }, fixture, { teams, published: true })).toBe(false)
+    expect(mayEnterPoolScore({ id: 'x', role: 'player', clubId: 'c3' }, fixture, { teams, published: true })).toBe(false)
   })
 
   it('still lets the fixture’s own sides write it, in any poule', () => {
-    expect(mayEnterPoolScore({ id: 'cap1', role: 'player', clubId: 'c1' }, fixture, { teams, fftt: false })).toBe(true)
+    expect(mayEnterPoolScore({ id: 'cap1', role: 'player', clubId: 'c1' }, fixture, { teams, published: false })).toBe(true)
   })
 })
 

@@ -428,11 +428,48 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(screen.queryByTestId('pool-standings-import')).toBeNull()
   })
 
-  it('shows no standings for a poule of another federation', () => {
+  it('shows no standings for an AGR poule outside the Haut-Rhin: nothing publishes its results', () => {
     mockData.competitions = [{ id: 'agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 0, isArchived: false }]
-    mockData.divisions = [{ ...mockData.divisions[0], competitionId: 'agr' }]
+    mockData.divisions = [{ ...mockData.divisions[0], competitionId: 'agr', organizationId: 'agr-67' }]
     render(<TeamDetailScreen />)
     expect(screen.queryByTestId('pool-standings')).toBeNull()
     mockData.competitions = []
+  })
+
+  // #831 — the AGR's Haut-Rhin: its points, and its results read from its site.
+  describe('in an AGR poule of the Haut-Rhin (#831)', () => {
+    const menu = '<a onClick="document.form_selection.secteur.value=\'99\';document.form_selection.phase.value=\'999\';' +
+      'document.form_selection.championnat.value=\'MESSIEURS\';document.form_selection.division.value=\'EXCELLENCE\';' +
+      'document.form_selection.poule.value=\'A\';document.form_selection.submit();">A</a>'
+    const page = '<table><tr><td id="cellule_titre_RESULTATS_Details">1ère Phase - <B>Journée 2</B></td></tr>' +
+      '<tr id="cellule_donnees_RESULTATS_Details"><td>MULHOUSE  TT 6</td><td>KEMBS TT 1</td><td>6 - 8</td></tr></table>'
+
+    beforeEach(() => {
+      mockData.competitions = [{ id: 'agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 0, isArchived: false }]
+      mockData.divisions = [{ ...mockData.divisions[0], displayName: 'Excellence', competitionId: 'agr', organizationId: 'agr-68' }]
+    })
+    afterEach(() => { mockData.competitions = [] })
+
+    it('counts by its rules: 10–4 at 14 parties is 4 points and 2', () => {
+      render(<TeamDetailScreen />)
+      expect(screen.getByLabelText(/^1er, Rixheim PPA 3, 4 points, 1 joué/)).toBeTruthy()
+      expect(screen.getByLabelText(/^2e, Mulhouse TT 6, 2 points, 1 joué/)).toBeTruthy()
+      expect(screen.getByTestId('pool-standings-note').props.children)
+        .toBe('1 rencontre jouée n’a pas encore de résultat : le classement ne la compte pas.')
+    })
+
+    it('lets the captain fetch the results from the AGR’s site, from the phone', async () => {
+      mockAuth.user = asUser(captain)
+      const fetchMock = jest.fn(async (_url: string, init?: { method?: string }) =>
+        ({ ok: true, text: async () => init?.method === 'POST' ? page : menu }))
+      global.fetch = fetchMock as never
+      render(<TeamDetailScreen />)
+      expect(screen.getByText('Récupérer les résultats AGR')).toBeTruthy()
+      fireEvent.press(screen.getByTestId('pool-standings-import'))
+      await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
+        .toBe('1 résultat importé.'))
+      expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 })
+      expect(fetchMock.mock.calls.every(([url]) => url.startsWith('https://agr-tt.fr/agrtt68/'))).toBe(true)
+    })
   })
 })

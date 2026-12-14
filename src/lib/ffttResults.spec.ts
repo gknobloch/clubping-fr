@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  fetchFfttResultFixtures, ffttResultLines, ffttResultsGroupOf, ffttResultsTargets, matchFfttResults,
+  fetchFfttResultFixtures, ffttResultsGroupOf, ffttResultsTargets, matchFfttResults,
   parseDafunkerResultFixtures, parseDafunkerTeamPools,
 } from './ffttResults'
 
@@ -101,7 +101,7 @@ describe('ffttResultsGroupOf', () => {
     expect(ffttResultsGroupOf({ matchDayId: 'md-1' }, data)).toBe('g-fftt')
   })
 
-  it('is nothing for another federation — the AGR has no API', () => {
+  it('is nothing for another federation — dafunker is the FFTT’s', () => {
     expect(ffttResultsGroupOf({ matchDayId: 'md-2' }, data)).toBeNull()
   })
 
@@ -203,32 +203,3 @@ describe('matchFfttResults', () => {
     ]))).toEqual([])
   })
 })
-
-describe('ffttResultLines', () => {
-  const results = [
-    { gameId: 'g-new', score: { home: 10, away: 4 } },
-    { gameId: 'g-same', score: { home: 7, away: 7 } },
-    { gameId: 'g-differs', score: { home: 9, away: 5 } },
-    { gameId: 'g-misfit', score: { home: 3, away: 0 } },
-    { gameId: 'g-gone', score: { home: 1, away: 13 } },
-  ]
-  const games = [
-    { id: 'g-new' },
-    { id: 'g-same', homeScore: 7, awayScore: 7 },
-    { id: 'g-differs', homeScore: 8, awayScore: 6 },
-    { id: 'g-misfit' },
-  ]
-
-  it('says what an import would do with each', () => {
-    const lines = ffttResultLines(results, games, () => 14)
-    expect(lines.map((l) => [l.game.id, l.status])).toEqual([
-      ['g-new', 'new'], ['g-same', 'same'], ['g-differs', 'differs'], ['g-misfit', 'misfit'],
-    ])
-    expect(lines[2].stored).toEqual({ home: 8, away: 6 })
-  })
-
-  it('checks no total for a division of an unknown format', () => {
-    expect(ffttResultLines(results.slice(3, 4), games, () => null)[0].status).toBe('new')
-  })
-})
-

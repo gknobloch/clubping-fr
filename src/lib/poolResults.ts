@@ -1,0 +1,201 @@
+// A poule's published results, whoever publishes them (#804, #831): the FFTT
+// (ffttResults.ts, dafunker) or the AGR's Haut-Rhin (agrResults.ts, its
+// results pages). What does not depend on the source lives here: which source
+// a poule has, who may import from it, what an import would do with each
+// result, and the score sheet's « Récupérer depuis… ». Shared by the web, the
+// app and the API; no DOM.
+//
+// The rules are the FFTT's of #804, for both: a fetched score only fills a
+// blank; a stored score the source contradicts is shown, and replaced only
+// when asked; a score the division's total cannot hold (#801) is never
+// written. Writes go through `POST /games/:id/score`, one game at a time.
+
+import type { Club, Competition, Division, Game, Group, MatchDay, Team } from '../types'
+import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
+import { fetchFfttResults, isFfttResultsGroup } from './ffttResults'
+import { fetchAgrResults, isAgrResultsGroup, type AgrFetchPage } from './agrResults'
+import { formatScore, gameScore, scoreFitsTotal, type GameScore } from './gameScore'
+
+/** Who publishes a poule's results. */
+export type ResultsSource = 'fftt' | 'agr'
+
+/** The source's name, as a label: « Résultats FFTT », « Résultats AGR ». */
+export const RESULTS_SOURCE_NAME: Readonly<Record<ResultsSource, string>> = { fftt: 'FFTT', agr: 'AGR' }
+
+/** The source in a sentence: « depuis la FFTT », « publié par l'AGR ». */
+export const RESULTS_SOURCE_ARTICLE: Readonly<Record<ResultsSource, string>> = { fftt: 'la FFTT', agr: "l'AGR" }
+
+/** The same, opening a sentence: « La FFTT ne répond pas. » */
+export function resultsSourceSubject(source: ResultsSource): string {
+  const s = RESULTS_SOURCE_ARTICLE[source]
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+type SourceData = {
+  divisions: Pick<Division, 'id' | 'competitionId' | 'organizationId'>[]
+  competitions: ReadonlyArray<Pick<Competition, 'id' | 'federationId'>>
+}
+
+/** Where a poule's results can be read, or null: an FFTT poule, or a Haut-Rhin one of the AGR. */
+export function resultsSourceOf(group: Pick<Group, 'divisionId'> | undefined, data: SourceData): ResultsSource | null {
+  if (!group) return null
+  if (isFfttResultsGroup(group, data)) return 'fftt'
+  if (isAgrResultsGroup(group, data)) return 'agr'
+  return null
+}
+
+/** The poule of `game` and its source, when its results are published. */
+export function resultsGroupOf(
+  game: Pick<Game, 'matchDayId'>,
+  data: SourceData & { matchDays: Pick<MatchDay, 'id' | 'groupId'>[]; groups: Pick<Group, 'id' | 'divisionId'>[] },
+): { groupId: string; source: ResultsSource } | null {
+  const md = data.matchDays.find((m) => m.id === game.matchDayId)
+  const group = md ? data.groups.find((g) => g.id === md.groupId) : undefined
+  const source = resultsSourceOf(group, data)
+  return group && source ? { groupId: group.id, source } : null
+}
+
+/**
+ * Whether the viewer may import a poule's results: it has a source, and they
+ * run one of its teams. All its fixtures, then — the other clubs' included,
+ * which its standings need (#806, `mayEnterPoolScore`).
+ */
+export function mayImportPoolResults(
+  viewer: AuthorityViewer | null | undefined,
+  group: Pick<Group, 'id' | 'divisionId'> | undefined,
+  data: { teams: (AuthorityTeam & Pick<Team, 'groupId' | 'isArchived'>)[] } & SourceData,
+): boolean {
+  return !!viewer && !!group && resultsSourceOf(group, data) !== null
+    && data.teams.some((t) => t.groupId === group.id && !t.isArchived && mayManageTeam(viewer, t))
+}
+
+// ---------------------------------------------------------------------------
+// Fetching
+// ---------------------------------------------------------------------------
+
+/** A source's score for one of our games, in that game's own order (home first). */
+export interface PoolGameResult {
+  gameId: string
+  score: GameScore
+}
+
+/** How each source's pages are fetched: the FFTT by URL, the AGR by form. */
+export interface ResultsFetchers {
+  fftt: (url: string) => Promise<string | null>
+  agr: AgrFetchPage
+}
+
+export type PoolResultsData = SourceData & {
+  groups: Group[]
+  divisions: Pick<Division, 'id' | 'competitionId' | 'organizationId' | 'phaseId' | 'displayName'>[]
+  matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
+  games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
+  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'groupId'>[]
+  clubs: Pick<Club, 'id' | 'affiliationNumber' | 'displayName' | 'affiliations' | 'isArchived'>[]
+}
+
+/**
+ * The published results of the given poules, laid on our games, each poule
+ * asked of its own source. `null` when no source asked answered at all.
+ */
+export async function fetchPoolResults(
+  groupIds: string[],
+  data: PoolResultsData,
+  fetchers: ResultsFetchers,
+): Promise<PoolGameResult[] | null> {
+  const bySource = (source: ResultsSource) =>
+    groupIds.filter((id) => resultsSourceOf(data.groups.find((g) => g.id === id), data) === source)
+  const fftt = bySource('fftt')
+  const agr = bySource('agr')
+  const [fromFftt, fromAgr] = await Promise.all([
+    fftt.length ? fetchFfttResults(fftt, data, fetchers.fftt) : Promise.resolve(undefined),
+    agr.length ? fetchAgrResults(agr, data, fetchers.agr) : Promise.resolve(undefined),
+  ])
+  const answered = [fromFftt, fromAgr].filter((r): r is PoolGameResult[] => Array.isArray(r))
+  return answered.length ? answered.flat() : null
+}
+
+// ---------------------------------------------------------------------------
+// What an import would do
+// ---------------------------------------------------------------------------
+
+/**
+ * - `new`: we have no result, the source has one — written by the import.
+ * - `same`: we already have exactly the source's.
+ * - `differs`: we have another one — kept unless the import is asked to
+ *   replace it.
+ * - `misfit`: the source's does not add up to the division's total (#801) —
+ *   a forfeit, usually; never written, the API would refuse it.
+ */
+export type PoolResultStatus = 'new' | 'same' | 'differs' | 'misfit'
+
+export interface PoolResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>> {
+  game: G
+  /** The source's, in the game's order. */
+  score: GameScore
+  /** Ours, if any. */
+  stored: GameScore | null
+  status: PoolResultStatus
+}
+
+export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>>(
+  results: PoolGameResult[],
+  games: G[],
+  totalOf: (game: G) => number | null,
+): PoolResultLine<G>[] {
+  return results.flatMap((r) => {
+    const game = games.find((g) => g.id === r.gameId)
+    if (!game) return []
+    const stored = gameScore(game)
+    const status: PoolResultStatus = !scoreFitsTotal(r.score, totalOf(game))
+      ? 'misfit'
+      : !stored ? 'new'
+        : stored.home === r.score.home && stored.away === r.score.away ? 'same' : 'differs'
+    return [{ game, score: r.score, stored, status }]
+  })
+}
+
+// ---------------------------------------------------------------------------
+// « Récupérer depuis la FFTT / l'AGR », in a score sheet
+// ---------------------------------------------------------------------------
+
+/** Where « Récupérer depuis… » stands, in the web dialog and the app sheet. */
+export type ResultsFetch =
+  | { state: 'idle' | 'loading' | 'none' | 'unreachable' }
+  | { state: 'found' | 'misfit'; score: GameScore }
+
+/**
+ * Fetch one game's published score. A score the division cannot hold —
+ * usually a forfeit — is `misfit`: said, not typed into fields that
+ * « Enregistrer » would then refuse.
+ */
+export async function fetchGameScore(
+  game: Pick<Game, 'id'>,
+  groupId: string,
+  total: number | null,
+  fetchResults: (groupIds: string[]) => Promise<PoolGameResult[] | null>,
+): Promise<ResultsFetch> {
+  const results = await fetchResults([groupId])
+  if (!results) return { state: 'unreachable' }
+  const found = results.find((r) => r.gameId === game.id)
+  if (!found) return { state: 'none' }
+  return { state: scoreFitsTotal(found.score, total) ? 'found' : 'misfit', score: found.score }
+}
+
+/** « Récupérer depuis la FFTT », « Récupérer depuis l'AGR ». */
+export function fetchScoreLabel(source: ResultsSource): string {
+  return `Récupérer depuis ${RESULTS_SOURCE_ARTICLE[source]}`
+}
+
+export function resultsFetchMessage(fetch: ResultsFetch, total: number | null, source: ResultsSource): string {
+  const who = RESULTS_SOURCE_ARTICLE[source]
+  switch (fetch.state) {
+    case 'found': return `Score publié par ${who} : ${formatScore(fetch.score)}. Vérifiez puis enregistrez.`
+    case 'misfit':
+      return `${resultsSourceSubject(source)} publie ${formatScore(fetch.score)}, qui ne fait pas les ${total} parties de la division `
+        + '(un forfait ?) : à saisir à la main.'
+    case 'none': return `${resultsSourceSubject(source)} n'a pas encore publié ce résultat.`
+    case 'unreachable': return `${resultsSourceSubject(source)} ne répond pas. Réessayez plus tard, ou saisissez le score.`
+    default: return ''
+  }
+}
