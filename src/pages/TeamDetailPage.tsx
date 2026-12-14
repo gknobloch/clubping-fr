@@ -50,8 +50,14 @@ export function TeamDetailPage() {
     [baseTeam, teams, phases, matchDays, games],
   )
 
-  // Default to the most recent phase this team has played.
-  const fallbackPhaseId = ordered[ordered.length - 1]?.phaseId
+  // Default: the linked team's own phase, else the active one, else the most
+  // recent — the app's rule (team/phase-games). « The most recent » alone
+  // opened a phase retour prepared ahead (#649), whose undated games count as
+  // played: Landser 2's page showed phase 2, empty, while phase 1 was on (#831).
+  const fallbackPhaseId =
+    ordered.find((e) => e.phaseId === baseTeam?.phaseId)?.phaseId ??
+    ordered.find((e) => e.isActive)?.phaseId ??
+    ordered[ordered.length - 1]?.phaseId
   const current = ordered.find((e) => e.phaseId === (phaseId ?? fallbackPhaseId)) ?? ordered[0]
   const idx = ordered.findIndex((e) => e.phaseId === current?.phaseId)
 

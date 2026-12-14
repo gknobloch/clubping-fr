@@ -8,7 +8,7 @@ import {
   formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@/lib/gameScore'
-import { fetchFfttGameScore, ffttFetchMessage, ffttResultsGroupOf, type FfttFetch } from '@/lib/ffttResults'
+import { fetchGameScore, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch } from '@/lib/poolResults'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@/lib/outcomeGlyphs'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
@@ -157,9 +157,10 @@ const FIELD_CLASS =
  * and saving straight from a field does the same. A score the total cannot
  * hold is refused, and said.
  *
- * In an FFTT poule, « Récupérer depuis la FFTT » (#804) fills both fields
- * with the score the FFTT publishes; nothing is saved until « Enregistrer »,
- * so an imported result is checked like a typed one.
+ * Where a poule's results are published, « Récupérer depuis la FFTT » (#804)
+ * or « … depuis l'AGR » (#831) fills both fields with the published score;
+ * nothing is saved until « Enregistrer », so an imported result is checked
+ * like a typed one.
  */
 export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   game: Game
@@ -167,7 +168,7 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   z?: 30 | 40 | 50
   onClose: () => void
 }) {
-  const { teams, clubs, matchDays, groups, divisions, competitions, setGameScore, fetchFfttResults } = useAppData()
+  const { teams, clubs, matchDays, groups, divisions, competitions, setGameScore, fetchPoolResults } = useAppData()
   const titleId = useId()
   const score = gameScore(game)
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
@@ -175,8 +176,8 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   const [away, setAway] = useState(score ? String(score.away) : '')
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
   const [refused, setRefused] = useState(false)
-  const ffttGroupId = ffttResultsGroupOf(game, { matchDays, groups, divisions, competitions })
-  const [fftt, setFftt] = useState<FfttFetch>({ state: 'idle' })
+  const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
   const h = parseScoreField(home)
   const a = parseScoreField(away)
 
@@ -200,17 +201,17 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
     setAway(String(pair.away))
   }
 
-  const fetchFromFftt = async () => {
-    if (!ffttGroupId) return
-    setFftt({ state: 'loading' })
+  const fetchPublished = async () => {
+    if (!published) return
+    setFetched({ state: 'loading' })
     setRefused(false)
-    const result = await fetchFfttGameScore(game, ffttGroupId, total, fetchFfttResults)
+    const result = await fetchGameScore(game, published.groupId, total, fetchPoolResults)
     if (result.state === 'found') {
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
     }
-    setFftt(result)
+    setFetched(result)
   }
 
   const save = () => {
@@ -280,19 +281,19 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
           })}
         </div>
 
-        {ffttGroupId && (
+        {published && (
           <div className="mt-3">
             <button
               type="button"
               className={`${BASE_BUTTON_CLASS} -ml-2 text-accent-600 hover:bg-accent-50`}
-              onClick={fetchFromFftt}
-              disabled={fftt.state === 'loading'}
+              onClick={fetchPublished}
+              disabled={fetched.state === 'loading'}
             >
               <DownloadIcon className="h-4 w-4" />
-              {fftt.state === 'loading' ? 'Recherche du résultat…' : 'Récupérer depuis la FFTT'}
+              {fetched.state === 'loading' ? 'Recherche du résultat…' : fetchScoreLabel(published.source)}
             </button>
-            {fftt.state !== 'idle' && fftt.state !== 'loading' && (
-              <p role="status" className="mt-1 text-sm text-slate-600">{ffttFetchMessage(fftt, total)}</p>
+            {fetched.state !== 'idle' && fetched.state !== 'loading' && (
+              <p role="status" className="mt-1 text-sm text-slate-600">{resultsFetchMessage(fetched, total, published.source)}</p>
             )}
           </div>
         )}

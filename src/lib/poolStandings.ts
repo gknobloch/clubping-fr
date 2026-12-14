@@ -1,7 +1,8 @@
 // Shared by the web (@/lib/poolStandings), the app (@shared/lib/poolStandings)
 // and nothing else: keep it free of any browser/RN deps.
 import type { Competition, Division, Game, Group, MatchDay, Team } from '../types'
-import { federationOfDivision } from './federations'
+import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID, federationOfDivision } from './federations'
+import { isAgrResultsGroup } from './agrResults'
 
 // ---------------------------------------------------------------------------
 // A poule's standings, computed from the scores we hold (#806) — not read from
@@ -25,11 +26,44 @@ import { federationOfDivision } from './federations'
 // alone (II.241.3). #806 applied it, and ranked Issenheim 4 (49-49) above
 // Saint-Louis 3 (51-47) on fifteen points each (#824).
 //
-// FFTT poules only (`hasStandings`): the AGR counts its own way, and with no
-// API its poules hold only the results their own clubs typed.
+// The AGR counts its own way (#831, règlement CRTT 05.2026): the points of a
+// rencontre depend on its score (art. 43, 49, 57, 64, 68) — at 14 parties,
+// 12-2 or better is 5 to the winner and 1 to the loser, 8-6 to 11-3 is 4 and
+// 2, 7-7 is 3 each — and ties are broken (art. 80) by the parties won over
+// the whole poule, then by the parties won in the games between the tied
+// teams, then by the points of those games; manches and points de manche, its
+// last two, are not in a score either. Its Haut-Rhin poules only, whose
+// results can be imported (`isAgrResultsGroup`): elsewhere a poule holds only
+// what its own clubs typed, and standings would read as complete.
+//
+// Neither publishes a forfeit as a score its division's total holds, so a
+// forfeit's points (0 to the side at fault, 5 at the AGR) are not counted.
 // ---------------------------------------------------------------------------
 
 export const FFTT_MATCH_POINTS = { win: 3, draw: 2, loss: 1 } as const
+
+/**
+ * The parties a win needs for 5 points at the AGR, by the total a rencontre is
+ * played in: 16 of 20 (art. 43), 14 of 18 (art. 49), 12 of 14 (art. 57), 8 of
+ * 10 (art. 64), 5 of 5 (art. 68). Any other win is 4 to the winner and 2 to
+ * the loser; a draw is 3 each.
+ */
+export const AGR_BIG_WIN: Readonly<Record<number, number>> = { 20: 16, 18: 14, 14: 12, 10: 8, 5: 5 }
+
+/** One side's points for a rencontre, at the AGR. */
+export function agrMatchPoints(own: number, other: number): number {
+  if (own === other) return 3
+  const big = AGR_BIG_WIN[own + other]
+  const wide = big !== undefined && Math.max(own, other) >= big
+  return own > other ? (wide ? 5 : 4) : (wide ? 1 : 2)
+}
+
+/** What a standings table says its points are, under it. */
+export function standingsPointsNote(federationId: string): string {
+  return federationId === AGR_FEDERATION_ID
+    ? 'Victoire 5 ou 4 points, nul 3, défaite 2 ou 1, selon l’écart.'
+    : 'Victoire 3 points, nul 2, défaite 1.'
+}
 
 export interface StandingRow {
   teamId: string
@@ -57,14 +91,27 @@ interface StandingData {
   games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'date'>[]
 }
 
-/** Whether a poule gets standings: an FFTT one. */
-export function hasStandings(
-  group: Pick<Group, 'divisionId'> | undefined,
-  data: { divisions: Pick<Division, 'id' | 'competitionId'>[]; competitions: Pick<Competition, 'id' | 'federationId'>[] },
-): boolean {
-  if (!group) return false
+type StandingsContext = {
+  divisions: Pick<Division, 'id' | 'competitionId' | 'organizationId'>[]
+  competitions: Pick<Competition, 'id' | 'federationId'>[]
+}
+
+/**
+ * Whose rules a poule's standings follow — its division's federation — or
+ * null when it gets none: an FFTT poule, or an AGR one of the Haut-Rhin.
+ */
+export function standingsFederationOf(group: Pick<Group, 'divisionId'> | undefined, data: StandingsContext): string | null {
+  if (!group) return null
   const division = data.divisions.find((d) => d.id === group.divisionId)
-  return !!division && federationOfDivision(division, data.competitions) === 'fftt'
+  if (!division) return null
+  const federation = federationOfDivision(division, data.competitions)
+  if (federation === FFTT_FEDERATION_ID) return federation
+  return isAgrResultsGroup(group, data) ? AGR_FEDERATION_ID : null
+}
+
+/** Whether a poule gets standings (`standingsFederationOf`). */
+export function hasStandings(group: Pick<Group, 'divisionId'> | undefined, data: StandingsContext): boolean {
+  return standingsFederationOf(group, data) !== null
 }
 
 /**
@@ -74,11 +121,7 @@ export function hasStandings(
  */
 export function teamsWithStandings<T extends Pick<Team, 'number' | 'groupId' | 'isArchived'>>(
   teams: T[],
-  data: {
-    groups: Pick<Group, 'id' | 'divisionId'>[]
-    divisions: Pick<Division, 'id' | 'competitionId'>[]
-    competitions: Pick<Competition, 'id' | 'federationId'>[]
-  },
+  data: { groups: Pick<Group, 'id' | 'divisionId'>[] } & StandingsContext,
 ): T[] {
   return teams
     .filter((t) => !t.isArchived && hasStandings(data.groups.find((g) => g.id === t.groupId), data))
@@ -86,8 +129,42 @@ export function teamsWithStandings<T extends Pick<Team, 'number' | 'groupId' | '
 }
 
 type Scored = { home: string; away: string; hs: number; as: number }
+type Tallied = Omit<StandingRow, 'rank'>
 
-function tally(teamIds: string[], scored: Scored[]): Map<string, Omit<StandingRow, 'rank'>> {
+/**
+ * A federation's way of counting: the points of a rencontre, how teams level
+ * on points compare over the whole poule, and how those still level compare
+ * on the games between them.
+ */
+interface Rules {
+  points: (own: number, other: number) => number
+  overall: (a: Tallied, b: Tallied) => number
+  meetings: (a: Tallied, b: Tallied) => number
+}
+
+/** a/b against c/d, a quotient with nothing lost being the best of all. */
+function compareQuotient(aFor: number, aAgainst: number, bFor: number, bAgainst: number): number {
+  // Higher is better; returns < 0 when a ranks first.
+  return bFor * aAgainst - aFor * bAgainst
+}
+
+const FFTT_RULES: Rules = {
+  points: (own, other) => own > other ? FFTT_MATCH_POINTS.win : own === other ? FFTT_MATCH_POINTS.draw : FFTT_MATCH_POINTS.loss,
+  // I.202.2: the parties quotient over the whole poule…
+  overall: (a, b) => compareQuotient(a.partiesFor, a.partiesAgainst, b.partiesFor, b.partiesAgainst),
+  // …then the points of the games between them, then their quotient in those games.
+  meetings: (a, b) => (b.points - a.points) || compareQuotient(a.partiesFor, a.partiesAgainst, b.partiesFor, b.partiesAgainst),
+}
+
+const AGR_RULES: Rules = {
+  points: agrMatchPoints,
+  // Art. 80 a: the parties won over the whole poule…
+  overall: (a, b) => b.partiesFor - a.partiesFor,
+  // …b: the parties won in the games between them, c: the points of those games.
+  meetings: (a, b) => (b.partiesFor - a.partiesFor) || (b.points - a.points),
+}
+
+function tally(teamIds: string[], scored: Scored[], rules: Rules): Map<string, Tallied> {
   const rows = new Map(teamIds.map((teamId) => [teamId, {
     teamId, points: 0, played: 0, won: 0, drawn: 0, lost: 0, partiesFor: 0, partiesAgainst: 0,
   }]))
@@ -99,18 +176,13 @@ function tally(teamIds: string[], scored: Scored[]): Map<string, Omit<StandingRo
       row.played += 1
       row.partiesFor += mine
       row.partiesAgainst += theirs
-      if (mine > theirs) { row.won += 1; row.points += FFTT_MATCH_POINTS.win }
-      else if (mine === theirs) { row.drawn += 1; row.points += FFTT_MATCH_POINTS.draw }
-      else { row.lost += 1; row.points += FFTT_MATCH_POINTS.loss }
+      row.points += rules.points(mine, theirs)
+      if (mine > theirs) row.won += 1
+      else if (mine === theirs) row.drawn += 1
+      else row.lost += 1
     }
   }
   return rows
-}
-
-/** a/b against c/d, a quotient with nothing lost being the best of all. */
-function compareQuotient(aFor: number, aAgainst: number, bFor: number, bAgainst: number): number {
-  // Higher is better; returns < 0 when a ranks first.
-  return bFor * aAgainst - aFor * bAgainst
 }
 
 /** Split teams sorted by `cmp` into the runs it cannot tell apart. */
@@ -126,44 +198,48 @@ function stillLevel<K extends { id: string }>(sorted: K[], cmp: (a: K, b: K) => 
 }
 
 /**
- * I.202.2 a) and b): teams still level after the général quotient, ranked by
- * the games between them. A smaller set still level is decided again by the
- * games between ITS teams — « recommencer la procédure » — not the larger
- * set's.
+ * Teams still level after the whole poule's criterion, ranked by the games
+ * between them (FFTT I.202.2 a and b, AGR art. 80 b and c). A smaller set
+ * still level is decided again by the games between ITS teams — « recommencer
+ * la procédure » — not the larger set's.
  */
-function breakByMeetings(tied: string[], scored: Scored[]): string[][] {
+function breakByMeetings(tied: string[], scored: Scored[], rules: Rules): string[][] {
   if (tied.length < 2) return [tied]
   const among = new Set(tied)
-  const h2h = tally(tied, scored.filter((g) => among.has(g.home) && among.has(g.away)))
+  const h2h = tally(tied, scored.filter((g) => among.has(g.home) && among.has(g.away)), rules)
   const keyed = tied.map((id) => ({ id, h: h2h.get(id)! }))
-  const cmp = (a: typeof keyed[number], b: typeof keyed[number]) =>
-    (b.h.points - a.h.points)
-    || compareQuotient(a.h.partiesFor, a.h.partiesAgainst, b.h.partiesFor, b.h.partiesAgainst)
+  const cmp = (a: typeof keyed[number], b: typeof keyed[number]) => rules.meetings(a.h, b.h)
   keyed.sort(cmp)
   return stillLevel(keyed, cmp).flatMap((level) => level.length > 1 && level.length < tied.length
-    ? breakByMeetings(level, scored) : [level])
+    ? breakByMeetings(level, scored, rules) : [level])
 }
 
 /**
- * Rank a set of teams level on points (I.202.2): by the parties quotient over
- * the whole poule, then by the games between those still level. Returns the
- * sets of teams still level, in order.
+ * Rank a set of teams level on points: by the whole poule's criterion, then
+ * by the games between those still level. Returns the sets of teams still
+ * level, in order.
  */
-function breakTie(tied: string[], scored: Scored[], overall: Map<string, Omit<StandingRow, 'rank'>>): string[][] {
+function breakTie(tied: string[], scored: Scored[], overall: Map<string, Tallied>, rules: Rules): string[][] {
   if (tied.length < 2) return [tied]
   const keyed = tied.map((id) => ({ id, o: overall.get(id)! }))
-  const cmp = (a: typeof keyed[number], b: typeof keyed[number]) =>
-    compareQuotient(a.o.partiesFor, a.o.partiesAgainst, b.o.partiesFor, b.o.partiesAgainst)
+  const cmp = (a: typeof keyed[number], b: typeof keyed[number]) => rules.overall(a.o, b.o)
   keyed.sort(cmp)
-  return stillLevel(keyed, cmp).flatMap((level) => breakByMeetings(level, scored))
+  return stillLevel(keyed, cmp).flatMap((level) => breakByMeetings(level, scored, rules))
 }
 
 /**
  * The standings of a poule: its teams (the poule's composition, `teamIds` —
- * #422), what its scored fixtures give them, and how many fixtures played by
- * `today` still have no score.
+ * #422), what its scored fixtures give them under its federation's rules
+ * (`standingsFederationOf`; the FFTT's by default), and how many fixtures
+ * played by `today` still have no score.
  */
-export function poolStandings(groupId: string, data: StandingData, today: string): PoolStandings {
+export function poolStandings(
+  groupId: string,
+  data: StandingData,
+  today: string,
+  federationId: string = FFTT_FEDERATION_ID,
+): PoolStandings {
+  const rules = federationId === AGR_FEDERATION_ID ? AGR_RULES : FFTT_RULES
   const group = data.groups.find((g) => g.id === groupId)
   if (!group) return { rows: [], missing: 0 }
   const days = new Map(data.matchDays.filter((m) => m.groupId === groupId).map((m) => [m.id, m]))
@@ -177,14 +253,14 @@ export function poolStandings(groupId: string, data: StandingData, today: string
     return !!date && date <= today
   }).length
 
-  const overall = tally(group.teamIds, scored)
+  const overall = tally(group.teamIds, scored, rules)
   const byPoints = new Map<number, string[]>()
   for (const row of overall.values()) byPoints.set(row.points, [...(byPoints.get(row.points) ?? []), row.teamId])
   const levels = [...byPoints.keys()].sort((a, b) => b - a)
 
   const rows: StandingRow[] = []
   for (const points of levels) {
-    for (const level of breakTie(byPoints.get(points)!, scored, overall)) {
+    for (const level of breakTie(byPoints.get(points)!, scored, overall, rules)) {
       const rank = rows.length + 1
       for (const teamId of level) rows.push({ ...overall.get(teamId)!, rank })
     }

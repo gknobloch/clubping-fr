@@ -18,7 +18,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: authState.user }),
 }))
 
-const { ImportFfttResultsModal } = await import('./ImportFfttResultsModal')
+const { ImportPoolResultsModal } = await import('./ImportPoolResultsModal')
 
 const CLUB = 'club-fftt-06680011'
 const clubAdmin = { id: 'admin', role: 'club_admin', isPlayer: false, clubId: CLUB }
@@ -61,7 +61,7 @@ function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames) {
         games, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
-        <ImportFfttResultsModal groupIds={['group-1']} context="Saison 2025/2026" onClose={() => {}} />
+        <ImportPoolResultsModal source="fftt" groupIds={['group-1']} context="Saison 2025/2026" onClose={() => {}} />
         <Scores />
       </DataProvider>
     </MemoryRouter>,
@@ -70,7 +70,7 @@ function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames) {
 
 const scores = () => screen.getByRole('list', { name: 'scores' }).textContent
 
-describe('ImportFfttResultsModal (#804)', () => {
+describe('ImportPoolResultsModal (#804)', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
   it('fills a blank, and leaves a score typed differently unless asked', async () => {

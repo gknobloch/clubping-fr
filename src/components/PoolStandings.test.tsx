@@ -35,13 +35,20 @@ const games: Game[] = [
   { id: 'g1-x', matchDayId: 'md-g1-1', homeTeamId: 'opp-etival-1', awayTeamId: 'opp-rosenau-1', homeScore: 8, awayScore: 6 },
 ]
 
-function renderAs(user: Record<string, unknown>, groupId = 'group-1') {
+function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation: 'fftt' | 'agr' = 'fftt') {
+  // The same poule, played in the AGR's Haut-Rhin (#831).
+  const divisions = federation === 'agr'
+    ? mockDivisions.map((d) => d.id === '198609' ? { ...d, competitionId: 'c-agr', organizationId: 'agr-68' } : d)
+    : mockDivisions
+  const competitions = federation === 'agr'
+    ? [...mockCompetitions, { id: 'c-agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 9, isArchived: false }]
+    : mockCompetitions
   authState.user = user
   return render(
     <MemoryRouter>
       <DataProvider initialData={{
-        divisions: mockDivisions, clubs: mockClubs, seasons: mockSeasons, phases: mockPhases,
-        competitions: mockCompetitions, competitionGroups: [], federations: [],
+        divisions, clubs: mockClubs, seasons: mockSeasons, phases: mockPhases,
+        competitions, competitionGroups: [], federations: [],
         groups: mockGroups, teams: mockTeams, players: mockPlayers,
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
@@ -88,5 +95,28 @@ describe('PoolStandings (#806)', () => {
   it('offers no import to a teammate', () => {
     renderAs(mate)
     expect(screen.queryByRole('button', { name: 'Résultats FFTT' })).toBeNull()
+  })
+})
+
+// #831 — the AGR Haut-Rhin's rules, and its results through our API.
+describe('PoolStandings in an AGR poule of the Haut-Rhin (#831)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('counts the AGR’s points: 10–4 at 14 parties is 4, a draw 3', () => {
+    renderAs(mate, 'group-1', 'agr')
+    const [first, second, third] = rows()
+    expect(first).toHaveTextContent(/^1.*PPA Rixheim 1.*7.*2/)
+    expect(second).toHaveTextContent(/^2.*Etival 1.*6.*2/)
+    expect(third).toHaveTextContent(/^3.*Rosenau.*5/)
+  })
+
+  it('offers « Résultats AGR », read through the API, and says when the site does not answer', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: 'unreachable' }), { status: 502 }))
+    vi.stubGlobal('fetch', fetchMock)
+    renderAs(clubAdmin, 'group-1', 'agr')
+    fireEvent.click(screen.getByRole('button', { name: 'Résultats AGR' }))
+    const dialog = screen.getByRole('dialog', { name: 'Résultats AGR' })
+    expect(await within(dialog).findByText(/L'AGR ne répond pas/)).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/agr-results', expect.objectContaining({ method: 'POST' }))
   })
 })

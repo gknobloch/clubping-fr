@@ -83,7 +83,8 @@ import { divisionPoolsQuery, parseDivisionPools, selectPoolForGroup, type FfttDi
 import {
   dafunkerClubTeamsUrl, dafunkerResultsUrl, parseDafunkerClubTeamsXml, parseDafunkerResultsXml,
 } from '@/lib/ffttGamesXml'
-import { fetchFfttResults as fetchFfttResultsFrom, type FfttGameResult } from '@/lib/ffttResults'
+import { fetchPoolResults as fetchPoolResultsFrom, type PoolGameResult } from '@/lib/poolResults'
+import type { AgrPoolRef } from '@/lib/agrResults'
 import { deriveMatchDayDate } from '@/lib/matchdays'
 import { withScore, type GameScore } from '@/lib/gameScore'
 import {
@@ -124,6 +125,18 @@ export interface FfttCurrentSeason {
   exists: boolean
   /** Local status when it exists — 'archived' means it should be re-activated, not imported. */
   status?: SeasonStatus
+}
+
+/** A page of the AGR Haut-Rhin's results, relayed by the API (#831); null when unreachable. */
+async function fetchAgrPageThroughApi(pool: AgrPoolRef | null): Promise<string | null> {
+  try {
+    const r = await fetch('/api/agr-results', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ pool }) })
+    if (!r.ok) return null
+    const body = (await r.json()) as { html?: unknown }
+    return typeof body.html === 'string' ? body.html : null
+  } catch {
+    return null
+  }
 }
 
 /** One contest in the FFTT competitions preview (GET /api/fftt/competitions-preview, #482). */
@@ -614,11 +627,12 @@ interface DataContextValue extends DataState {
   /** Import the FFTT calendars (journées + matchs, auto-creating opponents). */
   importFfttGames: (groupIds: string[], teamId?: string, options?: ImportGamesOptions) => Promise<FfttGamesImportResult | null>
   /**
-   * The results the FFTT publishes for the given poules (#804), laid on our
-   * games, home first in each game's order; null when the FFTT did not
-   * answer. Writes nothing — a result is written by `setGameScore`.
+   * The results published for the given poules — by the FFTT (#804) or the
+   * AGR's Haut-Rhin (#831), each poule asked of its own source — laid on our
+   * games, home first in each game's order; null when no source answered.
+   * Writes nothing — a result is written by `setGameScore`.
    */
-  fetchFfttResults: (groupIds: string[]) => Promise<FfttGameResult[] | null>
+  fetchPoolResults: (groupIds: string[]) => Promise<PoolGameResult[] | null>
   /** Preview a division's FFTT groups/pools (#237); null on failure. */
   fetchGroupsPreview: (divisionId: string) => Promise<FfttGroupsPreview | null>
   /** Import a division's FFTT groups not already present locally. */
@@ -1263,15 +1277,20 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     }
   }, [groups, teams, clubs])
 
-  // --- FFTT results (#804) ---
-  // Fetched from the browser like the calendar (FFTT/dafunker block
-  // Cloudflare), matched here against the games the screen already holds:
-  // there is nothing for the API to decide before a score is written, and
-  // writing goes through POST /games/:id/score like a score typed by hand.
-  const fetchFfttResults = useCallback(
-    (groupIds: string[]): Promise<FfttGameResult[] | null> =>
-      fetchFfttResultsFrom(groupIds, { groups, divisions, matchDays, games, teams, clubs }, fetchTextFromBrowser),
-    [groups, teams, clubs, divisions, matchDays, games],
+  // --- Published results (#804, #831) ---
+  // The FFTT's are fetched from the browser like the calendar (FFTT/dafunker
+  // block Cloudflare); the AGR's through the API, its site sending no CORS
+  // header. Matched here against the games the screen already holds: there is
+  // nothing for the API to decide before a score is written, and writing goes
+  // through POST /games/:id/score like a score typed by hand.
+  const fetchPoolResults = useCallback(
+    (groupIds: string[]): Promise<PoolGameResult[] | null> =>
+      fetchPoolResultsFrom(
+        groupIds,
+        { groups, divisions, competitions, matchDays, games, teams, clubs },
+        { fftt: fetchTextFromBrowser, agr: fetchAgrPageThroughApi },
+      ),
+    [groups, teams, clubs, divisions, competitions, matchDays, games],
   )
 
   // An opponent's hall, from FFTT (#613). Awaited rather than optimistic: the
@@ -2802,7 +2821,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchTeamsPreview,
       importFfttTeams,
       fetchGamesPreview,
-      fetchFfttResults,
+      fetchPoolResults,
       importFfttGames,
       fetchGroupsPreview,
       importFfttGroups,
@@ -2884,7 +2903,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       updateClub, addProfileInClub, fetchDelegations, addDelegate, removeDelegate, addressToDelegate, mergePeople, deleteUnusedProfile, archiveClub, deleteClub, mergeClubs, setClubAffiliation, removeClubAffiliation, addClubAddress, fillMissingClubVenues, updateClubAddress, deleteClubAddress,
       setClubLogo, removeClubLogo, addClubChannel, updateClubChannel, deleteClubChannel, reorderClubChannels,
       updateSeason, archiveSeason, deleteSeason, checkFfttSeason, importFfttSeason,
-      fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchFfttResults, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
+      fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchPoolResults, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
       addClub, addSeason, addPhase, addDivision, addGroup, addTeam,
       moveDivisionUp, moveDivisionDown,
       users, updatePlayer, addPlayer, addClubAdmin, removeClubAdmin,

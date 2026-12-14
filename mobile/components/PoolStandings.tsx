@@ -7,10 +7,13 @@ import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 import { getTeamName } from '@/utils/roles'
 import { todayIso } from '@/utils/weeks'
-import { fetchTextFromBrowser } from '@shared/lib/ffttClient'
-import { fetchFfttResults, ffttResultLines, mayImportPoolResults, type FfttResultLine } from '@shared/lib/ffttResults'
+import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
+import {
+  RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, fetchPoolResults, mayImportPoolResults, poolResultLines,
+  resultsSourceOf, resultsSourceSubject, type PoolResultLine,
+} from '@shared/lib/poolResults'
 import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
-import { hasStandings, poolStandings } from '@shared/lib/poolStandings'
+import { poolStandings, standingsFederationOf, standingsPointsNote } from '@shared/lib/poolStandings'
 import { poolTitle } from '@shared/lib/poolLabel'
 import type { Game } from '@shared/types'
 
@@ -19,20 +22,21 @@ type Import =
   | {
     state: 'done'
     written: number
-    /** Scores entered otherwise than the FFTT's, shown until replaced. */
-    differs: FfttResultLine<Game>[]
+    /** Scores entered otherwise than the source's, shown until replaced. */
+    differs: PoolResultLine<Game>[]
     replaced: number
   }
 
 /**
  * A poule's standings (#806), computed from the scores we hold — the web's
  * `PoolStandings`, from the same rule (`poolStandings`). Rank, team, points,
- * played and parties; the team on screen stands out. Says how many played
- * fixtures still lack a score, and offers to fetch them from the FFTT to
- * whoever runs a team of the poule (`mayImportPoolResults`).
+ * played and parties; the team on screen stands out, and the poule's
+ * federation counts (#831). Says how many played fixtures still lack a score,
+ * and offers to fetch them from their source — the FFTT, the AGR's Haut-Rhin
+ * — to whoever runs a team of the poule (`mayImportPoolResults`).
  *
  * A blank fills; a score entered otherwise is shown — ours struck through,
- * the FFTT's beside it — and replaced only when asked (#812), the web
+ * the source's beside it — and replaced only when asked (#812), the web
  * review's rule: one « Les remplacer par le score de la FFTT » for them all.
  */
 export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
@@ -46,13 +50,16 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   const { groups, divisions, competitions, matchDays, games, teams, clubs, setGameScore } = useAppData()
   const [fetch, setFetch] = useState<Import>({ state: 'idle' })
   const group = groups.find((g) => g.id === groupId)
+  const federation = standingsFederationOf(group, { divisions, competitions })
   const standings = useMemo(
-    () => poolStandings(groupId, { groups, matchDays, games }, todayIso()),
-    [groupId, groups, matchDays, games],
+    () => poolStandings(groupId, { groups, matchDays, games }, todayIso(), federation ?? undefined),
+    [groupId, groups, matchDays, games, federation],
   )
-  if (!group || !hasStandings(group, { divisions, competitions }) || standings.rows.length === 0) return null
+  if (!group || !federation || standings.rows.length === 0) return null
 
-  const mayImport = mayImportPoolResults(user, group, { teams, divisions, competitions })
+  const source = resultsSourceOf(group, { divisions, competitions })
+  const mayImport = !!source && mayImportPoolResults(user, group, { teams, divisions, competitions })
+  const who = source ? RESULTS_SOURCE_ARTICLE[source] : ''
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
@@ -60,9 +67,10 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 
   const importResults = async () => {
     setFetch({ state: 'loading' })
-    const results = await fetchFfttResults([groupId], { groups, divisions, matchDays, games, teams, clubs }, fetchTextFromBrowser)
+    const results = await fetchPoolResults(
+      [groupId], { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
     if (!results) return setFetch({ state: 'unreachable' })
-    const lines = ffttResultLines(results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
+    const lines = poolResultLines(results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
     const fresh = lines.filter((l) => l.status === 'new')
     for (const line of fresh) void setGameScore(line.game.id, line.score)
     setFetch({ state: 'done', written: fresh.length, differs: lines.filter((l) => l.status === 'differs'), replaced: 0 })
@@ -78,16 +86,16 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 
   const note = standings.missing > 0
     ? `${standings.missing === 1 ? '1 rencontre jouée n’a' : `${standings.missing} rencontres jouées n’ont`} pas encore de résultat : le classement ne ${standings.missing === 1 ? 'la' : 'les'} compte pas.`
-    : 'Victoire 3 points, nul 2, défaite 1.'
+    : standingsPointsNote(federation)
 
   const importStatus = fetch.state === 'unreachable'
-    ? 'La FFTT ne répond pas. Réessayez plus tard.'
+    ? `${source ? resultsSourceSubject(source) : ''} ne répond pas. Réessayez plus tard.`
     : fetch.state === 'done'
       ? [
         fetch.written === 0 ? 'Aucun nouveau résultat.'
           : fetch.written === 1 ? '1 résultat importé.' : `${fetch.written} résultats importés.`,
         ...(fetch.replaced > 0
-          ? [fetch.replaced === 1 ? '1 résultat remplacé par celui de la FFTT.' : `${fetch.replaced} résultats remplacés par ceux de la FFTT.`]
+          ? [fetch.replaced === 1 ? `1 résultat remplacé par celui de ${who}.` : `${fetch.replaced} résultats remplacés par ceux de ${who}.`]
           : []),
       ].join(' ')
       : null
@@ -136,7 +144,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
           >
             <Ionicons name="cloud-download-outline" size={18} color={colors.accent} />
             <Text style={styles.importTxt}>
-              {fetch.state === 'loading' ? 'Lecture des résultats…' : 'Récupérer les résultats FFTT'}
+              {fetch.state === 'loading' ? 'Lecture des résultats…' : `Récupérer les résultats ${source ? RESULTS_SOURCE_NAME[source] : ''}`}
             </Text>
           </TouchableOpacity>
           {importStatus ? (
@@ -146,8 +154,8 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             <View style={styles.differs} testID="pool-standings-differs">
               <Text style={styles.differsTitle}>
                 {fetch.differs.length === 1
-                  ? '1 résultat saisi autrement que la FFTT'
-                  : `${fetch.differs.length} résultats saisis autrement que la FFTT`}
+                  ? `1 résultat saisi autrement que ${who}`
+                  : `${fetch.differs.length} résultats saisis autrement que ${who}`}
               </Text>
               {fetch.differs.map((line) => (
                 <View
@@ -155,7 +163,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
                   style={styles.differsRow}
                   testID={`pool-standings-differs-${line.game.id}`}
                   accessible
-                  accessibilityLabel={`${fixtureOf(line.game)} : ${line.stored ? formatScore(line.stored) : '—'} enregistré, ${formatScore(line.score)} à la FFTT`}
+                  accessibilityLabel={`${fixtureOf(line.game)} : ${line.stored ? formatScore(line.stored) : '—'} enregistré, ${formatScore(line.score)} à ${who}`}
                 >
                   <Text style={styles.differsFixture} numberOfLines={2}>{fixtureOf(line.game)}</Text>
                   {line.stored ? <Text style={styles.differsStored}>{formatScore(line.stored)}</Text> : null}
@@ -169,7 +177,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
                 testID="pool-standings-replace"
               >
                 <Ionicons name="swap-horizontal-outline" size={18} color={colors.accent} />
-                <Text style={styles.importTxt}>Les remplacer par le score de la FFTT</Text>
+                <Text style={styles.importTxt}>Les remplacer par le score de {who}</Text>
               </TouchableOpacity>
             </View>
           ) : null}

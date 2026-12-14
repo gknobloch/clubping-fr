@@ -16,6 +16,8 @@ import { clubIdFromAffiliation } from './entityIds'
 
 export const FFTT_FEDERATION_ID = 'fftt'
 export const AGR_FEDERATION_ID = 'agr'
+/** The AGR's Haut-Rhin (#692): the organisation whose results are read (#831). */
+export const AGR_68_ORGANIZATION_ID = 'agr-68'
 
 /** The federation that runs a competition; the FFTT for none, or for one predating #643. */
 export function federationOfCompetition(competition: Pick<Competition, 'federationId'> | undefined): string {

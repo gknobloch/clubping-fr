@@ -27,7 +27,7 @@ export const LINEUP_HORIZON_DAYS = 7
  * How far back a match without a result is still something to do. A result
  * is typed the night of the match or in the days after; older ones are a
  * backlog — the whole phase, for a club that started entering scores
- * mid-season (#793) — which « Résultats FFTT » imports at once on Journées.
+ * mid-season (#793) — which « Résultats FFTT » / « Résultats AGR » import at once on Journées.
  */
 export const SCORE_LOOKBACK_DAYS = 14
 

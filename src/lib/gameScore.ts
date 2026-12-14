@@ -3,6 +3,7 @@
 // keep it free of any browser/RN/Node deps.
 import type { Division, Game, Group, MatchDay } from '../types'
 import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
+import { AGR_68_ORGANIZATION_ID, AGR_FEDERATION_ID, FFTT_FEDERATION_ID } from './federations'
 
 /** A result, home first like the fixture. */
 export interface GameScore {
@@ -66,21 +67,34 @@ export function mayEnterScore(viewer: AuthorityViewer, teams: AuthorityTeam[]): 
 }
 
 /**
+ * Whether a poule's results are published, from its division's federation and
+ * organisation alone — two columns, which is how the API asks it
+ * (`POST /games/:id/score`). Every FFTT poule, as #806 has it; the AGR's in
+ * the Haut-Rhin (#831). The screens ask `resultsSourceOf` (poolResults.ts),
+ * which says the same of a poule and names the source.
+ */
+export function publishesPoolResults(federationId: string, organizationId: string | null | undefined): boolean {
+  return federationId === FFTT_FEDERATION_ID
+    || (federationId === AGR_FEDERATION_ID && organizationId === AGR_68_ORGANIZATION_ID)
+}
+
+/**
  * Who may write the result of a poule's OTHER fixtures (#806) — two clubs
  * the viewer does not run: whoever runs a team of the same poule, and only
- * in an FFTT poule. A poule's standings are computed from the scores we hold,
- * so they need every fixture of it; the FFTT publishes them all, and it is a
- * captain of the poule who imports them (« Résultats FFTT »). An AGR poule
- * has no such source: there a result is still its own clubs' to type.
- * `poolTeams` are the poule's teams (`teams.groupId`, #577); `fftt` whether
- * the poule is the FFTT's.
+ * where its results are published. A poule's standings are computed from the
+ * scores we hold, so they need every fixture of it; the FFTT publishes them
+ * all, so does the AGR's Haut-Rhin (#831), and it is a captain of the poule
+ * who imports them (« Résultats FFTT », « Résultats AGR »). Elsewhere a result
+ * is still its own clubs' to type. `teams` are the poule's (`teams.groupId`,
+ * #577); `published` whether a source publishes its results
+ * (`publishesPoolResults`).
  */
 export function mayEnterPoolScore(
   viewer: AuthorityViewer,
   fixture: AuthorityTeam[],
-  pool: { teams: AuthorityTeam[]; fftt: boolean },
+  pool: { teams: AuthorityTeam[]; published: boolean },
 ): boolean {
-  return mayEnterScore(viewer, fixture) || (pool.fftt && mayEnterScore(viewer, pool.teams))
+  return mayEnterScore(viewer, fixture) || (pool.published && mayEnterScore(viewer, pool.teams))
 }
 
 /**

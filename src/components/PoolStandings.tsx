@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
-import { ImportFfttResultsModal } from '@/components/ImportFfttResultsModal'
+import { ImportPoolResultsModal } from '@/components/ImportPoolResultsModal'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { DownloadIcon } from '@/components/icons'
-import { mayImportPoolResults } from '@/lib/ffttResults'
-import { hasStandings, poolStandings } from '@/lib/poolStandings'
+import { RESULTS_SOURCE_NAME, mayImportPoolResults, resultsSourceOf } from '@/lib/poolResults'
+import { poolStandings, standingsFederationOf, standingsPointsNote } from '@/lib/poolStandings'
 import { poolTitle } from '@/lib/poolLabel'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
@@ -15,8 +15,10 @@ import { todayIso } from '@/lib/weeks'
  * played, V / N / D, parties for and against. The club's teams stand out,
  * `highlightTeamId` most. Says how many played fixtures still lack a score —
  * standings that silently skip them would read as complete — and offers
- * « Résultats FFTT » to whoever may import them (`mayImportPoolResults`).
- * Nothing for a poule that has no standings (`hasStandings`: FFTT only).
+ * « Résultats FFTT » or « Résultats AGR » to whoever may import them
+ * (`mayImportPoolResults`). Counted by the poule's federation's rules (#831);
+ * nothing for a poule that has no standings (`standingsFederationOf`: the
+ * FFTT's, the AGR Haut-Rhin's).
  */
 export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
   groupId: string
@@ -30,14 +32,16 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
   const { groups, divisions, competitions, matchDays, games, teams, clubs } = useAppData()
   const [importing, setImporting] = useState(false)
   const group = groups.find((g) => g.id === groupId)
+  const federation = standingsFederationOf(group, { divisions, competitions })
   const standings = useMemo(
-    () => poolStandings(groupId, { groups, matchDays, games }, todayIso()),
-    [groupId, groups, matchDays, games],
+    () => poolStandings(groupId, { groups, matchDays, games }, todayIso(), federation ?? undefined),
+    [groupId, groups, matchDays, games, federation],
   )
-  if (!group || !hasStandings(group, { divisions, competitions }) || standings.rows.length === 0) return null
+  if (!group || !federation || standings.rows.length === 0) return null
 
   const title = heading ?? `Classement · ${poolTitle(group, { divisions, competitions })}`
-  const mayImport = mayImportPoolResults(user, group, { teams, divisions, competitions })
+  const source = resultsSourceOf(group, { divisions, competitions })
+  const mayImport = !!source && mayImportPoolResults(user, group, { teams, divisions, competitions })
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
@@ -54,7 +58,7 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
             className={`inline-flex items-center gap-1.5 text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}
           >
             <DownloadIcon />
-            Résultats FFTT
+            Résultats {RESULTS_SOURCE_NAME[source!]}
           </button>
         )}
       </div>
@@ -101,10 +105,11 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
       <p className="px-5 py-3 text-xs text-slate-500">
         {standings.missing > 0
           ? `${standings.missing === 1 ? '1 rencontre jouée n’a' : `${standings.missing} rencontres jouées n’ont`} pas encore de résultat : le classement ne ${standings.missing === 1 ? 'la' : 'les'} compte pas.`
-          : 'Victoire 3 points, nul 2, défaite 1.'}
+          : standingsPointsNote(federation)}
       </p>
-      {importing && (
-        <ImportFfttResultsModal
+      {importing && source && (
+        <ImportPoolResultsModal
+          source={source}
           groupIds={[groupId]}
           context={title}
           onClose={() => setImporting(false)}
