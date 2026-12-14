@@ -1,0 +1,230 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  AGR_68_RESULTS_URL, agrPoolRefFor, agrResultsFormBody, agrTeamName, fetchAgrPageDirect, fetchAgrResults,
+  isAgrPoolRef, isAgrResultsGroup, matchAgrResults, parseAgrResultsMenu, parseAgrResultsPage,
+  type AgrPoolRef,
+} from './agrResults'
+import { EXCELLENCE_A_PHASE_1, PROM_HONNEUR_A_PHASE_1, RESULTS_MENU } from './__fixtures__/agrResultsPages'
+
+// #831 — the AGR Haut-Rhin's results pages, real ones (14 December 2026).
+
+const excellenceA: AgrPoolRef = {
+  secteur: '99', phase: '1', championnat: 'MESSIEURS', division: 'EXCELLENCE', poule: 'A',
+}
+
+describe('parseAgrResultsMenu', () => {
+  const menu = parseAgrResultsMenu(RESULTS_MENU)
+
+  it('lists every poule page the menu links to, as the form posts it', () => {
+    expect(menu.length).toBeGreaterThan(20)
+    expect(menu).toContainEqual(excellenceA)
+    expect(menu).toContainEqual({ ...excellenceA, division: 'PROMOTION HONNEUR' })
+  })
+
+  it('keeps « 999 », both phases or every poule, as the site spells it', () => {
+    expect(menu.some((r) => r.phase === '999')).toBe(true)
+    expect(menu.some((r) => r.poule === '999')).toBe(true)
+  })
+
+  it('lists only forms the API would relay', () => {
+    expect(menu.every(isAgrPoolRef)).toBe(true)
+  })
+})
+
+describe('parseAgrResultsPage', () => {
+  const page = parseAgrResultsPage(EXCELLENCE_A_PHASE_1)
+
+  it('reads every rencontre of the phase under its journée, home side first', () => {
+    expect(page.fixtures).toHaveLength(28)
+    expect(page.fixtures[0]).toEqual({
+      phase: 1, round: 1,
+      home: { name: 'Baldersheim astt 1', club: 'Baldersheim astt', number: 1 },
+      away: { name: 'Landser asl 1', club: 'Landser asl', number: 1 },
+      score: { home: 8, away: 6 },
+    })
+    expect(new Set(page.fixtures.map((f) => f.round))).toEqual(new Set([1, 2, 3, 4, 5, 6, 7]))
+  })
+
+  it('reads « --- » as no result yet', () => {
+    expect(page.fixtures.filter((f) => f.score)).toHaveLength(20)
+    expect(page.fixtures.filter((f) => f.round >= 6).every((f) => f.score === null)).toBe(true)
+  })
+
+  it('reads the published table: rank, team, points, played and parties', () => {
+    expect(page.standings).toHaveLength(8)
+    expect(page.standings[0]).toMatchObject({
+      rank: 1, team: { club: 'BALDERSHEIM ASTT', number: 1 }, points: 21, played: 5, partiesFor: 52, partiesAgainst: 18,
+    })
+    expect(page.standings.find((r) => r.team.club === 'LANDSER ASL')).toMatchObject({ rank: 5, points: 14 })
+  })
+
+  it('reads the other poule the same way', () => {
+    const ph = parseAgrResultsPage(PROM_HONNEUR_A_PHASE_1)
+    expect(ph.fixtures).toHaveLength(28)
+    expect(ph.standings.find((r) => r.team.club === 'LANDSER ASL')).toMatchObject({ rank: 2, points: 18 })
+  })
+
+  it('finds nothing in a page that is not one', () => {
+    expect(parseAgrResultsPage('<html><body>Maintenance</body></html>')).toEqual({ fixtures: [], standings: [] })
+  })
+})
+
+describe('agrTeamName', () => {
+  it('splits the club from the team number, double spaces and all', () => {
+    expect(agrTeamName('LANDSER  ASL 2')).toEqual({ name: 'LANDSER ASL 2', club: 'LANDSER ASL', number: 2 })
+    expect(agrTeamName('EXEMPT')).toEqual({ name: 'EXEMPT', club: 'EXEMPT', number: null })
+  })
+})
+
+describe('isAgrPoolRef — what the API relays', () => {
+  it('admits a poule’s form', () => {
+    expect(isAgrPoolRef(excellenceA)).toBe(true)
+    expect(isAgrPoolRef({ ...excellenceA, phase: '999', poule: '999' })).toBe(true)
+  })
+
+  it('refuses anything else: another field, a lowercase or quoted value, a missing field', () => {
+    expect(isAgrPoolRef({ ...excellenceA, url: 'https://example.org' })).toBe(false)
+    expect(isAgrPoolRef({ ...excellenceA, division: "EXCELLENCE' OR 1=1" })).toBe(false)
+    expect(isAgrPoolRef({ ...excellenceA, championnat: 'messieurs' })).toBe(false)
+    expect(isAgrPoolRef({ ...excellenceA, poule: 'AB' })).toBe(false)
+    expect(isAgrPoolRef({ ...excellenceA, poule: undefined })).toBe(false)
+    expect(isAgrPoolRef(null)).toBe(false)
+  })
+
+  it('posts exactly what the site’s own form posts', () => {
+    expect(agrResultsFormBody(excellenceA))
+      .toBe('secteur=99&phase=1&championnat=MESSIEURS&division=EXCELLENCE&poule=A&soumettre=OUI')
+  })
+})
+
+describe('isAgrResultsGroup', () => {
+  const competitions = [{ id: 'c', federationId: 'agr' }]
+  it('is an AGR poule of the Haut-Rhin, and no other', () => {
+    const divisions = [
+      { id: 'hr', competitionId: 'c', organizationId: 'agr-68' },
+      { id: 'br', competitionId: 'c', organizationId: 'agr-67' },
+      { id: 'fftt', organizationId: 'agr-68' },
+    ]
+    expect(isAgrResultsGroup({ divisionId: 'hr' }, { divisions, competitions })).toBe(true)
+    expect(isAgrResultsGroup({ divisionId: 'br' }, { divisions, competitions })).toBe(false)
+    expect(isAgrResultsGroup({ divisionId: 'fftt' }, { divisions, competitions })).toBe(false)
+  })
+})
+
+describe('agrPoolRefFor', () => {
+  const menu = parseAgrResultsMenu(RESULTS_MENU)
+  it('finds a poule by its division’s name, its letter and its phase', () => {
+    expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 1 }, menu))
+      .toEqual(excellenceA)
+    expect(agrPoolRefFor({ displayName: 'Prom. HONNEUR', phaseId: 'phase-agr-27-1' }, { number: 1 }, menu))
+      .toEqual({ ...excellenceA, division: 'PROMOTION HONNEUR' })
+  })
+
+  it('falls back on both phases together when the menu does not list ours alone', () => {
+    const ref = agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-2' }, { number: 1 }, [
+      excellenceA, { ...excellenceA, phase: '999' },
+    ])
+    expect(ref?.phase).toBe('999')
+  })
+
+  it('finds nothing for a poule the menu does not have', () => {
+    expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 26 }, menu)).toBeNull()
+  })
+})
+
+// Our Excellence A: two of its clubs, their names as we store them.
+const ctx = {
+  groups: [{ id: 'g-exc', number: 1, divisionId: 'd-exc' }],
+  divisions: [{ id: 'd-exc', displayName: 'Excellence', phaseId: 'phase-agr-27-1', competitionId: 'c-agr', organizationId: 'agr-68' }],
+  competitions: [{ id: 'c-agr', federationId: 'agr' }],
+  matchDays: [
+    { id: 'md1', groupId: 'g-exc', number: 1 },
+    { id: 'md2', groupId: 'g-exc', number: 2 },
+  ],
+  teams: [
+    { id: 'landser-1', clubId: 'club-landser', number: 1, groupId: 'g-exc' },
+    { id: 'bald-1', clubId: 'club-bald', number: 1, groupId: 'g-exc' },
+    { id: 'riedi-1', clubId: 'club-riedi', number: 1, groupId: 'g-exc' },
+  ],
+  clubs: [
+    // The AGR name the calendar import remembered (#647)…
+    { id: 'club-landser', displayName: 'ASL Landser', isArchived: false,
+      affiliations: [{ federationId: 'agr', affiliationNumber: '680001', name: 'LANDSER ASL' }] },
+    // …or only the display name.
+    { id: 'club-bald', displayName: 'Baldersheim ASTT', isArchived: false, affiliations: [] },
+    { id: 'club-riedi', displayName: 'Riedisheim', isArchived: false, affiliations: [] },
+  ],
+  games: [
+    // Stored the other way round: our home side is the AGR's away side.
+    { id: 'game-1', matchDayId: 'md1', homeTeamId: 'landser-1', awayTeamId: 'bald-1' },
+    { id: 'game-2', matchDayId: 'md2', homeTeamId: 'riedi-1', awayTeamId: 'landser-1' },
+  ],
+}
+
+describe('matchAgrResults', () => {
+  const fixtures = parseAgrResultsPage(EXCELLENCE_A_PHASE_1).fixtures
+
+  it('lays each result on our game, by the clubs’ AGR names and the team numbers, flipped when we store it the other way', () => {
+    const results = matchAgrResults(fixtures, { ...ctx, groupId: 'g-exc' })
+    // Journée 1: Baldersheim 1 – Landser 1, 8-6 at the AGR.
+    expect(results).toContainEqual({ gameId: 'game-1', score: { home: 6, away: 8 } })
+  })
+
+  it('finds the pair whatever the journée: two teams of a poule meet once in a phase', () => {
+    const results = matchAgrResults(fixtures, { ...ctx, groupId: 'g-exc' })
+    expect(results.map((r) => r.gameId)).toContain('game-2')
+  })
+
+  it('leaves out a rencontre one of whose teams it cannot find', () => {
+    const clubs = ctx.clubs.filter((c) => c.id !== 'club-riedi')
+    const results = matchAgrResults(fixtures, { ...ctx, clubs, groupId: 'g-exc' })
+    expect(results.map((r) => r.gameId)).toEqual(['game-1'])
+  })
+
+  it('leaves out a game the AGR has no result for yet', () => {
+    // Journée 7: Landser 1 – Wintzfelden 1, « --- ».
+    const results = matchAgrResults(fixtures, {
+      ...ctx,
+      groupId: 'g-exc',
+      teams: [...ctx.teams, { id: 'wintz-1', clubId: 'club-wintz', number: 1, groupId: 'g-exc' }],
+      clubs: [...ctx.clubs, { id: 'club-wintz', displayName: 'Wintzfelden TT', isArchived: false, affiliations: [] }],
+      games: [...ctx.games, { id: 'game-3', matchDayId: 'md1', homeTeamId: 'landser-1', awayTeamId: 'wintz-1' }],
+    })
+    expect(results.map((r) => r.gameId)).not.toContain('game-3')
+  })
+})
+
+describe('fetchAgrResults', () => {
+  it('reads the menu, then each poule’s page', async () => {
+    const fetchPage = vi.fn(async (ref: AgrPoolRef | null) => ref === null ? RESULTS_MENU : EXCELLENCE_A_PHASE_1)
+    const results = await fetchAgrResults(['g-exc'], ctx, fetchPage)
+    expect(fetchPage).toHaveBeenCalledWith(null)
+    expect(fetchPage).toHaveBeenCalledWith(excellenceA)
+    expect(results).toContainEqual({ gameId: 'game-1', score: { home: 6, away: 8 } })
+  })
+
+  it('is null when the site does not answer — not « no result yet »', async () => {
+    expect(await fetchAgrResults(['g-exc'], ctx, async () => null)).toBeNull()
+  })
+
+  it('is empty for a poule whose page does not answer, once the menu has', async () => {
+    expect(await fetchAgrResults(['g-exc'], ctx, async (ref) => ref === null ? RESULTS_MENU : null)).toEqual([])
+  })
+})
+
+describe('fetchAgrPageDirect', () => {
+  it('posts a poule’s form, and gets the menu', async () => {
+    const fetchImpl = vi.fn(async () => new Response('<html>ok</html>'))
+    expect(await fetchAgrPageDirect(excellenceA, fetchImpl as unknown as typeof fetch)).toBe('<html>ok</html>')
+    expect(fetchImpl).toHaveBeenCalledWith(AGR_68_RESULTS_URL, expect.objectContaining({
+      method: 'POST', body: agrResultsFormBody(excellenceA),
+    }))
+    await fetchAgrPageDirect(null, fetchImpl as unknown as typeof fetch)
+    expect(fetchImpl).toHaveBeenLastCalledWith(AGR_68_RESULTS_URL, expect.not.objectContaining({ method: 'POST' }))
+  })
+
+  it('is null on an error status or no network', async () => {
+    expect(await fetchAgrPageDirect(excellenceA, (async () => new Response('', { status: 500 })) as unknown as typeof fetch)).toBeNull()
+    expect(await fetchAgrPageDirect(excellenceA, (async () => { throw new TypeError('offline') }) as unknown as typeof fetch)).toBeNull()
+  })
+})

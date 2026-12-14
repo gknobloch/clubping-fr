@@ -42,10 +42,10 @@ import { federationOfPhase } from '@/lib/federations'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { PageHeader } from '@/components/PageHeader'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
-import { ImportFfttResultsModal } from '@/components/ImportFfttResultsModal'
+import { ImportPoolResultsModal } from '@/components/ImportPoolResultsModal'
 import { PoolStandingsModal } from '@/components/PoolStandingsModal'
 import { teamsWithStandings } from '@/lib/poolStandings'
-import { mayImportPoolResults } from '@/lib/ffttResults'
+import { RESULTS_SOURCE_NAME, mayImportPoolResults, resultsSourceOf } from '@/lib/poolResults'
 import { ModalShell } from '@/components/ModalShell'
 import { DownloadIcon, ImportIcon, ShareIcon, TrophyIcon } from '@/components/icons'
 import { PhasePager } from '@/components/PhasePager'
@@ -256,13 +256,17 @@ export function MatchDaysPage() {
     [divisions, competitions, groups, teams, selectedPhaseId, importScopeClubId],
   )
 
-  /** The FFTT poules whose results this viewer may import (#804): those with
-   *  a team they run — captain, club admin, general admin (`mayEnterScore`). */
-  const resultsGroupIds = useMemo(
-    () => importableGroupIds.filter((gid) =>
-      mayImportPoolResults(user, groups.find((g) => g.id === gid), { teams, divisions, competitions })),
-    [importableGroupIds, groups, divisions, competitions, teams, user],
-  )
+  /** The phase's poules whose results this viewer may import — the FFTT's
+   *  (#804), the AGR Haut-Rhin's (#831): those with a team they run —
+   *  captain, club admin, general admin (`mayImportPoolResults`). A phase is
+   *  one federation's (#645), so they share one source. */
+  const resultsGroupIds = useMemo(() => {
+    const phaseDivisions = new Set(divisions.filter((d) => d.phaseId === selectedPhaseId).map((d) => d.id))
+    return groups
+      .filter((g) => phaseDivisions.has(g.divisionId) && mayImportPoolResults(user, g, { teams, divisions, competitions }))
+      .map((g) => g.id)
+  }, [selectedPhaseId, groups, divisions, competitions, teams, user])
+  const resultsSource = resultsSourceOf(groups.find((g) => g.id === resultsGroupIds[0]), { divisions, competitions })
 
   /** All teams of the user's club in the selected phase (one block per team; each team has its own group's match-days). */
   const userClubId = user?.clubId
@@ -282,7 +286,7 @@ export function MatchDaysPage() {
       })
   }, [teams, clubs, selectedPhaseId, userClubId])
 
-  // The club's teams whose poule has standings (#806): FFTT poules.
+  // The club's teams whose poule has standings (#806, #831).
   const standingTeams = useMemo(
     () => teamsWithStandings(myClubTeamsInPhase, { groups, divisions, competitions }),
     [myClubTeamsInPhase, groups, divisions, competitions],
@@ -1010,11 +1014,11 @@ export function MatchDaysPage() {
                 />
               )}
               {/* Beside the score typed on a match (#804), not instead of it. */}
-              {resultsGroupIds.length > 0 && (
+              {resultsSource && (
                 <HeaderAction
                   variant="secondary"
                   icon={<DownloadIcon />}
-                  label="Résultats FFTT"
+                  label={`Résultats ${RESULTS_SOURCE_NAME[resultsSource]}`}
                   onClick={() => setImportResultsOpen(true)}
                 />
               )}
@@ -1170,8 +1174,9 @@ export function MatchDaysPage() {
         />
       )}
 
-      {importResultsOpen && (
-        <ImportFfttResultsModal
+      {importResultsOpen && resultsSource && (
+        <ImportPoolResultsModal
+          source={resultsSource}
           groupIds={resultsGroupIds}
           context={selectedPhase ? `Saison ${selectedPhase.displayName}` : ''}
           onClose={() => setImportResultsOpen(false)}

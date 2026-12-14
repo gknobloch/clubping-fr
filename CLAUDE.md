@@ -505,6 +505,59 @@ invisible dans le diff comme dans la revue.
 - **Poules FFTT seulement** (`isFfttResultsGroup`) : une division de l'AGR, ou
   créée à la main, n'a pas d'id que dafunker connaisse.
 
+### Résultats et classement de l'AGR du Haut-Rhin (#831)
+- **L'AGR du Haut-Rhin publie ses résultats** : une page par poule
+  (`agr-tt.fr/agrtt68/…/RESULTATS-Championnat_Classement.php`, un formulaire
+  `secteur / phase / championnat / division / poule` en POST, sans cookie),
+  chaque rencontre par journée (« 8 - 6 », « --- » avant), et son propre
+  classement. `src/lib/agrResults.ts` la lit, sans DOM. **Le Haut-Rhin
+  seulement** (`organizationId === 'agr-68'`, `isAgrResultsGroup`) : le
+  Bas-Rhin publie ailleurs, autrement.
+- **On trouve une poule par le menu**, jamais par un formulaire reconstruit : la
+  page d'accueil liste chaque poule en `onClick` (`parseAgrResultsMenu`), et
+  `agrPoolRefFor` y cherche la division (`divisionNameKey` : « Prom. HONNEUR »
+  est « PROMOTION HONNEUR »), la lettre de la poule et le numéro de phase
+  (`phase-agr-27-1` → 1) ; à défaut, « 999 », les deux phases ensemble.
+- **Une équipe se rapproche par le nom AGR de son club** (`matchFederationClub`,
+  le nom retenu par l'import du calendrier, #647) et son numéro ; une rencontre
+  par la paire, dans un sens ou dans l'autre — un match « miroir » reçoit le
+  score retourné.
+- **Pas de CORS sur ce site** : l'app le lit depuis le téléphone, le web passe
+  par `POST /api/agr-results`, un relais qui ne poste qu'à cette adresse et
+  qu'un formulaire `isAgrPoolRef` admet (chiffres, capitales, une lettre — rien
+  d'autre), sous session. Il n'écrit rien : un score passe par
+  `POST /games/:id/score`.
+- **Une source par poule** (`src/lib/poolResults.ts`, `resultsSourceOf`) : la
+  FFTT ou l'AGR. Ce qui ne dépend pas de la source y vit — qui importe
+  (`mayImportPoolResults`), ce que l'import ferait (`poolResultLines`, les
+  règles de #804), « Récupérer depuis la FFTT / l'AGR » (`fetchGameScore`,
+  `resultsFetchMessage`) — et `fetchPoolResults` demande chaque poule à la
+  sienne. `ImportPoolResultsModal` est la revue des deux, nommée par sa
+  `source`. L'API pose la même question sur deux colonnes
+  (`publishesPoolResults`, dans `gameScore.ts` : `ffttResults` tire du DOM).
+- **Le classement compte comme l'AGR** (règlement CRTT 05.2026,
+  `poolStandings(…, 'agr')`) : les points d'une rencontre dépendent de l'écart
+  (art. 43, 49, 57, 64, 68 — à 14 parties, 12-2 ou mieux 5 et 1, de 8-6 à
+  11-3 4 et 2, 7-7 3 chacun ; `agrMatchPoints`, `AGR_BIG_WIN`) ; à égalité,
+  **art. 80** : parties gagnées sur toute la poule, puis parties gagnées entre
+  les équipes à égalité, puis points entre elles — un sous-ensemble encore à
+  égalité recommence entre ses seules équipes. Manches et points de manche ne
+  sont pas dans un score : au-delà, le rang est partagé. Un forfait (5 / 0)
+  ne s'y lit pas non plus.
+- **Le site de l'AGR départage dans un autre ordre** (« jeu » entre elles avant
+  « résultat » entre elles, l'inverse de l'art. 80 b et c) : on suit le
+  règlement. Les deux poules de Landser donnent exactement le classement
+  publié — c'est le test (`poolStandings.spec.ts`, sur les vraies pages,
+  `__fixtures__/agrResultsPages.ts`).
+- **La fiche équipe s'ouvre sur la phase de l'équipe du lien**, puis la phase
+  active, puis la plus récente — la règle de l'app (`team/phase-games`). « La
+  plus récente » seule ouvrait une phase retour préparée d'avance (#649), dont
+  les rencontres sans date comptent comme jouées : Landser 2 montrait la
+  phase 2, vide, classement et « Résultats AGR » compris, en pleine phase 1.
+- **Le classement cumulé des deux phases** (« Phases 1+2 », résultats doublés
+  pour une équipe qui a changé de poule) n'est pas fait : chaque phase a le
+  sien.
+
 ### Qui a joué (#807)
 - **La feuille de la rencontre, lue à la demande** : « Voir la feuille de la
   FFTT » (section « Qui a joué ») sur l'écran du match et dans sa fenêtre
@@ -556,13 +609,15 @@ invisible dans le diff comme dans la revue.
 - **Les rencontres jouées sans score sont comptées et dites** (« 3
   rencontres jouées n'ont pas encore de résultat ») : un classement qui les
   sauterait en silence se lirait comme complet.
-- **Poules FFTT seulement** (`hasStandings`) : l'AGR compte à sa façon, et
-  sans API ses poules n'ont que les résultats que leurs clubs ont saisis.
+- **Poules FFTT, et celles de l'AGR du Haut-Rhin** (`standingsFederationOf`,
+  #831, ci-dessous) : ailleurs, une poule n'a que les résultats que ses clubs
+  ont saisis, et un classement s'y lirait comme complet.
 - **Les autres rencontres de la poule s'écrivent** (`mayEnterPoolScore`) : un
   classement calculé les demande toutes. Qui dirige une équipe d'une poule
-  FFTT peut écrire le score de n'importe laquelle de ses rencontres — c'est
-  « Résultats FFTT » qui les importe, sur Journées comme sur le classement.
-  Pas à l'AGR : là, un résultat reste celui de ses deux clubs. La saisie à la
+  FFTT — ou de l'AGR du Haut-Rhin (#831) — peut écrire le score de
+  n'importe laquelle de ses rencontres : c'est « Résultats FFTT » / « Résultats
+  AGR » qui les importe, sur Journées comme sur le classement. Ailleurs à
+  l'AGR, un résultat reste celui de ses deux clubs. La saisie à la
   main (`GameResult`) reste offerte aux deux côtés seuls (`mayEnterScore`).
   L'API lit les équipes de la poule par `teams.group_id` (#577), seulement
   quand les deux côtés n'admettent pas déjà l'appelant ; testé sur un SQLite

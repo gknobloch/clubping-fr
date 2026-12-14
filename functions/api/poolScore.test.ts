@@ -10,9 +10,9 @@ import { addMember, migratedD1 } from './migratedD1.testkit'
 
 // #806 — a poule's standings are computed from every fixture's score, so a
 // captain of an FFTT poule may import the results of its other fixtures:
-// Rixheim 4's captain writes Kembs 1 – Illzach 2. Not in an AGR poule, and
-// not from another poule.
-async function world(federation: 'fftt' | 'agr') {
+// Rixheim 4's captain writes Kembs 1 – Illzach 2. Not from another poule; at
+// the AGR, only in the Haut-Rhin, whose results are published (#831).
+async function world(federation: 'fftt' | 'agr', organizationId: string | null = null) {
   const d1 = migratedD1()
   for (const [id, club] of [['cap-rix', 'c1'], ['cap-other', 'c4'], ['mate', 'c1']] as const) {
     addMember(d1.exec, { id, firstName: id, email: `${id}@example.fr`, clubId: club })
@@ -22,8 +22,8 @@ async function world(federation: 'fftt' | 'agr') {
   d1.exec("INSERT INTO seasons (id, display_name, status) VALUES ('27', '2026/2027', 'active')")
   d1.exec("INSERT INTO phases (id, season_id, name, display_name, status) VALUES ('phase-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active')")
   d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('comp', 'Championnat', ?)", federation)
-  d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id)
-    VALUES ('d1', 'phase-27-1', 'GE 5', 1, 4, 0, 'comp')`)
+  d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id, organization_id)
+    VALUES ('d1', 'phase-27-1', 'GE 5', 1, 4, 0, 'comp', ?)`, organizationId)
   d1.exec(`INSERT INTO groups (id, division_id, number, team_ids, is_archived) VALUES
     ('g1', 'd1', 22, '["t1","t2","t3"]', 0), ('g2', 'd1', 23, '["t4"]', 0)`)
   d1.exec(`INSERT INTO teams (id, club_id, phase_id, number, group_id, captain_id) VALUES
@@ -58,9 +58,17 @@ describe('POST /games/:id/score — a poule’s other fixtures (#806), on a migr
     expect(w.stored()).toBeNull()
   })
 
-  it('not in an AGR poule: there a result is its own clubs’ to type', async () => {
-    const w = await world('agr')
-    expect((await w.post('cap-rix')).status).toBe(403)
-    expect(w.stored()).toBeNull()
+  it('lets a captain of an AGR poule of the Haut-Rhin write them: its results are published (#831)', async () => {
+    const w = await world('agr', 'agr-68')
+    expect((await w.post('cap-rix')).status).toBe(200)
+    expect(w.stored()).toBe(9)
+  })
+
+  it('not in another AGR poule: there a result is its own clubs’ to type', async () => {
+    for (const org of ['agr-67', null]) {
+      const w = await world('agr', org)
+      expect((await w.post('cap-rix')).status).toBe(403)
+      expect(w.stored()).toBeNull()
+    }
   })
 })

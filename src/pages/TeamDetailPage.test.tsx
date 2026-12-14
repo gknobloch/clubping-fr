@@ -177,3 +177,28 @@ describe('TeamDetailPage — la note de la poule (#718)', () => {
     expect(screen.queryByRole('region', { name: 'À savoir sur la poule' })).toBeNull()
   })
 })
+
+// #831 — a phase retour prepared ahead (#649) has games, undated: « the most
+// recent phase played » opened it, empty, while phase 1 was still on. The
+// linked team's own phase comes first, as in the app.
+describe('TeamDetailPage — which phase it opens on', () => {
+  it('opens on the linked team’s phase, not a phase retour prepared ahead', () => {
+    const data = baseTestData()
+    const phases = [...mockPhases, { id: 'phase-26-2', seasonId: '26', name: 'Phase 2', displayName: '2025/2026 Phase 2', status: 'upcoming' as const }]
+    const teams = [...mockTeams, { ...mockTeams.find((t) => t.id === TEAM_ID)!, id: 'team-1-p2', phaseId: 'phase-26-2', groupId: 'group-p2' }]
+    const groups = [...mockGroups, { id: 'group-p2', divisionId: '198609', number: 1, teamIds: ['team-1-p2'], isArchived: false }]
+    const matchDays = [...mockMatchDays, { id: 'md-p2-8', groupId: 'group-p2', number: 8, date: '' }]
+    const games = [...mockGames, { id: 'g-p2', matchDayId: 'md-p2-8', homeTeamId: 'opp-etival-1', awayTeamId: 'team-1-p2', source: 'mirror' as const }]
+    render(
+      <MemoryRouter initialEntries={[`/equipes/${TEAM_ID}`]}>
+        <DataProvider initialData={{ ...data, phases, teams, groups, matchDays, games }}>
+          <Routes>
+            <Route path="/equipes/:id" element={<TeamDetailPage />} />
+          </Routes>
+        </DataProvider>
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Saison 2025/2026 Phase 1')).toBeInTheDocument()
+    expect(screen.queryByText('Saison 2025/2026 Phase 2')).toBeNull()
+  })
+})

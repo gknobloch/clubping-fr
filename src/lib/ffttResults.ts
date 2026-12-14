@@ -17,16 +17,17 @@
 // Writes go through `POST /games/:id/score`, one game at a time: who may
 // enter a result (`mayEnterScore`, or `mayEnterPoolScore` for a poule's other
 // fixtures, #806) and the total are checked there, exactly as for a score
-// typed by hand. Nothing here writes.
+// typed by hand. Nothing here writes. What does not depend on the FFTT — who
+// may import, what an import would do, the score sheet's « Récupérer
+// depuis… » — is in poolResults.ts, shared with the AGR's results (#831).
 
 import type { Club, Division, Game, Group, MatchDay, Team } from '../types'
 import { teamNumberFromName, type FfttMatchTeam } from './ffttGames'
 import { dafunkerClubTeamsUrl, dafunkerResultsUrl } from './ffttGamesXml'
 import { parseFlatXmlRecords } from './ffttPlayers'
 import { clubIdFromAffiliation } from './entityIds'
-import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
 import { FFTT_FEDERATION_ID, federationOfDivision } from './federations'
-import { formatScore, gameScore, isScoreValue, scoreFitsTotal, type GameScore } from './gameScore'
+import { isScoreValue, type GameScore } from './gameScore'
 
 // ---------------------------------------------------------------------------
 // Parsing
@@ -146,20 +147,6 @@ export function isFfttResultsGroup(group: Pick<Group, 'divisionId'>, data: Pick<
   return !!division
     && /^\d+$/.test(division.id)
     && federationOfDivision(division, data.competitions) === FFTT_FEDERATION_ID
-}
-
-/**
- * Whether the viewer may import a poule's results from the FFTT: an FFTT
- * poule where they run a team. All its fixtures, then — the other clubs'
- * included, which its standings need (#806, `mayEnterPoolScore`).
- */
-export function mayImportPoolResults(
-  viewer: AuthorityViewer | null | undefined,
-  group: Pick<Group, 'id' | 'divisionId'> | undefined,
-  data: { teams: (AuthorityTeam & Pick<Team, 'groupId' | 'isArchived'>)[] } & Pick<ResultData, 'divisions' | 'competitions'>,
-): boolean {
-  return !!viewer && !!group && isFfttResultsGroup(group, data)
-    && data.teams.some((t) => t.groupId === group.id && !t.isArchived && mayManageTeam(viewer, t))
 }
 
 /** The poule of `game` when the FFTT publishes its results, else null. */
@@ -364,83 +351,4 @@ export async function fetchFfttResults(
     if (!phaseId) return []
     return matchFfttResults(byGroup.get(target.groupId) ?? [], { ...data, groupId: target.groupId, phaseId })
   })
-}
-
-// ---------------------------------------------------------------------------
-// What an import would do
-// ---------------------------------------------------------------------------
-
-/**
- * - `new`: we have no result, the FFTT has one — written by the import.
- * - `same`: we already have exactly the FFTT's.
- * - `differs`: we have another one — kept unless the import is asked to
- *   replace it.
- * - `misfit`: the FFTT's does not add up to the division's total (#801) —
- *   a forfeit, usually; never written, the API would refuse it.
- */
-export type FfttResultStatus = 'new' | 'same' | 'differs' | 'misfit'
-
-export interface FfttResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>> {
-  game: G
-  /** The FFTT's, in the game's order. */
-  score: GameScore
-  /** Ours, if any. */
-  stored: GameScore | null
-  status: FfttResultStatus
-}
-
-export function ffttResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>>(
-  results: FfttGameResult[],
-  games: G[],
-  totalOf: (game: G) => number | null,
-): FfttResultLine<G>[] {
-  return results.flatMap((r) => {
-    const game = games.find((g) => g.id === r.gameId)
-    if (!game) return []
-    const stored = gameScore(game)
-    const status: FfttResultStatus = !scoreFitsTotal(r.score, totalOf(game))
-      ? 'misfit'
-      : !stored ? 'new'
-        : stored.home === r.score.home && stored.away === r.score.away ? 'same' : 'differs'
-    return [{ game, score: r.score, stored, status }]
-  })
-}
-
-// ---------------------------------------------------------------------------
-// « Récupérer depuis la FFTT », in a score sheet
-// ---------------------------------------------------------------------------
-
-/** Where « Récupérer depuis la FFTT » stands, in the web dialog and the app sheet. */
-export type FfttFetch =
-  | { state: 'idle' | 'loading' | 'none' | 'unreachable' }
-  | { state: 'found' | 'misfit'; score: GameScore }
-
-/**
- * Fetch one game's published score. A score the division cannot hold —
- * usually a forfeit — is `misfit`: said, not typed into fields that
- * « Enregistrer » would then refuse.
- */
-export async function fetchFfttGameScore(
-  game: Pick<Game, 'id'>,
-  groupId: string,
-  total: number | null,
-  fetchResults: (groupIds: string[]) => Promise<FfttGameResult[] | null>,
-): Promise<FfttFetch> {
-  const results = await fetchResults([groupId])
-  if (!results) return { state: 'unreachable' }
-  const found = results.find((r) => r.gameId === game.id)
-  if (!found) return { state: 'none' }
-  return { state: scoreFitsTotal(found.score, total) ? 'found' : 'misfit', score: found.score }
-}
-
-export function ffttFetchMessage(fetch: FfttFetch, total: number | null): string {
-  switch (fetch.state) {
-    case 'found': return `Score publié par la FFTT : ${formatScore(fetch.score)}. Vérifiez puis enregistrez.`
-    case 'misfit':
-      return `La FFTT publie ${formatScore(fetch.score)}, qui ne fait pas les ${total} parties de la division `
-        + '(un forfait ?) : à saisir à la main.'
-    case 'none': return "La FFTT n'a pas encore publié ce résultat."
-    case 'unreachable': return 'La FFTT ne répond pas. Réessayez plus tard, ou saisissez le score.'
-    default: return ''
-  }
 }

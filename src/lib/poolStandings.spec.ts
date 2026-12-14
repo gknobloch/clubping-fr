@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { hasStandings, poolStandings, teamsWithStandings } from './poolStandings'
+import { agrMatchPoints, hasStandings, poolStandings, standingsFederationOf, teamsWithStandings } from './poolStandings'
+import { parseAgrResultsPage } from './agrResults'
+import { EXCELLENCE_A_PHASE_1, PROM_HONNEUR_A_PHASE_1 } from './__fixtures__/agrResultsPages'
 
 // #806 — a poule's standings, computed from the scores we hold.
 const group = { id: 'g', teamIds: ['A', 'B', 'C', 'D'] }
@@ -149,22 +151,111 @@ describe('poolStandings (#806)', () => {
   })
 })
 
-describe('hasStandings (#806)', () => {
+describe('hasStandings (#806, #831)', () => {
   const competitions = [{ id: 'agr-ph', federationId: 'agr' }]
-  it('is an FFTT poule’s, not an AGR one’s', () => {
-    expect(hasStandings({ divisionId: 'd1' }, { divisions: [{ id: 'd1' }], competitions })).toBe(true)
-    expect(hasStandings({ divisionId: 'd2' }, { divisions: [{ id: 'd2', competitionId: 'agr-ph' }], competitions })).toBe(false)
+  const divisions = [
+    { id: 'd1' },
+    { id: 'd2', competitionId: 'agr-ph', organizationId: 'agr-68' },
+    { id: 'd3', competitionId: 'agr-ph', organizationId: 'agr-67' },
+    { id: 'd4', competitionId: 'agr-ph' },
+  ]
+  it('is an FFTT poule’s, and an AGR one’s in the Haut-Rhin, whose results are published', () => {
+    expect(standingsFederationOf({ divisionId: 'd1' }, { divisions, competitions })).toBe('fftt')
+    expect(standingsFederationOf({ divisionId: 'd2' }, { divisions, competitions })).toBe('agr')
+    expect(hasStandings({ divisionId: 'd2' }, { divisions, competitions })).toBe(true)
+  })
+  it('is no other AGR poule’s: the Bas-Rhin has no results to read, nor a division of no organisation', () => {
+    expect(hasStandings({ divisionId: 'd3' }, { divisions, competitions })).toBe(false)
+    expect(hasStandings({ divisionId: 'd4' }, { divisions, competitions })).toBe(false)
     expect(hasStandings(undefined, { divisions: [], competitions })).toBe(false)
+  })
+})
+
+// #831 — the AGR's points depend on the score (règlement CRTT, art. 43, 49,
+// 57, 64, 68), and its ties are broken by parties won (art. 80).
+describe('agrMatchPoints (#831)', () => {
+  it('gives 5 and 1 for a wide win, 4 and 2 for a narrow one, 3 each for a draw — at 14 parties (art. 57)', () => {
+    expect([agrMatchPoints(12, 2), agrMatchPoints(2, 12)]).toEqual([5, 1])
+    expect([agrMatchPoints(14, 0), agrMatchPoints(0, 14)]).toEqual([5, 1])
+    expect([agrMatchPoints(11, 3), agrMatchPoints(3, 11)]).toEqual([4, 2])
+    expect([agrMatchPoints(8, 6), agrMatchPoints(6, 8)]).toEqual([4, 2])
+    expect(agrMatchPoints(7, 7)).toBe(3)
+  })
+  it('reads the bands of each total: 20, 18, 10 and 5 parties', () => {
+    expect([agrMatchPoints(16, 4), agrMatchPoints(15, 5)]).toEqual([5, 4])
+    expect([agrMatchPoints(14, 4), agrMatchPoints(13, 5)]).toEqual([5, 4])
+    expect([agrMatchPoints(8, 2), agrMatchPoints(7, 3)]).toEqual([5, 4])
+    expect([agrMatchPoints(5, 0), agrMatchPoints(4, 1), agrMatchPoints(1, 4)]).toEqual([5, 4, 2])
+  })
+  it('counts a win of a total it does not know as a narrow one', () => {
+    expect([agrMatchPoints(9, 0), agrMatchPoints(0, 9)]).toEqual([4, 2])
+  })
+})
+
+describe('poolStandings, AGR rules (#831)', () => {
+  const agr = (games: ReturnType<typeof game>[]) =>
+    poolStandings('g', { groups: [group], matchDays: days, games }, '2026-12-31', 'agr')
+
+  it('breaks a tie on points by the parties won over the whole poule (art. 80 a), not their quotient', () => {
+    const s = agr([
+      game('j1', 'A', 'C', [6, 8]), // A 2
+      game('j2', 'A', 'D', [6, 8]), // A 2
+      game('j3', 'A', 'B', [7, 7]), // A 3 → 7 pts, 19-23; B 3
+      game('j1', 'B', 'D', [8, 6]), // B 4 → 7 pts, 15-13: the better quotient, fewer parties
+    ])
+    expect(order(s)).toEqual(['1A', '2B', '3D', '4C'])
+  })
+
+  it('shares a rank when nothing in a score separates two teams', () => {
+    const s = agr([
+      game('j1', 'A', 'C', [8, 6]), // A 4, C 2
+      game('j1', 'B', 'D', [8, 6]), // B 4, D 2
+      game('j2', 'A', 'D', [7, 7]), // A 3, D 3
+      game('j2', 'B', 'C', [7, 7]), // B 3, C 3
+      game('j3', 'A', 'B', [6, 8]), // A 2, B 4 — A 9 pts, 21-21; B 11
+    ])
+    expect(order(s)).toEqual(['1B', '2A', '3C', '3D'])
+    // C and D: 5 points, 13 parties each, and they never met: shared.
+  })
+
+  it('then by the parties won between the tied teams (b), then the points between them (c)', () => {
+    // A and B level on points and on parties over the poule; A won the game between them.
+    const s = agr([
+      game('j1', 'A', 'B', [8, 6]), // A 4 (8), B 2 (6)
+      game('j2', 'A', 'C', [6, 8]), // A 2 (6), C 4
+      game('j2', 'B', 'D', [8, 6]), // B 4 (8), D 2
+      game('j3', 'A', 'D', [7, 7]), // A 3 (7) → 9 pts, 21 parties
+      game('j3', 'B', 'C', [7, 7]), // B 3 (7) → 9 pts, 21 parties
+    ])
+    expect(order(s).slice(0, 2)).toEqual(['1A', '2B'])
+  })
+
+  // The AGR publishes its own table; ours, from the same scores, must say the same.
+  it.each([
+    ['Excellence, poule A', EXCELLENCE_A_PHASE_1],
+    ['Promotion Honneur, poule A', PROM_HONNEUR_A_PHASE_1],
+  ])('reproduces the ranking the AGR publishes for %s', (_, html) => {
+    const page = parseAgrResultsPage(html)
+    const id = (name: string) => name.toUpperCase()
+    const teamIds = page.standings.map((r) => id(r.team.name))
+    const matchDays = [1, 2, 3, 4, 5, 6, 7].map((round) => ({ id: `md${round}`, groupId: 'p', date: `2026-10-${10 + round}` }))
+    const games = page.fixtures.map((f, i) => ({
+      id: `g${i}`, matchDayId: `md${f.round}`, homeTeamId: id(f.home.name), awayTeamId: id(f.away.name),
+      ...(f.score ? { homeScore: f.score.home, awayScore: f.score.away } : {}),
+    }))
+    const ours = poolStandings('p', { groups: [{ id: 'p', teamIds }], matchDays, games }, '2026-10-01', 'agr')
+    expect(ours.rows.map((r) => [r.rank, r.teamId, r.points, r.partiesFor, r.partiesAgainst]))
+      .toEqual(page.standings.map((r) => [r.rank, id(r.team.name), r.points, r.partiesFor, r.partiesAgainst]))
   })
 })
 
 describe('teamsWithStandings', () => {
   const data = {
     groups: [{ id: 'gF', divisionId: 'dF' }, { id: 'gA', divisionId: 'dA' }],
-    divisions: [{ id: 'dF' }, { id: 'dA', competitionId: 'agr' }],
+    divisions: [{ id: 'dF' }, { id: 'dA', competitionId: 'agr', organizationId: 'agr-67' }],
     competitions: [{ id: 'agr', federationId: 'agr' }],
   }
-  it('keeps the active teams of an FFTT poule, by number', () => {
+  it('keeps the active teams of a poule with standings, by number', () => {
     const teams = [
       { id: 'b', number: 3, groupId: 'gF', isArchived: false },
       { id: 'a', number: 1, groupId: 'gF', isArchived: false },
