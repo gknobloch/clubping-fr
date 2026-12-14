@@ -549,6 +549,11 @@ invisible dans le diff comme dans la revue.
   règlement. Les deux poules de Landser donnent exactement le classement
   publié — c'est le test (`poolStandings.spec.ts`, sur les vraies pages,
   `__fixtures__/agrResultsPages.ts`).
+- **La fiche équipe s'ouvre sur la phase de l'équipe du lien**, puis la phase
+  active, puis la plus récente — la règle de l'app (`team/phase-games`). « La
+  plus récente » seule ouvrait une phase retour préparée d'avance (#649), dont
+  les rencontres sans date comptent comme jouées : Landser 2 montrait la
+  phase 2, vide, classement et « Résultats AGR » compris, en pleine phase 1.
 - **Le classement cumulé des deux phases** (« Phases 1+2 », résultats doublés
   pour une équipe qui a changé de poule) n'est pas fait : chaque phase a le
   sien.
