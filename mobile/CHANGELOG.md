@@ -29,17 +29,19 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## 1.11.0 — 14 décembre 2026
 
-Le classement des poules, les résultats de la FFTT, et ce qu'il vous reste à
-faire.
+Le classement des poules, les résultats de la FFTT et de l'AGR, et ce qu'il
+vous reste à faire.
 
 - **Classement de la poule.** Sur la fiche d'une équipe, et depuis Journées
-  ou Équipes, le classement de chaque poule FFTT du club, calculé à partir
-  des scores : points, rencontres jouées, parties gagnées et perdues.
-- **Résultats FFTT.** Dans la saisie du score, « Récupérer depuis la FFTT »
-  remplit les deux champs avec le score publié. Depuis le classement, les
-  résultats de toute la poule s'importent d'un coup ; un score qui diffère de
-  celui de la FFTT vous est montré, et n'est remplacé que si vous le
-  demandez.
+  ou Équipes, le classement de chaque poule FFTT du club, et de chaque poule
+  AGR du Haut-Rhin, calculé à partir des scores : points, rencontres jouées,
+  parties gagnées et perdues. À l'AGR, avec ses règles : 5 ou 4 points pour
+  une victoire selon l'écart, et son départage.
+- **Résultats FFTT et AGR.** Dans la saisie du score, « Récupérer depuis la
+  FFTT » ou « Récupérer depuis l'AGR » remplit les deux champs avec le score
+  publié. Depuis le classement, les résultats de toute la poule s'importent
+  d'un coup ; un score qui diffère de celui publié vous est montré, et n'est
+  remplacé que si vous le demandez.
 - **Qui a joué.** Sur l'écran du match, la feuille de la FFTT : les joueurs
   de chaque équipe, leurs points et leurs victoires, comparés à la
   composition — que le capitaine peut mettre à jour d'après la feuille.
@@ -57,10 +59,10 @@ faire.
 
 ### Play
 
-Le classement des poules, les résultats FFTT, et ce qu'il vous reste à faire.
+Le classement des poules, les résultats FFTT et AGR, et ce qu'il vous reste à faire.
 
-- Classement de chaque poule FFTT du club, calculé à partir des scores.
-- « Récupérer depuis la FFTT » dans la saisie du score.
+- Classement des poules FFTT et AGR du Haut-Rhin, calculé à partir des scores.
+- Résultats publiés par la FFTT ou l'AGR, importés en un geste.
 - Qui a joué : la feuille de la FFTT, comparée à la composition.
 - « À faire » en tête de l'accueil pour les capitaines et les
   administrateurs.
