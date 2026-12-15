@@ -57,6 +57,11 @@ vous reste à faire.
   journées et les entraînements du club.
 - Corrections techniques, et compatibilité avec iOS 27.
 
+Mise à jour du 15 décembre 2026 (sans passer par les magasins) :
+
+- le classement d'une poule montre aussi les victoires, les nuls et les
+  défaites dès qu'il a la place : téléphone tourné, ou tablette.
+
 ### Play
 
 Le classement des poules, les résultats FFTT et AGR, et ce qu'il vous reste à faire.
