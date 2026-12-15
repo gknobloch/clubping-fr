@@ -1,0 +1,45 @@
+name: Cron Worker
+
+# Deploys workers/cron (#836), the clock that starts store-versions.yml every
+# hour and calls the 17:00 reminder sweep — GitHub's own schedule started both
+# hours late.
+#
+# A workflow of its own rather than a step of deploy.yml: it needs the
+# Cloudflare token to carry "Workers Scripts: Edit" as well as Pages, and a
+# token missing it must not stop the site from deploying. It only runs when the
+# Worker changes.
+#
+# The Worker's secrets are not set here: they are put once by hand
+# (`wrangler secret put`, see workers/cron/wrangler.toml) and a deploy keeps
+# them.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'workers/cron/**'
+      - '.github/workflows/cron-worker.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cron-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+        env:
+          npm_config_registry: 'https://registry.npmjs.org/'
+      - run: npx wrangler deploy --config workers/cron/wrangler.toml
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_CLOUDFLARE_ACCOUNT_ID }}
