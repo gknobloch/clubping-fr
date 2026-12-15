@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { colors } from '@/constants/colors'
+import { STANDINGS_RECORD_MIN_WIDTH } from '@/constants/layout'
 import { fonts } from '@/constants/typography'
 import { getTeamName } from '@/utils/roles'
 import { todayIso } from '@/utils/weeks'
@@ -31,7 +32,8 @@ type Import =
  * A poule's standings (#806), computed from the scores we hold — the web's
  * `PoolStandings`, from the same rule (`poolStandings`). Rank, team, points,
  * played and parties; the team on screen stands out, and the poule's
- * federation counts (#831). Says how many played fixtures still lack a score,
+ * federation counts (#831). V / N / D join them once the card is wide enough
+ * (`STANDINGS_RECORD_MIN_WIDTH`) — a phone turned sideways, a tablet. Says how many played fixtures still lack a score,
  * and offers to fetch them from their source — the FFTT, the AGR's Haut-Rhin
  * — to whoever runs a team of the poule (`mayImportPoolResults`).
  *
@@ -49,6 +51,8 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   const { user } = useAuth()
   const { groups, divisions, competitions, matchDays, games, teams, clubs, setGameScore } = useAppData()
   const [fetch, setFetch] = useState<Import>({ state: 'idle' })
+  const [width, setWidth] = useState(0)
+  const showRecord = width >= STANDINGS_RECORD_MIN_WIDTH
   const group = groups.find((g) => g.id === groupId)
   const federation = standingsFederationOf(group, { divisions, competitions })
   const standings = useMemo(
@@ -101,13 +105,24 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
       : null
 
   return (
-    <View style={[styles.card, style]} testID="pool-standings">
+    <View
+      style={[styles.card, style]}
+      testID="pool-standings"
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+    >
       <Text style={styles.title}>{heading ?? `Classement · ${poolTitle(group, { divisions, competitions })}`}</Text>
       <View style={[styles.row, styles.head]}>
         <Text style={[styles.rank, styles.headTxt]}>Rg</Text>
         <Text style={[styles.team, styles.headTxt]}>Équipe</Text>
         <Text style={[styles.num, styles.headTxt]}>Pts</Text>
         <Text style={[styles.num, styles.headTxt]}>J</Text>
+        {showRecord ? (
+          <>
+            <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-won">V</Text>
+            <Text style={[styles.num, styles.headTxt]}>N</Text>
+            <Text style={[styles.num, styles.headTxt]}>D</Text>
+          </>
+        ) : null}
         <Text style={[styles.parties, styles.headTxt]}>Parties</Text>
       </View>
       {standings.rows.map((row, i) => {
@@ -128,6 +143,13 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             <Text style={[styles.team, styles.cell, own && styles.ownTxt]} numberOfLines={1}>{nameOf(row.teamId)}</Text>
             <Text style={[styles.num, styles.cell, styles.points]}>{row.points}</Text>
             <Text style={[styles.num, styles.cell]}>{row.played}</Text>
+            {showRecord ? (
+              <>
+                <Text style={[styles.num, styles.cell]}>{row.won}</Text>
+                <Text style={[styles.num, styles.cell]}>{row.drawn}</Text>
+                <Text style={[styles.num, styles.cell]}>{row.lost}</Text>
+              </>
+            ) : null}
             <Text style={[styles.parties, styles.cell]}>{row.partiesFor}–{row.partiesAgainst}</Text>
           </View>
         )
