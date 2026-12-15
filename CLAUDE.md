@@ -636,8 +636,12 @@ invisible dans le diff comme dans la revue.
   un score contredit par la FFTT est **montré** — le nôtre barré, le sien à
   côté — puis remplacé par « Les remplacer par le score de la FFTT », un seul
   bouton pour tous comme la case du web ; rien ne l'est sans lui.
-- Sur un téléphone, le web masque V / N / D ; l'app ne les montre pas
-  (rang, équipe, points, joués, parties) mais VoiceOver les lit sur la ligne.
+- Sur un téléphone, le web masque V / N / D ; l'app aussi, debout (rang,
+  équipe, points, joués, parties), mais VoiceOver les lit sur la ligne.
+  **Dès que la carte a la largeur** (`STANDINGS_RECORD_MIN_WIDTH`, 460 pt,
+  mesurée par `onLayout` et non lue sur la fenêtre), l'app les ajoute entre J
+  et Parties, l'ordre du web : un téléphone couché, la fiche d'une tablette
+  à côté de la liste des équipes.
 
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci

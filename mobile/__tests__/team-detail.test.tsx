@@ -1,4 +1,4 @@
-import { Linking } from 'react-native'
+import { Linking, Text } from 'react-native'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react-native'
 import { render } from '@/__tests__/support/render'
 import type { Club, Competition, Division, Group, Phase, Player, Team, User } from '@shared/types'
@@ -366,6 +366,24 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(screen.getByLabelText(/^3e, Kembs TT 1, 0 point, 0 joué/)).toBeTruthy()
     expect(screen.getByTestId('pool-standings-note').props.children)
       .toBe('1 rencontre jouée n’a pas encore de résultat : le classement ne la compte pas.')
+  })
+
+  it('adds V / N / D once the card is wide enough — a phone turned sideways, a tablet', () => {
+    render(<TeamDetailScreen />)
+    const layout = (width: number) => fireEvent(screen.getByTestId('pool-standings'), 'layout',
+      { nativeEvent: { layout: { x: 0, y: 0, width, height: 300 } } })
+    // The row's cells, in order: rank, team, Pts, J, [V, N, D,] parties.
+    const cells = () => within(screen.getByTestId('standing-t1')).UNSAFE_getAllByType(Text)
+      .map((t) => [t.props.children].flat().join(''))
+
+    // A phone held upright: no room for three more columns.
+    layout(343)
+    expect(screen.queryByTestId('pool-standings-head-won')).toBeNull()
+    expect(cells()).toEqual(['1', 'Rixheim PPA 3', '3', '1', '10–4'])
+
+    layout(600)
+    expect(screen.getByTestId('pool-standings-head-won')).toBeTruthy()
+    expect(cells()).toEqual(['1', 'Rixheim PPA 3', '3', '1', '1', '0', '0', '10–4'])
   })
 
   it('lets the captain fetch the poule’s results, the other clubs’ fixture included', async () => {

@@ -49,6 +49,15 @@ export const CONTENT_MAX_WIDTH = 640
 export const TWO_COLUMNS_MIN_WIDTH = 760
 
 /**
+ * From this width, a poule's standings show V / N / D beside J — the web's
+ * columns above `sm:`. Measured on the card, not the window: a phone turned
+ * sideways gives it ~600 pt, a tablet's fiche beside the team list ~500, a
+ * phone held upright 343 — where three more columns would cut every team
+ * name. 460 leaves « Kirchberg-Niederbruck 4 » whole next to all eight.
+ */
+export const STANDINGS_RECORD_MIN_WIDTH = 460
+
+/**
  * The list pane of a two-pane section (#447). Wide enough for a team card —
  * badge, name and level — and no wider: every point it takes is one the fiche
  * beside it does not get.
