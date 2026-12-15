@@ -7,6 +7,8 @@ import {
   playPublicVersion,
   upsertSql,
   compareDotted,
+  forwardOnly,
+  storedVersions,
 } from './store-versions.mjs'
 
 // ---------------------------------------------------------------------------
@@ -145,5 +147,47 @@ describe('compareDotted', () => {
   it('orders like compareVersions, missing parts as 0', () => {
     expect(compareDotted('1.10.0', '1.9.0')).toBe(1)
     expect(compareDotted('1.7', '1.7.0')).toBe(0)
+  })
+})
+
+// Apple's lookup answers the old version and the new one in turn for hours
+// after a release: 1.11.0 at 08:54, 1.10.0 at 09:25 (#838).
+describe('forwardOnly', () => {
+  it('keeps a newer stored version over a lagging read', () => {
+    expect(forwardOnly({ ios: '1.10.0', android: '1.11.0' }, { ios: '1.11.0', android: '1.11.0' })).toEqual({
+      write: { android: '1.11.0' },
+      held: [{ platform: 'ios', read: '1.10.0', kept: '1.11.0' }],
+    })
+  })
+
+  it('writes a newer read', () => {
+    expect(forwardOnly({ ios: '1.12.0' }, { ios: '1.11.0' })).toEqual({ write: { ios: '1.12.0' }, held: [] })
+  })
+
+  // The same version is still written: it refreshes checked_at.
+  it('writes the same version again', () => {
+    expect(forwardOnly({ ios: '1.11.0' }, { ios: '1.11.0' }).write).toEqual({ ios: '1.11.0' })
+  })
+
+  it('writes a store that has no row yet', () => {
+    expect(forwardOnly({ android: '1.7.0' }, { ios: '1.11.0' }).write).toEqual({ android: '1.7.0' })
+  })
+
+  it('compares by number, not by text', () => {
+    expect(forwardOnly({ ios: '1.9.0' }, { ios: '1.10.0' }).held).toHaveLength(1)
+    expect(forwardOnly({ ios: '1.10.0' }, { ios: '1.9.0' }).write).toEqual({ ios: '1.10.0' })
+  })
+})
+
+describe('storedVersions', () => {
+  it("reads wrangler's --json answer", () => {
+    const output = JSON.stringify([
+      { results: [{ platform: 'ios', version: '1.11.0' }, { platform: 'android', version: '1.11.0' }], success: true },
+    ])
+    expect(storedVersions(output)).toEqual({ ios: '1.11.0', android: '1.11.0' })
+  })
+
+  it('reads an empty table as nothing stored', () => {
+    expect(storedVersions(JSON.stringify([{ results: [], success: true }]))).toEqual({})
   })
 })

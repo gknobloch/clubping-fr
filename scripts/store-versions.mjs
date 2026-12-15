@@ -23,6 +23,12 @@
 // A store that cannot be read is NOT written: the last known row stays, and the
 // script exits non-zero so the run is red. Unknown never becomes a version.
 //
+// And a store's row never goes backwards (#838). Apple's lookup answers the
+// old version and the new one in turn for hours after a release (1.11.0 at
+// 08:54, 1.10.0 at 09:25), so writing every read made the banner come and go.
+// A read older than the stored row is logged and left out. A release actually
+// pulled from a store is rare enough to fix by hand in the table.
+//
 // Run by .github/workflows/store-versions.yml every hour. By hand it prints
 // what it read and writes nothing without --apply.
 // ---------------------------------------------------------------------------
@@ -115,6 +121,23 @@ export function playPublicVersion(listing) {
   return null
 }
 
+/**
+ * What may be written: each read that is not older than its stored row (#838).
+ * `held` lists the reads left out, to be said in the log — a lagging lookup is
+ * expected after a release, not a failure, so it does not turn the run red.
+ * A stored value that is not a version does not hold anything back.
+ */
+export function forwardOnly(found, stored) {
+  const write = {}
+  const held = []
+  for (const [platform, read] of Object.entries(found)) {
+    const kept = stored?.[platform]
+    if (isDotted(read) && isDotted(kept) && compareDotted(read, kept) < 0) held.push({ platform, read, kept })
+    else write[platform] = read
+  }
+  return { write, held }
+}
+
 /** One upsert per platform read. Values are checked here, not trusted. */
 export function upsertSql(found, checkedAt) {
   const rows = Object.entries(found).filter(([, v]) => isDotted(v))
@@ -129,6 +152,21 @@ export function upsertSql(found, checkedAt) {
     values.join(', ') +
     ' ON CONFLICT(platform) DO UPDATE SET version = excluded.version, checked_at = excluded.checked_at'
   )
+}
+
+/** The rows `wrangler d1 execute --json` answers, as { platform: version }. */
+export function storedVersions(output) {
+  const rows = JSON.parse(output)?.[0]?.results ?? []
+  return Object.fromEntries(rows.filter((r) => isDotted(r.version)).map((r) => [r.platform, r.version]))
+}
+
+function readStored() {
+  const output = execFileSync(
+    'npx',
+    ['wrangler', 'd1', 'execute', DB, '--remote', '--json', '--command', 'SELECT platform, version FROM store_releases'],
+    { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] },
+  )
+  return storedVersions(output)
 }
 
 // --- Reading the stores ----------------------------------------------------
@@ -228,7 +266,25 @@ async function main() {
     }
   }
 
-  const sql = upsertSql(found, new Date().toISOString())
+  // Without the stored rows, nothing tells a lagging read from a new one: the
+  // write is skipped rather than risk going backwards (#838). By hand, without
+  // --apply, the plan is still printed from what was read.
+  let stored = {}
+  try {
+    stored = readStored()
+  } catch (error) {
+    if (apply) {
+      console.error(`✘ store_releases unreadable, nothing written: ${error.message}`)
+      process.exit(1)
+    }
+    console.error(`(store_releases unreadable — the plan below ignores it: ${error.message})`)
+  }
+  const { write, held } = forwardOnly(found, stored)
+  for (const { platform, read, kept } of held) {
+    console.log(`↺ ${platform}: the store answered ${read}, older than ${kept} — ${kept} is kept`)
+  }
+
+  const sql = upsertSql(write, new Date().toISOString())
   if (!sql) {
     console.error('Nothing read, nothing written.')
   } else if (!apply) {
