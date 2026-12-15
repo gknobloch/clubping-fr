@@ -26,6 +26,7 @@ export default defineConfig({
       'src/**/*.{test,spec}.{ts,tsx}',
       'functions/**/*.{test,spec}.ts',
       'scripts/**/*.{test,spec}.ts',
+      'workers/**/*.{test,spec}.ts',
     ],
     coverage: {
       provider: 'v8',

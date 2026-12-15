@@ -1,0 +1,37 @@
+# The clock for the two scheduled jobs (#836).
+#
+# GitHub's cron, which used to start them, ran the hourly store-versions check
+# two or three times a day and the 17:00 availability reminder anywhere between
+# 23:00 and 09:00. A Worker's cron trigger fires on the minute. This Worker does
+# nothing else: it starts the jobs where they already live — see index.ts.
+#
+# Deployed by .github/workflows/cron-worker.yml. Its two secrets are set once,
+# by hand, and never pass through the repo:
+#
+#   npx wrangler secret put GITHUB_TOKEN  --config workers/cron/wrangler.toml
+#   npx wrangler secret put NOTIFY_SECRET --config workers/cron/wrangler.toml
+#
+# GITHUB_TOKEN: a fine-grained token on gknobloch/clubping-fr with
+# "Actions: Read and write" and nothing else. NOTIFY_SECRET: the same value as
+# the Pages project's.
+
+name = "clubping-fr-cron"
+main = "index.ts"
+compatibility_date = "2025-01-01"
+
+# No fetch handler, so no URL: nothing to reach from outside.
+workers_dev = false
+preview_urls = false
+
+[triggers]
+# Must match the keys of JOBS in index.ts — a test holds the two together.
+crons = [
+  # Hourly, off the hour: what each store serves (#708).
+  "17 * * * *",
+  # 17:00 UTC: early evening in France on either side of the DST change (#495).
+  "0 17 * * *",
+]
+
+[vars]
+GITHUB_REPOSITORY = "gknobloch/clubping-fr"
+NOTIFY_URL = "https://clubping.fr/api/notifications/dispatch"

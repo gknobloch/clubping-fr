@@ -37,6 +37,7 @@
     "baseUrl": ".",
     "paths": { "@/*": ["src/*"] }
   },
-  "include": ["functions"],
-  "exclude": ["functions/**/*.test.ts", "functions/**/*.spec.ts", "functions/**/*.testkit.ts"]
+  // workers/: the cron Worker (#836), same runtime, same rules.
+  "include": ["functions", "workers"],
+  "exclude": ["functions/**/*.test.ts", "functions/**/*.spec.ts", "functions/**/*.testkit.ts", "workers/**/*.test.ts"]
 }

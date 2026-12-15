@@ -3116,6 +3116,27 @@ invisible dans le diff comme dans la revue.
   est le transport Expo, et le seul à savoir purger un token qu'Expo déclare
   mort — personne d'autre ne le remarquera jamais.
 
+### L'horloge des tâches planifiées (#836)
+- **Le cron de GitHub n'est pas une horloge** : « toutes les heures » partait
+  deux ou trois fois par jour, et le rappel de 17 h entre 23 h et 9 h le
+  lendemain. Une version approuvée le matin n'était annoncée que le soir
+  (#708), et la demande de dispo arrivait pendant la nuit.
+- **L'horloge est un Worker Cloudflare à lui** (`workers/cron`), dont le
+  déclencheur part à la minute : à :17, il lance `store-versions.yml` par
+  `workflow_dispatch` ; à 17 h UTC, il appelle `POST
+  /api/notifications/dispatch`, comme `notify.yml`. **Les tâches ne bougent
+  pas** : la clé de Play reste un secret GitHub, et le Worker ne tient que
+  deux secrets — un jeton GitHub limité à « Actions » sur ce dépôt, et
+  `NOTIFY_SECRET` —, posés une fois à la main (`wrangler secret put`).
+- **Les plannings de GitHub restent, en filet** : les deux tâches sont
+  rejouables (#495, #708), donc un passage en retard n'envoie et n'écrit rien
+  de plus.
+- Les expressions de `wrangler.toml` sont les clés de `JOBS` (Cloudflare rend
+  l'expression telle quelle) ; `index.test.ts` tient les deux d'accord. Un
+  échec lève, pour se lire dans les journaux du Worker.
+- Déployé par `cron-worker.yml`, à part de `deploy.yml` : un jeton Cloudflare
+  sans droit sur les Workers ne doit pas empêcher le site de partir.
+
 ### Demander un avis sur les stores (#781)
 - **Deux formes, et ce sont les règles des stores qui tranchent.** Sur iOS,
   la demande **native** (`expo-store-review`, `SKStoreReviewController`) : la

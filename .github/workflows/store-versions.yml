@@ -7,9 +7,15 @@ name: Store versions
 # sent every member to a store page with nothing new on it. The server now
 # advertises the lower of the var and what this workflow last read.
 #
-# Here and not on Cloudflare for the reason notify.yml gives: Pages Functions
-# have no cron trigger. It also keeps the Play service account out of the
-# worker — the key stays a GitHub secret, and the worker only reads a table.
+# The job runs here and not on Cloudflare: it keeps the Play service account
+# out of the worker — the key stays a GitHub secret, and the worker only reads
+# a table.
+#
+# The clock is on Cloudflare (#836): GitHub's scheduler started this "hourly"
+# run two or three times a day, so a version approved in the morning was
+# advertised in the evening. workers/cron starts it at :17 every hour with
+# workflow_dispatch. The schedule below stays as a backstop — a second run in
+# the hour writes the same rows.
 #
 # Replaying it is harmless: it writes what the stores say, nothing more. Run it
 # by hand after promoting a release to skip the wait for the next hour.
