@@ -12,7 +12,7 @@
 
 import type { Club, Competition, Division, Game, Group, MatchDay, Team } from '../types'
 import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
-import { fetchFfttPublished, isFfttResultsGroup } from './ffttResults'
+import { fetchFfttPublished, isFfttResultsGroup, type FfttFixtureMatch } from './ffttResults'
 import { fetchAgrPublished, isAgrResultsGroup, type AgrFetchPage } from './agrResults'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
 import { formatScore, gameScore, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
@@ -111,6 +111,11 @@ export async function fetchPoolResults(
 export interface PublishedPoolResults {
   results: PoolGameResult[]
   missing: MissingPoolGame[]
+  /**
+   * The FFTT's rencontres matched to our games, whose sheets say who played
+   * (`fetchSheetLineups`). The AGR's pages name no player: none from there.
+   */
+  ffttFixtures: FfttFixtureMatch[]
 }
 
 /**
@@ -131,10 +136,12 @@ export async function fetchPublishedPoolResults(
     fftt.length ? fetchFfttPublished(fftt, data, fetchers.fftt) : Promise.resolve(undefined),
     agr.length ? fetchAgrPublished(agr, data, fetchers.agr) : Promise.resolve(undefined),
   ])
-  const answered = [fromFftt, fromAgr].filter((r): r is PublishedPoolResults => !!r)
-  return answered.length
-    ? { results: answered.flatMap((r) => r.results), missing: answered.flatMap((r) => r.missing) }
-    : null
+  if (!fromFftt && !fromAgr) return null
+  return {
+    results: [...fromFftt?.results ?? [], ...fromAgr?.results ?? []],
+    missing: [...fromFftt?.missing ?? [], ...fromAgr?.missing ?? []],
+    ffttFixtures: fromFftt?.fixtures ?? [],
+  }
 }
 
 // ---------------------------------------------------------------------------

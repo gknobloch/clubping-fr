@@ -9,14 +9,26 @@ import {
 } from '@/lib/poolResults'
 import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
+import { fetchTextFromBrowser } from '@/lib/ffttClient'
+import { fetchSheetLineups, sheetLineupsToWrite, type SheetLineupLine } from '@/lib/ffttGameSheet'
+import { mayManageTeam } from '@/lib/teamAuthority'
 import type { Game } from '@/types'
 
+interface Review {
+  lines: PoolResultLine<Game>[]
+  missing: MissingGameLine[]
+  /** The line-ups the FFTT's sheets say (#844), for the teams the viewer runs. */
+  lineups: SheetLineupLine[]
+  /** Sheets dafunker did not answer for. */
+  sheetsUnreachable: number
+}
+
 type State =
-  | { phase: 'loading' }
+  | { phase: 'loading'; step: 'results' | 'sheets' }
   | { phase: 'unreachable' }
-  | { phase: 'review' | 'saving'; lines: PoolResultLine<Game>[]; missing: MissingGameLine[] }
-  | { phase: 'done'; written: number; created: number }
-  | { phase: 'failed'; written: number }
+  | ({ phase: 'review' | 'saving' } & Review)
+  | { phase: 'done'; written: number; created: number; lineups: number }
+  | { phase: 'failed'; written: number; lineups: number }
 
 /**
  * « Résultats FFTT » (#804) or « Résultats AGR » (#831), on Journées and under
@@ -38,6 +50,11 @@ type State =
  * standings count nothing of them. They are listed apart, and created with
  * their score (`POST /groups/:id/published-games`) — without it when it does
  * not make the division's total, to be typed by hand.
+ *
+ * And who played (#844): for the FFTT, the sheet of each played rencontre of
+ * a team the viewer runs, against its line-up — the results' rule again: an
+ * empty line-up is filled, a different one listed and replaced only when
+ * asked, and a name no member of the club answers to is said.
  */
 export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   /** Who publishes these poules' results — one source for all of them. */
@@ -49,18 +66,19 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
 }) {
   const { user } = useAuth()
   const {
-    games, teams, clubs, matchDays, groups, divisions, competitions,
-    fetchPublishedPoolResults, setGameScore, createPublishedGames,
+    games, teams, clubs, matchDays, groups, divisions, competitions, players, gameSelections,
+    fetchPublishedPoolResults, setGameScore, createPublishedGames, setGameSelection,
   } = useAppData()
   const titleId = useId()
-  const [state, setState] = useState<State>({ phase: 'loading' })
+  const [state, setState] = useState<State>({ phase: 'loading', step: 'results' })
   const [replace, setReplace] = useState(false)
+  const [replaceLineups, setReplaceLineups] = useState(false)
 
   // Fetched once, when the dialog opens: a review must not change under the
   // admin's eyes because a score they just wrote re-rendered the page.
   useEffect(() => {
     let cancelled = false
-    fetchPublishedPoolResults(groupIds).then((published) => {
+    fetchPublishedPoolResults(groupIds).then(async (published) => {
       if (cancelled) return
       if (!published) return setState({ phase: 'unreachable' })
       const { results } = published
@@ -81,7 +99,23 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
         mayImportPoolResults(user, groups.find((g) => g.id === id), { teams, divisions, competitions })))
       const missing = missingGameLines(published.missing.filter((m) => importable.has(m.groupId)), { matchDays, groups, divisions })
         .sort((a, b) => a.missing.round - b.missing.round)
-      setState({ phase: 'review', lines: sortLines(lines, matchDays), missing })
+      // Only the viewer's own club's teams: a general admin runs every team,
+      // and a line-up across the table is that club's to write.
+      const manages = (teamId: string) => {
+        const team = teams.find((t) => t.id === teamId)
+        return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(user, team)
+      }
+      setState({ phase: 'loading', step: 'sheets' })
+      const sheets = await fetchSheetLineups(
+        published.ffttFixtures, { games, teams, players, gameSelections }, manages, fetchTextFromBrowser)
+      if (cancelled) return
+      setState({
+        phase: 'review',
+        lines: sortLines(lines, matchDays),
+        missing,
+        lineups: sortByRound(sheets.lines, (l) => l.gameId, games, matchDays),
+        sheetsUnreachable: sheets.unreachable,
+      })
     })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
@@ -89,6 +123,16 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
 
   const reviewing = state.phase === 'review' || state.phase === 'saving'
   const missing = reviewing ? state.missing : []
+  const lineups = useMemo(() => {
+    const all = state.phase === 'review' || state.phase === 'saving' ? state.lineups : []
+    return {
+      new: all.filter((l) => l.status === 'new'),
+      differs: all.filter((l) => l.status === 'differs'),
+      same: all.filter((l) => l.status === 'same'),
+      unmatched: all.filter((l) => l.status === 'unmatched'),
+      toWrite: sheetLineupsToWrite(all, replaceLineups),
+    }
+  }, [state, replaceLineups])
   const of = useMemo(() => {
     const lines = state.phase === 'review' || state.phase === 'saving' ? state.lines : []
     return {
@@ -100,15 +144,35 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   }, [state])
   const toWrite = [...of.new, ...(replace ? of.differs : [])]
   const toImport = toWrite.length + missing.length
+  const importLabel = (() => {
+    const results = toImport === 1 ? '1 résultat' : `${toImport} résultats`
+    const n = lineups.toWrite.length
+    const compositions = n === 1 ? '1 composition' : `${n} compositions`
+    return n === 0 ? `Importer ${results}` : toImport === 0 ? `Importer ${compositions}` : `Importer ${results} et ${compositions}`
+  })()
+  const toApply = toImport + lineups.toWrite.length
 
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
   }
   const roundOf = (game: Game) => matchDays.find((m) => m.id === game.matchDayId)?.number
+  const playerName = (id: string) => {
+    const p = players.find((x) => x.id === id)
+    return p ? `${p.firstName} ${p.lastName}` : '?'
+  }
   const fixture = (game: Game) => {
     const n = roundOf(game)
     return `${n !== undefined ? `J${n} · ` : ''}${nameOf(game.homeTeamId)} - ${nameOf(game.awayTeamId)}`
+  }
+
+  /** « J1 · Etival 1 - Rixheim PPA 1 », the team whose line-up it is named when both are ours. */
+  const gameLabel = (line: SheetLineupLine) => {
+    const game = games.find((g) => g.id === line.gameId)
+    if (!game) return '?'
+    const both = (state.phase === 'review' || state.phase === 'saving')
+      && state.lineups.filter((l) => l.gameId === line.gameId).length > 1
+    return both ? `${fixture(game)} · ${nameOf(line.teamId)}` : fixture(game)
   }
 
   const name = RESULTS_SOURCE_NAME[source]
@@ -120,12 +184,15 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   const apply = async () => {
     if (state.phase !== 'review') return
     for (const line of toWrite) setGameScore(line.game.id, line.score)
-    if (missing.length === 0) return setState({ phase: 'done', written: toWrite.length, created: 0 })
+    for (const line of lineups.toWrite) setGameSelection(line.gameId, line.teamId, line.playedIds)
+    const written = toWrite.length
+    const lineupsWritten = lineups.toWrite.length
+    if (missing.length === 0) return setState({ phase: 'done', written, created: 0, lineups: lineupsWritten })
     setState({ ...state, phase: 'saving' })
     const created = await createPublishedGames(missing)
     setState(created === null
-      ? { phase: 'failed', written: toWrite.length }
-      : { phase: 'done', written: toWrite.length, created })
+      ? { phase: 'failed', written, lineups: lineupsWritten }
+      : { phase: 'done', written, created, lineups: lineupsWritten })
   }
 
   return (
@@ -135,7 +202,9 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
         <p className="text-sm text-slate-500">{context}</p>
 
         <div className="mt-4 space-y-4 text-sm text-slate-700">
-          {state.phase === 'loading' && <p>Lecture des résultats publiés par {who}…</p>}
+          {state.phase === 'loading' && (
+            <p>{state.step === 'results' ? `Lecture des résultats publiés par ${who}…` : 'Lecture des feuilles de match…'}</p>
+          )}
           {state.phase === 'unreachable' && (
             <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
               {resultsSourceSubject(source)} ne répond pas. Réessayez plus tard.
@@ -144,7 +213,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
           {state.phase === 'done' && (
             <p role="status">
               {[
-                ...(state.written > 0 || state.created === 0
+                ...(state.written > 0 || (state.created === 0 && state.lineups === 0)
                   ? [state.written === 1 ? '1 résultat importé.' : `${state.written} résultats importés.`]
                   : []),
                 ...(state.created > 0
@@ -152,18 +221,21 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                     ? '1 rencontre ajoutée au calendrier.'
                     : `${state.created} rencontres ajoutées au calendrier.`]
                   : []),
+                ...(state.lineups > 0 ? [lineupsWrittenSentence(state.lineups)] : []),
               ].join(' ')}
             </p>
           )}
           {state.phase === 'failed' && (
             <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
               Les rencontres absentes du calendrier n'ont pas pu être ajoutées. Réessayez plus tard.
+              {state.lineups > 0 && ` ${lineupsWrittenSentence(state.lineups)}`}
             </p>
           )}
 
           {reviewing && (
             <>
-              {of.new.length === 0 && of.differs.length === 0 && missing.length === 0 && (
+              {of.new.length === 0 && of.differs.length === 0 && missing.length === 0
+                && lineups.new.length === 0 && lineups.differs.length === 0 && (
                 <p role="status">Aucun nouveau résultat publié par {who} pour ces poules.</p>
               )}
 
@@ -235,15 +307,65 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                   {of.same.length === 1 ? '1 résultat déjà à jour.' : `${of.same.length} résultats déjà à jour.`}
                 </p>
               )}
+
+              {lineups.new.length > 0 && (
+                <section aria-label="Compositions à remplir">
+                  <h3 className="font-semibold text-slate-900">
+                    {lineups.new.length === 1
+                      ? '1 composition à remplir d’après la feuille de match'
+                      : `${lineups.new.length} compositions à remplir d’après les feuilles de match`}
+                  </h3>
+                  <LineupList lines={lineups.new} gameLabel={gameLabel} playerName={playerName} />
+                </section>
+              )}
+
+              {lineups.differs.length > 0 && (
+                <section aria-label="Compositions différentes">
+                  <h3 className="font-semibold text-slate-900">
+                    {lineups.differs.length === 1
+                      ? '1 composition différente de la feuille de match'
+                      : `${lineups.differs.length} compositions différentes des feuilles de match`}
+                  </h3>
+                  <LineupList lines={lineups.differs} gameLabel={gameLabel} playerName={playerName} showCurrent />
+                  <label className="mt-2 flex items-center gap-2">
+                    <input type="checkbox" checked={replaceLineups} onChange={(e) => setReplaceLineups(e.target.checked)} />
+                    Les remplacer par la feuille de match
+                  </label>
+                </section>
+              )}
+
+              {lineups.unmatched.length > 0 && (
+                <section aria-label="Feuilles sans joueur du club">
+                  <h3 className="font-semibold text-slate-900">Feuilles sans joueur du club</h3>
+                  <p className="text-slate-500">Aucun nom de la feuille n’est celui d’un membre du club : à composer à la main.</p>
+                  <LineupList lines={lineups.unmatched} gameLabel={gameLabel} playerName={playerName} />
+                </section>
+              )}
+
+              {lineups.same.length > 0 && (
+                <p className="text-slate-500">
+                  {lineups.same.length === 1
+                    ? '1 composition déjà conforme à la feuille.'
+                    : `${lineups.same.length} compositions déjà conformes aux feuilles.`}
+                </p>
+              )}
+
+              {state.sheetsUnreachable > 0 && (
+                <p className="text-slate-500">
+                  {state.sheetsUnreachable === 1
+                    ? '1 feuille de match n’a pas pu être lue. Réessayez plus tard.'
+                    : `${state.sheetsUnreachable} feuilles de match n’ont pas pu être lues. Réessayez plus tard.`}
+                </p>
+              )}
             </>
           )}
         </div>
 
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button type="button" className={NEUTRAL_BUTTON_CLASS} onClick={onClose}>
-            {reviewing && toImport > 0 ? 'Annuler' : 'Fermer'}
+            {reviewing && toApply > 0 ? 'Annuler' : 'Fermer'}
           </button>
-          {reviewing && toImport > 0 && (
+          {reviewing && toApply > 0 && (
             <button
               type="button"
               className={PRIMARY_BUTTON_CLASS}
@@ -252,7 +374,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
             >
               {state.phase === 'saving'
                 ? 'Import…'
-                : toImport === 1 ? 'Importer 1 résultat' : `Importer ${toImport} résultats`}
+                : importLabel}
             </button>
           )}
         </div>
@@ -289,4 +411,54 @@ function sortLines(lines: PoolResultLine<Game>[], matchDays: { id: string; numbe
   return lines.map((l, i) => ({ l, i }))
     .sort((a, b) => round(a.l.game) - round(b.l.game) || a.i - b.i)
     .map(({ l }) => l)
+}
+
+function lineupsWrittenSentence(n: number) {
+  return n === 1
+    ? '1 composition remplie d’après la feuille de match.'
+    : `${n} compositions remplies d’après les feuilles de match.`
+}
+
+function LineupList({ lines, gameLabel, playerName, showCurrent = false }: {
+  lines: SheetLineupLine[]
+  gameLabel: (line: SheetLineupLine) => string
+  playerName: (id: string) => string
+  showCurrent?: boolean
+}) {
+  return (
+    <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200">
+      {lines.map((line) => (
+        <li key={`${line.gameId}:${line.teamId}`} className="px-3 py-2">
+          <div>{gameLabel(line)}</div>
+          {showCurrent && (
+            <div className="text-slate-400 line-through">{line.current.map(playerName).join(', ')}</div>
+          )}
+          {line.playedIds.length > 0 && (
+            <div className="font-semibold text-slate-900">{line.playedIds.map(playerName).join(', ')}</div>
+          )}
+          {line.unknown.length > 0 && (
+            <div className="text-slate-500">
+              {line.unknown.map((u) => u.name).join(', ')}
+              {line.unknown.every((u) => u.ambiguous)
+                ? ' — plusieurs membres de ce nom, à choisir à la main'
+                : line.unknown.some((u) => u.ambiguous)
+                  ? ' — introuvables ou en double au club, à compléter à la main'
+                  : ' — personne au club sous ce nom, à ajouter à la main'}
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** By journée, keeping the given order within one. */
+function sortByRound<T>(items: T[], gameIdOf: (item: T) => string, games: Game[], matchDays: { id: string; number: number }[]) {
+  const round = (item: T) => {
+    const game = games.find((g) => g.id === gameIdOf(item))
+    return matchDays.find((m) => m.id === game?.matchDayId)?.number ?? 0
+  }
+  return items.map((item, i) => ({ item, i }))
+    .sort((a, b) => round(a.item) - round(b.item) || a.i - b.i)
+    .map(({ item }) => item)
 }

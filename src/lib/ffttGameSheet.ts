@@ -290,3 +290,138 @@ export function playedGameMessage(fetch: PlayedGameFetch): string {
     default: return ''
   }
 }
+
+// ---------------------------------------------------------------------------
+// The sheets of a whole import (#844)
+// ---------------------------------------------------------------------------
+//
+// The results import (#804, #840) already holds every played rencontre of a
+// poule matched to our games, with its FFTT id: the sheet of each says who
+// played, and a phase imported in one go otherwise leaves every line-up
+// empty — the « Planning de la phase » at 0/7, the brûlage counting nothing.
+// The rule is the results' (#804): a blank fills, a different line-up is
+// shown and replaced only when asked, and names no member answers to are
+// said, never guessed. Only the sides the viewer manages: the line-up of the
+// club across the table is that club's.
+
+/** Sheets fetched at once: a poule's season is a few dozen, dafunker is one server. */
+const SHEET_CONCURRENCY = 4
+
+/** A game with the FFTT rencontre it was matched to (`matchFfttFixtures`). */
+export interface SheetFixture {
+  gameId: string
+  fixture: FfttResultFixture
+  flipped: boolean
+}
+
+/**
+ * The sheets of the played fixtures, oriented on our games. A sheet the FFTT
+ * does not serve (not published yet, or no side recognised) is simply absent;
+ * one dafunker did not answer for is counted in `unreachable`.
+ */
+export async function fetchGameSheets(
+  fixtures: SheetFixture[],
+  fetchText: (url: string) => Promise<string | null>,
+): Promise<{ sheets: { gameId: string; played: PlayedGame }[]; unreachable: number }> {
+  const queue = fixtures.filter((f) => f.fixture.score)
+  const sheets: { gameId: string; played: PlayedGame }[] = []
+  let unreachable = 0
+  const worker = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      let xml: string | null
+      try {
+        xml = await fetchText(dafunkerGameSheetUrl(next.fixture.rencId))
+      } catch {
+        xml = null
+      }
+      if (xml === null) { unreachable++; continue }
+      const sheet = parseFfttGameSheet(xml)
+      const oriented = sheet && orientGameSheet(sheet, next.fixture, next.flipped)
+      if (oriented) sheets.push({ gameId: next.gameId, played: oriented })
+    }
+  }
+  await Promise.all(Array.from({ length: SHEET_CONCURRENCY }, worker))
+  return { sheets, unreachable }
+}
+
+/**
+ * - `new`: the line-up is empty, the sheet fills it;
+ * - `same`: it already names everyone the sheet does;
+ * - `differs`: it names someone else — replaced only when asked;
+ * - `unmatched`: no name on the sheet is a member of the club.
+ */
+export type SheetLineupStatus = 'new' | 'same' | 'differs' | 'unmatched'
+
+export interface SheetLineupLine {
+  gameId: string
+  teamId: string
+  /** Who the sheet says played, as members of the team's club. */
+  playedIds: string[]
+  /** The line-up we hold. */
+  current: string[]
+  /** Names on the sheet no member answers to, or several do. */
+  unknown: SheetPlayerMatch[]
+  status: SheetLineupStatus
+}
+
+export interface SheetLineupData {
+  games: Pick<Game, 'id' | 'homeTeamId' | 'awayTeamId'>[]
+  teams: Pick<Team, 'id' | 'clubId' | 'playerIds'>[]
+  players: Pick<Player, 'id' | 'firstName' | 'lastName' | 'clubId'>[]
+  gameSelections: { gameId: string; teamId: string; playerIds: string[] }[]
+}
+
+/** Each sheet against the line-ups of the sides `manages` admits. */
+export function sheetLineupLines(
+  sheets: { gameId: string; played: PlayedGame }[],
+  data: SheetLineupData,
+  manages: (teamId: string) => boolean,
+): SheetLineupLine[] {
+  return sheets.flatMap(({ gameId, played: sides }) => {
+    const game = data.games.find((g) => g.id === gameId)
+    if (!game) return []
+    return ([[game.homeTeamId, sides.home], [game.awayTeamId, sides.away]] as const).flatMap(([teamId, side]) => {
+      const team = data.teams.find((t) => t.id === teamId)
+      if (!team || !manages(team.id)) return []
+      const current = data.gameSelections.find((s) => s.gameId === gameId && s.teamId === teamId)?.playerIds ?? []
+      const members = data.players.filter((p) => p.clubId === team.clubId)
+      const matches = matchSheetPlayers(side, members, new Set([...current, ...team.playerIds]))
+      const check = checkLineup(matches, current)
+      // The extras of a line-up may be the very names the sheet prints and no
+      // member answers to: as many extras as unknown names is not a difference
+      // the sheet can settle.
+      const status: SheetLineupStatus = check.playedIds.length === 0
+        ? 'unmatched'
+        : current.length === 0
+          ? 'new'
+          : check.missing.length === 0 && check.extra.length <= check.unknown.length
+            ? 'same'
+            : 'differs'
+      return [{ gameId, teamId, playedIds: check.playedIds, current, unknown: check.unknown, status }]
+    })
+  })
+}
+
+/**
+ * The sheets of the fixtures with a side the viewer manages, against our
+ * line-ups. `unreachable` counts the sheets dafunker did not answer for.
+ */
+export async function fetchSheetLineups(
+  fixtures: SheetFixture[],
+  data: SheetLineupData,
+  manages: (teamId: string) => boolean,
+  fetchText: (url: string) => Promise<string | null>,
+): Promise<{ lines: SheetLineupLine[]; unreachable: number }> {
+  const ours = fixtures.filter((f) => {
+    const game = data.games.find((g) => g.id === f.gameId)
+    return !!game && (manages(game.homeTeamId) || manages(game.awayTeamId))
+  })
+  if (!ours.length) return { lines: [], unreachable: 0 }
+  const { sheets, unreachable } = await fetchGameSheets(ours, fetchText)
+  return { lines: sheetLineupLines(sheets, data, manages), unreachable }
+}
+
+/** The line-ups an import would write by default: only the empty ones. */
+export function sheetLineupsToWrite(lines: SheetLineupLine[], replace: boolean): SheetLineupLine[] {
+  return lines.filter((l) => l.status === 'new' || (replace && l.status === 'differs'))
+}

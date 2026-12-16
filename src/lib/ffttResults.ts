@@ -374,7 +374,11 @@ export function matchFfttFixtures(fixtures: FfttResultFixture[], ctx: MatchConte
  * own points.
  */
 export function matchFfttResults(fixtures: FfttResultFixture[], ctx: MatchContext): FfttGameResult[] {
-  return matchFfttFixtures(fixtures, ctx).flatMap(({ gameId, fixture, flipped }) => {
+  return fixtureResults(matchFfttFixtures(fixtures, ctx))
+}
+
+function fixtureResults(matches: FfttFixtureMatch[]): FfttGameResult[] {
+  return matches.flatMap(({ gameId, fixture, flipped }) => {
     const score = fixture.score
     if (!score) return []
     return [{ gameId, score: flipped ? { home: score.away, away: score.home } : score }]
@@ -411,28 +415,32 @@ type FfttResultsData = {
 
 /**
  * The FFTT's results for the given poules, laid on our games, and the played
- * rencontres we do not hold (#840). `null` when the FFTT did not answer.
+ * rencontres we do not hold (#840) — with the rencontres matched to our games,
+ * whose sheets say who played. `null` when the FFTT did not answer.
  */
 export async function fetchFfttPublished(
   groupIds: string[],
   data: FfttResultsData,
   fetchText: (url: string) => Promise<string | null>,
-): Promise<{ results: FfttGameResult[]; missing: MissingPoolGame[] } | null> {
+): Promise<{ results: FfttGameResult[]; missing: MissingPoolGame[]; fixtures: FfttFixtureMatch[] } | null> {
   const targets = ffttResultsTargets(groupIds, data)
   const byGroup = await fetchFfttResultFixtures(targets, fetchText)
   if (!byGroup) return null
   const results: FfttGameResult[] = []
   const missing: MissingPoolGame[] = []
+  const matched: FfttFixtureMatch[] = []
   for (const target of targets) {
     const group = data.groups.find((g) => g.id === target.groupId)
     const phaseId = data.divisions.find((d) => d.id === group?.divisionId)?.phaseId
     if (!phaseId) continue
     const fixtures = byGroup.get(target.groupId) ?? []
     const ctx = { ...data, groupId: target.groupId, phaseId }
-    results.push(...matchFfttResults(fixtures, ctx))
+    const matches = matchFfttFixtures(fixtures, ctx)
+    matched.push(...matches)
+    results.push(...fixtureResults(matches))
     missing.push(...missingFfttGames(fixtures, { ...ctx, poolTeamIds: poolTeamIds(target.groupId, data) }))
   }
-  return { results, missing }
+  return { results, missing, fixtures: matched }
 }
 
 /**

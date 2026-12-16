@@ -8,7 +8,7 @@ import {
   mockGameAvailabilities, mockGameSelections, mockUsers, mockCompetitions,
 } from '@/mock/data'
 import type { Game } from '@/types'
-import { ETIVAL_1, RCS_2, RIXHEIM_1, ROSENAU_1, stubDafunker, tour } from '@/test/ffttResultsFixture'
+import { ETIVAL_1, RCS_2, RIXHEIM_1, ROSENAU_1, sheet, stubDafunker, tour } from '@/test/ffttResultsFixture'
 
 // #804 — « Résultats FFTT » on Journées: every published result, reviewed
 // before anything is written, beside the scores typed by hand.
@@ -37,13 +37,20 @@ const TOURS = [
 ]
 
 function Scores() {
-  const { games } = useAppData()
+  const { games, gameSelections } = useAppData()
   return (
-    <ul aria-label="scores">
-      {games.filter((g) => g.matchDayId.startsWith('md-g1-')).map((g) => (
-        <li key={g.id}>{`${g.id}:${g.homeScore ?? '-'}-${g.awayScore ?? '-'}`}</li>
-      ))}
-    </ul>
+    <>
+      <ul aria-label="scores">
+        {games.filter((g) => g.matchDayId.startsWith('md-g1-')).map((g) => (
+          <li key={g.id}>{`${g.id}:${g.homeScore ?? '-'}-${g.awayScore ?? '-'}`}</li>
+        ))}
+      </ul>
+      <ul aria-label="lineups">
+        {gameSelections.filter((s) => s.teamId === 'team-1').map((s) => (
+          <li key={s.gameId}>{`${s.gameId}:${s.playerIds.join(',')}`}</li>
+        ))}
+      </ul>
+    </>
   )
 }
 
@@ -69,6 +76,8 @@ function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames) {
 }
 
 const scores = () => screen.getByRole('list', { name: 'scores' }).textContent
+const lineupOf = (gameId: string) => Array.from(screen.getByRole('list', { name: 'lineups' }).children)
+  .map((li) => li.textContent ?? '').find((t) => t.startsWith(`${gameId}:`))?.slice(gameId.length + 1)
 
 describe('ImportPoolResultsModal (#804)', () => {
   afterEach(() => { vi.unstubAllGlobals() })
@@ -148,5 +157,55 @@ describe('ImportPoolResultsModal (#804)', () => {
     stubDafunker(null)
     renderAs(clubAdmin)
     expect(await screen.findByRole('alert')).toHaveTextContent('La FFTT ne répond pas')
+  })
+})
+
+// #844 — who played, from each rencontre's sheet: the line-ups of the
+// viewer's teams, filled where empty, replaced only when asked.
+describe('ImportPoolResultsModal — compositions from the sheets (#844)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const rixheim = (players: string[]) => ({ team: 'RIXHEIM PPA 1', score: 10, players })
+  const SHEETS = {
+    // g1-1 holds Szulc, Canaque, Colle, Lach: the sheet says Lotz, and a stranger.
+    6490001: sheet(rixheim(['CANAQUE Gregory', 'COLLE Quentin', 'LOTZ Enzo', 'INCONNU Paul']),
+      { team: 'ETIVAL 1', score: 4, players: ['A Un', 'B Deux', 'C Trois', 'D Quatre'] }),
+    // g1-2 holds Szulc, Canaque, Colle, Cunin: so does the sheet.
+    6490002: sheet({ team: 'ROSENAU TT 1', score: 5, players: ['A Un'] },
+      rixheim(['SZULC Joris', 'CANAQUE Gregory', 'COLLE Quentin', 'CUNIN Cedric'])),
+    // g1-3 has no line-up.
+    6490003: sheet({ team: 'RC STRASBOURG 2', score: 7, players: ['A Un'] },
+      rixheim(['SZULC Joris', 'LACH Stephane', 'LOTZ Enzo', 'CANAQUE Gregory'])),
+  }
+
+  it('fills an empty line-up, and leaves a different one unless asked', async () => {
+    stubDafunker(TOURS, SHEETS)
+    renderAs(clubAdmin)
+    const fill = await screen.findByRole('region', { name: 'Compositions à remplir' })
+    expect(fill).toHaveTextContent('J3 · RC Strasbourg 2 - PPA Rixheim 1')
+    expect(fill).toHaveTextContent('Joris Szulc, Stéphane Lach, Enzo Lotz, Grégory Canaque')
+    const differs = screen.getByRole('region', { name: 'Compositions différentes' })
+    expect(differs).toHaveTextContent('INCONNU Paul — personne au club sous ce nom, à ajouter à la main')
+    expect(screen.getByText('1 composition déjà conforme à la feuille.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat et 1 composition' }))
+    expect(screen.getByRole('status')).toHaveTextContent('1 résultat importé. 1 composition remplie d’après la feuille de match.')
+    expect(lineupOf('g1-3')).toBe('p2-player-5,p2-player-3,p2-player-4,p2-player-1')
+    expect(lineupOf('g1-1')).toBe('p2-player-5,p2-player-1,p2-player-2,p2-player-3')
+  })
+
+  it('replaces a different line-up when asked', async () => {
+    stubDafunker(TOURS, SHEETS)
+    renderAs(clubAdmin)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Les remplacer par la feuille de match' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat et 2 compositions' }))
+    expect(lineupOf('g1-1')).toBe('p2-player-1,p2-player-2,p2-player-4')
+  })
+
+  it('reads no sheet for a member who runs no team', async () => {
+    const fetchMock = stubDafunker(TOURS, SHEETS)
+    renderAs(mate)
+    expect(await screen.findByText('Aucun nouveau résultat publié par la FFTT pour ces poules.')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('xml_chp_renc.php'))).toBe(false)
   })
 })
