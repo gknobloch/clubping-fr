@@ -85,12 +85,12 @@ import {
 } from '@/lib/ffttGamesXml'
 import {
   fetchPoolResults as fetchPoolResultsFrom, fetchPublishedPoolResults as fetchPublishedPoolResultsFrom,
-  fetchPoolSheetLineups as fetchPoolSheetLineupsFrom,
-  type MissingGameLine, type PoolGameResult, type PublishedPoolResults, type ResultsFetchers,
+  fetchPoolSheetLineups as fetchPoolSheetLineupsFrom, fetchPlayedGameFrom,
+  type MissingGameLine, type ResultsSource, type PoolGameResult, type PublishedPoolResults, type ResultsFetchers,
 } from '@/lib/poolResults'
 import type { AgrPoolRef } from '@/lib/agrResults'
 import type { AgrSheetRef } from '@/lib/agrGameSheet'
-import type { SheetLineupLine } from '@/lib/ffttGameSheet'
+import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
 import { withScore, type GameScore } from '@/lib/gameScore'
 import {
@@ -671,6 +671,15 @@ interface DataContextValue extends DataState {
     published: PublishedPoolResults,
     manages: (teamId: string) => boolean,
   ) => Promise<{ lines: SheetLineupLine[]; unreachable: number }>
+  /**
+   * One game's sheet, for « Qui a joué » (#807, #848), from its poule's
+   * source (`resultsGroupOf`): the FFTT's read from the browser, the AGR's
+   * through `/api/agr-sheet`. Writes nothing.
+   */
+  fetchPlayedGame: (
+    game: Pick<Game, 'id' | 'matchDayId'>,
+    where: { groupId: string; source: ResultsSource },
+  ) => Promise<PlayedGameFetch>
   /**
    * Create the rencontres a results import found missing (#840), with their
    * score — `POST /groups/:id/published-games`, one call per poule. Awaited,
@@ -1358,6 +1367,12 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         RESULTS_FETCHERS,
       ),
     [groups, divisions, matchDays, games, teams, clubs, players, gameSelections],
+  )
+
+  const fetchPlayedGame = useCallback(
+    (game: Pick<Game, 'id' | 'matchDayId'>, where: { groupId: string; source: ResultsSource }) =>
+      fetchPlayedGameFrom(game, where, { groups, divisions, matchDays, games, teams, clubs }, RESULTS_FETCHERS),
+    [groups, divisions, matchDays, games, teams, clubs],
   )
 
   const createPublishedGames = useCallback(async (lines: MissingGameLine[]): Promise<number | null> => {
@@ -2936,6 +2951,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchPoolResults,
       fetchPublishedPoolResults,
       fetchPoolSheetLineups,
+      fetchPlayedGame,
       createPublishedGames,
       importFfttGames,
       fetchGroupsPreview,
@@ -3018,7 +3034,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       updateClub, addProfileInClub, fetchDelegations, addDelegate, removeDelegate, addressToDelegate, mergePeople, deleteUnusedProfile, archiveClub, deleteClub, mergeClubs, setClubAffiliation, removeClubAffiliation, addClubAddress, fillMissingClubVenues, updateClubAddress, deleteClubAddress,
       setClubLogo, removeClubLogo, addClubChannel, updateClubChannel, deleteClubChannel, reorderClubChannels,
       updateSeason, archiveSeason, deleteSeason, checkFfttSeason, importFfttSeason,
-      fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchPoolResults, fetchPublishedPoolResults, fetchPoolSheetLineups, createPublishedGames, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
+      fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchPoolResults, fetchPublishedPoolResults, fetchPoolSheetLineups, fetchPlayedGame, createPublishedGames, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
       addClub, addSeason, addPhase, addDivision, addGroup, addTeam,
       moveDivisionUp, moveDivisionDown,
       users, updatePlayer, addPlayer, addClubAdmin, removeClubAdmin,

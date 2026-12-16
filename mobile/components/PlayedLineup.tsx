@@ -6,18 +6,19 @@ import { useAppData } from '@/contexts/DataContext'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 import { todayIso } from '@/utils/weeks'
-import { fetchTextFromBrowser } from '@shared/lib/ffttClient'
-import { ffttResultsGroupOf } from '@shared/lib/ffttResults'
 import {
-  checkLineup, fetchPlayedGame, matchSheetPlayers, playedGameMessage,
-  type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
+  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
 } from '@shared/lib/ffttGameSheet'
+import {
+  fetchPlayedGameFrom, playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking,
+} from '@shared/lib/poolResults'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
+import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import type { Game, Team } from '@shared/types'
 
 // ---------------------------------------------------------------------------
-// « Qui a joué » (#807): a played FFTT rencontre's sheet, read from the
-// phone on demand — each side's players, their points and their singles —
+// « Qui a joué » (#807): a played rencontre's sheet — the FFTT's, or the
+// AGR's Haut-Rhin (#848) — read from the phone on demand — each side's players, their points and their singles —
 // and, for the team on screen, the sheet against its line-up. Whoever runs
 // the team can take the sheet as the line-up: the brûlage counts line-ups
 // (#651). Nothing is rewritten without that press. The web draws the same
@@ -32,13 +33,13 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
   const [updated, setUpdated] = useState(false)
 
-  const groupId = ffttResultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  const where = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
   // A civil date against a civil date (#561).
-  if (!groupId || date > todayIso()) return null
+  if (!where || date > todayIso()) return null
 
   const open = async () => {
     setFetch('loading')
-    setFetch(await fetchPlayedGame(game, groupId, { groups, divisions, matchDays, games, teams, clubs }, fetchTextFromBrowser))
+    setFetch(await fetchPlayedGameFrom(game, where, { groups, divisions, matchDays, games, teams, clubs }, RESULTS_FETCHERS))
   }
 
   const selection = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)?.playerIds ?? []
@@ -60,7 +61,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
         >
           <Ionicons name="cloud-download-outline" size={18} color={colors.accent} />
           <Text style={styles.fetchTxt}>
-            {fetch === 'loading' ? 'Lecture de la feuille…' : 'Voir la feuille de la FFTT'}
+            {fetch === 'loading' ? 'Lecture de la feuille…' : playedSheetLabel(where.source)}
           </Text>
         </TouchableOpacity>
       </View>
@@ -71,14 +72,16 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
     return (
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Qui a joué</Text>
-        <Text style={styles.note} testID="played-status">{playedGameMessage(fetch)}</Text>
+        <Text style={styles.note} testID="played-status">{playedGameMessage(fetch, where.source)}</Text>
       </View>
     )
   }
 
   const ours = game.homeTeamId === team.id ? 'home' : 'away'
   const members = players.filter((p) => p.clubId === team.clubId)
-  const matches = matchSheetPlayers(fetch.played[ours], members, new Set([...selection, ...team.playerIds]))
+  const matches = matchSheetPlayers(
+    fetch.played[ours], members, new Set([...selection, ...team.playerIds]), sheetLicenceFederation(where.source),
+  )
   const check = checkLineup(matches, selection)
   const mayManage = !!user && mayManageTeam(user, team)
   const nobody = check.unknown.filter((m) => !m.ambiguous)
@@ -137,11 +140,12 @@ function SideList({ side, label, matches, testID }: {
       </View>
       {side.players.map((p, i) => {
         const unknown = matches && !matches[i]?.playerId
+        const ranking = sheetPlayerRanking(p)
         return (
           <View key={`${p.name}-${i}`} style={styles.player}>
             <Text style={[styles.name, unknown && styles.unknown]} numberOfLines={1}>{p.name}</Text>
             <Text style={styles.meta}>
-              {p.points !== null ? `${p.points} pts · ` : ''}{p.wins}/{p.singles}
+              {ranking ? `${ranking} · ` : ''}{p.wins}/{p.singles}
             </Text>
           </View>
         )

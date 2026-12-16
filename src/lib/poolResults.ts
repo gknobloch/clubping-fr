@@ -15,8 +15,13 @@ import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamA
 import { fetchFfttPublished, isFfttResultsGroup, type FfttFixtureMatch } from './ffttResults'
 import { fetchAgrPublished, isAgrResultsGroup, type AgrFetchPage } from './agrResults'
 import type { AgrSheetFetch } from './agrGameSheet'
-import { fetchAgrSheetLineups, type AgrSheetFixture } from './agrSheetLineups'
-import { fetchSheetLineups, type SheetLineupData, type SheetLineupLine } from './ffttGameSheet'
+import { fetchAgrPlayedGame, fetchAgrSheetLineups, type AgrSheetFixture, type AgrSheetRefData } from './agrSheetLineups'
+import {
+  fetchPlayedGame as fetchFfttPlayedGame, fetchSheetLineups,
+  type PlayedGameFetch, type SheetLineupData, type SheetLineupLine, type SheetPlayer,
+} from './ffttGameSheet'
+import { formatRanking } from './ranking'
+import { AGR_FEDERATION_ID } from './federations'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
 import { formatScore, gameScore, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
 
@@ -172,6 +177,62 @@ export async function fetchPoolSheetLineups(
     fetchAgrSheetLineups(published.agrFixtures, data, manages, fetchers.agrSheet),
   ])
   return { lines: [...fftt.lines, ...agr.lines], unreachable: fftt.unreachable + agr.unreachable }
+}
+
+// ---------------------------------------------------------------------------
+// One game's sheet: « Qui a joué » (#807, #848)
+// ---------------------------------------------------------------------------
+
+/** What the match screen holds to find one game's sheet, at either source. */
+export type PlayedGameData = Parameters<typeof fetchFfttPlayedGame>[2] & AgrSheetRefData & {
+  divisions: (Parameters<typeof fetchFfttPlayedGame>[2]['divisions'][number] & AgrSheetRefData['divisions'][number])[]
+  clubs: (Parameters<typeof fetchFfttPlayedGame>[2]['clubs'][number] & AgrSheetRefData['clubs'][number])[]
+}
+
+/** The sheet of one of our games, from its poule's source (`resultsGroupOf`). */
+export function fetchPlayedGameFrom(
+  game: Pick<Game, 'id' | 'matchDayId'>,
+  where: { groupId: string; source: ResultsSource },
+  data: PlayedGameData,
+  fetchers: Pick<ResultsFetchers, 'fftt' | 'agrSheet'>,
+): Promise<PlayedGameFetch> {
+  return where.source === 'agr'
+    ? fetchAgrPlayedGame(game, where.groupId, data, fetchers.agrSheet)
+    : fetchFfttPlayedGame(game, where.groupId, data, fetchers.fftt)
+}
+
+/**
+ * The licences a source's sheet prints, to match its players by: the AGR's
+ * (#846). The FFTT's sheet prints none.
+ */
+export function sheetLicenceFederation(source: ResultsSource): string | undefined {
+  return source === 'agr' ? AGR_FEDERATION_ID : undefined
+}
+
+/**
+ * What a sheet prints beside a player's name: the FFTT's points
+ * (« 1731 pts »), the AGR's classement (« Classement 45 », #646). Null when
+ * it prints neither.
+ */
+export function sheetPlayerRanking(player: Pick<SheetPlayer, 'points' | 'ranking'>): string | null {
+  if (player.points !== null) return `${player.points} pts`
+  return player.ranking?.trim() ? formatRanking(player.ranking, AGR_FEDERATION_ID) : null
+}
+
+/** « Voir la feuille de la FFTT », « Voir la feuille de l'AGR ». */
+export function playedSheetLabel(source: ResultsSource): string {
+  return `Voir la feuille de ${RESULTS_SOURCE_ARTICLE[source]}`
+}
+
+/** What the sheet's fetch came to, in words — the web and the app say the same. */
+export function playedGameMessage(fetch: PlayedGameFetch, source: ResultsSource): string {
+  const who = resultsSourceSubject(source)
+  switch (fetch.state) {
+    case 'unreachable': return `${who} ne répond pas. Réessayez plus tard.`
+    case 'not_found': return `${who} ne connaît pas cette rencontre.`
+    case 'not_played': return `${who} n'a pas encore publié la feuille de cette rencontre.`
+    default: return ''
+  }
 }
 
 // ---------------------------------------------------------------------------

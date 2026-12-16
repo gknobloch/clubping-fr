@@ -580,6 +580,81 @@ describe("Détail d'un match — qui a joué (#807)", () => {
   })
 })
 
+// #848 — the same, from the AGR's sheet, read straight from the phone: the
+// consultation menu, the selection, then the sheet.
+describe("Détail d'un match — qui a joué, à l'AGR (#848)", () => {
+  const realFetch = global.fetch
+  // The division names no phase: the menu's « 999 », both phases.
+  const sheetMenu = '<a onClick="document.form_selection.secteur.value=\'99\';document.form_selection.phase.value=\'999\';' +
+    'document.form_selection.championnat.value=\'MESSIEURS\';document.form_selection.division.value=\'GE 5\';' +
+    'document.form_selection.poule.value=\'A\';document.form_selection.journee.value=\'1\';' +
+    'document.form_selection.rencontre.value=\'10-20\';document.form_selection.submit();">Rixheim ppa 4 contre Mulhouse tt 6</a>'
+  const selection = '<form method="post" name="a_afficher"><input type="hidden" name="tableau_infos_du_match" value="a%3A1%3A%7B%7D" />' +
+    '<input type="hidden" name="match" value="10_20;RIXHEIM PPA 4_MULHOUSE TT 6" />' +
+    '<input type="hidden" name="MATCH_A_CONSULTER" value="OUI" /></form>'
+  const row = (l: string, a: string, al: string, r: string, b: string, bl: string) =>
+    `<tr id="lettres_joueurs"><td>${l}</td><td>${a}</td><td>50</td><td>${al}</td><td></td><td>${r}</td><td>${b}</td><td>45</td><td>${bl}</td></tr>`
+  // Mulhouse on the left; the AGR spells Ana otherwise, and prints her AGR licence.
+  const gameSheet = '<td id="titre_equipes">EQUIPE : MULHOUSE TT 6</td><td id="titre_equipes">EQUIPE : RIXHEIM PPA 4</td>' +
+    row('A', 'DUPONT LUC', '700101', 'U', 'COLLE ANNA', '700002') +
+    row('B', 'DURAND MAX', '700102', 'V', 'LOTZ ENZO', '700003')
+  let fetchMock: jest.Mock
+  const ana: Player = { ...player, id: 'p2', firstName: 'Ana', lastName: 'Colle', licences: [{ federationId: 'agr', number: '700002' }] }
+  const enzo: Player = { ...player, id: 'p3', firstName: 'Enzo', lastName: 'Lotz' }
+
+  beforeEach(() => {
+    mockData.setGameSelection.mockClear()
+    mockData.divisions = [{
+      id: 'd1', phaseId: 'ph1', displayName: 'GE 5', rank: 5, playersPerGame: 4, isArchived: false,
+      competitionId: 'c-agr', organizationId: 'agr-68',
+    }]
+    mockData.competitions = [{ id: 'c-agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 9, isArchived: false }] as never
+    mockData.players = [player, ana, enzo]
+    mockData.gameSelections = [{ gameId: 'g1', teamId: 't1', playerIds: ['p1', 'p2'] }] as never
+  })
+  afterEach(() => {
+    global.fetch = realFetch
+    mockData.gameSelections = []
+    mockData.competitions = []
+  })
+
+  const site = (published = true) => {
+    fetchMock = jest.fn(async (_url: string, init?: { body?: string }) => {
+      const body = !init?.body ? sheetMenu : init.body.includes('MATCH_A_CONSULTER') ? (published ? gameSheet : '') : selection
+      return { ok: true, text: async () => body }
+    })
+    global.fetch = fetchMock as never
+  }
+
+  it('shows both sides, home first, a player found by her AGR licence, and lets the captain take the sheet', async () => {
+    site()
+    render(<MatchDetailScreen />)
+    expect(screen.getByText("Voir la feuille de l'AGR")).toBeTruthy()
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
+    const home = within(screen.getByTestId('played-home'))
+    expect(home.getByText('RIXHEIM PPA 4')).toBeTruthy()
+    expect(home.getByText('COLLE ANNA')).toBeTruthy()
+    expect(home.getAllByText(/Classement 45/)).toHaveLength(2)
+    expect(within(screen.getByTestId('played-away')).getByText('DUPONT LUC')).toBeTruthy()
+    const status = within(screen.getByTestId('played-status'))
+    expect(status.getByText('A joué sans être dans la composition : Enzo Lotz.')).toBeTruthy()
+    expect(status.getByText('Dans la composition sans avoir joué : Bo Martin.')).toBeTruthy()
+    expect(fetchMock.mock.calls.every(([url]) => url.endsWith('RESULTATS-Championnat_consultation.php'))).toBe(true)
+
+    fireEvent.press(screen.getByTestId('played-update'))
+    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'])
+  })
+
+  it('says when the AGR has no sheet yet', async () => {
+    site(false)
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-status').props.children)
+      .toBe("L'AGR n'a pas encore publié la feuille de cette rencontre."))
+  })
+})
+
 // On a tablet the screen is wide enough for two columns (#820): the match and
 // who answered on the left, the line-up and its sheets on the right.
 describe("Détail d'un match — deux colonnes sur une tablette", () => {

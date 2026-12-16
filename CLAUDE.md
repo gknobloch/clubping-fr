@@ -619,8 +619,8 @@ invisible dans le diff comme dans la revue.
   feuille**, pour qui dirige l'équipe (`mayManageTeam`), et seulement sur ce
   geste : le brûlage compte les compositions (#651), donc la feuille est ce
   qui doit y être. Les noms non rapprochés n'y entrent pas — la phrase le dit.
-- Rien avant le jour du match, rien hors d'une poule FFTT
-  (`ffttResultsGroupOf`). Attention à l'ordre des arguments :
+- Rien avant le jour du match, rien hors d'une poule dont les résultats sont
+  publiés (`resultsGroupOf` : la FFTT, ou l'AGR du Haut-Rhin, ci-dessous). Attention à l'ordre des arguments :
   `setGameSelection(gameId, teamId, …)` sur le web, `(teamId, gameId, …)` dans
   l'app.
 - **L'import des résultats lit aussi les feuilles** (#844) : une phase
@@ -658,6 +658,13 @@ invisible dans le diff comme dans la revue.
   qu'il renvoie est celui que l'AGR vient de lui rendre, **jamais un venu du
   navigateur** : ce serait poster une ligne PHP de notre choix à `unserialize`
   chez eux. L'app lit le site directement (`fetchAgrSheetDirect`).
+- **Sur l'écran du match aussi** (#848) : « Voir la feuille de l'AGR »,
+  la même section, la même revue. `fetchPlayedGameFrom` (`poolResults.ts`)
+  demande la feuille à la source de la poule — `fetchAgrPlayedGame` retrouve
+  la rencontre dans le menu comme l'import —, `playedGameMessage` et
+  `playedSheetLabel` disent laquelle, et une ligne porte le classement AGR là
+  où la FFTT imprime des points (`sheetPlayerRanking`). Le web passe par le
+  relais, l'app lit le site.
 
 ### Classement d'une poule (#806)
 - **Calculé à partir des scores en base, pas lu chez la FFTT** : il dit

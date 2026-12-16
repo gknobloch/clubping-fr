@@ -1,15 +1,19 @@
 // What a results import does with the AGR's match sheets (#846): find each
 // played rencontre of a team the viewer runs in the consultation menu, read
 // its sheet, and lay it against our line-up — the FFTT's rules (#844),
-// through the same `sheetLineupLines`. Reading the site is agrGameSheet.ts;
-// this half is apart because the FFTT's code it shares reaches the DOM, and
-// the API imports the other.
+// through the same `sheetLineupLines`. And one game's sheet, for the match
+// screen's « Qui a joué » (#848), oriented the same way. Reading the site is
+// agrGameSheet.ts; this half is apart because the FFTT's code it shares
+// reaches the DOM, and the API imports the other.
 
 import type { Club, Division, Game, Group, MatchDay, Team } from '../types'
 import { AGR_FEDERATION_ID } from './federations'
 import { FORM_FIELDS, agrPoolRefFor, matchAgrFixtures, type AgrFixtureMatch, type AgrResultFixture } from './agrResults'
 import { parseAgrGameSheet, parseAgrSheetMenu, type AgrMenuRencontre, type AgrSheetFetch, type AgrSheetRef } from './agrGameSheet'
-import { orientGameSheet, sheetLineupLines, type GameSheetOf, type SheetLineupData, type SheetLineupLine } from './ffttGameSheet'
+import {
+  orientGameSheet, sheetLineupLines,
+  type GameSheetOf, type PlayedGameFetch, type SheetLineupData, type SheetLineupLine,
+} from './ffttGameSheet'
 
 /** Sheets fetched at once: two requests each, and the AGR is one small server. */
 const SHEET_CONCURRENCY = 4
@@ -17,13 +21,28 @@ const SHEET_CONCURRENCY = 4
 /** A game with the AGR rencontre its results were matched to (`matchAgrFixtures`), and its poule. */
 export type AgrSheetFixture = AgrFixtureMatch & { groupId: string }
 
-type AgrSheetData = SheetLineupData & {
+/** What it takes to find our games in the AGR's menu. */
+export type AgrSheetRefData = {
   groups: Pick<Group, 'id' | 'number' | 'divisionId'>[]
   divisions: Pick<Division, 'id' | 'displayName' | 'phaseId'>[]
   matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
   games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId'>[]
-  teams: (SheetLineupData['teams'][number] & Pick<Team, 'number' | 'groupId'>)[]
+  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'groupId'>[]
   clubs: Pick<Club, 'id' | 'displayName' | 'affiliations' | 'isArchived'>[]
+}
+
+type AgrSheetData = SheetLineupData & AgrSheetRefData & {
+  teams: (SheetLineupData['teams'][number] & Pick<Team, 'number' | 'groupId'>)[]
+}
+
+/** Where a game's sheet is, and the menu's teams it is oriented by. */
+type SheetRef = { ref: AgrSheetRef; rencontre: AgrMenuRencontre; flipped: boolean }
+
+/** A fetched sheet in our game's order, or null when it is no sheet of this rencontre. */
+function orientedSheet(html: string, where: SheetRef) {
+  const sheet = parseAgrGameSheet(html)
+  return sheet && orientGameSheet(sheet,
+    { home: { teamName: where.rencontre.home.name }, away: { teamName: where.rencontre.away.name } }, where.flipped)
 }
 
 /**
@@ -32,13 +51,13 @@ type AgrSheetData = SheetLineupData & {
  * each with the teams the menu names, which the sheet is oriented by.
  */
 function sheetRefs(
-  fixtures: AgrSheetFixture[],
+  groupIds: Iterable<string>,
   menu: AgrMenuRencontre[],
-  data: AgrSheetData,
-): Map<string, { ref: AgrSheetRef; rencontre: AgrMenuRencontre; flipped: boolean }> {
+  data: AgrSheetRefData,
+): Map<string, SheetRef> {
   const pools = [...new Map(menu.map((r) => [FORM_FIELDS.map((f) => r.ref[f]).join('|'), r.ref])).values()]
-  const out = new Map<string, { ref: AgrSheetRef; rencontre: AgrMenuRencontre; flipped: boolean }>()
-  for (const groupId of new Set(fixtures.map((f) => f.groupId))) {
+  const out = new Map<string, SheetRef>()
+  for (const groupId of new Set(groupIds)) {
     const group = data.groups.find((g) => g.id === groupId)
     const division = group ? data.divisions.find((d) => d.id === group.divisionId) : undefined
     const pool = group && division ? agrPoolRefFor(division, group, pools) : null
@@ -73,7 +92,7 @@ export async function fetchAgrSheetLineups(
   if (!ours.length) return { lines: [], unreachable: 0 }
   const menuHtml = await fetchSheet(null).catch(() => null)
   if (menuHtml === null) return { lines: [], unreachable: ours.length }
-  const refs = sheetRefs(ours, parseAgrSheetMenu(menuHtml), data)
+  const refs = sheetRefs(ours.map((f) => f.groupId), parseAgrSheetMenu(menuHtml), data)
 
   const queue = ours.filter((f) => refs.has(f.gameId))
   const sheets: GameSheetOf[] = []
@@ -83,12 +102,33 @@ export async function fetchAgrSheetLineups(
       const where = refs.get(next.gameId)!
       const html = await fetchSheet(where.ref).catch(() => null)
       if (html === null) { unreachable++; continue }
-      const sheet = parseAgrGameSheet(html)
-      const played = sheet && orientGameSheet(sheet,
-        { home: { teamName: where.rencontre.home.name }, away: { teamName: where.rencontre.away.name } }, where.flipped)
+      const played = orientedSheet(html, where)
       if (played) sheets.push({ gameId: next.gameId, played, licenceFederation: AGR_FEDERATION_ID })
     }
   }
   await Promise.all(Array.from({ length: SHEET_CONCURRENCY }, worker))
   return { lines: sheetLineupLines(sheets, data, manages), unreachable }
+}
+
+/**
+ * One game's AGR sheet, for « Qui a joué » (#848): its rencontre found in the
+ * consultation menu the way an import finds it, then the sheet. The menu
+ * lists rencontres before they are played; their sheet comes back empty, or
+ * without a form (`''`), which is « not yet published ».
+ */
+export async function fetchAgrPlayedGame(
+  game: Pick<Game, 'id'>,
+  groupId: string,
+  data: AgrSheetRefData,
+  fetchSheet: AgrSheetFetch,
+): Promise<PlayedGameFetch> {
+  const menuHtml = await fetchSheet(null).catch(() => null)
+  if (menuHtml === null) return { state: 'unreachable' }
+  const where = sheetRefs([groupId], parseAgrSheetMenu(menuHtml), data).get(game.id)
+  if (!where) return { state: 'not_found' }
+  const html = await fetchSheet(where.ref).catch(() => null)
+  if (html === null) return { state: 'unreachable' }
+  if (!parseAgrGameSheet(html)) return { state: 'not_played' }
+  const played = orientedSheet(html, where)
+  return played ? { state: 'found', played } : { state: 'not_found' }
 }

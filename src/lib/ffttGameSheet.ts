@@ -273,16 +273,6 @@ export function checkLineup(matches: SheetPlayerMatch[], selection: string[]): L
   return { playedIds, missing, extra, unknown, agrees: missing.length === 0 && extra.length === 0 && unknown.length === 0 }
 }
 
-/** What the sheet's fetch came to, in words — the web and the app say the same. */
-export function playedGameMessage(fetch: PlayedGameFetch): string {
-  switch (fetch.state) {
-    case 'unreachable': return 'La FFTT ne répond pas. Réessayez plus tard.'
-    case 'not_found': return 'La FFTT ne connaît pas cette rencontre.'
-    case 'not_played': return "La FFTT n'a pas encore publié la feuille de cette rencontre."
-    default: return ''
-  }
-}
-
 // ---------------------------------------------------------------------------
 // The sheets of a whole import (#844)
 // ---------------------------------------------------------------------------
