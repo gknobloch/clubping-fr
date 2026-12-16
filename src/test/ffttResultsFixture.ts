@@ -42,12 +42,18 @@ export function sheet(a: { team: string; score: number; players: string[] }, b: 
     rows.join('') + games.join('') + '</liste>'
 }
 
-/** Stub `fetch` as dafunker answering with these rencontres (and this sheet); null: no network. */
-export function stubDafunker(tours: string[] | null, gameSheet?: string) {
+/**
+ * Stub `fetch` as dafunker answering with these rencontres and this sheet —
+ * one for every rencontre, or one per renc_id; null: no network.
+ */
+export function stubDafunker(tours: string[] | null, gameSheet?: string | Record<string, string>) {
+  const sheetFor = (url: string) => typeof gameSheet === 'string'
+    ? gameSheet
+    : gameSheet?.[new URL(url).searchParams.get('renc_id') ?? '']
   const fetchMock = vi.fn(async (url: string) => {
     if (tours === null) throw new TypeError('Failed to fetch')
     const body = url.includes('xml_chp_renc.php')
-      ? gameSheet ?? '<liste/>'
+      ? sheetFor(url) ?? '<liste/>'
       : url.includes('xml_equipe.php')
         ? CLUB_TEAMS_XML
         : url.includes('cx_poule=4242')

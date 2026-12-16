@@ -623,6 +623,20 @@ invisible dans le diff comme dans la revue.
   (`ffttResultsGroupOf`). Attention à l'ordre des arguments :
   `setGameSelection(gameId, teamId, …)` sur le web, `(teamId, gameId, …)` dans
   l'app.
+- **L'import des résultats lit aussi les feuilles** (#844) : une phase
+  importée d'un coup laissait toutes les compositions vides — le planning de
+  la phase à 0/7 « Sél. », le brûlage ne comptant rien. « Résultats FFTT »
+  (`ImportPoolResultsModal`, et le classement de la fiche équipe dans l'app)
+  lit la feuille de chaque rencontre jouée **d'une équipe que le membre
+  dirige, de son club** — jamais celles d'en face, ni toutes pour un
+  administrateur général. La règle des scores (#804) : une composition vide se
+  remplit, une composition qui nomme d'autres joueurs est montrée et remplacée
+  seulement si on le demande, un nom qu'aucun membre ne porte est dit.
+  `fetchSheetLineups` / `sheetLineupLines` (`ffttGameSheet.ts`) sont la règle,
+  sur les rencontres que `fetchFfttPublished` a déjà rapprochées
+  (`PublishedPoolResults.ffttFixtures`). **Aucune disponibilité n'est écrite** :
+  « Oui » reste ce que les joueurs ont répondu. L'AGR n'a rien à lire : ses
+  pages de résultats ne nomment aucun joueur.
 
 ### Classement d'une poule (#806)
 - **Calculé à partir des scores en base, pas lu chez la FFTT** : il dit

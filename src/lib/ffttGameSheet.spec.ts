@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  checkLineup, dafunkerGameSheetUrl, fetchPlayedGame, matchSheetPlayers, orientGameSheet,
-  parseFfttGameSheet, sheetNameKey,
+  checkLineup, dafunkerGameSheetUrl, fetchGameSheets, fetchPlayedGame, fetchSheetLineups, matchSheetPlayers, orientGameSheet,
+  parseFfttGameSheet, sheetLineupLines, sheetLineupsToWrite, sheetNameKey,
 } from './ffttGameSheet'
 
 // The shape of a real xml_chp_renc.php answer (renc_id 6590626, GE Elite P1
@@ -171,5 +171,68 @@ describe('fetchPlayedGame', () => {
 
   it('says when the FFTT does not answer', async () => {
     expect((await fetchPlayedGame(game, 'g1', data, async () => null)).state).toBe('unreachable')
+  })
+})
+
+// #844 — the sheets of a whole results import, against our line-ups.
+describe('sheet line-ups of an import (#844)', () => {
+  // Illzach 2 (ours, 't-ill') receiving Rixheim 1 ('t-rix'); the sheet prints Rixheim as A.
+  const fixture = { rencId: '6590626', poolNumber: 3, round: 1, ...FIXTURE, score: { home: 9, away: 5 } }
+  const members = [
+    { id: 'dupont', firstName: 'Jules', lastName: 'Dupont', clubId: 'ill' },
+    { id: 'bernard', firstName: 'Paul', lastName: 'Bernard', clubId: 'ill' },
+    { id: 'roux', firstName: 'Jean', lastName: 'Roux', clubId: 'ill' },
+    { id: 'other', firstName: 'Léo', lastName: 'Autre', clubId: 'ill' },
+    { id: 'martin', firstName: 'Léa', lastName: 'Martin', clubId: 'rix' },
+  ]
+  const data = (current?: string[]) => ({
+    games: [{ id: 'g', homeTeamId: 't-ill', awayTeamId: 't-rix' }],
+    teams: [{ id: 't-ill', clubId: 'ill', playerIds: [] }, { id: 't-rix', clubId: 'rix', playerIds: [] }],
+    players: members,
+    gameSelections: current ? [{ gameId: 'g', teamId: 't-ill', playerIds: current }] : [],
+  })
+  const ours = (teamId: string) => teamId === 't-ill'
+  const fetchText = vi.fn(async () => SHEET_XML)
+
+  it('reads the sheets of played fixtures only, and counts the ones dafunker did not answer for', async () => {
+    const unplayed = { gameId: 'u', fixture: { ...fixture, rencId: '1', score: null }, flipped: false }
+    const silent = { gameId: 's', fixture: { ...fixture, rencId: '2' }, flipped: false }
+    const text = vi.fn(async (url: string) => (url.endsWith('=2') ? null : SHEET_XML))
+    const { sheets, unreachable } = await fetchGameSheets([{ gameId: 'g', fixture, flipped: false }, unplayed, silent], text)
+    expect(sheets.map((s) => s.gameId)).toEqual(['g'])
+    expect(sheets[0].played.home.teamName).toBe('ILLZACH TTSJB 2')
+    expect(unreachable).toBe(1)
+    expect(text).toHaveBeenCalledTimes(2)
+  })
+
+  it('fills an empty line-up, and only the sides the viewer manages', async () => {
+    const { lines } = await fetchSheetLineups([{ gameId: 'g', fixture, flipped: false }], data(), ours, fetchText)
+    expect(lines).toEqual([expect.objectContaining({ teamId: 't-ill', status: 'new', playedIds: ['dupont', 'bernard', 'roux'] })])
+    expect(sheetLineupsToWrite(lines, false)).toHaveLength(1)
+  })
+
+  it('tells a line-up that already says it from one that differs', async () => {
+    const [sheetOf] = (await fetchGameSheets([{ gameId: 'g', fixture, flipped: false }], fetchText)).sheets
+    const [same] = sheetLineupLines([sheetOf], data(['roux', 'dupont', 'bernard']), ours)
+    expect(same.status).toBe('same')
+    const [differs] = sheetLineupLines([sheetOf], data(['dupont', 'bernard', 'other']), ours)
+    expect(differs.status).toBe('differs')
+    expect(sheetLineupsToWrite([differs], false)).toEqual([])
+    expect(sheetLineupsToWrite([differs], true)).toEqual([differs])
+  })
+
+  it('reads no sheet when no side is the viewer’s', async () => {
+    const text = vi.fn(async () => SHEET_XML)
+    expect(await fetchSheetLineups([{ gameId: 'g', fixture, flipped: false }], data(), () => false, text))
+      .toEqual({ lines: [], unreachable: 0 })
+    expect(text).not.toHaveBeenCalled()
+  })
+
+  it('says a sheet with no member of the club is to be composed by hand', async () => {
+    const [sheetOf] = (await fetchGameSheets([{ gameId: 'g', fixture, flipped: false }], fetchText)).sheets
+    const strangers = { ...data(), players: members.filter((m) => m.clubId !== 'ill') }
+    const [line] = sheetLineupLines([sheetOf], strangers, ours)
+    expect(line.status).toBe('unmatched')
+    expect(line.unknown.map((u) => u.name)).toEqual(['DUPONT Jules', 'BERNARD Paul', 'ROUX Jean'])
   })
 })

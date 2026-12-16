@@ -16,10 +16,13 @@ import {
 import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
 import { poolStandings, standingsFederationOf, standingsPointsNote } from '@shared/lib/poolStandings'
 import { poolTitle } from '@shared/lib/poolLabel'
+import { fetchSheetLineups, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
+import { mayManageTeam } from '@shared/lib/teamAuthority'
 import type { Game } from '@shared/types'
 
 type Import =
-  | { state: 'idle' | 'loading' | 'unreachable' }
+  | { state: 'idle' | 'unreachable' }
+  | { state: 'loading'; step: 'results' | 'sheets' }
   | {
     state: 'done'
     written: number
@@ -28,6 +31,15 @@ type Import =
     /** Scores entered otherwise than the source's, shown until replaced. */
     differs: PoolResultLine<Game>[]
     replaced: number
+    /** Empty line-ups filled from the FFTT's sheets (#844). */
+    lineupsFilled: number
+    /** Line-ups that name others than the sheet, shown until replaced. */
+    lineupDiffers: SheetLineupLine[]
+    lineupsReplaced: number
+    /** Names on the sheets read that no member of the club answers to. */
+    unknownNames: number
+    /** Sheets dafunker did not answer for. */
+    sheetsUnreachable: number
   }
 
 /**
@@ -45,6 +57,10 @@ type Import =
  *
  * A rencontre the source publishes and we do not hold — a calendar imported
  * for one team (#287) — is added with its score (#840), and said.
+ *
+ * And who played (#844): the FFTT's sheet of each played rencontre of a team
+ * the viewer runs fills its line-up when empty; a line-up naming others is
+ * shown, and replaced only when asked — the scores' rule again.
  */
 export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   groupId: string
@@ -55,7 +71,8 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 }) {
   const { user } = useAuth()
   const {
-    groups, divisions, competitions, matchDays, games, teams, clubs, setGameScore, createPublishedGames,
+    groups, divisions, competitions, matchDays, games, teams, clubs, players, gameSelections,
+    setGameScore, createPublishedGames, setGameSelection,
   } = useAppData()
   const [fetch, setFetch] = useState<Import>({ state: 'idle' })
   const [width, setWidth] = useState(0)
@@ -77,7 +94,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   }
 
   const importResults = async () => {
-    setFetch({ state: 'loading' })
+    setFetch({ state: 'loading', step: 'results' })
     const published = await fetchPublishedPoolResults(
       [groupId], { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
     if (!published) return setFetch({ state: 'unreachable' })
@@ -86,10 +103,41 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     for (const line of fresh) void setGameScore(line.game.id, line.score)
     const missing = missingGameLines(published.missing, { matchDays, groups, divisions })
     const created = missing.length ? await createPublishedGames(missing) : 0
+    // Only the viewer's own club's teams: a line-up across the table is that club's.
+    const manages = (teamId: string) => {
+      const team = teams.find((t) => t.id === teamId)
+      return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(user, team)
+    }
+    if (published.ffttFixtures.length) setFetch({ state: 'loading', step: 'sheets' })
+    const sheets = await fetchSheetLineups(
+      published.ffttFixtures, { games, teams, players, gameSelections }, manages, RESULTS_FETCHERS.fftt)
+    const filled = sheets.lines.filter((l) => l.status === 'new')
+    for (const line of filled) void setGameSelection(line.teamId, line.gameId, line.playedIds)
     setFetch({
       state: 'done', written: fresh.length, created,
       differs: lines.filter((l) => l.status === 'differs'), replaced: 0,
+      lineupsFilled: filled.length,
+      lineupDiffers: sheets.lines.filter((l) => l.status === 'differs'),
+      lineupsReplaced: 0,
+      unknownNames: sheets.lines.filter((l) => l.status !== 'same').reduce((n, l) => n + l.unknown.length, 0),
+      sheetsUnreachable: sheets.unreachable,
     })
+  }
+
+  const replaceDifferingLineups = () => {
+    if (fetch.state !== 'done') return
+    for (const line of fetch.lineupDiffers) void setGameSelection(line.teamId, line.gameId, line.playedIds)
+    setFetch({ ...fetch, lineupDiffers: [], lineupsReplaced: fetch.lineupsReplaced + fetch.lineupDiffers.length })
+  }
+
+  const playerName = (id: string) => {
+    const p = players.find((x) => x.id === id)
+    return p ? `${p.firstName} ${p.lastName}` : '?'
+  }
+  const lineupFixture = (line: SheetLineupLine) => {
+    const game = games.find((g) => g.id === line.gameId)
+    const round = matchDays.find((m) => m.id === game?.matchDayId)?.number
+    return `${round !== undefined ? `J${round} · ` : ''}${game ? fixtureOf(game) : '?'}`
   }
 
   const replaceDiffering = () => {
@@ -108,7 +156,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     ? `${source ? resultsSourceSubject(source) : ''} ne répond pas. Réessayez plus tard.`
     : fetch.state === 'done'
       ? [
-        ...(fetch.written > 0 || !fetch.created
+        ...(fetch.written > 0 || (!fetch.created && !fetch.lineupsFilled)
           ? [fetch.written === 0 ? 'Aucun nouveau résultat.'
             : fetch.written === 1 ? '1 résultat importé.' : `${fetch.written} résultats importés.`]
           : []),
@@ -121,6 +169,26 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             : []),
         ...(fetch.replaced > 0
           ? [fetch.replaced === 1 ? `1 résultat remplacé par celui de ${who}.` : `${fetch.replaced} résultats remplacés par ceux de ${who}.`]
+          : []),
+        ...(fetch.lineupsFilled > 0
+          ? [fetch.lineupsFilled === 1
+            ? '1 composition remplie d’après la feuille de match.'
+            : `${fetch.lineupsFilled} compositions remplies d’après les feuilles de match.`]
+          : []),
+        ...(fetch.lineupsReplaced > 0
+          ? [fetch.lineupsReplaced === 1
+            ? '1 composition remplacée par la feuille de match.'
+            : `${fetch.lineupsReplaced} compositions remplacées par les feuilles de match.`]
+          : []),
+        ...(fetch.unknownNames > 0
+          ? [fetch.unknownNames === 1
+            ? '1 nom des feuilles n’est pas reconnu au club : à compléter sur l’écran du match.'
+            : `${fetch.unknownNames} noms des feuilles ne sont pas reconnus au club : à compléter sur l’écran du match.`]
+          : []),
+        ...(fetch.sheetsUnreachable > 0
+          ? [fetch.sheetsUnreachable === 1
+            ? '1 feuille de match n’a pas pu être lue.'
+            : `${fetch.sheetsUnreachable} feuilles de match n’ont pas pu être lues.`]
           : []),
       ].join(' ')
       : null
@@ -187,7 +255,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
           >
             <Ionicons name="cloud-download-outline" size={18} color={colors.accent} />
             <Text style={styles.importTxt}>
-              {fetch.state === 'loading' ? 'Lecture des résultats…' : `Récupérer les résultats ${source ? RESULTS_SOURCE_NAME[source] : ''}`}
+              {fetch.state === 'loading'
+                ? fetch.step === 'results' ? 'Lecture des résultats…' : 'Lecture des feuilles de match…'
+                : `Récupérer les résultats ${source ? RESULTS_SOURCE_NAME[source] : ''}`}
             </Text>
           </TouchableOpacity>
           {importStatus ? (
@@ -221,6 +291,37 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
               >
                 <Ionicons name="swap-horizontal-outline" size={18} color={colors.accent} />
                 <Text style={styles.importTxt}>Les remplacer par le score de {who}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {fetch.state === 'done' && fetch.lineupDiffers.length > 0 ? (
+            <View style={styles.differs} testID="pool-standings-lineup-differs">
+              <Text style={styles.differsTitle}>
+                {fetch.lineupDiffers.length === 1
+                  ? '1 composition différente de la feuille de match'
+                  : `${fetch.lineupDiffers.length} compositions différentes des feuilles de match`}
+              </Text>
+              {fetch.lineupDiffers.map((line) => (
+                <View
+                  key={`${line.gameId}:${line.teamId}`}
+                  style={styles.lineupRow}
+                  testID={`pool-standings-lineup-differs-${line.gameId}`}
+                  accessible
+                  accessibilityLabel={`${lineupFixture(line)} : composition ${line.current.map(playerName).join(', ')}, feuille ${line.playedIds.map(playerName).join(', ')}`}
+                >
+                  <Text style={styles.lineupFixture}>{lineupFixture(line)}</Text>
+                  <Text style={styles.lineupStored}>{line.current.map(playerName).join(', ')}</Text>
+                  <Text style={styles.lineupPlayed}>{line.playedIds.map(playerName).join(', ')}</Text>
+                </View>
+              ))}
+              <TouchableOpacity
+                style={styles.importBtn}
+                onPress={replaceDifferingLineups}
+                accessibilityRole="button"
+                testID="pool-standings-replace-lineups"
+              >
+                <Ionicons name="swap-horizontal-outline" size={18} color={colors.accent} />
+                <Text style={styles.importTxt}>Les remplacer par les feuilles de match</Text>
               </TouchableOpacity>
             </View>
           ) : null}
@@ -268,4 +369,8 @@ const styles = StyleSheet.create({
     fontSize: 13, color: colors.textSecondary, textDecorationLine: 'line-through', fontVariant: ['tabular-nums'],
   },
   differsScore: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.textPrimary, fontVariant: ['tabular-nums'] },
+  lineupRow: { gap: 2, paddingVertical: 2 },
+  lineupFixture: { fontSize: 13, color: colors.textPrimary },
+  lineupStored: { fontSize: 13, color: colors.textSecondary, textDecorationLine: 'line-through' },
+  lineupPlayed: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.textPrimary },
 })

@@ -23,7 +23,7 @@ const mockData = {
   groups: [] as Group[],
   matchDays: [] as { id: string; groupId: string; number: number; date: string }[],
   games: [] as Record<string, unknown>[],
-  gameSelections: [],
+  gameSelections: [] as { gameId: string; teamId: string; playerIds: string[] }[],
   // Per-season facts about a licensee (#482, #488) — none in these fixtures.
   seasons: [] as { id: string; displayName: string; status: string }[],
   playerSeasonLicences: [] as { seasonId: string; playerId: string }[],
@@ -35,6 +35,7 @@ const mockData = {
   memberGroups: [] as { id: string; clubId: string; displayName: string; memberIds: string[] }[],
   updateTeam,
   setGameScore: jest.fn(),
+  setGameSelection: jest.fn(),
   createPublishedGames: jest.fn(async (lines: unknown[]) => lines.length),
 }
 
@@ -468,6 +469,64 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(screen.queryByTestId('pool-standings-differs')).toBeNull()
     expect(screen.getByTestId('pool-standings-import-status').props.children)
       .toBe('1 résultat importé. 1 résultat remplacé par celui de la FFTT.')
+  })
+
+  // #844 — who played, from the FFTT's sheet of each of the team's rencontres.
+  describe('compositions from the match sheets (#844)', () => {
+    const results = '<liste><tour><libelle>Poule 1 - tour n°1 du 20/09/2025</libelle><scorea>10</scorea><scoreb>4</scoreb>' +
+      '<lien><![CDATA[renc_id=6490001&is_retour=0&phase=1&equip_1=RIXHEIM+PPA+3&equip_2=MULHOUSE+TT+6' +
+      '&equip_id1=9001&equip_id2=9002&clubnum_1=06680123&clubnum_2=06680456]]></lien></tour>' +
+      '<tour><libelle>Poule 1 - tour n°2 du 04/10/2025</libelle><scorea>6</scorea><scoreb>8</scoreb>' +
+      '<lien><![CDATA[renc_id=6490002&is_retour=0&phase=1&equip_1=MULHOUSE+TT+6&equip_2=KEMBS+TT+1' +
+      '&equip_id1=9002&equip_id2=9003&clubnum_1=06680456&clubnum_2=06680789]]></lien></tour></liste>'
+    // Side A is Mulhouse: the sheet is not in the calendar's order.
+    const gameSheet = '<liste><resultat><equa>MULHOUSE TT 6</equa><equb>RIXHEIM PPA 3</equb><resa>4</resa><resb>10</resb></resultat>' +
+      '<joueur><xja>A Un</xja><xca>M 900pts</xca><xjb>MARTIN Bo</xjb><xcb>M 900pts</xcb></joueur>' +
+      '<joueur><xja>B Deux</xja><xca>M 900pts</xca><xjb>DUBOIS Lou</xjb><xcb>M 900pts</xcb></joueur>' +
+      '<joueur><xja>C Trois</xja><xca>M 900pts</xca><xjb>INCONNU Paul</xjb><xcb>M 900pts</xcb></joueur></liste>'
+    let fetchMock: jest.Mock
+
+    beforeEach(() => {
+      mockAuth.user = asUser(captain)
+      mockData.setGameSelection.mockClear()
+      fetchMock = jest.fn(async (url: string) => {
+        const body = url.includes('xml_equipe.php')
+          ? '<liste><equipe><libdivision>GE 5 Poule 1</libdivision>' +
+            '<liendivision><![CDATA[cx_poule=4242&D1=198609]]></liendivision></equipe></liste>'
+          : url.includes('cx_poule=4242') ? results
+            : url.includes('renc_id=6490001') ? gameSheet : '<liste/>'
+        return { ok: true, text: async () => body }
+      })
+      global.fetch = fetchMock as never
+    })
+    afterEach(() => { mockData.gameSelections = [] })
+
+    it('fills an empty line-up, and reads only the sheets of the club’s own teams', async () => {
+      render(<TeamDetailScreen />)
+      fireEvent.press(screen.getByTestId('pool-standings-import'))
+      await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
+        .toBe('1 résultat importé. 1 composition remplie d’après la feuille de match. ' +
+          '1 nom des feuilles n’est pas reconnu au club : à compléter sur l’écran du match.'))
+      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'])
+      const sheetsRead = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('xml_chp_renc.php'))
+      expect(sheetsRead).toEqual([expect.stringContaining('renc_id=6490001')])
+    })
+
+    it('shows a line-up naming others, and replaces it only when asked', async () => {
+      mockData.gameSelections = [{ gameId: 'gm1', teamId: 't1', playerIds: ['p1'] }]
+      render(<TeamDetailScreen />)
+      fireEvent.press(screen.getByTestId('pool-standings-import'))
+      await waitFor(() => expect(screen.getByTestId('pool-standings-lineup-differs')).toBeTruthy())
+      expect(mockData.setGameSelection).not.toHaveBeenCalled()
+      expect(screen.getByTestId('pool-standings-lineup-differs-gm1').props.accessibilityLabel)
+        .toBe('J1 · Rixheim PPA 3 – Mulhouse TT 6 : composition Bo Martin, feuille Bo Martin, Lou Dubois')
+
+      fireEvent.press(screen.getByTestId('pool-standings-replace-lineups'))
+      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'])
+      expect(screen.queryByTestId('pool-standings-lineup-differs')).toBeNull()
+      expect(screen.getByTestId('pool-standings-import-status').props.children)
+        .toContain('1 composition remplacée par la feuille de match.')
+    })
   })
 
   it('offers no import to a teammate', () => {
