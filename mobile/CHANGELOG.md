@@ -27,6 +27,39 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
+## 1.12.0 — 16 décembre 2026
+
+Des résultats complets, et qui a joué, à la FFTT comme à l'AGR.
+
+- **Toute la poule dans le classement.** Importer les résultats ajoute aussi
+  les rencontres jouées que votre calendrier n'avait pas — celles entre les
+  autres équipes de la poule. Le classement compte enfin chaque match, et
+  plus seulement ceux contre votre équipe.
+- **Les compositions d'après les feuilles de match.** À l'import des
+  résultats, la feuille de chaque rencontre jouée par une équipe que vous
+  dirigez remplit sa composition : une composition vide se remplit, une
+  composition qui nomme d'autres joueurs vous est montrée et n'est remplacée
+  que si vous le demandez. Le brûlage compte donc qui a vraiment joué. À la
+  FFTT comme à l'AGR du Haut-Rhin.
+- **Qui a joué, à l'AGR aussi.** Sur l'écran d'un match de l'AGR du
+  Haut-Rhin, « Voir la feuille de l'AGR » : les joueurs de chaque équipe,
+  leur classement et leurs victoires, comparés à la composition — que le
+  capitaine peut mettre à jour d'après la feuille.
+- Les ententes sont reconnues dans les résultats de la FFTT, même inscrites
+  sous l'autre club.
+- Le classement montre aussi les victoires, les nuls et les défaites dès
+  qu'il a la place : téléphone tourné, ou tablette.
+
+### Play
+
+Des résultats complets, et qui a joué, à la FFTT comme à l'AGR.
+
+- Importer les résultats ajoute les rencontres de la poule qui manquaient :
+  le classement compte chaque match.
+- Les compositions se remplissent d'après les feuilles de match, FFTT et AGR.
+- Qui a joué : la feuille de l'AGR sur l'écran du match.
+- Les ententes reconnues dans les résultats de la FFTT.
+
 ## 1.11.0 — 14 décembre 2026
 
 Le classement des poules, les résultats de la FFTT et de l'AGR, et ce qu'il
