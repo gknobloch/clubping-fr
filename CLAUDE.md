@@ -558,6 +558,36 @@ invisible dans le diff comme dans la revue.
   pour une équipe qui a changé de poule) n'est pas fait : chaque phase a le
   sien.
 
+### Les rencontres que le calendrier n'a pas (#840)
+- **Importer les résultats importe aussi les rencontres manquantes.** Un
+  calendrier importé pour une seule équipe (#287) ne porte aucune autre
+  rencontre de la poule, et le classement (#806) n'en comptait qu'une par
+  adversaire — celle contre cette équipe : FCJ Bootzheim 4 à sept matchs, tous
+  les autres à un. L'import posait un score sur ce que nous avions et taisait
+  le reste.
+- `missingPoolGames` (`src/lib/missingPoolGames.ts`) est la règle, web, app et
+  API : une rencontre **jouée** (elle a un score), ses **deux côtés des
+  équipes de la poule** (composition ou `teams.group_id`), que nous n'avons pas
+  sur cette journée, dans un sens ou dans l'autre, ni sous son id FFTT. Jamais
+  une équipe : un nom inconnu est l'affaire de l'import du calendrier.
+- **Une journée se crée seulement avec une date** : la FFTT en donne une
+  (`datereelle`, sinon `dateprevue`, ramenée au jour du recevant comme à
+  l'import, #287), les pages de l'AGR non — sans date, la rencontre ne va que
+  sur une journée que la poule a déjà.
+- **Un score qui ne fait pas le total (#801) n'est pas écrit** : la rencontre
+  est créée sans lui, et le classement dit qu'il manque un résultat.
+- **Pas `POST /games`**, réservé aux administrateurs de l'un des deux clubs :
+  ici aucun n'est celui de qui importe. `POST /groups/:id/published-games`
+  suit la règle de l'import des résultats (`mayImportPoolResults`) — une poule
+  publiée, dont l'appelant dirige une équipe —, refuse une équipe hors de la
+  poule et un score hors total, crée rencontres, scores et journées dans un
+  seul batch, et rend ce qu'il a créé. Idempotent.
+- **Attendu, pas optimiste**, sur le web comme dans l'app : on écrit des
+  lignes de calendrier que l'écran n'a pas, et « 3 rencontres ajoutées » ne
+  doit pas se dire d'écritures qui n'ont pas abouti. La revue du web les liste
+  à part (« Rencontres absentes du calendrier ») ; l'app les crée avec les
+  autres résultats et le dit.
+
 ### Qui a joué (#807)
 - **La feuille de la rencontre, lue à la demande** : « Voir la feuille de la
   FFTT » (section « Qui a joué ») sur l'écran du match et dans sa fenêtre

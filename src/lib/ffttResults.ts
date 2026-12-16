@@ -28,6 +28,7 @@ import { parseFlatXmlRecords } from './ffttPlayers'
 import { clubIdFromAffiliation } from './entityIds'
 import { FFTT_FEDERATION_ID, federationOfDivision } from './federations'
 import { isScoreValue, type GameScore } from './gameScore'
+import { missingPoolGames, poolTeamIds, type MissingPoolGame } from './missingPoolGames'
 
 // ---------------------------------------------------------------------------
 // Parsing
@@ -43,6 +44,8 @@ export interface FfttResultFixture {
   away: FfttMatchTeam
   /** Home first (`scorea` is équipe A, the receiving side); null until published. */
   score: GameScore | null
+  /** ISO date — `datereelle`, else `dateprevue` — when published (#840). */
+  date?: string | null
 }
 
 /**
@@ -79,6 +82,12 @@ function parseScore(record: Record<string, string>, params: URLSearchParams): Ga
   return null
 }
 
+/** dd/mm/yyyy → yyyy-mm-dd, else null. */
+function isoDate(raw: string | undefined): string | null {
+  const m = (raw ?? '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/)
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null
+}
+
 function parseSide(side: '1' | '2', params: URLSearchParams): FfttMatchTeam | null {
   const teamId = params.get(`equip_id${side}`)
   const rawName = params.get(`equip_${side}`)
@@ -103,7 +112,10 @@ export function parseDafunkerResultFixtures(xml: string): FfttResultFixture[] {
     const home = parseSide('1', params)
     const away = parseSide('2', params)
     if (!rencId || !home || !away) return []
-    return [{ rencId, poolNumber: Number(lm[1]), round: Number(lm[2]), home, away, score: parseScore(record, params) }]
+    return [{
+      rencId, poolNumber: Number(lm[1]), round: Number(lm[2]), home, away, score: parseScore(record, params),
+      date: isoDate(record.datereelle) ?? isoDate(record.dateprevue),
+    }]
   })
 }
 
@@ -277,12 +289,12 @@ type MatchContext = {
  * side is our team when the ids line up (an FFTT-imported team), else by club
  * and team number in the phase — the import's own fallback (#275).
  */
-export function matchFfttFixtures(fixtures: FfttResultFixture[], ctx: MatchContext): FfttFixtureMatch[] {
-  const groupMatchDays = ctx.matchDays.filter((m) => m.groupId === ctx.groupId)
-  const mdIds = new Set(groupMatchDays.map((m) => m.id))
-  const groupGames = ctx.games.filter((g) => mdIds.has(g.matchDayId))
-
-  const resolve = (side: FfttMatchTeam): string | null => {
+/**
+ * Our team for an FFTT side: the ids line up (an FFTT-imported team), else by
+ * club and team number in the phase — the import's own fallback (#275).
+ */
+function ffttSideResolver(ctx: Pick<MatchContext, 'phaseId' | 'teams' | 'clubs'>) {
+  return (side: FfttMatchTeam): string | null => {
     const byId = ctx.teams.find((t) => t.id === side.teamId && t.phaseId === ctx.phaseId)
     if (byId) return byId.id
     if (!side.clubIdentifier || side.teamNumber === null) return null
@@ -293,6 +305,13 @@ export function matchFfttFixtures(fixtures: FfttResultFixture[], ctx: MatchConte
       : undefined
     return team?.id ?? null
   }
+}
+
+export function matchFfttFixtures(fixtures: FfttResultFixture[], ctx: MatchContext): FfttFixtureMatch[] {
+  const groupMatchDays = ctx.matchDays.filter((m) => m.groupId === ctx.groupId)
+  const mdIds = new Set(groupMatchDays.map((m) => m.id))
+  const groupGames = ctx.games.filter((g) => mdIds.has(g.matchDayId))
+  const resolve = ffttSideResolver(ctx)
 
   const seen = new Set<string>()
   return fixtures.flatMap((f) => {
@@ -326,29 +345,68 @@ export function matchFfttResults(fixtures: FfttResultFixture[], ctx: MatchContex
 }
 
 /**
+ * A poule's played FFTT rencontres that we do not hold (#840), both sides
+ * teams of the poule (`missingPoolGames`).
+ */
+export function missingFfttGames(
+  fixtures: FfttResultFixture[],
+  ctx: MatchContext & { poolTeamIds: Set<string> },
+): MissingPoolGame[] {
+  const matched = new Set(matchFfttFixtures(fixtures, ctx).map((m) => m.fixture))
+  const resolve = ffttSideResolver(ctx)
+  return missingPoolGames(
+    fixtures.filter((f) => !matched.has(f)).map((f) => ({
+      round: f.round, homeTeamId: resolve(f.home), awayTeamId: resolve(f.away),
+      date: f.date ?? null, sourceGameId: f.rencId, score: f.score,
+    })),
+    ctx,
+  )
+}
+
+type FfttResultsData = {
+  groups: Group[]
+  divisions: Pick<Division, 'id' | 'phaseId'>[]
+  matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
+  games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
+  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'groupId'>[]
+  clubs: Pick<Club, 'id' | 'affiliationNumber'>[]
+}
+
+/**
+ * The FFTT's results for the given poules, laid on our games, and the played
+ * rencontres we do not hold (#840). `null` when the FFTT did not answer.
+ */
+export async function fetchFfttPublished(
+  groupIds: string[],
+  data: FfttResultsData,
+  fetchText: (url: string) => Promise<string | null>,
+): Promise<{ results: FfttGameResult[]; missing: MissingPoolGame[] } | null> {
+  const targets = ffttResultsTargets(groupIds, data)
+  const byGroup = await fetchFfttResultFixtures(targets, fetchText)
+  if (!byGroup) return null
+  const results: FfttGameResult[] = []
+  const missing: MissingPoolGame[] = []
+  for (const target of targets) {
+    const group = data.groups.find((g) => g.id === target.groupId)
+    const phaseId = data.divisions.find((d) => d.id === group?.divisionId)?.phaseId
+    if (!phaseId) continue
+    const fixtures = byGroup.get(target.groupId) ?? []
+    const ctx = { ...data, groupId: target.groupId, phaseId }
+    results.push(...matchFfttResults(fixtures, ctx))
+    missing.push(...missingFfttGames(fixtures, { ...ctx, poolTeamIds: poolTeamIds(target.groupId, data) }))
+  }
+  return { results, missing }
+}
+
+/**
  * The FFTT's results for the given poules, laid on our games: fetch, then
  * match, for the web's DataContext and the app's score sheet alike. `null`
  * when the FFTT did not answer.
  */
 export async function fetchFfttResults(
   groupIds: string[],
-  data: {
-    groups: Group[]
-    divisions: Pick<Division, 'id' | 'phaseId'>[]
-    matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
-    games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
-    teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'groupId'>[]
-    clubs: Pick<Club, 'id' | 'affiliationNumber'>[]
-  },
+  data: FfttResultsData,
   fetchText: (url: string) => Promise<string | null>,
 ): Promise<FfttGameResult[] | null> {
-  const targets = ffttResultsTargets(groupIds, data)
-  const byGroup = await fetchFfttResultFixtures(targets, fetchText)
-  if (!byGroup) return null
-  return targets.flatMap((target) => {
-    const group = data.groups.find((g) => g.id === target.groupId)
-    const phaseId = data.divisions.find((d) => d.id === group?.divisionId)?.phaseId
-    if (!phaseId) return []
-    return matchFfttResults(byGroup.get(target.groupId) ?? [], { ...data, groupId: target.groupId, phaseId })
-  })
+  return (await fetchFfttPublished(groupIds, data, fetchText))?.results ?? null
 }

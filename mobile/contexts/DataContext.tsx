@@ -41,6 +41,7 @@ import type {
 } from '@shared/types'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
 import { withScore, type GameScore } from '@shared/lib/gameScore'
+import type { MissingGameLine } from '@shared/lib/poolResults'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
   type MemberGroupResult,
@@ -174,6 +175,13 @@ interface DataContextValue extends DataState {
   ) => Promise<void>
   /** Enter a match's result (#793), or clear it with `null`. Captain or club admin of either side. */
   setGameScore: (gameId: string, score: GameScore | null) => Promise<void>
+  /**
+   * Create the rencontres a results import found missing (#840), with their
+   * score — `POST /groups/:id/published-games`, one call per poule. Awaited,
+   * like the licence import: « 3 rencontres ajoutées » must not be said of
+   * writes that never left the phone. How many were created; null on failure.
+   */
+  createPublishedGames: (lines: MissingGameLine[]) => Promise<number | null>
   /** Upload (or replace) a player's avatar. `base64` is the raw image bytes. */
   setAvatar: (playerId: string, base64: string, contentType: string) => Promise<void>
   /** Remove a player's avatar. */
@@ -553,6 +561,42 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           ),
         }).catch(() => {})
       }
+    },
+    [apiAvailable],
+  )
+
+  const createPublishedGames = useCallback(
+    async (lines: MissingGameLine[]): Promise<number | null> => {
+      if (!apiAvailable) return null
+      let created = 0
+      for (const groupId of [...new Set(lines.map((l) => l.missing.groupId))]) {
+        try {
+          const res = await fetch(apiUrl(`/groups/${encodeURIComponent(groupId)}/published-games`), {
+            method: 'POST',
+            headers: dataHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              games: lines.filter((l) => l.missing.groupId === groupId).map((l) => ({
+                round: l.missing.round, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
+                date: l.missing.date, sourceGameId: l.missing.sourceGameId, score: l.score,
+              })),
+            }),
+          })
+          if (!res.ok) return null
+          const body = (await res.json()) as { matchDays: MatchDay[]; games: Game[] }
+          setState((prev) => ({
+            ...prev,
+            matchDays: [
+              ...prev.matchDays.map((m) => body.matchDays.find((n) => n.id === m.id) ?? m),
+              ...body.matchDays.filter((n) => !prev.matchDays.some((m) => m.id === n.id)),
+            ],
+            games: [...prev.games, ...body.games.filter((n) => !prev.games.some((g) => g.id === n.id))],
+          }))
+          created += body.games.length
+        } catch {
+          return null
+        }
+      }
+      return created
     },
     [apiAvailable],
   )
@@ -1044,6 +1088,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       clearAvailability,
       setGameSelection,
       setGameScore,
+      createPublishedGames,
       setAvatar,
       removeAvatar,
       setClubSeasonLicences,
@@ -1069,7 +1114,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       state, loading, refreshing, error, stale, lastSyncedAt, refresh, updatePlayer, updateTeam,
-      setAvailability, clearAvailability, setGameSelection, setGameScore, setAvatar, removeAvatar,
+      setAvailability, clearAvailability, setGameSelection, setGameScore, createPublishedGames, setAvatar, removeAvatar,
       setClubSeasonLicences, applyPlayerImport,
       addMemberGroup, renameMemberGroup, deleteMemberGroup, setMemberGroupMembers, setGroupsOfMember,
       setCompetitionGroup, addClubChannel, updateClubChannel, deleteClubChannel,

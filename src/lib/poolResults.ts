@@ -12,9 +12,10 @@
 
 import type { Club, Competition, Division, Game, Group, MatchDay, Team } from '../types'
 import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
-import { fetchFfttResults, isFfttResultsGroup } from './ffttResults'
-import { fetchAgrResults, isAgrResultsGroup, type AgrFetchPage } from './agrResults'
-import { formatScore, gameScore, scoreFitsTotal, type GameScore } from './gameScore'
+import { fetchFfttPublished, isFfttResultsGroup } from './ffttResults'
+import { fetchAgrPublished, isAgrResultsGroup, type AgrFetchPage } from './agrResults'
+import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
+import { formatScore, gameScore, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
 
 /** Who publishes a poule's results. */
 export type ResultsSource = 'fftt' | 'agr'
@@ -103,16 +104,37 @@ export async function fetchPoolResults(
   data: PoolResultsData,
   fetchers: ResultsFetchers,
 ): Promise<PoolGameResult[] | null> {
+  return (await fetchPublishedPoolResults(groupIds, data, fetchers))?.results ?? null
+}
+
+/** What the sources publish for some poules: scores for our games, and the rencontres we lack (#840). */
+export interface PublishedPoolResults {
+  results: PoolGameResult[]
+  missing: MissingPoolGame[]
+}
+
+/**
+ * `fetchPoolResults`, plus the played rencontres the sources publish that we
+ * do not hold (`missingPoolGames`) — what a results import creates. `null`
+ * when no source asked answered at all.
+ */
+export async function fetchPublishedPoolResults(
+  groupIds: string[],
+  data: PoolResultsData,
+  fetchers: ResultsFetchers,
+): Promise<PublishedPoolResults | null> {
   const bySource = (source: ResultsSource) =>
     groupIds.filter((id) => resultsSourceOf(data.groups.find((g) => g.id === id), data) === source)
   const fftt = bySource('fftt')
   const agr = bySource('agr')
   const [fromFftt, fromAgr] = await Promise.all([
-    fftt.length ? fetchFfttResults(fftt, data, fetchers.fftt) : Promise.resolve(undefined),
-    agr.length ? fetchAgrResults(agr, data, fetchers.agr) : Promise.resolve(undefined),
+    fftt.length ? fetchFfttPublished(fftt, data, fetchers.fftt) : Promise.resolve(undefined),
+    agr.length ? fetchAgrPublished(agr, data, fetchers.agr) : Promise.resolve(undefined),
   ])
-  const answered = [fromFftt, fromAgr].filter((r): r is PoolGameResult[] => Array.isArray(r))
-  return answered.length ? answered.flat() : null
+  const answered = [fromFftt, fromAgr].filter((r): r is PublishedPoolResults => !!r)
+  return answered.length
+    ? { results: answered.flatMap((r) => r.results), missing: answered.flatMap((r) => r.missing) }
+    : null
 }
 
 // ---------------------------------------------------------------------------
@@ -136,6 +158,35 @@ export interface PoolResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayS
   /** Ours, if any. */
   stored: GameScore | null
   status: PoolResultStatus
+}
+
+/**
+ * A rencontre a results import creates (#840): where it goes, and whether its
+ * score is written — not when the division's total cannot hold it (#801), a
+ * forfeit usually: the rencontre is created without it, to be typed by hand.
+ */
+export interface MissingGameLine {
+  missing: MissingPoolGame
+  matchDayId: string
+  createsMatchDay: boolean
+  gameId: string
+  /** The score written with it, or null when it does not fit the division's total. */
+  score: GameScore | null
+}
+
+export function missingGameLines(
+  missing: MissingPoolGame[],
+  data: {
+    matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
+    groups: Pick<Group, 'id' | 'divisionId'>[]
+    divisions: Pick<Division, 'id' | 'playersPerGame'>[]
+  },
+): MissingGameLine[] {
+  return missing.map((m) => {
+    const group = data.groups.find((g) => g.id === m.groupId)
+    const total = scoreTotalFor(data.divisions.find((d) => d.id === group?.divisionId)?.playersPerGame)
+    return { missing: m, ...placeMissingGame(m, data.matchDays), score: scoreFitsTotal(m.score, total) ? m.score : null }
+  })
 }
 
 export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>>(

@@ -10,8 +10,8 @@ import { getTeamName } from '@/utils/roles'
 import { todayIso } from '@/utils/weeks'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import {
-  RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, fetchPoolResults, mayImportPoolResults, poolResultLines,
-  resultsSourceOf, resultsSourceSubject, type PoolResultLine,
+  RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, fetchPublishedPoolResults, mayImportPoolResults, missingGameLines,
+  poolResultLines, resultsSourceOf, resultsSourceSubject, type PoolResultLine,
 } from '@shared/lib/poolResults'
 import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
 import { poolStandings, standingsFederationOf, standingsPointsNote } from '@shared/lib/poolStandings'
@@ -23,6 +23,8 @@ type Import =
   | {
     state: 'done'
     written: number
+    /** Rencontres added to the calendar (#840); null when their write failed. */
+    created: number | null
     /** Scores entered otherwise than the source's, shown until replaced. */
     differs: PoolResultLine<Game>[]
     replaced: number
@@ -40,6 +42,9 @@ type Import =
  * A blank fills; a score entered otherwise is shown — ours struck through,
  * the source's beside it — and replaced only when asked (#812), the web
  * review's rule: one « Les remplacer par le score de la FFTT » for them all.
+ *
+ * A rencontre the source publishes and we do not hold — a calendar imported
+ * for one team (#287) — is added with its score (#840), and said.
  */
 export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   groupId: string
@@ -49,7 +54,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   style?: StyleProp<ViewStyle>
 }) {
   const { user } = useAuth()
-  const { groups, divisions, competitions, matchDays, games, teams, clubs, setGameScore } = useAppData()
+  const {
+    groups, divisions, competitions, matchDays, games, teams, clubs, setGameScore, createPublishedGames,
+  } = useAppData()
   const [fetch, setFetch] = useState<Import>({ state: 'idle' })
   const [width, setWidth] = useState(0)
   const showRecord = width >= STANDINGS_RECORD_MIN_WIDTH
@@ -71,13 +78,18 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 
   const importResults = async () => {
     setFetch({ state: 'loading' })
-    const results = await fetchPoolResults(
+    const published = await fetchPublishedPoolResults(
       [groupId], { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
-    if (!results) return setFetch({ state: 'unreachable' })
-    const lines = poolResultLines(results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
+    if (!published) return setFetch({ state: 'unreachable' })
+    const lines = poolResultLines(published.results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
     const fresh = lines.filter((l) => l.status === 'new')
     for (const line of fresh) void setGameScore(line.game.id, line.score)
-    setFetch({ state: 'done', written: fresh.length, differs: lines.filter((l) => l.status === 'differs'), replaced: 0 })
+    const missing = missingGameLines(published.missing, { matchDays, groups, divisions })
+    const created = missing.length ? await createPublishedGames(missing) : 0
+    setFetch({
+      state: 'done', written: fresh.length, created,
+      differs: lines.filter((l) => l.status === 'differs'), replaced: 0,
+    })
   }
 
   const replaceDiffering = () => {
@@ -96,8 +108,17 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     ? `${source ? resultsSourceSubject(source) : ''} ne répond pas. Réessayez plus tard.`
     : fetch.state === 'done'
       ? [
-        fetch.written === 0 ? 'Aucun nouveau résultat.'
-          : fetch.written === 1 ? '1 résultat importé.' : `${fetch.written} résultats importés.`,
+        ...(fetch.written > 0 || !fetch.created
+          ? [fetch.written === 0 ? 'Aucun nouveau résultat.'
+            : fetch.written === 1 ? '1 résultat importé.' : `${fetch.written} résultats importés.`]
+          : []),
+        ...(fetch.created === null
+          ? ['Les rencontres absentes du calendrier n’ont pas pu être ajoutées.']
+          : fetch.created > 0
+            ? [fetch.created === 1
+              ? '1 rencontre absente du calendrier ajoutée.'
+              : `${fetch.created} rencontres absentes du calendrier ajoutées.`]
+            : []),
         ...(fetch.replaced > 0
           ? [fetch.replaced === 1 ? `1 résultat remplacé par celui de ${who}.` : `${fetch.replaced} résultats remplacés par ceux de ${who}.`]
           : []),

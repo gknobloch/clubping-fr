@@ -111,6 +111,33 @@ describe('ImportPoolResultsModal (#804)', () => {
     expect(scores()).toContain('g1-x:6-8')
   })
 
+  // #840 — a calendar imported for one team holds none of the poule's
+  // other rencontres: the import adds them, with their score.
+  it('adds a played rencontre the calendar lacks, with its score (#840)', async () => {
+    stubDafunker([...TOURS, tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['6', '8'])])
+    renderAs(clubAdmin)
+    expect(await screen.findByText('1 rencontre absente du calendrier')).toBeInTheDocument()
+    expect(screen.getByText('J1 · Etival 1 - Rosenau 1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 2 résultats' }))
+    expect(await screen.findByText('1 résultat importé. 1 rencontre ajoutée au calendrier.')).toBeInTheDocument()
+    expect(scores()).toContain('game-g1-1-opp-etival-1-opp-rosenau-1:6-8')
+  })
+
+  it('adds one whose score does not make the total without it, to be typed by hand (#840)', async () => {
+    stubDafunker([tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['5', '0'])])
+    renderAs(clubAdmin)
+    expect(await screen.findByText('5 – 0 · sans résultat, à saisir à la main')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat' }))
+    expect(await screen.findByText('1 rencontre ajoutée au calendrier.')).toBeInTheDocument()
+    expect(scores()).toContain('game-g1-1-opp-etival-1-opp-rosenau-1:---')
+  })
+
+  it('adds nothing for a member who runs no team of the poule (#840)', async () => {
+    stubDafunker([tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['6', '8'])])
+    renderAs(mate)
+    expect(await screen.findByText('Aucun nouveau résultat publié par la FFTT pour ces poules.')).toBeInTheDocument()
+  })
+
   it('offers nothing on games the viewer may not score', async () => {
     stubDafunker(TOURS)
     renderAs(mate)

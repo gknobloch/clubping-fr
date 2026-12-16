@@ -35,6 +35,7 @@ const mockData = {
   memberGroups: [] as { id: string; clubId: string; displayName: string; memberIds: string[] }[],
   updateTeam,
   setGameScore: jest.fn(),
+  createPublishedGames: jest.fn(async (lines: unknown[]) => lines.length),
 }
 
 jest.mock('@/contexts/AuthContext', () => ({ useAuth: () => mockAuth }))
@@ -404,6 +405,35 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
       .toBe('1 résultat importé.'))
     expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 })
+  })
+
+  it('adds the poule’s rencontres the calendar lacks, with their score (#840)', async () => {
+    mockAuth.user = asUser(captain)
+    mockData.createPublishedGames.mockClear()
+    // Kembs 1 – Rixheim 3 on journée 2: the FFTT has it, we do not.
+    global.fetch = jest.fn(async (url: string) => {
+      const body = url.includes('xml_equipe.php')
+        ? '<liste><equipe><libdivision>GE 5 Poule 1</libdivision>' +
+          '<liendivision><![CDATA[cx_poule=4242&D1=198609]]></liendivision></equipe></liste>'
+        : url.includes('cx_poule=4242')
+          ? '<liste><tour><libelle>Poule 1 - tour n°2 du 04/10/2025</libelle><scorea>4</scorea><scoreb>10</scoreb>' +
+            '<lien><![CDATA[renc_id=6490003&is_retour=0&phase=1&equip_1=KEMBS+TT+1&equip_2=RIXHEIM+PPA+3' +
+            '&equip_id1=9003&equip_id2=9001&clubnum_1=06680789&clubnum_2=06680123]]></lien>' +
+            '<dateprevue>04/10/2025</dateprevue><datereelle>04/10/2025</datereelle></tour></liste>'
+          : '<liste/>'
+      return { ok: true, text: async () => body }
+    }) as never
+    render(<TeamDetailScreen />)
+    fireEvent.press(screen.getByTestId('pool-standings-import'))
+    await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
+      .toBe('1 rencontre absente du calendrier ajoutée.'))
+    expect(mockData.setGameScore).not.toHaveBeenCalled()
+    expect(mockData.createPublishedGames).toHaveBeenCalledWith([expect.objectContaining({
+      matchDayId: 'md2', createsMatchDay: false, score: { home: 4, away: 10 },
+      missing: expect.objectContaining({
+        groupId: 'g1', round: 2, homeTeamId: 't3', awayTeamId: 't1', date: '2025-10-04', sourceGameId: '6490003',
+      }),
+    })])
   })
 
   it('shows a score entered otherwise, and replaces it only when asked (#812)', async () => {

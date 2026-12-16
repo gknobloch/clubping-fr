@@ -26,6 +26,7 @@ import { divisionNameKey } from './divisionNames'
 import { poolLetterOf } from './agrScheduleDocument'
 import { matchFederationClub } from './federationClubMatch'
 import { isScoreValue, type GameScore } from './gameScore'
+import { missingPoolGames, poolTeamIds, type MissingPoolGame } from './missingPoolGames'
 
 export { AGR_68_ORGANIZATION_ID }
 
@@ -313,22 +314,31 @@ type MatchContext = {
  * number. A rencontre is then the pair, either way round: two teams of a
  * poule meet once in a phase. Its journée breaks a tie that should not exist.
  */
-export function matchAgrFixtures(fixtures: AgrResultFixture[], ctx: MatchContext): AgrFixtureMatch[] {
-  const groupMatchDays = ctx.matchDays.filter((m) => m.groupId === ctx.groupId)
-  const mdIds = new Set(groupMatchDays.map((m) => m.id))
-  const groupGames = ctx.games.filter((g) => mdIds.has(g.matchDayId))
+/**
+ * Our team for an AGR side, among the poule's: its teams, those its
+ * composition names, and those its games already hold.
+ */
+function agrSideResolver(ctx: MatchContext & { poolTeamIds?: Set<string> }) {
+  const mdIds = new Set(ctx.matchDays.filter((m) => m.groupId === ctx.groupId).map((m) => m.id))
   const teamIds = new Set([
     ...ctx.teams.filter((t) => t.groupId === ctx.groupId).map((t) => t.id),
-    ...groupGames.flatMap((g) => [g.homeTeamId, g.awayTeamId]),
+    ...(ctx.poolTeamIds ?? []),
+    ...ctx.games.filter((g) => mdIds.has(g.matchDayId)).flatMap((g) => [g.homeTeamId, g.awayTeamId]),
   ])
   const poolTeams = ctx.teams.filter((t) => teamIds.has(t.id))
   const poolClubs = ctx.clubs.filter((c) => poolTeams.some((t) => t.clubId === c.id))
-
-  const resolve = (side: AgrTeamName): string | null => {
+  return (side: AgrTeamName): string | null => {
     if (side.number === null) return null
     const club = matchFederationClub(side.club, poolClubs, AGR_FEDERATION_ID)
     return poolTeams.find((t) => t.clubId === club?.id && t.number === side.number)?.id ?? null
   }
+}
+
+export function matchAgrFixtures(fixtures: AgrResultFixture[], ctx: MatchContext): AgrFixtureMatch[] {
+  const groupMatchDays = ctx.matchDays.filter((m) => m.groupId === ctx.groupId)
+  const mdIds = new Set(groupMatchDays.map((m) => m.id))
+  const groupGames = ctx.games.filter((g) => mdIds.has(g.matchDayId))
+  const resolve = agrSideResolver(ctx)
 
   const seen = new Set<string>()
   return fixtures.flatMap((f) => {
@@ -354,15 +364,54 @@ export function matchAgrResults(fixtures: AgrResultFixture[], ctx: MatchContext)
   })
 }
 
+/**
+ * A poule's played AGR rencontres that we do not hold (#840), both sides
+ * teams of the poule (`missingPoolGames`). The AGR's pages carry no date: the
+ * journée has one, or will.
+ */
+export function missingAgrGames(
+  fixtures: AgrResultFixture[],
+  ctx: MatchContext & { poolTeamIds: Set<string> },
+): MissingPoolGame[] {
+  const matched = new Set(matchAgrFixtures(fixtures, ctx).map((m) => m.fixture))
+  const resolve = agrSideResolver(ctx)
+  return missingPoolGames(
+    fixtures.filter((f) => !matched.has(f)).map((f) => ({
+      round: f.round, homeTeamId: resolve(f.home), awayTeamId: resolve(f.away), score: f.score,
+    })),
+    ctx,
+  )
+}
+
+type AgrResultsData = FetchData & Omit<MatchContext, 'groupId'> & {
+  groups: (FetchData['groups'][number] & { teamIds?: string[] })[]
+}
+
+/**
+ * Fetch, then match, for the given poules — and the played rencontres we do
+ * not hold (#840). `null` when the AGR did not answer.
+ */
+export async function fetchAgrPublished(
+  groupIds: string[],
+  data: AgrResultsData,
+  fetchPage: AgrFetchPage,
+): Promise<{ results: { gameId: string; score: GameScore }[]; missing: MissingPoolGame[] } | null> {
+  const byGroup = await fetchAgrResultFixtures(groupIds, data, fetchPage)
+  if (!byGroup) return null
+  return {
+    results: groupIds.flatMap((groupId) => matchAgrResults(byGroup.get(groupId) ?? [], { ...data, groupId })),
+    missing: groupIds.flatMap((groupId) => missingAgrGames(byGroup.get(groupId) ?? [],
+      { ...data, groupId, poolTeamIds: poolTeamIds(groupId, data) })),
+  }
+}
+
 /** Fetch, then match, for the given poules. `null` when the AGR did not answer. */
 export async function fetchAgrResults(
   groupIds: string[],
-  data: FetchData & Omit<MatchContext, 'groupId'>,
+  data: AgrResultsData,
   fetchPage: AgrFetchPage,
 ): Promise<{ gameId: string; score: GameScore }[] | null> {
-  const byGroup = await fetchAgrResultFixtures(groupIds, data, fetchPage)
-  if (!byGroup) return null
-  return groupIds.flatMap((groupId) => matchAgrResults(byGroup.get(groupId) ?? [], { ...data, groupId }))
+  return (await fetchAgrPublished(groupIds, data, fetchPage))?.results ?? null
 }
 
 /**
