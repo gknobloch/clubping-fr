@@ -1,0 +1,94 @@
+// What a results import does with the AGR's match sheets (#846): find each
+// played rencontre of a team the viewer runs in the consultation menu, read
+// its sheet, and lay it against our line-up — the FFTT's rules (#844),
+// through the same `sheetLineupLines`. Reading the site is agrGameSheet.ts;
+// this half is apart because the FFTT's code it shares reaches the DOM, and
+// the API imports the other.
+
+import type { Club, Division, Game, Group, MatchDay, Team } from '../types'
+import { AGR_FEDERATION_ID } from './federations'
+import { FORM_FIELDS, agrPoolRefFor, matchAgrFixtures, type AgrFixtureMatch, type AgrResultFixture } from './agrResults'
+import { parseAgrGameSheet, parseAgrSheetMenu, type AgrMenuRencontre, type AgrSheetFetch, type AgrSheetRef } from './agrGameSheet'
+import { orientGameSheet, sheetLineupLines, type GameSheetOf, type SheetLineupData, type SheetLineupLine } from './ffttGameSheet'
+
+/** Sheets fetched at once: two requests each, and the AGR is one small server. */
+const SHEET_CONCURRENCY = 4
+
+/** A game with the AGR rencontre its results were matched to (`matchAgrFixtures`), and its poule. */
+export type AgrSheetFixture = AgrFixtureMatch & { groupId: string }
+
+type AgrSheetData = SheetLineupData & {
+  groups: Pick<Group, 'id' | 'number' | 'divisionId'>[]
+  divisions: Pick<Division, 'id' | 'displayName' | 'phaseId'>[]
+  matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
+  games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId'>[]
+  teams: (SheetLineupData['teams'][number] & Pick<Team, 'number' | 'groupId'>)[]
+  clubs: Pick<Club, 'id' | 'displayName' | 'affiliations' | 'isArchived'>[]
+}
+
+/**
+ * Where each played game's sheet is: its poule's rencontres in the menu,
+ * matched onto our games the way results are — by club name and number —
+ * each with the teams the menu names, which the sheet is oriented by.
+ */
+function sheetRefs(
+  fixtures: AgrSheetFixture[],
+  menu: AgrMenuRencontre[],
+  data: AgrSheetData,
+): Map<string, { ref: AgrSheetRef; rencontre: AgrMenuRencontre; flipped: boolean }> {
+  const pools = [...new Map(menu.map((r) => [FORM_FIELDS.map((f) => r.ref[f]).join('|'), r.ref])).values()]
+  const out = new Map<string, { ref: AgrSheetRef; rencontre: AgrMenuRencontre; flipped: boolean }>()
+  for (const groupId of new Set(fixtures.map((f) => f.groupId))) {
+    const group = data.groups.find((g) => g.id === groupId)
+    const division = group ? data.divisions.find((d) => d.id === group.divisionId) : undefined
+    const pool = group && division ? agrPoolRefFor(division, group, pools) : null
+    if (!pool) continue
+    const entries = menu.filter((r) => FORM_FIELDS.every((f) => r.ref[f] === pool[f]))
+    const asFixtures = new Map<AgrResultFixture, AgrMenuRencontre>(entries.map((r) => [
+      { phase: Number(r.ref.phase), round: Number(r.ref.journee), home: r.home, away: r.away, score: null }, r,
+    ]))
+    for (const m of matchAgrFixtures([...asFixtures.keys()], { ...data, groupId })) {
+      const rencontre = asFixtures.get(m.fixture)!
+      out.set(m.gameId, { ref: rencontre.ref, rencontre, flipped: m.flipped })
+    }
+  }
+  return out
+}
+
+/**
+ * The AGR sheets of the played fixtures with a side the viewer manages,
+ * against our line-ups (`sheetLineupLines`). `unreachable` counts the sheets
+ * the AGR did not answer for — all of them, when its menu did not come.
+ */
+export async function fetchAgrSheetLineups(
+  fixtures: AgrSheetFixture[],
+  data: AgrSheetData,
+  manages: (teamId: string) => boolean,
+  fetchSheet: AgrSheetFetch,
+): Promise<{ lines: SheetLineupLine[]; unreachable: number }> {
+  const ours = fixtures.filter((f) => {
+    const game = data.games.find((g) => g.id === f.gameId)
+    return !!f.fixture.score && !!game && (manages(game.homeTeamId) || manages(game.awayTeamId))
+  })
+  if (!ours.length) return { lines: [], unreachable: 0 }
+  const menuHtml = await fetchSheet(null).catch(() => null)
+  if (menuHtml === null) return { lines: [], unreachable: ours.length }
+  const refs = sheetRefs(ours, parseAgrSheetMenu(menuHtml), data)
+
+  const queue = ours.filter((f) => refs.has(f.gameId))
+  const sheets: GameSheetOf[] = []
+  let unreachable = 0
+  const worker = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const where = refs.get(next.gameId)!
+      const html = await fetchSheet(where.ref).catch(() => null)
+      if (html === null) { unreachable++; continue }
+      const sheet = parseAgrGameSheet(html)
+      const played = sheet && orientGameSheet(sheet,
+        { home: { teamName: where.rencontre.home.name }, away: { teamName: where.rencontre.away.name } }, where.flipped)
+      if (played) sheets.push({ gameId: next.gameId, played, licenceFederation: AGR_FEDERATION_ID })
+    }
+  }
+  await Promise.all(Array.from({ length: SHEET_CONCURRENCY }, worker))
+  return { lines: sheetLineupLines(sheets, data, manages), unreachable }
+}

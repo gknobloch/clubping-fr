@@ -635,8 +635,29 @@ invisible dans le diff comme dans la revue.
   `fetchSheetLineups` / `sheetLineupLines` (`ffttGameSheet.ts`) sont la règle,
   sur les rencontres que `fetchFfttPublished` a déjà rapprochées
   (`PublishedPoolResults.ffttFixtures`). **Aucune disponibilité n'est écrite** :
-  « Oui » reste ce que les joueurs ont répondu. L'AGR n'a rien à lire : ses
-  pages de résultats ne nomment aucun joueur.
+  « Oui » reste ce que les joueurs ont répondu.
+- **L'AGR aussi** (#846) : ses pages de résultats ne nomment personne, mais
+  sa consultation (`RESULTATS-Championnat_consultation.php`) publie la feuille
+  de chaque rencontre, en trois temps — la page nue est un menu (une entrée
+  par rencontre, `rencontre='961-968'`, recevant puis visiteur) ; la
+  sélection postée répond par un formulaire caché (`tableau_infos_du_match`,
+  une ligne PHP sérialisée) ; ce formulaire renvoyé tel quel rend la feuille.
+  `src/lib/agrGameSheet.ts` lit tout cela, sans DOM, dans la forme de la
+  feuille FFTT (`gameSheetTypes.ts`), donc orientation (par nom d'équipe) et
+  revue sont les mêmes (`sheetLineupLines`) ; `agrSheetLineups.ts` fait le
+  tour d'un import, à part parce que le code FFTT qu'il partage tire du DOM
+  et que l'API importe l'autre. `fetchPoolSheetLineups` (`poolResults.ts`)
+  lit les deux sources.
+- **La feuille AGR imprime la licence AGR** : un joueur se rapproche d'abord
+  par elle (`matchSheetPlayers`, `licenceOf(membre, 'agr')`), puis par son
+  nom — l'AGR écrit « Rambeaux » où la FFTT écrit « Rambeau » (#733). « Joueur
+  absent » n'est personne ; une partie grisée 0 – 0 n'a pas été jouée.
+- **Le web passe par `POST /api/agr-sheet`** (pas de CORS), qui fait les deux
+  requêtes lui-même : il n'accepte qu'une sélection (`isAgrSheetRef` —
+  chiffres, capitales, une lettre, deux numéros), et le formulaire sérialisé
+  qu'il renvoie est celui que l'AGR vient de lui rendre, **jamais un venu du
+  navigateur** : ce serait poster une ligne PHP de notre choix à `unserialize`
+  chez eux. L'app lit le site directement (`fetchAgrSheetDirect`).
 
 ### Classement d'une poule (#806)
 - **Calculé à partir des scores en base, pas lu chez la FFTT** : il dit

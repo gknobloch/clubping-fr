@@ -14,6 +14,9 @@ import type { Club, Competition, Division, Game, Group, MatchDay, Team } from '.
 import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
 import { fetchFfttPublished, isFfttResultsGroup, type FfttFixtureMatch } from './ffttResults'
 import { fetchAgrPublished, isAgrResultsGroup, type AgrFetchPage } from './agrResults'
+import type { AgrSheetFetch } from './agrGameSheet'
+import { fetchAgrSheetLineups, type AgrSheetFixture } from './agrSheetLineups'
+import { fetchSheetLineups, type SheetLineupData, type SheetLineupLine } from './ffttGameSheet'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
 import { formatScore, gameScore, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
 
@@ -80,10 +83,14 @@ export interface PoolGameResult {
   score: GameScore
 }
 
-/** How each source's pages are fetched: the FFTT by URL, the AGR by form. */
+/**
+ * How each source's pages are fetched: the FFTT by URL, the AGR by form —
+ * its results pages (`agr`), and its match sheets (`agrSheet`, #846).
+ */
 export interface ResultsFetchers {
   fftt: (url: string) => Promise<string | null>
   agr: AgrFetchPage
+  agrSheet: AgrSheetFetch
 }
 
 export type PoolResultsData = SourceData & {
@@ -112,10 +119,11 @@ export interface PublishedPoolResults {
   results: PoolGameResult[]
   missing: MissingPoolGame[]
   /**
-   * The FFTT's rencontres matched to our games, whose sheets say who played
-   * (`fetchSheetLineups`). The AGR's pages name no player: none from there.
+   * Each source's rencontres matched to our games, whose sheets say who
+   * played (`fetchPoolSheetLineups`, #844, #846).
    */
   ffttFixtures: FfttFixtureMatch[]
+  agrFixtures: AgrSheetFixture[]
 }
 
 /**
@@ -141,7 +149,29 @@ export async function fetchPublishedPoolResults(
     results: [...fromFftt?.results ?? [], ...fromAgr?.results ?? []],
     missing: [...fromFftt?.missing ?? [], ...fromAgr?.missing ?? []],
     ffttFixtures: fromFftt?.fixtures ?? [],
+    agrFixtures: fromAgr?.fixtures ?? [],
   }
+}
+
+/**
+ * The sheets of the published rencontres with a side the viewer manages,
+ * against our line-ups — each from its own source: the FFTT's (#844) and
+ * the AGR's (#846). `unreachable` counts the sheets neither answered for.
+ */
+export async function fetchPoolSheetLineups(
+  published: Pick<PublishedPoolResults, 'ffttFixtures' | 'agrFixtures'>,
+  data: SheetLineupData & Pick<PoolResultsData, 'groups' | 'divisions' | 'matchDays' | 'clubs'> & {
+    games: PoolResultsData['games']
+    teams: (SheetLineupData['teams'][number] & PoolResultsData['teams'][number])[]
+  },
+  manages: (teamId: string) => boolean,
+  fetchers: Pick<ResultsFetchers, 'fftt' | 'agrSheet'>,
+): Promise<{ lines: SheetLineupLine[]; unreachable: number }> {
+  const [fftt, agr] = await Promise.all([
+    fetchSheetLineups(published.ffttFixtures, data, manages, fetchers.fftt),
+    fetchAgrSheetLineups(published.agrFixtures, data, manages, fetchers.agrSheet),
+  ])
+  return { lines: [...fftt.lines, ...agr.lines], unreachable: fftt.unreachable + agr.unreachable }
 }
 
 // ---------------------------------------------------------------------------

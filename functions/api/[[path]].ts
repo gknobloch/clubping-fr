@@ -19,6 +19,7 @@ import { UNNAMED_HALL } from '../../src/lib/address'
 import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
 import { holdsPublishedGame, placeMissingGame } from '../../src/lib/missingPoolGames'
 import { fetchAgrPageDirect, isAgrPoolRef } from '../../src/lib/agrResults'
+import { fetchAgrSheetDirect, isAgrSheetRef } from '../../src/lib/agrGameSheet'
 import {
   fixtureOverride, mayAnswerOnFixture, mayManageTeam,
   type AuthorityPlayer, type AuthorityTeam, type AuthorityViewer,
@@ -7255,6 +7256,24 @@ app.post('/agr-results', async (c) => {
   const b = await c.req.json<{ pool?: unknown }>().catch(() => null)
   if (!b || !(b.pool === null || isAgrPoolRef(b.pool))) return c.json({ error: 'invalid_params' }, 400)
   const html = await fetchAgrPageDirect(b.pool)
+  if (html === null) return c.json({ error: 'unreachable' }, 502)
+  return c.json({ html })
+})
+
+/**
+ * Relay the AGR Haut-Rhin's consultation menu (`{ rencontre: null }`) or a
+ * rencontre's match sheet (#846), for the web — the app reads them directly.
+ * Only a selection `isAgrSheetRef` admits leaves here; the sheet's second
+ * step posts back the hidden form the AGR's first answer carried, read here
+ * from that answer (`fetchAgrSheetDirect`) — never one from the browser,
+ * which would hand a PHP-serialised row of our choosing to their server. The
+ * page is public and nothing is written: any session will do, as for
+ * `/agr-results`.
+ */
+app.post('/agr-sheet', async (c) => {
+  const b = await c.req.json<{ rencontre?: unknown }>().catch(() => null)
+  if (!b || !(b.rencontre === null || isAgrSheetRef(b.rencontre))) return c.json({ error: 'invalid_params' }, 400)
+  const html = await fetchAgrSheetDirect(b.rencontre)
   if (html === null) return c.json({ error: 'unreachable' }, 502)
   return c.json({ html })
 })

@@ -578,5 +578,51 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
       expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 })
       expect(fetchMock.mock.calls.every(([url]) => url.startsWith('https://agr-tt.fr/agrtt68/'))).toBe(true)
     })
+
+    // #846 — who played, from the AGR's own sheet: its consultation menu, a
+    // selection that answers with a hidden form, that form posted back.
+    describe('compositions from the AGR’s sheets (#846)', () => {
+      const results = '<table><tr><td id="cellule_titre_RESULTATS_Details">1ère Phase - <B>Journée 1</B></td></tr>' +
+        '<tr id="cellule_donnees_RESULTATS_Details"><td>RIXHEIM PPA 3</td><td>MULHOUSE TT 6</td><td>10 - 4</td></tr></table>'
+      // This poule's division has no phase number: the menu's « 999 », both phases.
+      const sheetMenu = '<a onClick="document.form_selection.secteur.value=\'99\';document.form_selection.phase.value=\'999\';' +
+        'document.form_selection.championnat.value=\'MESSIEURS\';document.form_selection.division.value=\'EXCELLENCE\';' +
+        'document.form_selection.poule.value=\'A\';document.form_selection.journee.value=\'1\';' +
+        'document.form_selection.rencontre.value=\'10-20\';document.form_selection.submit();">Rixheim ppa 3 contre Mulhouse tt 6</a>'
+      const selection = '<form method="post" name="a_afficher"><input type="hidden" name="tableau_infos_du_match" value="a%3A1%3A%7B%7D" />' +
+        '<input type="hidden" name="match" value="10_20;RIXHEIM PPA 3_MULHOUSE TT 6" />' +
+        '<input type="hidden" name="MATCH_A_CONSULTER" value="OUI" /></form>'
+      const row = (l: string, a: string, al: string, r: string, b: string, bl: string) =>
+        `<tr id="lettres_joueurs"><td>${l}</td><td>${a}</td><td>50</td><td>${al}</td><td></td><td>${r}</td><td>${b}</td><td>50</td><td>${bl}</td></tr>`
+      // Mulhouse on the left; the AGR spells Dubois otherwise, and prints his AGR licence.
+      const gameSheet = '<td id="titre_equipes">EQUIPE : MULHOUSE TT 6</td><td id="titre_equipes">EQUIPE : RIXHEIM PPA 3</td>' +
+        row('A', 'UN ALAIN', '700101', 'U', 'MARTIN BO', '700001') +
+        row('B', 'DEUX BRUNO', '700102', 'V', 'DUBOYS LOU', '700002')
+      let fetchMock: jest.Mock
+
+      beforeEach(() => {
+        mockAuth.user = asUser(captain)
+        mockData.setGameSelection.mockClear()
+        mockData.players = [captain, { ...teammate, licences: [{ federationId: 'agr', number: '700002' }] }]
+        fetchMock = jest.fn(async (url: string, init?: { method?: string; body?: string }) => {
+          const body = url.endsWith('Classement.php')
+            ? init?.method === 'POST' ? results : menu
+            : !init?.body ? sheetMenu : init.body.includes('MATCH_A_CONSULTER') ? gameSheet : selection
+          return { ok: true, text: async () => body }
+        })
+        global.fetch = fetchMock as never
+      })
+      afterEach(() => { mockData.players = [captain, teammate] })
+
+      it('fills an empty line-up, a player found by his AGR licence', async () => {
+        render(<TeamDetailScreen />)
+        fireEvent.press(screen.getByTestId('pool-standings-import'))
+        await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
+          .toBe('1 composition remplie d’après la feuille de match.'))
+        expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'])
+        expect(fetchMock.mock.calls.every(([url]) => url.startsWith('https://agr-tt.fr/agrtt68/'))).toBe(true)
+        expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('consultation.php'))).toHaveLength(3)
+      })
+    })
   })
 })

@@ -74,7 +74,7 @@ export interface AgrPoolRef {
   poule: string
 }
 
-const FORM_FIELDS = ['secteur', 'phase', 'championnat', 'division', 'poule'] as const
+export const FORM_FIELDS = ['secteur', 'phase', 'championnat', 'division', 'poule'] as const
 
 /** Every poule's page the menu links to, in its order. */
 export function parseAgrResultsMenu(html: string): AgrPoolRef[] {
@@ -95,7 +95,7 @@ export function parseAgrResultsMenu(html: string): AgrPoolRef[] {
 // What a relayed form may carry. The API sends nothing else to the AGR:
 // digits, a capitalised name, a letter. Accents are spelled out by the site
 // itself (« PROMOTION EXCELLENCE »), and a quote has no business in a form.
-const FIELD_PATTERNS: Record<keyof AgrPoolRef, RegExp> = {
+export const FIELD_PATTERNS: Record<keyof AgrPoolRef, RegExp> = {
   secteur: /^\d{1,3}$/,
   phase: /^\d{1,3}$/,
   championnat: /^[A-Z][A-Z ]{0,29}$/,
@@ -198,11 +198,12 @@ function decodeEntities(s: string): string {
 }
 
 /** A cell's text: tags out, entities decoded, spaces collapsed. */
-function cellText(html: string): string {
+export function cellText(html: string): string {
   return decodeEntities(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim()
 }
 
-function cells(rowHtml: string): string[] {
+/** A row's cells, as text. */
+export function cells(rowHtml: string): string[] {
   return [...rowHtml.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => cellText(m[1]))
 }
 
@@ -395,11 +396,18 @@ export async function fetchAgrPublished(
   groupIds: string[],
   data: AgrResultsData,
   fetchPage: AgrFetchPage,
-): Promise<{ results: { gameId: string; score: GameScore }[]; missing: MissingPoolGame[] } | null> {
+): Promise<{
+  results: { gameId: string; score: GameScore }[]
+  missing: MissingPoolGame[]
+  /** The rencontres matched to our games, by poule: whose sheets say who played (#846). */
+  fixtures: (AgrFixtureMatch & { groupId: string })[]
+} | null> {
   const byGroup = await fetchAgrResultFixtures(groupIds, data, fetchPage)
   if (!byGroup) return null
   return {
     results: groupIds.flatMap((groupId) => matchAgrResults(byGroup.get(groupId) ?? [], { ...data, groupId })),
+    fixtures: groupIds.flatMap((groupId) =>
+      matchAgrFixtures(byGroup.get(groupId) ?? [], { ...data, groupId }).map((m) => ({ ...m, groupId }))),
     missing: groupIds.flatMap((groupId) => missingAgrGames(byGroup.get(groupId) ?? [],
       { ...data, groupId, poolTeamIds: poolTeamIds(groupId, data) })),
   }

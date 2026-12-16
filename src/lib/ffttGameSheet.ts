@@ -20,6 +20,8 @@
 
 import type { Club, Division, Game, Group, MatchDay, Player, Team } from '../types'
 import { parseFlatXmlRecords } from './ffttPlayers'
+import { licenceOf } from './licences'
+import type { FfttGameSheet, SheetGame, SheetPlayer, SheetSide } from './gameSheetTypes'
 import { fetchFfttResultFixtures, ffttResultsTargets, matchFfttFixtures, type FfttResultFixture } from './ffttResults'
 
 const SHEET_URL = 'https://fftt.dafunker.com/v1/proxy/xml_chp_renc.php'
@@ -33,32 +35,7 @@ export function dafunkerGameSheetUrl(rencId: string): string {
 // Parsing
 // ---------------------------------------------------------------------------
 
-export interface SheetPlayer {
-  /** As printed: « LOTZ Enzo », surname in capitals first. */
-  name: string
-  /** « M 1607pts » → 1607; null when the sheet prints none. */
-  points: number | null
-}
-
-export interface SheetSide {
-  teamName: string
-  score: number | null
-  players: SheetPlayer[]
-}
-
-/** One game of the rencontre: a single (one name a side) or a double (two). */
-export interface SheetGame {
-  a: string[]
-  b: string[]
-  winner: 'a' | 'b' | null
-}
-
-/** The sheet as the FFTT prints it, side A first — which is not the home side. */
-export interface FfttGameSheet {
-  a: SheetSide
-  b: SheetSide
-  games: SheetGame[]
-}
+export type { FfttGameSheet, SheetGame, SheetPlayer, SheetSide } from './gameSheetTypes'
 
 /** The scanner does not know CDATA; dafunker wraps some leaves in it. */
 function unwrapCdata(xml: string): string {
@@ -157,7 +134,7 @@ function played(side: SheetSide, games: SheetGame[], letter: 'a' | 'b'): PlayedS
  */
 export function orientGameSheet(
   sheet: FfttGameSheet,
-  fixture: Pick<FfttResultFixture, 'home' | 'away'>,
+  fixture: { home: { teamName: string }; away: { teamName: string } },
   flipped: boolean,
 ): PlayedGame | null {
   const home = teamKey(fixture.home.teamName)
@@ -239,17 +216,32 @@ export interface SheetPlayerMatch extends PlayedPlayer {
   ambiguous: boolean
 }
 
+/** A member as a sheet's player is looked for: by name, and by licence where the sheet prints one. */
+export type SheetMember = Pick<Player, 'id' | 'firstName' | 'lastName'> & Partial<Pick<Player, 'licenseNumber' | 'licences'>>
+
+const licenceKey = (n: string) => n.replace(/\D/g, '').replace(/^0+/, '')
+
 /**
- * Each of a side's players among the club's members, by name. Two members of
- * one name are told apart only by the line-up or the squad holding exactly
- * one of them (`prefer`); otherwise the line stays a question.
+ * Each of a side's players among the club's members. A licence the sheet
+ * prints (the AGR's, #846) is the member who holds it in `licenceFederation`
+ * — the AGR writes « Rambeaux » where the FFTT wrote « Rambeau » (#733), and
+ * a licence does not care. Otherwise, or when no member holds it, by name.
+ * Two members of one name are told apart only by the line-up or the squad
+ * holding exactly one of them (`prefer`); otherwise the line stays a
+ * question.
  */
 export function matchSheetPlayers(
   side: PlayedSide,
-  members: Pick<Player, 'id' | 'firstName' | 'lastName'>[],
+  members: SheetMember[],
   prefer: ReadonlySet<string> = new Set(),
+  licenceFederation?: string,
 ): SheetPlayerMatch[] {
   return side.players.map((p) => {
+    const licence = p.licence ? licenceKey(p.licence) : ''
+    if (licence && licenceFederation) {
+      const holders = members.filter((m) => licenceKey(licenceOf(m, licenceFederation)) === licence)
+      if (holders.length === 1) return { ...p, playerId: holders[0].id, ambiguous: false }
+    }
     const key = sheetNameKey(p.name)
     const same = members.filter((m) => sheetNameKey(`${m.firstName} ${m.lastName}`) === key)
     const preferred = same.filter((m) => prefer.has(m.id))
@@ -367,17 +359,25 @@ export interface SheetLineupLine {
 export interface SheetLineupData {
   games: Pick<Game, 'id' | 'homeTeamId' | 'awayTeamId'>[]
   teams: Pick<Team, 'id' | 'clubId' | 'playerIds'>[]
-  players: Pick<Player, 'id' | 'firstName' | 'lastName' | 'clubId'>[]
+  players: (SheetMember & Pick<Player, 'clubId'>)[]
   gameSelections: { gameId: string; teamId: string; playerIds: string[] }[]
+}
+
+/** A sheet, oriented on one of our games. */
+export interface GameSheetOf {
+  gameId: string
+  played: PlayedGame
+  /** The federation whose licences the sheet prints (the AGR's), if any. */
+  licenceFederation?: string
 }
 
 /** Each sheet against the line-ups of the sides `manages` admits. */
 export function sheetLineupLines(
-  sheets: { gameId: string; played: PlayedGame }[],
+  sheets: GameSheetOf[],
   data: SheetLineupData,
   manages: (teamId: string) => boolean,
 ): SheetLineupLine[] {
-  return sheets.flatMap(({ gameId, played: sides }) => {
+  return sheets.flatMap(({ gameId, played: sides, licenceFederation }) => {
     const game = data.games.find((g) => g.id === gameId)
     if (!game) return []
     return ([[game.homeTeamId, sides.home], [game.awayTeamId, sides.away]] as const).flatMap(([teamId, side]) => {
@@ -385,7 +385,7 @@ export function sheetLineupLines(
       if (!team || !manages(team.id)) return []
       const current = data.gameSelections.find((s) => s.gameId === gameId && s.teamId === teamId)?.playerIds ?? []
       const members = data.players.filter((p) => p.clubId === team.clubId)
-      const matches = matchSheetPlayers(side, members, new Set([...current, ...team.playerIds]))
+      const matches = matchSheetPlayers(side, members, new Set([...current, ...team.playerIds]), licenceFederation)
       const check = checkLineup(matches, current)
       // The extras of a line-up may be the very names the sheet prints and no
       // member answers to: as many extras as unknown names is not a difference
