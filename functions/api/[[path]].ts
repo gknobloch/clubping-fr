@@ -16,7 +16,8 @@ import { groupNameTaken, normalizeGroupName } from '../../src/lib/memberGroups'
 import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEventUid } from '../../src/lib/trainings'
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
-import { isScoreValue, mayEnterPoolScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
+import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
+import { holdsPublishedGame, placeMissingGame } from '../../src/lib/missingPoolGames'
 import { fetchAgrPageDirect, isAgrPoolRef } from '../../src/lib/agrResults'
 import {
   fixtureOverride, mayAnswerOnFixture, mayManageTeam,
@@ -7103,6 +7104,141 @@ app.post('/games/:id/score', async (c) => {
   await c.env.DB.prepare('UPDATE games SET home_score = ?, away_score = ? WHERE id = ?')
     .bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, id).run()
   return c.json({ ok: true })
+})
+
+/**
+ * Create the played rencontres a results import found missing (#840): a
+ * poule's calendar imported for one team (#287) holds none of its other
+ * fixtures, and its standings (#806) then count one rencontre per opponent.
+ *
+ * Under the rule of the results import (`mayImportPoolResults`), not that of
+ * `POST /games` — which wants an administrator of one of the two clubs: here
+ * neither is the viewer's, and it is the captain of another team of the poule
+ * who imports. So: a poule whose results are published, and the viewer runs
+ * one of its teams. Both sides must be teams of the poule (its composition or
+ * `teams.group_id`); a rencontre we hold on that journée, either way round, is
+ * left alone; a journée is created only with a date. A score is written with
+ * the fixture only if it holds the division's total (#801) — the score route's
+ * net, cast here before anything is written. All or nothing, one batch.
+ *
+ * `{ games: [{ round, homeTeamId, awayTeamId, date, sourceGameId, score }] }`
+ * → the journées and games created.
+ */
+app.post('/groups/:groupId/published-games', async (c) => {
+  const groupId = c.req.param('groupId')
+  const b = await c.req.json<{ games?: unknown }>().catch(() => null)
+  type Item = {
+    round: number; homeTeamId: string; awayTeamId: string
+    date: string | null; sourceGameId: string | null; score: { home: number; away: number } | null
+  }
+  const isItem = (v: unknown): v is Item => {
+    if (!v || typeof v !== 'object') return false
+    const o = v as Record<string, unknown>
+    const score = o.score as Record<string, unknown> | null | undefined
+    return Number.isInteger(o.round) && (o.round as number) >= 1 && (o.round as number) <= 99
+      && typeof o.homeTeamId === 'string' && typeof o.awayTeamId === 'string' && o.homeTeamId !== o.awayTeamId
+      && (o.date === null || isIsoDate(o.date))
+      && (o.sourceGameId === null || (typeof o.sourceGameId === 'string' && /^[\w-]{1,32}$/.test(o.sourceGameId)))
+      && (score === null || (!!score && typeof score === 'object' && isScoreValue(score.home) && isScoreValue(score.away)))
+  }
+  const items = Array.isArray(b?.games) && b.games.length > 0 && b.games.length <= 200 && b.games.every(isItem)
+    ? b.games as Item[] : null
+  if (!items) return c.json({ error: 'invalid_params' }, 400)
+
+  const db = c.env.DB
+  const pool = await db.prepare(
+    `SELECT gr.team_ids AS team_ids, d.players_per_game AS players_per_game,
+            coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id
+       FROM groups gr
+       LEFT JOIN divisions d ON d.id = gr.division_id
+       LEFT JOIN competitions co ON co.id = d.competition_id
+      WHERE gr.id = ?`,
+  ).bind(groupId).first<{ team_ids: string | null; players_per_game: number | null; federation_id: string; organization_id: string | null }>()
+  if (!pool) return c.json(notFound, 404)
+  if (!publishesPoolResults(pool.federation_id, pool.organization_id)) return c.json(notAllowed, 403)
+
+  const composition = jsonParseIds(pool.team_ids)
+  const teamRows = (await db.prepare(
+    `SELECT id, club_id, captain_id, group_id, is_archived, default_day FROM teams
+      WHERE group_id = ? OR id IN (SELECT value FROM json_each(?))`,
+  ).bind(groupId, JSON.stringify(composition)).all<{
+    id: string; club_id: string; captain_id: string | null; group_id: string | null; is_archived: number; default_day: string | null
+  }>()).results
+  const viewer = authorityViewer(c)
+  if (viewer) {
+    const running = teamRows
+      .filter((t) => t.group_id === groupId && !t.is_archived)
+      .map((t) => ({ id: t.id, clubId: t.club_id, captainId: t.captain_id ?? '' }))
+    if (!mayEnterScore(viewer, running)) return c.json(notAllowed, 403)
+  }
+  const poolTeams = new Map(teamRows.map((t) => [t.id, t]))
+  const total = scoreTotalFor(pool.players_per_game)
+  if (items.some((i) => !poolTeams.has(i.homeTeamId) || !poolTeams.has(i.awayTeamId))) {
+    return c.json({ error: 'not_in_pool' }, 400)
+  }
+  if (items.some((i) => i.score && !scoreFitsTotal(i.score, total))) return c.json({ error: 'score_total', total }, 400)
+
+  const matchDays = (await db.prepare('SELECT id, group_id, number, date FROM match_days WHERE group_id = ?')
+    .bind(groupId).all<{ id: string; group_id: string; number: number; date: string }>()).results
+    .map((m) => ({ id: m.id, groupId: m.group_id, number: m.number, date: m.date }))
+  const games = (await db.prepare(
+    `SELECT g.match_day_id, g.home_team_id, g.away_team_id, g.game_id FROM games g
+       JOIN match_days m ON m.id = g.match_day_id WHERE m.group_id = ?`,
+  ).bind(groupId).all<{ match_day_id: string; home_team_id: string; away_team_id: string; game_id: string | null }>()).results
+    .map((g) => ({ matchDayId: g.match_day_id, homeTeamId: g.home_team_id, awayTeamId: g.away_team_id, gameId: g.game_id }))
+
+  const createdMatchDays: { id: string; groupId: string; number: number; date: string }[] = []
+  const createdGames: {
+    id: string; matchDayId: string; homeTeamId: string; awayTeamId: string; date: string | null
+    gameId: string | null; source: string | null; score: Item['score']
+  }[] = []
+  for (const item of items) {
+    const missing = { ...item, groupId }
+    if (holdsPublishedGame(missing, { matchDays, games })) continue
+    const place = placeMissingGame(missing, matchDays)
+    // A played rencontre's date, moved back to its home team's day as every
+    // FFTT import does (#287).
+    const date = item.date ? homeGameDate(item.date, poolTeams.get(item.homeTeamId)?.default_day ?? undefined) : null
+    if (place.createsMatchDay) {
+      if (!date) return c.json({ error: 'invalid_params' }, 400)
+      const md = { id: place.matchDayId, groupId, number: item.round, date }
+      matchDays.push(md)
+      createdMatchDays.push(md)
+    }
+    games.push({ matchDayId: place.matchDayId, homeTeamId: item.homeTeamId, awayTeamId: item.awayTeamId, gameId: item.sourceGameId })
+    createdGames.push({
+      id: place.gameId, matchDayId: place.matchDayId, homeTeamId: item.homeTeamId, awayTeamId: item.awayTeamId,
+      date, gameId: item.sourceGameId, source: item.sourceGameId ? 'fftt' : null, score: item.score,
+    })
+  }
+  const touched = [...new Set(createdGames.map((g) => g.matchDayId))]
+  if (createdGames.length) {
+    await db.batch([
+      ...createdMatchDays.map((m) => db.prepare('INSERT OR IGNORE INTO match_days (id, group_id, number, date) VALUES (?, ?, ?, ?)')
+        .bind(m.id, m.groupId, m.number, m.date)),
+      ...createdGames.map((g) => db.prepare(
+        `INSERT OR IGNORE INTO games (id, match_day_id, home_team_id, away_team_id, time, date, game_id, source, home_score, away_score)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+      ).bind(g.id, g.matchDayId, g.homeTeamId, g.awayTeamId, g.date, g.gameId, g.source,
+        g.score?.home ?? null, g.score?.away ?? null)),
+      ...touched.map((id) => matchDayDateRecomputeStmt(db, id)),
+    ])
+  }
+  const freshMatchDays = touched.length
+    ? (await db.prepare(`SELECT id, group_id, number, date FROM match_days WHERE id IN (${touched.map(() => '?').join(',')})`)
+        .bind(...touched).all<{ id: string; group_id: string; number: number; date: string }>()).results
+        .map((m) => ({ id: m.id, groupId: m.group_id, number: m.number, date: m.date }))
+    : []
+  return c.json({
+    matchDays: freshMatchDays,
+    createdMatchDayIds: createdMatchDays.map((m) => m.id),
+    games: createdGames.map((g) => ({
+      id: g.id, matchDayId: g.matchDayId, homeTeamId: g.homeTeamId, awayTeamId: g.awayTeamId,
+      ...(g.date ? { date: g.date } : {}), ...(g.gameId ? { gameId: g.gameId } : {}),
+      ...(g.source ? { source: g.source } : {}),
+      ...(g.score ? { homeScore: g.score.home, awayScore: g.score.away } : {}),
+    })),
+  })
 })
 
 /**

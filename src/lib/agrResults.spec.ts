@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  AGR_68_RESULTS_URL, agrPoolRefFor, agrResultsFormBody, agrTeamName, fetchAgrPageDirect, fetchAgrResults,
+  AGR_68_RESULTS_URL, agrPoolRefFor, agrResultsFormBody, agrTeamName, fetchAgrPageDirect, fetchAgrPublished, fetchAgrResults,
   isAgrPoolRef, isAgrResultsGroup, matchAgrResults, parseAgrResultsMenu, parseAgrResultsPage,
   type AgrPoolRef,
 } from './agrResults'
@@ -209,6 +209,26 @@ describe('fetchAgrResults', () => {
 
   it('is empty for a poule whose page does not answer, once the menu has', async () => {
     expect(await fetchAgrResults(['g-exc'], ctx, async (ref) => ref === null ? RESULTS_MENU : null)).toEqual([])
+  })
+})
+
+// #840 — a played rencontre of two of the poule's teams that we do not hold.
+describe('fetchAgrPublished', () => {
+  const fetchPage = async (ref: AgrPoolRef | null) => ref === null ? RESULTS_MENU : EXCELLENCE_A_PHASE_1
+
+  it('lists the poule’s played rencontres we lack, on a journée the poule has', async () => {
+    const published = await fetchAgrPublished(['g-exc'], ctx, fetchPage)
+    // Journée 2: Riedisheim 1 – Baldersheim 1, 3-11. Journées 3 to 5 have no
+    // row of ours, and the AGR's page gives no date to create one with.
+    expect(published?.missing).toEqual([{
+      groupId: 'g-exc', round: 2, homeTeamId: 'riedi-1', awayTeamId: 'bald-1',
+      date: null, sourceGameId: null, score: { home: 3, away: 11 },
+    }])
+  })
+
+  it('never a team outside the poule: its other clubs are the calendar import’s', async () => {
+    const published = await fetchAgrPublished(['g-exc'], ctx, fetchPage)
+    expect(published?.missing.every((m) => ['landser-1', 'bald-1', 'riedi-1'].includes(m.homeTeamId))).toBe(true)
   })
 })
 

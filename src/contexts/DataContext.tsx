@@ -83,7 +83,10 @@ import { divisionPoolsQuery, parseDivisionPools, selectPoolForGroup, type FfttDi
 import {
   dafunkerClubTeamsUrl, dafunkerResultsUrl, parseDafunkerClubTeamsXml, parseDafunkerResultsXml,
 } from '@/lib/ffttGamesXml'
-import { fetchPoolResults as fetchPoolResultsFrom, type PoolGameResult } from '@/lib/poolResults'
+import {
+  fetchPoolResults as fetchPoolResultsFrom, fetchPublishedPoolResults as fetchPublishedPoolResultsFrom,
+  type MissingGameLine, type PoolGameResult, type PublishedPoolResults,
+} from '@/lib/poolResults'
 import type { AgrPoolRef } from '@/lib/agrResults'
 import { deriveMatchDayDate } from '@/lib/matchdays'
 import { withScore, type GameScore } from '@/lib/gameScore'
@@ -633,6 +636,16 @@ interface DataContextValue extends DataState {
    * Writes nothing — a result is written by `setGameScore`.
    */
   fetchPoolResults: (groupIds: string[]) => Promise<PoolGameResult[] | null>
+  /** `fetchPoolResults`, and the played rencontres the sources publish that we lack (#840). */
+  fetchPublishedPoolResults: (groupIds: string[]) => Promise<PublishedPoolResults | null>
+  /**
+   * Create the rencontres a results import found missing (#840), with their
+   * score — `POST /groups/:id/published-games`, one call per poule. Awaited,
+   * not optimistic: it writes calendar rows the screen does not hold yet, and
+   * « 3 rencontres ajoutées » must not be said of writes that never landed.
+   * Resolves to how many were created; null if a poule's write failed.
+   */
+  createPublishedGames: (lines: MissingGameLine[]) => Promise<number | null>
   /** Preview a division's FFTT groups/pools (#237); null on failure. */
   fetchGroupsPreview: (divisionId: string) => Promise<FfttGroupsPreview | null>
   /** Import a division's FFTT groups not already present locally. */
@@ -1292,6 +1305,61 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       ),
     [groups, teams, clubs, divisions, competitions, matchDays, games],
   )
+
+  const fetchPublishedPoolResults = useCallback(
+    (groupIds: string[]): Promise<PublishedPoolResults | null> =>
+      fetchPublishedPoolResultsFrom(
+        groupIds,
+        { groups, divisions, competitions, matchDays, games, teams, clubs },
+        { fftt: fetchTextFromBrowser, agr: fetchAgrPageThroughApi },
+      ),
+    [groups, teams, clubs, divisions, competitions, matchDays, games],
+  )
+
+  const createPublishedGames = useCallback(async (lines: MissingGameLine[]): Promise<number | null> => {
+    const addRows = (newMatchDays: MatchDay[], newGames: Game[]) => {
+      setMatchDays((prev) => [
+        ...prev.map((m) => newMatchDays.find((n) => n.id === m.id) ?? m),
+        ...newMatchDays.filter((n) => !prev.some((m) => m.id === n.id)),
+      ])
+      setGames((prev) => [...prev, ...newGames.filter((n) => !prev.some((g) => g.id === n.id))])
+    }
+    if (!persist) {
+      // No backend (tests, `npm run dev`): the same rows, derived here.
+      addRows(
+        lines.filter((l) => l.createsMatchDay).map((l) => ({
+          id: l.matchDayId, groupId: l.missing.groupId, number: l.missing.round, date: l.missing.date ?? '',
+        })),
+        lines.map((l) => withScore<Game>({
+          id: l.gameId, matchDayId: l.matchDayId, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
+          ...(l.missing.date ? { date: l.missing.date } : {}),
+          ...(l.missing.sourceGameId ? { gameId: l.missing.sourceGameId, source: 'fftt' as const } : {}),
+        }, l.score)),
+      )
+      return lines.length
+    }
+    let created = 0
+    for (const groupId of [...new Set(lines.map((l) => l.missing.groupId))]) {
+      const body = {
+        games: lines.filter((l) => l.missing.groupId === groupId).map((l) => ({
+          round: l.missing.round, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
+          date: l.missing.date, sourceGameId: l.missing.sourceGameId, score: l.score,
+        })),
+      }
+      try {
+        const r = await fetch(`/api/groups/${encodeURIComponent(groupId)}/published-games`, {
+          method: 'POST', headers: authHeaders(), body: JSON.stringify(body),
+        })
+        if (!r.ok) return null
+        const res = (await r.json()) as { matchDays: MatchDay[]; games: Game[] }
+        addRows(res.matchDays, res.games)
+        created += res.games.length
+      } catch {
+        return null
+      }
+    }
+    return created
+  }, [persist])
 
   // An opponent's hall, from FFTT (#613). Awaited rather than optimistic: the
   // API only fills a blank, and a refusal (a club that already has an address,
@@ -2822,6 +2890,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       importFfttTeams,
       fetchGamesPreview,
       fetchPoolResults,
+      fetchPublishedPoolResults,
+      createPublishedGames,
       importFfttGames,
       fetchGroupsPreview,
       importFfttGroups,
@@ -2903,7 +2973,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       updateClub, addProfileInClub, fetchDelegations, addDelegate, removeDelegate, addressToDelegate, mergePeople, deleteUnusedProfile, archiveClub, deleteClub, mergeClubs, setClubAffiliation, removeClubAffiliation, addClubAddress, fillMissingClubVenues, updateClubAddress, deleteClubAddress,
       setClubLogo, removeClubLogo, addClubChannel, updateClubChannel, deleteClubChannel, reorderClubChannels,
       updateSeason, archiveSeason, deleteSeason, checkFfttSeason, importFfttSeason,
-      fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchPoolResults, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
+      fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchPoolResults, fetchPublishedPoolResults, createPublishedGames, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
       addClub, addSeason, addPhase, addDivision, addGroup, addTeam,
       moveDivisionUp, moveDivisionDown,
       users, updatePlayer, addPlayer, addClubAdmin, removeClubAdmin,

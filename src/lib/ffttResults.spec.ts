@@ -51,6 +51,10 @@ describe('parseDafunkerResultFixtures', () => {
     })
   })
 
+  it('reads its date, the actual one first (#840)', () => {
+    expect(fixtures[0].date).toBe('2026-09-20')
+  })
+
   it('reads the score home first, from scorea / scoreb', () => {
     expect(fixtures[0].score).toEqual({ home: 10, away: 4 })
   })

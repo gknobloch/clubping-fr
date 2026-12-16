@@ -4,8 +4,8 @@ import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import {
-  RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, poolResultLines, resultsSourceSubject,
-  type PoolResultLine, type ResultsSource,
+  RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, mayImportPoolResults, missingGameLines, poolResultLines,
+  resultsSourceSubject, type MissingGameLine, type PoolResultLine, type ResultsSource,
 } from '@/lib/poolResults'
 import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
@@ -14,8 +14,9 @@ import type { Game } from '@/types'
 type State =
   | { phase: 'loading' }
   | { phase: 'unreachable' }
-  | { phase: 'review'; lines: PoolResultLine<Game>[] }
-  | { phase: 'done'; written: number }
+  | { phase: 'review' | 'saving'; lines: PoolResultLine<Game>[]; missing: MissingGameLine[] }
+  | { phase: 'done'; written: number; created: number }
+  | { phase: 'failed'; written: number }
 
 /**
  * « Résultats FFTT » (#804) or « Résultats AGR » (#831), on Journées and under
@@ -31,6 +32,12 @@ type State =
  * captain of a poule whose results are published may write them
  * (`mayEnterPoolScore`). Each result is written by `setGameScore`, i.e.
  * `POST /games/:id/score`, which checks the rule and the total again.
+ *
+ * And the rencontres it publishes that we do not hold (#840): a calendar
+ * imported for one team (#287) leaves the poule's others out, and its
+ * standings count nothing of them. They are listed apart, and created with
+ * their score (`POST /groups/:id/published-games`) — without it when it does
+ * not make the division's total, to be typed by hand.
  */
 export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   /** Who publishes these poules' results — one source for all of them. */
@@ -41,7 +48,10 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   onClose: () => void
 }) {
   const { user } = useAuth()
-  const { games, teams, clubs, matchDays, groups, divisions, fetchPoolResults, setGameScore } = useAppData()
+  const {
+    games, teams, clubs, matchDays, groups, divisions, competitions,
+    fetchPublishedPoolResults, setGameScore, createPublishedGames,
+  } = useAppData()
   const titleId = useId()
   const [state, setState] = useState<State>({ phase: 'loading' })
   const [replace, setReplace] = useState(false)
@@ -50,9 +60,10 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   // admin's eyes because a score they just wrote re-rendered the page.
   useEffect(() => {
     let cancelled = false
-    fetchPoolResults(groupIds).then((results) => {
+    fetchPublishedPoolResults(groupIds).then((published) => {
       if (cancelled) return
-      if (!results) return setState({ phase: 'unreachable' })
+      if (!published) return setState({ phase: 'unreachable' })
+      const { results } = published
       const groupOf = new Map(matchDays.map((m) => [m.id, m.groupId]))
       const scorable = games.filter((g) => {
         const groupId = groupOf.get(g.matchDayId)
@@ -64,14 +75,22 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
         )
       })
       const lines = poolResultLines(results, scorable, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
-      setState({ phase: 'review', lines: sortLines(lines, matchDays) })
+      // Created under the rule of the import itself: a poule whose results are
+      // published, and one of whose teams the viewer runs.
+      const importable = new Set(groupIds.filter((id) =>
+        mayImportPoolResults(user, groups.find((g) => g.id === id), { teams, divisions, competitions })))
+      const missing = missingGameLines(published.missing.filter((m) => importable.has(m.groupId)), { matchDays, groups, divisions })
+        .sort((a, b) => a.missing.round - b.missing.round)
+      setState({ phase: 'review', lines: sortLines(lines, matchDays), missing })
     })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
   }, [])
 
+  const reviewing = state.phase === 'review' || state.phase === 'saving'
+  const missing = reviewing ? state.missing : []
   const of = useMemo(() => {
-    const lines = state.phase === 'review' ? state.lines : []
+    const lines = state.phase === 'review' || state.phase === 'saving' ? state.lines : []
     return {
       new: lines.filter((l) => l.status === 'new'),
       differs: lines.filter((l) => l.status === 'differs'),
@@ -80,6 +99,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
     }
   }, [state])
   const toWrite = [...of.new, ...(replace ? of.differs : [])]
+  const toImport = toWrite.length + missing.length
 
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
@@ -94,9 +114,18 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   const name = RESULTS_SOURCE_NAME[source]
   const who = RESULTS_SOURCE_ARTICLE[source]
 
-  const apply = () => {
+  const missingFixture = (line: MissingGameLine) =>
+    `J${line.missing.round} · ${nameOf(line.missing.homeTeamId)} - ${nameOf(line.missing.awayTeamId)}`
+
+  const apply = async () => {
+    if (state.phase !== 'review') return
     for (const line of toWrite) setGameScore(line.game.id, line.score)
-    setState({ phase: 'done', written: toWrite.length })
+    if (missing.length === 0) return setState({ phase: 'done', written: toWrite.length, created: 0 })
+    setState({ ...state, phase: 'saving' })
+    const created = await createPublishedGames(missing)
+    setState(created === null
+      ? { phase: 'failed', written: toWrite.length }
+      : { phase: 'done', written: toWrite.length, created })
   }
 
   return (
@@ -114,13 +143,27 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
           )}
           {state.phase === 'done' && (
             <p role="status">
-              {state.written === 1 ? '1 résultat importé.' : `${state.written} résultats importés.`}
+              {[
+                ...(state.written > 0 || state.created === 0
+                  ? [state.written === 1 ? '1 résultat importé.' : `${state.written} résultats importés.`]
+                  : []),
+                ...(state.created > 0
+                  ? [state.created === 1
+                    ? '1 rencontre ajoutée au calendrier.'
+                    : `${state.created} rencontres ajoutées au calendrier.`]
+                  : []),
+              ].join(' ')}
+            </p>
+          )}
+          {state.phase === 'failed' && (
+            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
+              Les rencontres absentes du calendrier n'ont pas pu être ajoutées. Réessayez plus tard.
             </p>
           )}
 
-          {state.phase === 'review' && (
+          {reviewing && (
             <>
-              {of.new.length === 0 && of.differs.length === 0 && (
+              {of.new.length === 0 && of.differs.length === 0 && missing.length === 0 && (
                 <p role="status">Aucun nouveau résultat publié par {who} pour ces poules.</p>
               )}
 
@@ -130,6 +173,35 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                     {of.new.length === 1 ? '1 résultat à ajouter' : `${of.new.length} résultats à ajouter`}
                   </h3>
                   <ResultList lines={of.new} fixture={fixture} />
+                </section>
+              )}
+
+              {missing.length > 0 && (
+                <section>
+                  <h3 className="font-semibold text-slate-900">
+                    {missing.length === 1
+                      ? '1 rencontre absente du calendrier'
+                      : `${missing.length} rencontres absentes du calendrier`}
+                  </h3>
+                  <p className="text-slate-500">
+                    Publiées par {who}, mais pas dans le calendrier de la poule : elles seront ajoutées avec leur résultat.
+                  </p>
+                  <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200">
+                    {missing.map((line) => (
+                      <li key={line.gameId} className="flex items-baseline justify-between gap-3 px-3 py-2">
+                        <span className="min-w-0">{missingFixture(line)}</span>
+                        <span className="shrink-0 text-right tabular-nums">
+                          {line.score
+                            ? <span className="font-semibold text-slate-900">{formatScore(line.score)}</span>
+                            : (
+                              <span className="text-slate-500">
+                                {formatScore(line.missing.score)} · sans résultat, à saisir à la main
+                              </span>
+                            )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </section>
               )}
 
@@ -169,11 +241,18 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
 
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button type="button" className={NEUTRAL_BUTTON_CLASS} onClick={onClose}>
-            {state.phase === 'review' && toWrite.length > 0 ? 'Annuler' : 'Fermer'}
+            {reviewing && toImport > 0 ? 'Annuler' : 'Fermer'}
           </button>
-          {state.phase === 'review' && toWrite.length > 0 && (
-            <button type="button" className={PRIMARY_BUTTON_CLASS} onClick={apply}>
-              {toWrite.length === 1 ? 'Importer 1 résultat' : `Importer ${toWrite.length} résultats`}
+          {reviewing && toImport > 0 && (
+            <button
+              type="button"
+              className={PRIMARY_BUTTON_CLASS}
+              onClick={() => void apply()}
+              disabled={state.phase === 'saving'}
+            >
+              {state.phase === 'saving'
+                ? 'Import…'
+                : toImport === 1 ? 'Importer 1 résultat' : `Importer ${toImport} résultats`}
             </button>
           )}
         </div>
