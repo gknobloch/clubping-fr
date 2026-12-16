@@ -60,7 +60,7 @@ describe('fetchPoolResults', () => {
   } as unknown as Parameters<typeof fetchPoolResults>[1]
 
   it('asks no source for a poule that has none, and says nobody answered', async () => {
-    const fetchers = { fftt: vi.fn(async () => null), agr: vi.fn(async () => null) }
+    const fetchers = { fftt: vi.fn(async () => null), agr: vi.fn(async () => null), agrSheet: vi.fn(async () => null) }
     expect(await fetchPoolResults(['g-br'], data, fetchers)).toBeNull()
     expect(fetchers.fftt).not.toHaveBeenCalled()
     expect(fetchers.agr).not.toHaveBeenCalled()

@@ -9,6 +9,7 @@ import {
 } from '@/mock/data'
 import type { Game } from '@/types'
 import { ETIVAL_1, RCS_2, RIXHEIM_1, ROSENAU_1, sheet, stubDafunker, tour } from '@/test/ffttResultsFixture'
+import { agrSheet, stubAgr } from '@/test/agrResultsFixture'
 
 // #804 — « Résultats FFTT » on Journées: every published result, reviewed
 // before anything is written, beside the scores typed by hand.
@@ -54,21 +55,28 @@ function Scores() {
   )
 }
 
-function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames) {
+function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames, { agr = false, players = mockPlayers } = {}) {
   authState.user = user
+  // The same poule, played in the AGR's Haut-Rhin (#831).
+  const divisions = agr
+    ? mockDivisions.map((d) => d.id === '198609' ? { ...d, competitionId: 'c-agr', organizationId: 'agr-68' } : d)
+    : mockDivisions
+  const competitions = agr
+    ? [...mockCompetitions, { id: 'c-agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 9, isArchived: false }]
+    : mockCompetitions
   return render(
     <MemoryRouter>
       <DataProvider initialData={{
-        divisions: mockDivisions, clubs: mockClubs, seasons: mockSeasons, phases: mockPhases,
-        competitions: mockCompetitions, competitionGroups: [], federations: [],
-        groups: mockGroups, teams: mockTeams, players: mockPlayers,
+        divisions, clubs: mockClubs, seasons: mockSeasons, phases: mockPhases,
+        competitions, competitionGroups: [], federations: [],
+        groups: mockGroups, teams: mockTeams, players,
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
         games, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
-        <ImportPoolResultsModal source="fftt" groupIds={['group-1']} context="Saison 2025/2026" onClose={() => {}} />
+        <ImportPoolResultsModal source={agr ? 'agr' : 'fftt'} groupIds={['group-1']} context="Saison 2025/2026" onClose={() => {}} />
         <Scores />
       </DataProvider>
     </MemoryRouter>,
@@ -207,5 +215,40 @@ describe('ImportPoolResultsModal — compositions from the sheets (#844)', () =>
     renderAs(mate)
     expect(await screen.findByText('Aucun nouveau résultat publié par la FFTT pour ces poules.')).toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('xml_chp_renc.php'))).toBe(false)
+  })
+})
+
+describe('ImportPoolResultsModal — compositions from the AGR’s sheets (#846)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  // Journée 3: RC Strasbourg 2 – Rixheim 1, 7-7 — the score we hold; g1-3 has no line-up.
+  const J3 = { round: 3, rencontre: '961-968', home: 'Rc strasbourg 2', away: 'Rixheim ppa 1', score: [7, 7] as [number, number] }
+  const SHEETS = {
+    '961-968': agrSheet(
+      { team: 'RC STRASBOURG 2', players: [['UN ALAIN', '900001']] },
+      // The AGR spells Lotz otherwise: his AGR licence says it is him.
+      { team: 'RIXHEIM PPA 1', players: [['SZULC JORIS', '900005'], ['LACH STEPHANE', '900003'], ['LOTS ENZO', '900004'], ['CANAQUE GREGORY', '']] },
+    ),
+  }
+  const players = mockPlayers.map((p) => p.id === 'p2-player-4' ? { ...p, licences: [{ federationId: 'agr', number: '900004' }] } : p)
+
+  it('fills an empty line-up from the AGR’s sheet, a player found by AGR licence or by name', async () => {
+    const fetchMock = stubAgr([J3], SHEETS)
+    renderAs(clubAdmin, fixtureGames, { agr: true, players })
+    const fill = await screen.findByRole('region', { name: 'Compositions à remplir' })
+    expect(fill).toHaveTextContent('J3 · RC Strasbourg 2 - PPA Rixheim 1')
+    expect(fill).toHaveTextContent('Joris Szulc, Stéphane Lach, Enzo Lotz, Grégory Canaque')
+    expect(fetchMock).toHaveBeenCalledWith('/api/agr-sheet', expect.objectContaining({ method: 'POST' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 1 composition' }))
+    expect(screen.getByRole('status')).toHaveTextContent('1 composition remplie d’après la feuille de match.')
+    expect(lineupOf('g1-3')).toBe('p2-player-5,p2-player-3,p2-player-4,p2-player-1')
+  })
+
+  it('reads no sheet for a member who runs no team', async () => {
+    const fetchMock = stubAgr([J3], SHEETS)
+    renderAs(mate, fixtureGames, { agr: true, players })
+    expect(await screen.findByText("Aucun nouveau résultat publié par l'AGR pour ces poules.")).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/agr-sheet'))).toBe(false)
   })
 })

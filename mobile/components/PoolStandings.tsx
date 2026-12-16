@@ -10,13 +10,13 @@ import { getTeamName } from '@/utils/roles'
 import { todayIso } from '@/utils/weeks'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import {
-  RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, fetchPublishedPoolResults, mayImportPoolResults, missingGameLines,
+  RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, fetchPoolSheetLineups, fetchPublishedPoolResults, mayImportPoolResults, missingGameLines,
   poolResultLines, resultsSourceOf, resultsSourceSubject, type PoolResultLine,
 } from '@shared/lib/poolResults'
 import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
 import { poolStandings, standingsFederationOf, standingsPointsNote } from '@shared/lib/poolStandings'
 import { poolTitle } from '@shared/lib/poolLabel'
-import { fetchSheetLineups, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
+import type { SheetLineupLine } from '@shared/lib/ffttGameSheet'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
 import type { Game } from '@shared/types'
 
@@ -31,7 +31,7 @@ type Import =
     /** Scores entered otherwise than the source's, shown until replaced. */
     differs: PoolResultLine<Game>[]
     replaced: number
-    /** Empty line-ups filled from the FFTT's sheets (#844). */
+    /** Empty line-ups filled from the sheets — the FFTT's (#844), the AGR's (#846). */
     lineupsFilled: number
     /** Line-ups that name others than the sheet, shown until replaced. */
     lineupDiffers: SheetLineupLine[]
@@ -58,7 +58,7 @@ type Import =
  * A rencontre the source publishes and we do not hold — a calendar imported
  * for one team (#287) — is added with its score (#840), and said.
  *
- * And who played (#844): the FFTT's sheet of each played rencontre of a team
+ * And who played: the sheet (FFTT #844, AGR #846) of each played rencontre of a team
  * the viewer runs fills its line-up when empty; a line-up naming others is
  * shown, and replaced only when asked — the scores' rule again.
  */
@@ -108,9 +108,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
       const team = teams.find((t) => t.id === teamId)
       return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(user, team)
     }
-    if (published.ffttFixtures.length) setFetch({ state: 'loading', step: 'sheets' })
-    const sheets = await fetchSheetLineups(
-      published.ffttFixtures, { games, teams, players, gameSelections }, manages, RESULTS_FETCHERS.fftt)
+    if (published.ffttFixtures.length || published.agrFixtures.length) setFetch({ state: 'loading', step: 'sheets' })
+    const sheets = await fetchPoolSheetLineups(
+      published, { groups, divisions, matchDays, games, teams, clubs, players, gameSelections }, manages, RESULTS_FETCHERS)
     const filled = sheets.lines.filter((l) => l.status === 'new')
     for (const line of filled) void setGameSelection(line.teamId, line.gameId, line.playedIds)
     setFetch({

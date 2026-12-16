@@ -9,17 +9,16 @@ import {
 } from '@/lib/poolResults'
 import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
-import { fetchTextFromBrowser } from '@/lib/ffttClient'
-import { fetchSheetLineups, sheetLineupsToWrite, type SheetLineupLine } from '@/lib/ffttGameSheet'
+import { sheetLineupsToWrite, type SheetLineupLine } from '@/lib/ffttGameSheet'
 import { mayManageTeam } from '@/lib/teamAuthority'
 import type { Game } from '@/types'
 
 interface Review {
   lines: PoolResultLine<Game>[]
   missing: MissingGameLine[]
-  /** The line-ups the FFTT's sheets say (#844), for the teams the viewer runs. */
+  /** The line-ups the sheets say (#844, #846), for the teams the viewer runs. */
   lineups: SheetLineupLine[]
-  /** Sheets dafunker did not answer for. */
+  /** Sheets the source did not answer for. */
   sheetsUnreachable: number
 }
 
@@ -51,10 +50,11 @@ type State =
  * their score (`POST /groups/:id/published-games`) — without it when it does
  * not make the division's total, to be typed by hand.
  *
- * And who played (#844): for the FFTT, the sheet of each played rencontre of
- * a team the viewer runs, against its line-up — the results' rule again: an
- * empty line-up is filled, a different one listed and replaced only when
- * asked, and a name no member of the club answers to is said.
+ * And who played: the sheet of each played rencontre of a team the viewer
+ * runs — the FFTT's (#844) or the AGR's (#846) — against its line-up. The
+ * results' rule again: an empty line-up is filled, a different one listed and
+ * replaced only when asked, and a name no member of the club answers to is
+ * said.
  */
 export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   /** Who publishes these poules' results — one source for all of them. */
@@ -66,8 +66,8 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
 }) {
   const { user } = useAuth()
   const {
-    games, teams, clubs, matchDays, groups, divisions, competitions, players, gameSelections,
-    fetchPublishedPoolResults, setGameScore, createPublishedGames, setGameSelection,
+    games, teams, clubs, matchDays, groups, divisions, competitions, players,
+    fetchPublishedPoolResults, fetchPoolSheetLineups, setGameScore, createPublishedGames, setGameSelection,
   } = useAppData()
   const titleId = useId()
   const [state, setState] = useState<State>({ phase: 'loading', step: 'results' })
@@ -106,8 +106,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
         return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(user, team)
       }
       setState({ phase: 'loading', step: 'sheets' })
-      const sheets = await fetchSheetLineups(
-        published.ffttFixtures, { games, teams, players, gameSelections }, manages, fetchTextFromBrowser)
+      const sheets = await fetchPoolSheetLineups(published, manages)
       if (cancelled) return
       setState({
         phase: 'review',

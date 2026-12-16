@@ -85,9 +85,12 @@ import {
 } from '@/lib/ffttGamesXml'
 import {
   fetchPoolResults as fetchPoolResultsFrom, fetchPublishedPoolResults as fetchPublishedPoolResultsFrom,
-  type MissingGameLine, type PoolGameResult, type PublishedPoolResults,
+  fetchPoolSheetLineups as fetchPoolSheetLineupsFrom,
+  type MissingGameLine, type PoolGameResult, type PublishedPoolResults, type ResultsFetchers,
 } from '@/lib/poolResults'
 import type { AgrPoolRef } from '@/lib/agrResults'
+import type { AgrSheetRef } from '@/lib/agrGameSheet'
+import type { SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
 import { withScore, type GameScore } from '@/lib/gameScore'
 import {
@@ -140,6 +143,27 @@ async function fetchAgrPageThroughApi(pool: AgrPoolRef | null): Promise<string |
   } catch {
     return null
   }
+}
+
+/**
+ * The AGR's consultation menu, or a rencontre's sheet, relayed by the API
+ * (#846) — which runs the sheet's two steps itself. `''` when the AGR has no
+ * sheet for it; null when unreachable.
+ */
+async function fetchAgrSheetThroughApi(rencontre: AgrSheetRef | null): Promise<string | null> {
+  try {
+    const r = await fetch('/api/agr-sheet', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ rencontre }) })
+    if (!r.ok) return null
+    const body = (await r.json()) as { html?: unknown }
+    return typeof body.html === 'string' ? body.html : null
+  } catch {
+    return null
+  }
+}
+
+/** How the web reads published results and sheets: the FFTT from the browser, the AGR through the API. */
+const RESULTS_FETCHERS: ResultsFetchers = {
+  fftt: fetchTextFromBrowser, agr: fetchAgrPageThroughApi, agrSheet: fetchAgrSheetThroughApi,
 }
 
 /** One contest in the FFTT competitions preview (GET /api/fftt/competitions-preview, #482). */
@@ -638,6 +662,15 @@ interface DataContextValue extends DataState {
   fetchPoolResults: (groupIds: string[]) => Promise<PoolGameResult[] | null>
   /** `fetchPoolResults`, and the played rencontres the sources publish that we lack (#840). */
   fetchPublishedPoolResults: (groupIds: string[]) => Promise<PublishedPoolResults | null>
+  /**
+   * The match sheets of published rencontres with a side `manages` admits,
+   * against our line-ups — the FFTT's (#844) and the AGR's (#846). Writes
+   * nothing: a line-up is written by `setGameSelection`.
+   */
+  fetchPoolSheetLineups: (
+    published: PublishedPoolResults,
+    manages: (teamId: string) => boolean,
+  ) => Promise<{ lines: SheetLineupLine[]; unreachable: number }>
   /**
    * Create the rencontres a results import found missing (#840), with their
    * score — `POST /groups/:id/published-games`, one call per poule. Awaited,
@@ -1301,7 +1334,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchPoolResultsFrom(
         groupIds,
         { groups, divisions, competitions, matchDays, games, teams, clubs },
-        { fftt: fetchTextFromBrowser, agr: fetchAgrPageThroughApi },
+        RESULTS_FETCHERS,
       ),
     [groups, teams, clubs, divisions, competitions, matchDays, games],
   )
@@ -1311,9 +1344,20 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchPublishedPoolResultsFrom(
         groupIds,
         { groups, divisions, competitions, matchDays, games, teams, clubs },
-        { fftt: fetchTextFromBrowser, agr: fetchAgrPageThroughApi },
+        RESULTS_FETCHERS,
       ),
     [groups, teams, clubs, divisions, competitions, matchDays, games],
+  )
+
+  const fetchPoolSheetLineups = useCallback(
+    (published: PublishedPoolResults, manages: (teamId: string) => boolean) =>
+      fetchPoolSheetLineupsFrom(
+        published,
+        { groups, divisions, matchDays, games, teams, clubs, players, gameSelections },
+        manages,
+        RESULTS_FETCHERS,
+      ),
+    [groups, divisions, matchDays, games, teams, clubs, players, gameSelections],
   )
 
   const createPublishedGames = useCallback(async (lines: MissingGameLine[]): Promise<number | null> => {
@@ -2891,6 +2935,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchGamesPreview,
       fetchPoolResults,
       fetchPublishedPoolResults,
+      fetchPoolSheetLineups,
       createPublishedGames,
       importFfttGames,
       fetchGroupsPreview,
@@ -2973,7 +3018,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       updateClub, addProfileInClub, fetchDelegations, addDelegate, removeDelegate, addressToDelegate, mergePeople, deleteUnusedProfile, archiveClub, deleteClub, mergeClubs, setClubAffiliation, removeClubAffiliation, addClubAddress, fillMissingClubVenues, updateClubAddress, deleteClubAddress,
       setClubLogo, removeClubLogo, addClubChannel, updateClubChannel, deleteClubChannel, reorderClubChannels,
       updateSeason, archiveSeason, deleteSeason, checkFfttSeason, importFfttSeason,
-      fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchPoolResults, fetchPublishedPoolResults, createPublishedGames, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
+      fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchPoolResults, fetchPublishedPoolResults, fetchPoolSheetLineups, createPublishedGames, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
       addClub, addSeason, addPhase, addDivision, addGroup, addTeam,
       moveDivisionUp, moveDivisionDown,
       users, updatePlayer, addPlayer, addClubAdmin, removeClubAdmin,
