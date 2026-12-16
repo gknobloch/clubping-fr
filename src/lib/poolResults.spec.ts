@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  fetchGameScore, fetchPoolResults, fetchScoreLabel, mayImportPoolResults, poolResultLines,
-  resultsFetchMessage, resultsGroupOf, resultsSourceOf,
+  fetchGameScore, fetchPlayedGameFrom, fetchPoolResults, fetchScoreLabel, mayImportPoolResults, playedGameMessage,
+  playedSheetLabel, poolResultLines, resultsFetchMessage, resultsGroupOf, resultsSourceOf, sheetLicenceFederation,
+  sheetPlayerRanking,
 } from './poolResults'
 import { publishesPoolResults } from './gameScore'
 
@@ -112,5 +113,36 @@ describe('« Récupérer depuis… »', () => {
     expect(resultsFetchMessage({ state: 'unreachable' }, 14, 'fftt')).toMatch(/^La FFTT ne répond pas/)
     expect(resultsFetchMessage({ state: 'found', score: { home: 8, away: 6 } }, 14, 'agr'))
       .toBe("Score publié par l'AGR : 8 – 6. Vérifiez puis enregistrez.")
+  })
+})
+
+describe('« Qui a joué » at either source (#848)', () => {
+  it('names its source', () => {
+    expect(playedSheetLabel('fftt')).toBe('Voir la feuille de la FFTT')
+    expect(playedSheetLabel('agr')).toBe("Voir la feuille de l'AGR")
+    expect(playedGameMessage({ state: 'not_played' }, 'fftt')).toBe("La FFTT n'a pas encore publié la feuille de cette rencontre.")
+    expect(playedGameMessage({ state: 'unreachable' }, 'agr')).toBe("L'AGR ne répond pas. Réessayez plus tard.")
+    expect(playedGameMessage({ state: 'not_found' }, 'agr')).toBe("L'AGR ne connaît pas cette rencontre.")
+  })
+
+  it('matches players by the AGR’s licence on its sheet, by name on the FFTT’s', () => {
+    expect(sheetLicenceFederation('agr')).toBe('agr')
+    expect(sheetLicenceFederation('fftt')).toBeUndefined()
+  })
+
+  it('prints the FFTT’s points, or the AGR’s classement', () => {
+    expect(sheetPlayerRanking({ points: 1731 })).toBe('1731 pts')
+    expect(sheetPlayerRanking({ points: null, ranking: '45' })).toBe('Classement 45')
+    expect(sheetPlayerRanking({ points: null, ranking: '40-D' })).toBe('Classement 40-D')
+    expect(sheetPlayerRanking({ points: null })).toBeNull()
+  })
+
+  it('asks each source its own way', async () => {
+    const fetchers = { fftt: vi.fn(async () => null), agrSheet: vi.fn(async () => null) }
+    const data = { groups: [], divisions: [], matchDays: [], games: [], teams: [], clubs: [] }
+    expect(await fetchPlayedGameFrom({ id: 'g', matchDayId: 'md' }, { groupId: 'x', source: 'agr' }, data, fetchers))
+      .toEqual({ state: 'unreachable' })
+    expect(fetchers.agrSheet).toHaveBeenCalledWith(null)
+    expect(fetchers.fftt).not.toHaveBeenCalled()
   })
 })

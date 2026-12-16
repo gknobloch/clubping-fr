@@ -3,7 +3,7 @@ import {
   AGR_68_CONSULTATION_URL, agrSheetFormBody, agrSheetSelectionBody, fetchAgrSheetDirect, isAgrSheetRef,
   parseAgrGameSheet, parseAgrSheetMenu, type AgrSheetRef,
 } from './agrGameSheet'
-import { fetchAgrSheetLineups } from './agrSheetLineups'
+import { fetchAgrPlayedGame, fetchAgrSheetLineups } from './agrSheetLineups'
 import { matchSheetPlayers, orientGameSheet } from './ffttGameSheet'
 import {
   AGR_SHEET_EXCELLENCE_A_J1, AGR_SHEET_MENU, AGR_SHEET_PROMOTION_HONNEUR_A_J4, AGR_SHEET_SELECTION,
@@ -211,5 +211,33 @@ describe('fetchAgrSheetLineups', () => {
   it('says nothing of a rencontre whose sheet the AGR does not have', async () => {
     const fetch = (ref: AgrSheetRef | null) => Promise.resolve(ref === null ? AGR_SHEET_MENU : '')
     expect(await fetchAgrSheetLineups(fixtures, data, () => true, fetch)).toEqual({ lines: [], unreachable: 0 })
+  })
+})
+
+describe('fetchAgrPlayedGame (#848)', () => {
+  it('finds the game in the menu and turns its sheet to our order', async () => {
+    const fetch = vi.fn(fetchSheet)
+    const result = await fetchAgrPlayedGame({ id: 'game-1' }, 'g-exc', data, fetch)
+    if (result.state !== 'found') throw new Error(result.state)
+    // Stored the other way round: Landser, the AGR's away side, is our home.
+    expect(result.played.home.players.map((p) => p.name)).toEqual(['MÜLLER THOMAS', 'FAURE ANTOINE', 'GIRARD JULIEN'])
+    expect(result.played.away.score).toBe(8)
+    expect(fetch).toHaveBeenCalledWith(baldersheimLandser)
+  })
+
+  it('says the AGR does not know a game its menu does not list', async () => {
+    const other = { ...data, games: [{ id: 'game-2', matchDayId: 'md1', homeTeamId: 'landser-1', awayTeamId: 'nobody' }] }
+    expect(await fetchAgrPlayedGame({ id: 'game-2' }, 'g-exc', other, fetchSheet)).toEqual({ state: 'not_found' })
+  })
+
+  it('says the sheet is not published when the AGR has none', async () => {
+    const fetch = (ref: AgrSheetRef | null) => Promise.resolve(ref === null ? AGR_SHEET_MENU : '')
+    expect(await fetchAgrPlayedGame({ id: 'game-1' }, 'g-exc', data, fetch)).toEqual({ state: 'not_played' })
+  })
+
+  it('says the AGR does not answer, for its menu or for the sheet', async () => {
+    expect(await fetchAgrPlayedGame({ id: 'game-1' }, 'g-exc', data, async () => null)).toEqual({ state: 'unreachable' })
+    const sheetDown = (ref: AgrSheetRef | null) => Promise.resolve(ref === null ? AGR_SHEET_MENU : null)
+    expect(await fetchAgrPlayedGame({ id: 'game-1' }, 'g-exc', data, sheetDown)).toEqual({ state: 'unreachable' })
   })
 })

@@ -3,18 +3,19 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { BASE_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { DownloadIcon } from '@/components/icons'
-import { fetchTextFromBrowser } from '@/lib/ffttClient'
-import { ffttResultsGroupOf } from '@/lib/ffttResults'
 import {
-  checkLineup, fetchPlayedGame, matchSheetPlayers, playedGameMessage,
-  type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
+  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
 } from '@/lib/ffttGameSheet'
+import {
+  playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking,
+} from '@/lib/poolResults'
 import { mayManageTeam } from '@/lib/teamAuthority'
 import { todayIso } from '@/lib/weeks'
 import type { Game, Team } from '@/types'
 
 /**
- * « Qui a joué » (#807): a played FFTT rencontre's sheet, fetched on demand —
+ * « Qui a joué » (#807): a played rencontre's sheet, fetched on demand from
+ * its poule's source — the FFTT's, or the AGR's Haut-Rhin (#848) —
  * each side's players, their points and their singles — and, for the team
  * on screen, the sheet against its line-up. Whoever runs the team
  * (`mayManageTeam`) can take the sheet as the line-up: the brûlage counts
@@ -22,24 +23,23 @@ import type { Game, Team } from '@/types'
  * after it. Nothing is rewritten without that press.
  *
  * The app draws the same (mobile/components/PlayedLineup.tsx), from the same
- * rules (`@/lib/ffttGameSheet`).
+ * rules (`@/lib/ffttGameSheet`, `@/lib/poolResults`).
  */
 export function PlayedLineup({ game, team, date }: { game: Game; team: Team; date: string }) {
   const { user } = useAuth()
   const {
-    groups, divisions, competitions, matchDays, games, teams, clubs, players, gameSelections,
-    setGameSelection,
+    divisions, competitions, matchDays, groups, players, gameSelections, setGameSelection, fetchPlayedGame,
   } = useAppData()
   const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
   const [updated, setUpdated] = useState(false)
 
-  const groupId = ffttResultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  const where = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
   // A civil date against a civil date (#561).
-  if (!groupId || date > todayIso()) return null
+  if (!where || date > todayIso()) return null
 
   const open = async () => {
     setFetch('loading')
-    setFetch(await fetchPlayedGame(game, groupId, { groups, divisions, matchDays, games, teams, clubs }, fetchTextFromBrowser))
+    setFetch(await fetchPlayedGame(game, where))
   }
 
   const selection = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)?.playerIds ?? []
@@ -59,15 +59,17 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
           disabled={fetch === 'loading'}
         >
           <DownloadIcon className="h-4 w-4" />
-          {fetch === 'loading' ? 'Lecture de la feuille…' : 'Voir la feuille de la FFTT'}
+          {fetch === 'loading' ? 'Lecture de la feuille…' : playedSheetLabel(where.source)}
         </button>
       ) : fetch.state !== 'found' ? (
-        <p role="status" className="mt-1 text-sm text-slate-600">{playedGameMessage(fetch)}</p>
+        <p role="status" className="mt-1 text-sm text-slate-600">{playedGameMessage(fetch, where.source)}</p>
       ) : (() => {
         const ours = game.homeTeamId === team.id ? 'home' : 'away'
         const ourSide = fetch.played[ours]
         const members = players.filter((p) => p.clubId === team.clubId)
-        const matches = matchSheetPlayers(ourSide, members, new Set([...selection, ...team.playerIds]))
+        const matches = matchSheetPlayers(
+          ourSide, members, new Set([...selection, ...team.playerIds]), sheetLicenceFederation(where.source),
+        )
         const check = checkLineup(matches, selection)
         const mayManage = !!user && mayManageTeam(user, team)
         return (
@@ -140,11 +142,12 @@ function SheetSideList({ side, label, matches }: {
       <ul className="divide-y divide-slate-100">
         {side.players.map((p, i) => {
           const unknown = matches && !matches[i]?.playerId
+          const ranking = sheetPlayerRanking(p)
           return (
             <li key={`${p.name}-${i}`} className="flex items-baseline justify-between gap-2 px-3 py-1.5 text-sm">
               <span className={`min-w-0 truncate ${unknown ? 'italic text-amber-700' : 'text-slate-800'}`}>{p.name}</span>
               <span className="shrink-0 tabular-nums text-slate-500">
-                {p.points !== null ? `${p.points} pts · ` : ''}
+                {ranking ? `${ranking} · ` : ''}
                 <span title="Simples gagnés / joués">{p.wins}/{p.singles}</span>
               </span>
             </li>
