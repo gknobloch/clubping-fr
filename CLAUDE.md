@@ -582,6 +582,13 @@ invisible dans le diff comme dans la revue.
   publiée, dont l'appelant dirige une équipe —, refuse une équipe hors de la
   poule et un score hors total, crée rencontres, scores et journées dans un
   seul batch, et rend ce qu'il a créé. Idempotent.
+- **Une entente se reconnaît à son id FFTT, pas à son club** (#842) : la
+  feuille de résultats nomme « Ent Eloyes/Ballons 1 » par l'un de ses clubs,
+  l'import du calendrier l'a rangée sous l'autre, et le rapprochement par club
+  et numéro ne trouvait rien — six rencontres sur sept restaient dehors. Un
+  côté se reconnaît donc aussi par l'id FFTT que l'équipe garde
+  (`teams.team_id`), et par une rencontre de la poule déjà retrouvée sous son
+  id FFTT, qui nomme ses deux équipes (`ffttPoolResolver`).
 - **Attendu, pas optimiste**, sur le web comme dans l'app : on écrit des
   lignes de calendrier que l'écran n'a pas, et « 3 rencontres ajoutées » ne
   doit pas se dire d'écritures qui n'ont pas abouti. La revue du web les liste

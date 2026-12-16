@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   fetchFfttResultFixtures, ffttResultsGroupOf, ffttResultsTargets, matchFfttResults,
-  parseDafunkerResultFixtures, parseDafunkerTeamPools,
+  missingFfttGames, parseDafunkerResultFixtures, parseDafunkerTeamPools,
 } from './ffttResults'
 
 // GE Elite P1 Poule 3 (D1=234142, cx_poule=1502291), the poule of #804's
@@ -205,5 +205,85 @@ describe('matchFfttResults', () => {
       { id: 'game-d', matchDayId: 'md-other', homeTeamId: '5458', awayTeamId: 'team-06570001-27-1-2' },
       { id: 'game-e', matchDayId: 'md-2', homeTeamId: 'team-06540001-27-1-1', awayTeamId: '5458', gameId: '6490002' },
     ]))).toEqual([])
+  })
+})
+
+// GE 1 Phase 1 Poule 6 (#842), three of its real rencontres. The results page
+// names « Ent Eloyes/Ballons 1 » by club 06880064; the calendar import filed
+// it under the entente's other club, so club and number find nothing.
+const ENTENTE_XML =
+  '<?xml version="1.0" encoding="ISO-8859-1"?>' +
+  '<liste>' +
+  '<tour><libelle>Poule 6 - tour n°1 du 20/09/2026</libelle>' +
+  '<equa>CHANTEHEUX TT 1</equa><equb>Ent Eloyes/Ballons 1</equb><scorea>8</scorea><scoreb>6</scoreb>' +
+  '<lien><![CDATA[renc_id=6490998&is_retour=0&phase=1&res_1=8&res_2=6&equip_1=CHANTEHEUX+TT+1&equip_2=Ent+Eloyes%2FBallons+1&equip_id1=5457&equip_id2=42458&clubnum_1=06540088&clubnum_2=06880064]]></lien>' +
+  '<dateprevue>20/09/2026</dateprevue><datereelle>20/09/2026</datereelle></tour>' +
+  '<tour><libelle>Poule 6 - tour n°2 du 04/10/2026</libelle>' +
+  '<equa>Ent Eloyes/Ballons 1</equa><equb>COLMAR AJE  1</equb><scorea>12</scorea><scoreb>2</scoreb>' +
+  '<lien><![CDATA[renc_id=6491001&is_retour=0&phase=1&res_1=12&res_2=2&equip_1=Ent+Eloyes%2FBallons+1&equip_2=COLMAR+AJE++1&equip_id1=42458&equip_id2=3355&clubnum_1=06880064&clubnum_2=06680080]]></lien>' +
+  '<dateprevue>04/10/2026</dateprevue><datereelle>04/10/2026</datereelle></tour>' +
+  '<tour><libelle>Poule 6 - tour n°3 du 18/10/2026</libelle>' +
+  '<equa>FCJ BOOTZHEIM 1</equa><equb>Ent Eloyes/Ballons 1</equb><scorea>5</scorea><scoreb>9</scoreb>' +
+  '<lien><![CDATA[renc_id=6491004&is_retour=0&phase=1&res_1=5&res_2=9&equip_1=FCJ+BOOTZHEIM+1&equip_2=Ent+Eloyes%2FBallons+1&equip_id1=3852&equip_id2=42458&clubnum_1=06670183&clubnum_2=06880064]]></lien>' +
+  '<dateprevue>18/10/2026</dateprevue><datereelle>17/10/2026</datereelle></tour>' +
+  '</liste>'
+
+describe('an entente filed under its other club (#842)', () => {
+  const fixtures = parseDafunkerResultFixtures(ENTENTE_XML)
+  const phaseId = 'phase-27-1'
+  const bootzheim = 'team-06670183-27-1-1'
+  const chanteheux = 'team-06540088-27-1-1'
+  const colmar = 'team-06680080-27-1-1'
+  const entente = 'team-06880099-27-1-1'
+  const teamsWith = (ententeFfttId?: string) => [
+    { id: bootzheim, clubId: 'club-fftt-06670183', number: 1, phaseId },
+    { id: chanteheux, clubId: 'club-fftt-06540088', number: 1, phaseId },
+    { id: colmar, clubId: 'club-fftt-06680080', number: 1, phaseId },
+    { id: entente, clubId: 'club-fftt-06880099', number: 1, phaseId,
+      ...(ententeFfttId ? { teamId: ententeFfttId } : {}) },
+  ]
+  const matchDays = [{ id: 'md-r3', groupId: 'g6', number: 3 }]
+  const ctx = (
+    teams: ReturnType<typeof teamsWith>,
+    games: Parameters<typeof missingFfttGames>[1]['games'],
+  ) => ({
+    groupId: 'g6', phaseId, matchDays, games, teams, clubs: [],
+    poolTeamIds: new Set([bootzheim, chanteheux, colmar, entente]),
+  })
+  const sides = (missing: ReturnType<typeof missingFfttGames>) =>
+    missing.map((m) => [m.round, m.homeTeamId, m.awayTeamId, m.score])
+
+  it('learns the team from the rencontre we hold under its FFTT id', () => {
+    const held = [{ id: 'game-r3', matchDayId: 'md-r3', homeTeamId: bootzheim, awayTeamId: entente, gameId: '6491004' }]
+    expect(sides(missingFfttGames(fixtures, ctx(teamsWith(), held)))).toEqual([
+      [1, chanteheux, entente, { home: 8, away: 6 }],
+      [2, entente, colmar, { home: 12, away: 2 }],
+    ])
+  })
+
+  it('learns it from a game held the other way round too', () => {
+    const held = [{ id: 'game-r3', matchDayId: 'md-r3', homeTeamId: entente, awayTeamId: bootzheim, gameId: '6491004' }]
+    expect(sides(missingFfttGames(fixtures, ctx(teamsWith(), held))).map((s) => s.slice(0, 3))).toEqual([
+      [1, chanteheux, entente],
+      [2, entente, colmar],
+    ])
+  })
+
+  it('reads the FFTT team id the team keeps, with no game to learn from', () => {
+    expect(sides(missingFfttGames(fixtures, ctx(teamsWith('42458'), []))).map((s) => s.slice(0, 2))).toEqual([
+      [1, chanteheux],
+      [2, entente],
+      [3, bootzheim],
+    ])
+  })
+
+  it('lays a score on a game found by its pairing, through the kept id', () => {
+    const held = [{ id: 'game-r3', matchDayId: 'md-r3', homeTeamId: entente, awayTeamId: bootzheim }]
+    expect(matchFfttResults(fixtures, ctx(teamsWith('42458'), held)))
+      .toEqual([{ gameId: 'game-r3', score: { home: 9, away: 5 } }])
+  })
+
+  it('without either, still adds nothing it cannot place', () => {
+    expect(missingFfttGames(fixtures, ctx(teamsWith(), []))).toEqual([])
   })
 })
