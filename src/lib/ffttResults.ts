@@ -279,7 +279,7 @@ type MatchContext = {
   phaseId: string
   matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
   games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
-  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId'>[]
+  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'teamId'>[]
   clubs: Pick<Club, 'id' | 'affiliationNumber'>[]
 }
 
@@ -290,12 +290,18 @@ type MatchContext = {
  * and team number in the phase — the import's own fallback (#275).
  */
 /**
- * Our team for an FFTT side: the ids line up (an FFTT-imported team), else by
- * club and team number in the phase — the import's own fallback (#275).
+ * Our team for an FFTT side: the ids line up (an FFTT-imported team), or the
+ * FFTT team id it keeps (`teams.team_id`), else by club and team number in the
+ * phase — the import's own fallback (#275).
+ *
+ * The stored id matters for an entente (#842): the results page names it by
+ * one of its clubs, and the calendar import may have filed it under the other,
+ * so club and number find nothing.
  */
 function ffttSideResolver(ctx: Pick<MatchContext, 'phaseId' | 'teams' | 'clubs'>) {
   return (side: FfttMatchTeam): string | null => {
     const byId = ctx.teams.find((t) => t.id === side.teamId && t.phaseId === ctx.phaseId)
+      ?? ctx.teams.find((t) => !!t.teamId && t.teamId === side.teamId && t.phaseId === ctx.phaseId)
     if (byId) return byId.id
     if (!side.clubIdentifier || side.teamNumber === null) return null
     const clubId = ctx.clubs.find((c) => c.affiliationNumber === side.clubIdentifier)?.id
@@ -307,11 +313,42 @@ function ffttSideResolver(ctx: Pick<MatchContext, 'phaseId' | 'teams' | 'clubs'>
   }
 }
 
+/**
+ * `ffttSideResolver`, plus what the poule's own games teach (#842): a
+ * rencontre we hold under its FFTT id names both its teams, so a side that
+ * resolves no other way is the team on its side of that game. One FFTT team
+ * read as two of ours teaches nothing.
+ */
+function ffttPoolResolver(fixtures: FfttResultFixture[], ctx: MatchContext) {
+  const resolve = ffttSideResolver(ctx)
+  const groupMatchDays = new Set(ctx.matchDays.filter((m) => m.groupId === ctx.groupId).map((m) => m.id))
+  const learned = new Map<string, string | null>()
+  const learn = (ffttTeamId: string, teamId: string) => {
+    const known = learned.get(ffttTeamId)
+    learned.set(ffttTeamId, known === undefined || known === teamId ? teamId : null)
+  }
+  for (const f of fixtures) {
+    const game = ctx.games.find((g) => g.gameId === f.rencId && groupMatchDays.has(g.matchDayId))
+    if (!game) continue
+    const homeId = resolve(f.home)
+    const awayId = resolve(f.away)
+    if (homeId && awayId) continue
+    // Our game may be held the other way round; a resolved side says which.
+    const flipped = homeId ? game.awayTeamId === homeId : awayId ? game.homeTeamId === awayId : false
+    const [ourHome, ourAway] = flipped ? [game.awayTeamId, game.homeTeamId] : [game.homeTeamId, game.awayTeamId]
+    if (homeId && homeId !== ourHome) continue
+    if (awayId && awayId !== ourAway) continue
+    if (!homeId) learn(f.home.teamId, ourHome)
+    if (!awayId) learn(f.away.teamId, ourAway)
+  }
+  return (side: FfttMatchTeam): string | null => resolve(side) ?? learned.get(side.teamId) ?? null
+}
+
 export function matchFfttFixtures(fixtures: FfttResultFixture[], ctx: MatchContext): FfttFixtureMatch[] {
   const groupMatchDays = ctx.matchDays.filter((m) => m.groupId === ctx.groupId)
   const mdIds = new Set(groupMatchDays.map((m) => m.id))
   const groupGames = ctx.games.filter((g) => mdIds.has(g.matchDayId))
-  const resolve = ffttSideResolver(ctx)
+  const resolve = ffttPoolResolver(fixtures, ctx)
 
   const seen = new Set<string>()
   return fixtures.flatMap((f) => {
@@ -353,7 +390,7 @@ export function missingFfttGames(
   ctx: MatchContext & { poolTeamIds: Set<string> },
 ): MissingPoolGame[] {
   const matched = new Set(matchFfttFixtures(fixtures, ctx).map((m) => m.fixture))
-  const resolve = ffttSideResolver(ctx)
+  const resolve = ffttPoolResolver(fixtures, ctx)
   return missingPoolGames(
     fixtures.filter((f) => !matched.has(f)).map((f) => ({
       round: f.round, homeTeamId: resolve(f.home), awayTeamId: resolve(f.away),
@@ -368,7 +405,7 @@ type FfttResultsData = {
   divisions: Pick<Division, 'id' | 'phaseId'>[]
   matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
   games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
-  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'groupId'>[]
+  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'groupId' | 'teamId'>[]
   clubs: Pick<Club, 'id' | 'affiliationNumber'>[]
 }
 
