@@ -1,14 +1,25 @@
 import type { OutgoingEmail } from './email'
+import { invitationSubject } from '../../src/lib/invitationMessage'
 
 /**
  * What an invited club and the general admins are told (#852).
  *
- * The invitation itself is not here: it leaves from the general admin's own
- * mailbox, under their name, which is what gets it read. These are the three
- * messages that answer it, and the code that proves the address.
+ * The invitation itself is the general admin's own text (invitationMessage.ts),
+ * signed by them and answered to them; it can also leave from their mailbox.
+ * The rest is the three messages that answer it, and the code that proves the
+ * address.
  */
 
 const SIGN_OFF = '\n\n—\nClub Ping'
+
+export function invitationEmail(
+  to: string, d: { clubName: string; message: string; replyTo?: string },
+): OutgoingEmail {
+  return {
+    to, subject: invitationSubject(d.clubName), text: d.message,
+    ...(d.replyTo ? { replyTo: d.replyTo } : {}),
+  }
+}
 
 export function invitationCodeEmail(to: string, clubName: string, code: string): OutgoingEmail {
   return {

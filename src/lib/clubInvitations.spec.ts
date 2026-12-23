@@ -136,7 +136,7 @@ describe('the CSV of clubs to invite (#852)', () => {
   })
   it('writes one link per club, and flags one that had refused', () => {
     const draft = { ...EMPTY_DRAFT, clubName: 'A;B', ffttNumber: '06680901', emails: ['a@example.fr', 'b@example.fr'] }
-    const [header, line] = invitationLinksCsv([{ draft, url: 'https://x.fr/invitation/t', overridden: true }]).split('\r\n')
+    const [header, line] = invitationLinksCsv([{ id: 'i', token: 't', draft, url: 'https://x.fr/invitation/t', overridden: true }]).split('\r\n')
     expect(header).toBe('\uFEFFclub;n_fftt;n_agr;correspondant;emails;lien;remarque')
     expect(line).toBe('"A;B";06680901;;;a@example.fr, b@example.fr;https://x.fr/invitation/t;A demandé à ne plus être contacté')
   })

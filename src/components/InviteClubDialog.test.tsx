@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Club } from '@/types'
 import { InviteClubDialog } from './InviteClubDialog'
@@ -11,10 +11,18 @@ const landser: Club = {
 const valmont: Club = {
   id: 'club-fftt-06680902', affiliationNumber: '06680902', displayName: 'Valmont TT', isArchived: false, addresses: [], channels: [],
 }
-const api = vi.hoisted(() => ({ createInvitations: vi.fn(), search: vi.fn(), detail: vi.fn() }))
+const api = vi.hoisted(() => ({ createInvitations: vi.fn(), sendInvitation: vi.fn(), search: vi.fn(), detail: vi.fn() }))
 vi.mock('@/contexts/DataContext', () => ({ useAppData: () => ({ clubs: [landser, valmont] }) }))
-vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ token: null }) }))
-vi.mock('@/lib/invitationsApi', () => ({ createInvitations: api.createInvitations }))
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({
+  token: null, user: { firstName: 'Jade', lastName: 'Morel' },
+  profiles: [
+    { id: 'a', role: 'player', clubId: 'x', clubName: 'Clairval TT' },
+    { id: 'b', role: 'player', clubId: 'y', clubName: 'Autreville TT', managed: true },
+  ],
+}) }))
+vi.mock('@/lib/invitationsApi', () => ({
+  createInvitations: api.createInvitations, sendInvitation: api.sendInvitation,
+}))
 vi.mock('@/lib/ffttClub', async (original) => ({
   ...(await original<typeof import('@/lib/ffttClub')>()),
   fetchClubSearchXmlFromBrowser: api.search,
@@ -26,6 +34,8 @@ const record = (mail: string) => `<liste><club><numero>06680902</numero><nom>VAL
 const address = () => screen.getByLabelText('Adresse e-mail du correspondant')
 
 beforeEach(() => {
+  localStorage.clear()
+  api.sendInvitation.mockReset().mockResolvedValue({ ok: true, sent: 1, failed: 0 })
   api.createInvitations.mockReset().mockResolvedValue({ results: [{ ok: true, id: 'i', token: 'a'.repeat(64) }] })
   api.search.mockReset().mockResolvedValue('<liste/>')
   api.detail.mockReset().mockResolvedValue(record('lea@example.fr'))
@@ -60,7 +70,7 @@ describe('InviteClubDialog', () => {
     render(<InviteClubDialog club={valmont} onClose={() => {}} />)
     await user.type(address(), 'moi@example.fr')
     answer(record('lea@example.fr'))
-    await vi.waitFor(() => expect(screen.queryByText('Lecture de la fiche FFTT…')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Lecture de la fiche FFTT…')).not.toBeInTheDocument())
     expect(address()).toHaveValue('moi@example.fr')
   })
 
@@ -86,5 +96,43 @@ describe('InviteClubDialog', () => {
     api.search.mockResolvedValue(null)
     await user.click(screen.getByRole('button', { name: 'Rechercher' }))
     expect(await screen.findByText(/La FFTT ne répond pas/)).toBeInTheDocument()
+  })
+
+  it('sends the invitation only when asked, as it reads on screen', async () => {
+    const user = userEvent.setup()
+    render(<InviteClubDialog club={valmont} onClose={() => {}} />)
+    await waitFor(() => expect(address()).toHaveValue('lea@example.fr'))
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    const message = await screen.findByLabelText('Message de l’invitation')
+    expect(screen.getByText(/rien n’est encore parti/)).toBeInTheDocument()
+    expect(api.sendInvitation).not.toHaveBeenCalled()
+
+    // Without its link it would invite nobody to anything.
+    await user.clear(message)
+    expect(screen.getByRole('alert')).toHaveTextContent('{lien}')
+    expect(screen.getByRole('button', { name: 'Envoyer l’invitation' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Revenir au texte proposé' }))
+
+    await user.click(screen.getByRole('button', { name: 'Envoyer l’invitation' }))
+    expect(await screen.findByText('Envoyée à lea@example.fr')).toBeInTheDocument()
+    const [id, token, text] = api.sendInvitation.mock.calls[0]
+    expect([id, token]).toEqual(['i', 'a'.repeat(64)])
+    // The correspondent's first name, and the sender's own club — not one they only manage.
+    expect(text).toMatch(/^Bonjour Léa,/)
+    expect(text).toContain('Je suis Jade Morel et je joue à Clairval.')
+    expect(text).toContain(`/invitation/${'a'.repeat(64)}`)
+    expect(screen.queryByRole('button', { name: 'Envoyer l’invitation' })).toBeNull()
+  })
+
+  it('says what was not sent, and lets it be tried again', async () => {
+    api.sendInvitation.mockRejectedValueOnce(new Error('L’invitation n’a pas pu être envoyée.'))
+    const user = userEvent.setup()
+    render(<InviteClubDialog club={valmont} onClose={() => {}} />)
+    await waitFor(() => expect(address()).toHaveValue('lea@example.fr'))
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    await user.click(await screen.findByRole('button', { name: 'Envoyer l’invitation' }))
+    expect(await screen.findByText('L’invitation n’a pas pu être envoyée.')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Envoyer l’invitation' }))
+    expect(await screen.findByText('Envoyée à lea@example.fr')).toBeInTheDocument()
   })
 })

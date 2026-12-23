@@ -289,6 +289,8 @@ export interface FfttTeamPreview {
   numberTaken?: boolean
   /** Already present, but FFTT engages it in another poule: an import moves it (#422). */
   moved?: boolean
+  /** Known only as another club's opponent so far: an import sets it up (#852). */
+  incomplete?: boolean
   /** The poule it sits in today, when it moves. */
   fromPoolNumber?: number | null
   fromDivisionName?: string | null
@@ -311,6 +313,9 @@ export interface FfttTeamsImportResult {
   createdTeams: Team[]
   /** Teams FFTT now engages in another poule, moved rather than skipped (#422). */
   movedTeams?: Array<{ id: string; groupId: string; previousGroupId: string }>
+  /** Teams known only as opponents until now, set up by this import (#852). */
+  completedTeams?: Array<Pick<Team,
+    'id' | 'teamId' | 'gameLocationId' | 'defaultDay' | 'defaultTime' | 'captainId' | 'playerIds' | 'color'>>
   /** Fixtures of the poule the moved teams left, removed with them. */
   deletedGames?: string[]
   deletedMatchDays?: string[]
@@ -323,6 +328,8 @@ export interface TeamImportOverride {
   gameLocationId: string
   defaultDay: string
   defaultTime: string
+  /** The captain, who becomes the roster's first member (#852); absent: none yet. */
+  captainId?: string
 }
 
 /** One group in the FFTT games preview (GET /api/fftt/games-preview, #231). */
@@ -463,6 +470,8 @@ export interface FederationScheduleImportInput {
   clubs: Array<{ name: string; clubId: string | null }>
   /** The review named the teams this calendar takes out of another poule (#763); without it, the API refuses to move them. */
   moveTeams?: boolean
+  /** The captains of the caller's own teams, named in the review (#852). */
+  captains?: Array<{ club: string; number: number; playerId: string }>
   journees: AgrScheduleJournee[]
 }
 
@@ -1266,6 +1275,10 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         ])
       }
       if (result.createdTeams.length) setTeams((prev) => [...prev, ...result.createdTeams])
+      if (result.completedTeams?.length) {
+        const settings = new Map(result.completedTeams.map((t) => [t.id, t]))
+        setTeams((prev) => prev.map((t) => ({ ...t, ...settings.get(t.id) })))
+      }
       if (result.movedTeams?.length) {
         const movedTo = new Map(result.movedTeams.map((t) => [t.id, t.groupId]))
         setTeams((prev) => prev.map((t) => {
@@ -2317,6 +2330,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     if (persist) api(`/players/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
   }, [persist])
 
+  /** Licensees whose creation has not landed yet — see `setClubSeasonLicences`. */
+  const creatingPlayers = useRef(new Set<Promise<unknown>>())
+
   // `id` is optional and normally left out. The FFTT import supplies one
   // because it has already filed points and a category under it (#555).
   const addPlayer = useCallback((data: Omit<Player, 'id'> & { id?: string }) => {
@@ -2327,7 +2343,11 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     // (#765): an FFTT import then an AGR one, without a reload between,
     // otherwise saw nobody and offered to create every licensee again.
     setUsers((prev) => [...prev, { ...player, role: 'player', isPlayer: true }])
-    if (persist) api('/players', { method: 'POST', body: JSON.stringify(player) })
+    if (persist) {
+      const landing = api('/players', { method: 'POST', body: JSON.stringify(player) })
+      creatingPlayers.current.add(landing)
+      void landing.finally(() => creatingPlayers.current.delete(landing))
+    }
     return player
   }, [persist])
 
@@ -2594,18 +2614,21 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   // list?", so whoever has dropped off it drops off here (#488).
   const setClubSeasonLicences = useCallback(
     (clubId: string, seasonId: string, playerIds: string[]) => {
-      const club = new Set(playerIds)
+      const club = new Set([...playerIds, ...players.filter((p) => p.clubId === clubId).map((p) => p.id)])
       setPlayerSeasonLicencesState((prev) => [
         ...prev.filter((l) => !(l.seasonId === seasonId && club.has(l.playerId))),
         ...playerIds.map((playerId) => ({ seasonId, playerId })),
       ])
       if (persist) {
-        api(`/clubs/${clubId}/seasons/${seasonId}/licences`, {
-          method: 'PUT', body: JSON.stringify({ playerIds }),
-        })
+        // The API keeps only the members it knows: the licensees an import has
+        // just created must be there first, or they read « Sans licence ».
+        void Promise.allSettled([...creatingPlayers.current]).then(() =>
+          api(`/clubs/${clubId}/seasons/${seasonId}/licences`, {
+            method: 'PUT', body: JSON.stringify({ playerIds }),
+          }))
       }
     },
-    [persist],
+    [persist, players],
   )
 
   // --- Member groups (#602) ---

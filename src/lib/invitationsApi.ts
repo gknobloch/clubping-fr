@@ -62,6 +62,10 @@ export const createInvitations = (drafts: Array<InvitationDraft & { override?: b
     invitations: drafts.map((d) => ({ ...d, correspondent: undefined })),
   }, headers)
 
+/** E-mail one invitation, as the message reads on screen. */
+export const sendInvitation = (id: string, token: string, message: string, headers: HeadersInit) =>
+  post<{ ok: true; sent: number; failed: number }>(`/club-invitations/${encodeURIComponent(id)}/send`, { token, message }, headers)
+
 export const renewInvitation = (id: string, headers: HeadersInit) =>
   post<{ ok: true; token: string }>(`/club-invitations/${encodeURIComponent(id)}/renew`, {}, headers)
 export const revokeInvitation = (id: string, headers: HeadersInit) =>

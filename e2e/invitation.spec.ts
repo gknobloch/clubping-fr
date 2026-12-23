@@ -175,6 +175,38 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
     expect(created[0]).toMatchObject({ clubName: 'VALMONT TT', ffttNumber: '06680901', emails: ['lea@example.fr'] })
     expect(created[0]).not.toHaveProperty('correspondent')
 
+    // Making the link sent nothing; sending is its own button.
+    let mail: Record<string, string> = {}
+    await page.route('**/api/club-invitations/*/send', (r) => {
+      mail = r.request().postDataJSON()
+      return json(r, { ok: true, sent: 1, failed: 0 })
+    })
+    await expect(dialog.getByRole('button', { name: 'Copier le message' })).toBeVisible()
+    // This admin has no name on file: the message asks for one before it leaves.
+    await expect(dialog.getByRole('alert')).toContainText('[votre nom]')
+    const message = dialog.getByLabel('Message de l’invitation')
+    await message.fill((await message.inputValue()).replaceAll('[votre nom]', 'Jade Morel'))
+    await dialog.getByRole('button', { name: 'Envoyer l’invitation' }).click()
+    await expect(dialog.getByText('Envoyée à lea@example.fr')).toBeVisible()
+    expect(mail.token).toBe('0'.repeat(64))
+    expect(mail.message).toMatch(/^Bonjour Léa Dubois,/)
+    expect(mail.message).toContain(`/invitation/${'0'.repeat(64)}`)
+  })
+
+  test('plusieurs liens s’emportent aussi en CSV', async ({ page }) => {
+    await page.route('**/api/onboarding/requests', (r) => json(r, { requests: [] }))
+    await page.route('**/api/club-invitations', (r) => json(r, r.request().method() === 'GET'
+      ? { invitations: [] } : { results: [0, 1].map((i) => ({ ok: true, id: `n-${i}`, token: String(i).repeat(64) })) }))
+    await loginAs(page, 'admin@example.com')
+    await page.goto('/demandes')
+    await page.getByRole('button', { name: 'Inviter depuis un CSV' }).click()
+    await page.getByLabel('Fichier CSV').setInputFiles({
+      name: 'clubs.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('Club;N° FFTT;N° AGR;Correspondant;Emails\nVALMONT TT;06680901;;Léa Dubois;lea@example.fr\nBEAUVAL TT;06680902;;;b@example.fr\n'),
+    })
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'Créer 2 liens' }).click()
+    await expect(dialog.getByRole('button', { name: 'Envoyer les 2 invitations' })).toBeVisible()
     const download = page.waitForEvent('download')
     await dialog.getByRole('button', { name: 'Télécharger le CSV' }).click()
     expect((await download).suggestedFilename()).toBe('invitations-club-ping.csv')

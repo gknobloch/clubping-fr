@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { DataProvider } from '@/contexts/DataContext'
 import { mockFederations } from '@/mock/data'
-import type { Club, Competition, DataState, Division, Phase, Season } from '@/types'
+import type { Club, Competition, DataState, Division, Phase, Player, Season } from '@/types'
 import { PROM_HONNEUR_A_PHASE_1, PROM_HONNEUR_A_PHASE_2 } from '@/lib/__fixtures__/agrSchedules'
 
 // #647 — the review of an AGR calendar: phase, competition, and which club
@@ -40,7 +40,7 @@ const organizations = [
 
 function open(
   viewerClubId?: string, divisions: Division[] = [], lines = PROM_HONNEUR_A_PHASE_1, phaseList = phases,
-  placed: Pick<DataState, 'groups' | 'teams' | 'matchDays' | 'games' | 'gameAvailabilities'> =
+  placed: Pick<DataState, 'groups' | 'teams' | 'matchDays' | 'games' | 'gameAvailabilities'> & Partial<Pick<DataState, 'players'>> =
     { groups: [], teams: [], matchDays: [], games: [], gameAvailabilities: [] },
 ) {
   extract.lines = lines
@@ -94,6 +94,20 @@ describe('ImportFederationCalendarModal', () => {
     const select = await screen.findByLabelText('Phase 2') as HTMLSelectElement
     expect(select.value).toBe('return_leg')
     expect(screen.getByText(/le calendrier de la phase 2 les datera/)).toBeInTheDocument()
+  })
+
+  it('asks who captains the club’s own team, and no other (#852)', async () => {
+    const player = (id: string, clubId: string): Player => ({
+      id, firstName: id, lastName: 'Dubois', licenseNumber: '', phone: '', status: 'active', clubId,
+    })
+    open('landser', [], PROM_HONNEUR_A_PHASE_1, phases, {
+      groups: [], teams: [], matchDays: [], games: [], gameAvailabilities: [],
+      players: [player('Lou', 'landser'), player('Kim', 'kembs')],
+    })
+    const [select, ...others] = await screen.findAllByLabelText(/^Capitaine — /)
+    expect(others).toEqual([])
+    expect(select).toHaveAccessibleName(/Landser ASL/)
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['À désigner plus tard', 'Lou Dubois'])
   })
 
   it('will not let a club admin import a poule their club is not in', async () => {

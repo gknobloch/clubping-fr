@@ -80,6 +80,26 @@ describe('importing an AGR calendar (#647)', () => {
     expect(d1.rows(`SELECT name FROM club_federations WHERE club_id = '${LANDSER}'`)).toEqual([{ name: 'LANDSER ASL' }])
   })
 
+  // #852 — the review names the captains of the importer's own teams.
+  it('names a captain of one’s own team, never of another club’s, and colours the teams', async () => {
+    const d1 = world()
+    addMember(d1.exec, { id: 'cap', firstName: 'Léa', email: 'cap@example.fr', clubId: LANDSER })
+    const landser = await as(d1, 'landser-admin')
+    const body = payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS })
+    const named = (club: string) => body.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away])).find((s) => s.club === club)!
+    const captains = [
+      { ...named('LANDSER ASL'), playerId: 'cap' }, { ...named('KEMBS ASL TT'), playerId: 'kembs-admin' },
+    ]
+    expect((await landser({ ...body, captains })).status).toBe(200)
+    const team = `SELECT captain_id, player_ids FROM teams WHERE club_id = '${LANDSER}'`
+    expect(d1.rows(team)).toEqual([{ captain_id: 'cap', player_ids: '["cap"]' }])
+    expect(d1.rows(`SELECT captain_id, player_ids FROM teams WHERE club_id = '${KEMBS}'`)).toEqual([{ captain_id: '', player_ids: '[]' }])
+    expect(d1.count('teams WHERE color IS NULL')).toBe(0)
+    // Imported again under another name, the captain it has stays.
+    expect((await landser({ ...body, captains: [{ ...captains[0], playerId: 'landser-admin' }] })).status).toBe(200)
+    expect(d1.rows(team)).toEqual([{ captain_id: 'cap', player_ids: '["cap"]' }])
+  })
+
   it('finds the same poule again when Kembs imports it, and creates nothing', async () => {
     const d1 = world()
     await (await as(d1, 'landser-admin'))(payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS }))

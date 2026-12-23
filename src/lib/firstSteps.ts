@@ -4,13 +4,13 @@
 // welcome e-mail lists the same steps the page does.
 //
 // An invitation has only succeeded once the club can play: its members, its
-// teams and its calendar are in, and its captains named. What the data says is
-// read off the data; the two steps only a person can vouch for — the club's
+// teams — captains named as they are imported — and its calendar are in. What
+// the data says is read off the data; the two steps only a person can vouch for — the club's
 // details are right, the app has been shared — are marked by hand.
 import type { Club, ClubFirstSteps, Game, Phase, Player, Team } from '../types'
 import { AGR_FEDERATION_ID, clubFederationIds, FFTT_FEDERATION_ID } from './federations'
 
-export type FirstStepId = 'club' | 'members' | 'teams' | 'captains' | 'share'
+export type FirstStepId = 'club' | 'members' | 'teams' | 'calendar' | 'share'
 /** What a person marks by hand; `done` closes the list. */
 export type FirstStepMark = 'checked' | 'shared' | 'done'
 export const isFirstStepMark = (v: unknown): v is FirstStepMark => v === 'checked' || v === 'shared' || v === 'done'
@@ -24,7 +24,12 @@ export interface FirstStep {
   done: boolean
 }
 
-/** The steps' titles, by the federations of the club — the e-mail's list too. */
+/**
+ * The steps' titles, by the federations of the club — the e-mail's list too.
+ *
+ * Teams and calendar are two imports at the FFTT and one file at the AGR, so a
+ * club of the AGR alone has a single step for both.
+ */
 export function firstStepTitles(federationIds: readonly string[]): Record<FirstStepId, { title: string; detail: string }> {
   const fftt = federationIds.includes(FFTT_FEDERATION_ID)
   const agr = federationIds.includes(AGR_FEDERATION_ID)
@@ -36,12 +41,15 @@ export function firstStepTitles(federationIds: readonly string[]): Record<FirstS
       detail: `${by('FFTT : la liste se lit toute seule', 'AGR : depuis le PDF « Liste des joueurs »')}.`,
     },
     teams: {
-      title: 'Importer les équipes et le calendrier',
-      detail: `${by('FFTT : les équipes, puis leurs matchs', 'AGR : le PDF du calendrier de chaque poule')}.`,
+      title: fftt ? 'Importer les équipes' : 'Importer les équipes et le calendrier',
+      detail: `${by(
+        'FFTT : chaque équipe, avec sa salle, son jour et son capitaine',
+        'AGR : le PDF du calendrier de chaque poule, avec le capitaine de chaque équipe',
+      )}.`,
     },
-    captains: {
-      title: 'Désigner les capitaines',
-      detail: 'Le capitaine compose son équipe et relance les disponibilités.',
+    calendar: {
+      title: 'Importer le calendrier',
+      detail: `${by('FFTT : les matchs des équipes importées', 'AGR : il est venu avec les équipes')}.`,
     },
     share: {
       title: 'Partager l’app aux membres',
@@ -50,7 +58,9 @@ export function firstStepTitles(federationIds: readonly string[]): Record<FirstS
   }
 }
 
-export const FIRST_STEP_ORDER: readonly FirstStepId[] = ['club', 'members', 'teams', 'captains', 'share']
+export function firstStepOrder(federationIds: readonly string[]): FirstStepId[] {
+  return ['club', 'members', 'teams', ...(federationIds.includes(FFTT_FEDERATION_ID) ? ['calendar' as const] : []), 'share']
+}
 
 export interface FirstStepsInput {
   state: ClubFirstSteps
@@ -68,19 +78,29 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
   const active = new Set(input.phases.filter((p) => p.status === 'active').map((p) => p.id))
   const teams = input.teams.filter((t) => t.clubId === club.id && !t.isArchived && active.has(t.phaseId))
   const ids = new Set(teams.map((t) => t.id))
+  const federationIds = clubFederationIds(club)
+  const fftt = federationIds.includes(FFTT_FEDERATION_ID)
+  // One match is what another club's calendar leaves of an opponent; a team's
+  // own has a phase of them.
+  const matches = new Map<string, number>()
+  for (const g of input.games) {
+    for (const id of [g.homeTeamId, g.awayTeamId]) if (ids.has(id)) matches.set(id, (matches.get(id) ?? 0) + 1)
+  }
+  const hasCalendar = teams.length > 0 && teams.every((t) => (matches.get(t.id) ?? 0) > 1)
   const done: Record<FirstStepId, boolean> = {
     club: state.checked,
     members: input.players.some((p) => p.clubId === club.id && p.status === 'active' && p.id !== input.viewerId),
-    // The calendar too: teams alone have nothing to answer for.
-    teams: input.games.some((g) => ids.has(g.homeTeamId) || ids.has(g.awayTeamId)),
-    captains: teams.length > 0 && teams.every((t) => !!t.captainId),
+    // Captains included: a team another club's calendar created is there before
+    // this club has done anything, and has none.
+    teams: teams.length > 0 && teams.every((t) => !!t.captainId) && (fftt || hasCalendar),
+    calendar: hasCalendar,
     share: state.shared,
   }
   const paths: Partial<Record<FirstStepId, string>> = {
-    club: '/club', members: '/joueurs', teams: '/equipes', captains: '/equipes',
+    club: '/club', members: '/joueurs', teams: '/equipes', calendar: '/journees',
   }
-  const titles = firstStepTitles(clubFederationIds(club))
-  return FIRST_STEP_ORDER.map((id) => ({
+  const titles = firstStepTitles(federationIds)
+  return firstStepOrder(federationIds).map((id) => ({
     id, ...titles[id], ...(paths[id] ? { path: paths[id] } : {}), done: done[id],
   }))
 }

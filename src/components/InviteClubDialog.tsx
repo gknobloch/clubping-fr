@@ -111,7 +111,7 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
         token ? { Authorization: `Bearer ${token}` } : {},
       )
       if (r.ok) {
-        setLinks([{ draft, url: invitationUrl(window.location.origin, r.token), overridden: override === 'yes' }])
+        setLinks([{ id: r.id, token: r.token, draft, firstName: record?.correspondent?.firstName, url: invitationUrl(window.location.origin, r.token), overridden: override === 'yes' }])
         onCreated?.()
       } else {
         if (r.reason === 'do_not_contact') setOverride('asked')
@@ -149,7 +149,7 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
           {club ? `Inviter ${club.displayName}` : 'Inviter un club'}
         </h2>
         {!links && !club && <ClubSearch clubs={clubs} onPick={pick} />}
-        {links ? <div className="mt-3"><InvitationLinks links={links} onClose={onClose} /></div> : (
+        {links ? <div className="mt-3"><InvitationLinks links={links} onSent={onCreated} onClose={onClose} /></div> : (
           <form onSubmit={submit} className="mt-4 space-y-4" noValidate>
             {field('clubName', 'Nom du club')}
             <div className="grid gap-4 sm:grid-cols-2">

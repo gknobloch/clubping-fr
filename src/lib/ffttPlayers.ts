@@ -883,6 +883,28 @@ export function playerImportWrites(
 }
 
 /**
+ * The club's members a club-wide listing holds, once `writes` has landed: who
+ * has a validated licence this season (#488).
+ *
+ * The listing is read before the review, when a new club's licensees do not
+ * exist yet. Recorded only then, the set named the one member who did, and
+ * everybody the import went on to create read « Sans licence » (#852).
+ */
+export function listedMemberIds(
+  listing: ReadonlyArray<Pick<FfttLicence, 'licence'>>,
+  clubPlayers: ReadonlyArray<{ id: string; licenseNumber?: string }>,
+  writes?: Pick<PlayerImportWrites, 'creates' | 'updates'>,
+): string[] {
+  const listed = new Set(listing.map((l) => l.licence.trim()))
+  const corrected = new Map(writes?.updates.flatMap((u) => (
+    u.patch.licenseNumber === undefined ? [] : [[u.id, u.patch.licenseNumber] as const])))
+  return [
+    ...clubPlayers.map((p) => ({ id: p.id, licenseNumber: corrected.get(p.id) ?? p.licenseNumber })),
+    ...(writes?.creates ?? []),
+  ].filter((p) => listed.has((p.licenseNumber ?? '').trim())).map((p) => p.id)
+}
+
+/**
  * Everything a fresh review starts ticked: exactly what is writable.
  *
  * Importing an identical value is a no-op, and there is nothing to decide about

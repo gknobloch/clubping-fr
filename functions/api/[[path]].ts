@@ -41,6 +41,7 @@ import {
 } from '../../src/lib/ffttSmartping'
 import { clubIdFromAffiliation, freeTeamId, gameIdFor, homeGameDate } from '../../src/lib/entityIds'
 import { pickByCompetition } from '../../src/lib/teamCompetition'
+import { newTeamColor, type ColoredTeam } from '../../src/lib/teamColors'
 import { FFTT_PHASES, ffttPhaseIdForName, localPhaseId, phaseIdFor, phaseOrderKey } from '../../src/lib/ffttPhases'
 import { type FfttClubTeam } from '../../src/lib/ffttTeams'
 import { selectPoolForGroup, type FfttMatch, type FfttMatchTeam, type FfttPool } from '../../src/lib/ffttGames'
@@ -1472,16 +1473,26 @@ async function teamsImportContext(db: Env['Bindings']['DB'], clubId: string, sea
 // competition) — a club numbers its teams per championship (#855).
 async function clubTeamKeys(db: Env['Bindings']['DB'], clubId: string) {
   const r = await db.prepare(
-    `SELECT t.id, t.phase_id, t.number, t.group_id, t.team_id, d.competition_id
+    `SELECT t.id, t.phase_id, t.number, t.group_id, t.team_id, t.color, d.competition_id,
+            (COALESCE(t.captain_id, '') = '' AND COALESCE(t.game_location_id, '') = ''
+              AND COALESCE(t.player_ids, '[]') = '[]') AS bare
        FROM teams t LEFT JOIN groups g ON g.id = t.group_id LEFT JOIN divisions d ON d.id = g.division_id
-      WHERE t.club_id = ?`,
+      WHERE t.club_id = ? ORDER BY t.phase_id`,
   ).bind(clubId).all()
   const rows = r.results.map((t) => ({
     id: t.id as string, phaseId: t.phase_id as string, number: t.number as number,
     groupId: (t.group_id as string | null) ?? '', ffttId: (t.team_id as string | null) ?? null,
     competitionId: (t.competition_id as string | null) ?? null,
+    color: (t.color as string | null) || null,
+    /**
+     * Created by somebody else's calendar, as an opponent, and never set up:
+     * no hall, no captain, no roster. The club's own import completes it (#852)
+     * — « déjà présente » left a club nothing to set it up with.
+     */
+    bare: bool(t.bare),
   }))
   return {
+    rows,
     ids: new Set(rows.map((t) => t.id)),
     /**
      * The local row behind an FFTT engagement (#422): by FFTT team id, else by
@@ -1517,7 +1528,7 @@ async function clubTeamKeys(db: Env['Bindings']['DB'], clubId: string) {
     },
     /** A team this run just created, so a payload listing it twice still
      *  matches instead of inserting it again. */
-    register(row: { id: string; phaseId: string; number: number; groupId: string; ffttId: string | null; competitionId: string | null }) {
+    register(row: (typeof rows)[number]) {
       rows.push(row)
     },
   }
@@ -1618,27 +1629,30 @@ app.post('/fftt/teams-preview', async (c) => {
         numberTaken,
         /** Engaged elsewhere than where it sits locally — an import moves it. */
         moved,
+        /** Here as somebody's opponent, never set up: an import completes it (#852). */
+        incomplete: !!local?.bare,
         /** The poule it currently sits in, when it moves. */
         fromPoolNumber: moved && from ? from.number : null,
         fromDivisionName: moved && from
           ? (divisionById.get(from.divisionId)?.display_name as string | undefined) ?? null
           : null,
-        // Importable = not already there (or there but in another poule), and
+        // Importable = not already there (or there but in another poule, or
+        // still to set up), and
         // the division is known or can be auto-imported (needs a detectable
         // phase and an existing season).
-        importable: (!exists || moved) && !numberTaken && ctx.season.exists && (!!division || t.phase !== null),
+        importable: (!exists || moved || !!local?.bare) && !numberTaken && ctx.season.exists && (!!division || t.phase !== null),
       }
     }),
   })
 })
 
-type TeamImportOverride = { id: string; gameLocationId: string; defaultDay: string; defaultTime: string }
+type TeamImportOverride = { id: string; gameLocationId: string; defaultDay: string; defaultTime: string; captainId?: unknown }
 
 // POST /teams/import — validates the client-fetched FFTT payload (see the
 // transport note above), auto-creates missing divisions (and their phase)
 // from that payload, creates/reuses the FFTT pools as groups, and inserts
-// only the requested teams with their own venue / day / time. Rosters stay
-// empty: completing each team remains a manual step.
+// only the requested teams with their own venue / day / time, a colour, and the
+// captain chosen in the review — who is the roster's first member (#852).
 app.post('/teams/import', async (c) => {
   const b = await c.req.json()
   const clubId = typeof b.clubId === 'string' ? b.clubId : ''
@@ -1656,6 +1670,11 @@ app.post('/teams/import', async (c) => {
 
   const addressRows = await db.prepare('SELECT id FROM club_addresses WHERE club_id = ?').bind(clubId).all()
   const validLocationIds = new Set(addressRows.results.map((a) => a.id as string))
+  // A captain is one of the club's own members; anything else is no captain.
+  const memberRows = await db.prepare('SELECT id FROM users WHERE club_id = ?').bind(clubId).all<{ id: string }>()
+  const memberIds = new Set(memberRows.results.map((m) => m.id))
+  const captainOf = (o: TeamImportOverride) =>
+    typeof o.captainId === 'string' && memberIds.has(o.captainId) ? o.captainId : ''
 
   const ctx = await teamsImportContext(db, clubId, b.season, b.ffttTeams)
   if ('error' in ctx) {
@@ -1742,6 +1761,11 @@ app.post('/teams/import', async (c) => {
   const createdTeams: Array<Record<string, unknown>> = []
   /** Teams already here, engaged in another poule than the one they sit in (#422). */
   const movedTeams: Array<{ id: string; groupId: string; previousGroupId: string; ffttId: string }> = []
+  /** Teams another club's calendar had created, set up here (#852). */
+  const completedTeams: Array<{
+    id: string; teamId: string; gameLocationId: string; defaultDay: string; defaultTime: string
+    captainId: string; playerIds: string[]; color: string
+  }> = []
   const skipped: Array<{ id: string; label: string; reason: 'already_exists' | 'division_missing' | 'invalid_location' | 'number_taken' }> = []
 
   for (const t of teamsToImport) {
@@ -1772,11 +1796,11 @@ app.post('/teams/import', async (c) => {
     // this team is known to be processed: a team skipped below must not leave
     // an empty group behind.
     let group = localGroupForPool(groups, t) ?? undefined
-    if (local && group && local.groupId === group.id) {
+    if (local && !local.bare && group && local.groupId === group.id) {
       skipped.push({ id: t.id, label: t.label, reason: 'already_exists' })
       continue
     }
-    if (!local && !validLocationIds.has(override.gameLocationId)) {
+    if ((!local || local.bare) && !validLocationIds.has(override.gameLocationId)) {
       skipped.push({ id: t.id, label: t.label, reason: 'invalid_location' })
       continue
     }
@@ -1798,6 +1822,19 @@ app.post('/teams/import', async (c) => {
       adoptedPoolIds.set(group.id, t.poolId)
     }
 
+    const captainId = captainOf(override)
+    const settings = {
+      gameLocationId: override.gameLocationId, defaultDay: override.defaultDay, defaultTime: override.defaultTime,
+      captainId, playerIds: captainId ? [captainId] : [],
+    }
+    const newColor = () => newTeamColor({ phaseId, number: t.number, competitionId }, existing.rows.filter((r) => r !== local))
+
+    if (local?.bare) {
+      local.color ??= newColor()
+      local.bare = false
+      completedTeams.push({ id: local.id, teamId: t.id, ...settings, color: local.color })
+      if (local.groupId === group.id) continue
+    }
     if (local) {
       // Moved, not created (#422): venue, day, time, roster and captain are
       // the club's own settings and stay exactly as they are — the overrides
@@ -1820,16 +1857,16 @@ app.post('/teams/import', async (c) => {
     // matches instead of duplicating.
     const team = {
       id: freeTeamId((id) => existing.ids.has(id), clubId, phaseId, t.number, competitionId ?? t.id), teamId: t.id, clubId, phaseId, number: t.number,
-      divisionId: t.divisionId, groupId: group.id, gameLocationId: override.gameLocationId,
-      defaultDay: override.defaultDay, defaultTime: override.defaultTime,
-      captainId: '', playerIds: [] as string[], isArchived: false,
+      divisionId: t.divisionId, groupId: group.id, ...settings, color: newColor(), isArchived: false,
     }
     group.teamIds = [...group.teamIds, team.id]
     touchedGroups.set(group.id, group)
     createdTeams.push(team)
     existing.ids.add(t.id)
     existing.ids.add(team.id)
-    existing.register({ id: team.id, phaseId, number: t.number, groupId: group.id, ffttId: t.id, competitionId })
+    existing.register({
+      id: team.id, phaseId, number: t.number, groupId: group.id, ffttId: t.id, competitionId, color: team.color, bare: false,
+    })
   }
 
   const stmts = [
@@ -1842,9 +1879,14 @@ app.post('/teams/import', async (c) => {
       db.prepare('UPDATE groups SET team_ids = ? WHERE id = ?').bind(jsonStr(g.teamIds), g.id)),
     ...createdTeams.map((t) =>
       db.prepare(
-        `INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, is_archived, team_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '[]', 0, ?)`,
-      ).bind(t.id, t.clubId, t.phaseId, t.number, t.groupId, t.gameLocationId, t.defaultDay, t.defaultTime, t.teamId ?? null)),
+        `INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, is_archived, team_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+      ).bind(t.id, t.clubId, t.phaseId, t.number, t.groupId, t.gameLocationId, t.defaultDay, t.defaultTime, t.captainId, jsonStr(t.playerIds), t.color, t.teamId ?? null)),
+    ...completedTeams.map((t) =>
+      db.prepare(
+        `UPDATE teams SET game_location_id = ?, default_day = ?, default_time = ?, captain_id = ?, player_ids = ?, color = ?,
+           team_id = COALESCE(team_id, ?) WHERE id = ?`,
+      ).bind(t.gameLocationId, t.defaultDay, t.defaultTime, t.captainId, jsonStr(t.playerIds), t.color, t.teamId, t.id)),
     ...movedTeams.map((t) =>
       db.prepare('UPDATE teams SET group_id = ? WHERE id = ?').bind(t.groupId, t.id)),
     // A team that predates the FFTT import — created by hand or from a PDF —
@@ -1872,6 +1914,8 @@ app.post('/teams/import', async (c) => {
     createdTeams,
     /** Teams FFTT now engages in another poule, moved rather than skipped (#422). */
     movedTeams: movedTeams.map((t) => ({ id: t.id, groupId: t.groupId, previousGroupId: t.previousGroupId })),
+    /** Teams known only as opponents until now, with what was set (#852). */
+    completedTeams,
     /** Fixtures of the poule they left, removed with them. */
     deletedGames,
     deletedMatchDays,
@@ -3408,6 +3452,8 @@ interface FederationScheduleInput {
   clubs: Array<{ name: string; clubId: string | null }>
   /** The review has said which teams leave another poule, and the admin confirmed (#763). */
   moveTeams: boolean
+  /** The captains named in the review, for the caller's own teams (#852). */
+  captains: Array<{ club: string; number: number; playerId: string }>
   journees: Array<{
     number: number
     matches: Array<{ date: string; time: string; home: { club: string; number: number }; away: { club: string; number: number } }>
@@ -3448,6 +3494,10 @@ function parseFederationScheduleInput(b: Record<string, unknown>): FederationSch
       return { name: str(o.name), clubId: str(o.clubId) || null }
     }).filter((c) => c.name),
     moveTeams: b.moveTeams === true,
+    captains: (Array.isArray(b.captains) ? b.captains : []).slice(0, 50).flatMap((c) => {
+      const named = side(c), playerId = str((c as { playerId?: unknown } | null)?.playerId)
+      return named && playerId ? [{ ...named, playerId }] : []
+    }),
     journees: journees.map(({ number, matches }) => ({ number, matches })),
   }
   const valid = input.federationId && input.phaseId && input.competitionId && input.division
@@ -3585,12 +3635,27 @@ app.post('/federation-schedules/import', async (c) => {
   // Within the calendar's competition: a club numbers its teams per
   // championship (#855).
   const existingTeams = await db.prepare(
-    `SELECT t.id, t.club_id, t.number, t.group_id, d.competition_id AS competitionId
+    `SELECT t.id, t.club_id, t.number, t.group_id, t.color, t.captain_id, t.player_ids, d.competition_id AS competitionId
        FROM teams t LEFT JOIN groups g ON g.id = t.group_id LEFT JOIN divisions d ON d.id = g.division_id
       WHERE t.phase_id = ?`,
-  ).bind(input.phaseId).all<{ id: string; club_id: string; number: number; group_id: string; competitionId: string | null }>()
+  ).bind(input.phaseId).all<{ id: string; club_id: string; number: number; group_id: string; color: string | null; captain_id: string | null; player_ids: string | null; competitionId: string | null }>()
   const phaseTeamIds = new Set(existingTeams.results.map((t) => t.id))
   const teamIdOf = new Map<string, string>()
+  // The clubs' teams of every phase, for their colours: a team keeps the one
+  // it wore, a new one takes what its club does not use (#852).
+  const colored = new Map<string, ColoredTeam[]>()
+  if (resolvedIds.length) {
+    const rows = await db.prepare(
+      `SELECT t.club_id, t.phase_id, t.number, t.color, d.competition_id
+         FROM teams t LEFT JOIN groups g ON g.id = t.group_id LEFT JOIN divisions d ON d.id = g.division_id
+        WHERE t.club_id IN (${resolvedIds.map(() => '?').join(',')}) ORDER BY t.phase_id`,
+    ).bind(...resolvedIds).all<{ club_id: string; phase_id: string; number: number; color: string | null; competition_id: string | null }>()
+    for (const r of rows.results) {
+      colored.set(r.club_id, [...(colored.get(r.club_id) ?? []), {
+        phaseId: r.phase_id, number: r.number, color: r.color, competitionId: r.competition_id,
+      }])
+    }
+  }
   let createdTeams = 0
   for (const [k, sd] of sides) {
     const existing = pickByCompetition(
@@ -3602,14 +3667,39 @@ app.post('/federation-schedules/import', async (c) => {
     phaseTeamIds.add(id)
     teamIdOf.set(k, id)
     teamIds.add(id)
-    if (!existing) {
+    // Known only as an opponent so far: its colour is still ours to give.
+    const bare = !!existing && !existing.color && !existing.captain_id && jsonParseIds(existing.player_ids).length === 0
+    if (!existing || bare) {
+      const own = { phaseId: input.phaseId, number: sd.number, competitionId: input.competitionId }
+      const mine = (colored.get(sd.clubId) ?? []).filter((t) => !(existing && !t.color
+        && t.phaseId === own.phaseId && t.number === own.number && t.competitionId === existing.competitionId))
+      const color = newTeamColor(own, mine)
+      colored.set(sd.clubId, [...mine, { ...own, color }])
+      if (existing) {
+        stmts.push(db.prepare('UPDATE teams SET color = ? WHERE id = ?').bind(color, id))
+        continue
+      }
       createdTeams++
       const slot = usualHomeSlot({ journees: input.journees }, sd.name, sd.number)
       stmts.push(db.prepare(
-        `INSERT OR IGNORE INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, is_archived)
-         VALUES (?, ?, ?, ?, ?, '', ?, ?, '', '[]', 0)`,
-      ).bind(id, sd.clubId, input.phaseId, sd.number, groupId, slot?.day ?? '', slot?.time ?? ''))
+        `INSERT OR IGNORE INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, is_archived)
+         VALUES (?, ?, ?, ?, ?, '', ?, ?, '', '[]', ?, 0)`,
+      ).bind(id, sd.clubId, input.phaseId, sd.number, groupId, slot?.day ?? '', slot?.time ?? '', color))
     }
+  }
+  // The captains named in the review: only on a team of a club the caller
+  // administers, only one of its members, and never over a captain it has.
+  for (const cap of input.captains) {
+    const k = `${cap.club}|${cap.number}`
+    const teamId = teamIdOf.get(k), captainClubId = sides.get(k)?.clubId
+    if (!teamId || !captainClubId || !administers(viewer, captainClubId)) continue
+    stmts.push(db.prepare(
+      `UPDATE teams SET captain_id = ?1, player_ids = CASE
+           WHEN EXISTS (SELECT 1 FROM json_each(COALESCE(player_ids, '[]')) WHERE value = ?1) THEN player_ids
+           ELSE json_insert(COALESCE(player_ids, '[]'), '$[#]', ?1) END
+        WHERE id = ?2 AND COALESCE(captain_id, '') = ''
+          AND EXISTS (SELECT 1 FROM users WHERE id = ?1 AND club_id = ?3)`,
+    ).bind(cap.playerId, teamId, captainClubId))
   }
   // A team found again in another poule of the phase moves here (#763): a
   // calendar first imported in the wrong division, then in the right one,

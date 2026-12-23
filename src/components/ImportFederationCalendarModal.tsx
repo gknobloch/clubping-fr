@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { Club } from '@/types'
 import { useAppData, type FederationScheduleImportSummary } from '@/contexts/DataContext'
+import { CaptainSelect } from '@/components/CaptainSelect'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { extractPdfScheduleLines } from '@/lib/pdfScheduleText'
@@ -14,6 +15,7 @@ import { phaseIdFor, ffttPhaseIdForName } from '@/lib/ffttPhases'
 import { orderPhases } from '@/lib/phases'
 import { poolTitle } from '@/lib/poolLabel'
 import { teamsLeavingTheirPoule } from '@/lib/scheduleTeamMoves'
+import { pickByCompetition, teamCompetitionId } from '@/lib/teamCompetition'
 
 const SELECT_CLASS =
   'mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20'
@@ -56,6 +58,8 @@ export function ImportFederationCalendarModal({
   const [playersPerGame, setPlayersPerGame] = useState(4)
   const [secondPhase, setSecondPhase] = useState<'' | 'return_leg' | 'new_groups'>('')
   const [clubIds, setClubIds] = useState<Record<string, string>>({})
+  /** Captains named here, by « club|number » as the calendar prints them (#852). */
+  const [captains, setCaptains] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState<FederationScheduleImportSummary | null>(null)
 
@@ -191,6 +195,22 @@ export function ImportFederationCalendarModal({
       answered,
     }
   }, [doc, phaseId, divisionId, divisions, competitions, groups, clubIds, teams, matchDays, games, gameAvailabilities, gameSelections, clubs])
+  // The club's own teams in this calendar that have no captain yet: this is
+  // where they are created, so this is where one is named (#852).
+  const ownTeams = useMemo(() => {
+    if (!doc || !viewerClubId) return []
+    const sides = new Map(doc.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away]))
+      .filter((sd) => clubIds[sd.club] === viewerClubId).map((sd) => [`${sd.club}|${sd.number}`, sd]))
+    return [...sides].sort(([, a], [, b]) => a.number - b.number).filter(([, sd]) => {
+      const here = pickByCompetition(
+        teams.filter((t) => t.clubId === viewerClubId && t.phaseId === phaseId && t.number === sd.number)
+          .map((t) => ({ ...t, competitionId: teamCompetitionId(t, divisions) })),
+        competitionId,
+      )
+      return !here?.captainId
+    }).map(([id, sd]) => ({ id, ...sd }))
+  }, [doc, viewerClubId, clubIds, teams, phaseId, divisions, competitionId])
+  const ownClubName = clubs.find((c) => c.id === viewerClubId)?.displayName ?? ''
   const ownClubMissing = !!doc && !!viewerClubId && !Object.values(clubIds).includes(viewerClubId)
   const canImport = !!doc && !!phaseId && !!competitionId && !ownClubMissing && !saving
 
@@ -206,6 +226,7 @@ export function ImportFederationCalendarModal({
       ...(doc.phaseNumber === 1 && secondPhase ? { secondPhase } : {}),
       clubs: doc.clubs.map((name) => ({ name, clubId: clubIds[name] || null })),
       ...(moving ? { moveTeams: true } : {}),
+      captains: ownTeams.filter((t) => captains[t.id]).map((t) => ({ club: t.club, number: t.number, playerId: captains[t.id] })),
       journees: doc.journees,
     })
     setSaving(false)
@@ -425,6 +446,29 @@ export function ImportFederationCalendarModal({
                 </p>
               )}
             </fieldset>
+
+            {ownTeams.length > 0 && viewerClubId && (
+              <fieldset>
+                <legend className="text-sm font-medium text-slate-700">Capitaines</legend>
+                <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200">
+                  {ownTeams.map((t) => (
+                    <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <span className="text-sm text-slate-800">{ownClubName} {t.number}</span>
+                      <CaptainSelect
+                        clubId={viewerClubId}
+                        phaseId={phaseId}
+                        divisionId={divisionId}
+                        value={captains[t.id] ?? ''}
+                        taken={ownTeams.filter((o) => o.id !== t.id).flatMap((o) => captains[o.id] || [])}
+                        onChange={(playerId) => setCaptains((c) => ({ ...c, [t.id]: playerId }))}
+                        label={`Capitaine — ${ownClubName} ${t.number}`}
+                        className="min-h-[44px] md:min-h-0 w-full sm:w-64 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-900"
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </fieldset>
+            )}
 
             {moving && (
               <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">

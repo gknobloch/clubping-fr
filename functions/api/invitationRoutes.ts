@@ -3,27 +3,28 @@ import type { Context } from 'hono'
 import { genOtp, hashOtp, randomToken, sha256Hex, signInAs, type Env } from './auth'
 import { sendEmail, sendEmails } from './email'
 import {
-  invitationAcceptedEmail, invitationCodeEmail, invitationDeclinedEmail, welcomeEmail,
+  invitationAcceptedEmail, invitationCodeEmail, invitationDeclinedEmail, invitationEmail, welcomeEmail,
 } from './invitationEmails'
 import { UNNAMED_HALL } from '../../src/lib/address'
 import { canAddClubAdmin } from '../../src/lib/clubAdmins'
 import { isPlausibleEmail, isPlausibleLicenceNumber } from '../../src/lib/clubAdminRequests'
 import {
   DECLINE_REASON_MAX, draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, INVITATION_TTL_MS,
-  invitationStatus, invitedFederations, invitedLicenceFederation, isOpenInvitation, parseEmails,
+  invitationStatus, invitationUrl, invitedFederations, invitedLicenceFederation, isOpenInvitation, parseEmails,
   planInvitedPerson, sameInvitedClub,
   type ClubInvitation, type InvitationRefusal, type InvitationStoredStatus, type InvitationVenue, type InvitedClub,
 } from '../../src/lib/clubInvitations'
 import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID } from '../../src/lib/federations'
 import { clubNameFromFederation, isShouting } from '../../src/lib/ffttNames'
-import { FIRST_STEP_ORDER, firstStepTitles } from '../../src/lib/firstSteps'
+import { firstStepOrder, firstStepTitles } from '../../src/lib/firstSteps'
+import { INVITATION_MESSAGE_MAX } from '../../src/lib/invitationMessage'
 import type { Club, PlayerStatus, Role } from '../../src/types'
 
 /**
  * Inviting a club by a link (#852).
  *
- * Two doors. `/club-invitations` is the general admin's: create, list, renew,
- * revoke. `/invitations` is whoever holds a link: no session, the token in the
+ * Two doors. `/club-invitations` is the general admin's: create, list, send,
+ * renew, revoke. `/invitations` is whoever holds a link: no session, the token in the
  * body, and nothing reachable but that one invitation. The rules both share —
  * which club it is, who the person is — are src/lib/clubInvitations.ts.
  */
@@ -50,6 +51,7 @@ interface InvitationRow {
   status: InvitationStoredStatus
   created_at: number
   expires_at: number
+  emailed_at: number | null
   opened_at: number | null
   decided_at: number | null
   declined_email: string | null
@@ -63,7 +65,7 @@ interface InvitationRow {
 
 const REFUSAL_STATUS: Partial<Record<InvitationRefusal, 400 | 401 | 403 | 404 | 410 | 429 | 502>> = {
   invalid_token: 404, expired: 410, revoked: 410, not_invited: 403, invalid_code: 401,
-  locked: 429, email_failed: 502, missing_name: 400, invalid_licence: 400,
+  locked: 429, email_failed: 502, send_failed: 502, missing_name: 400, invalid_licence: 400,
 }
 const refuse = (c: Context<Env>, reason: InvitationRefusal) =>
   c.json({ error: reason, message: INVITATION_REFUSAL_MESSAGES[reason] }, REFUSAL_STATUS[reason] ?? 409)
@@ -135,6 +137,7 @@ const invitationFromRow = (r: InvitationRow, now: number): ClubInvitation => ({
   id: r.id, ...invitedClubOf(r), emails: emailsOf(r),
   status: invitationStatus(r.status, r.expires_at, now),
   createdAt: iso(r.created_at), expiresAt: iso(r.expires_at),
+  ...(r.emailed_at ? { emailedAt: iso(r.emailed_at) } : {}),
   ...(r.opened_at ? { openedAt: iso(r.opened_at) } : {}),
   ...(r.decided_at ? { decidedAt: iso(r.decided_at) } : {}),
   ...(r.declined_email ? { declinedEmail: r.declined_email } : {}),
@@ -208,6 +211,35 @@ clubInvitationsApp.post('/', async (c) => {
 })
 
 /**
+ * E-mail an invitation to the addresses it names, and to no other. The browser
+ * hands the link back — the table only has its digest — inside the message the
+ * admin has just read, and the message must hold that very link. One club per
+ * call: what one mail server refuses costs no other club its invitation.
+ */
+clubInvitationsApp.post('/:id/send', async (c) => {
+  const db = c.env.DB
+  const b = await json(c)
+  const row = await openInvitation(db, b.token)
+  if (typeof row === 'string') return refuse(c, row)
+  const message = typeof b.message === 'string' ? b.message.trim() : ''
+  if (row.id !== c.req.param('id') || message.length > INVITATION_MESSAGE_MAX
+    || !message.includes(invitationUrl('', b.token as string))) {
+    return c.json({ error: 'invalid_params', message: 'Le message ne contient pas le lien du club.' }, 400)
+  }
+  const viewer = c.get('user')
+  const replyTo = viewer
+    ? (await db.prepare('SELECT email FROM profiles WHERE id = ?').bind(viewer.id).first<{ email: string | null }>())?.email
+    : null
+  const emails = emailsOf(row)
+  const delivered = await sendEmails(c.env, emails.map((to) => invitationEmail(to, {
+    clubName: clubNameFromFederation(row.club_name), message, ...(replyTo ? { replyTo } : {}),
+  })))
+  if (delivered.length === 0) return refuse(c, 'send_failed')
+  await db.prepare('UPDATE club_invitations SET emailed_at = ? WHERE id = ?').bind(Date.now(), row.id).run()
+  return c.json({ ok: true, sent: delivered.length, failed: emails.length - delivered.length })
+})
+
+/**
  * A new link for the same invitation, sixty more days, and its counters back
  * to zero. The previous link stops working: the table holds one digest.
  */
@@ -219,7 +251,7 @@ clubInvitationsApp.post('/:id/renew', async (c) => {
   const token = randomToken()
   const now = Date.now()
   await c.env.DB.prepare(
-    `UPDATE club_invitations SET token_hash = ?, status = 'sent', expires_at = ?, opened_at = NULL, decided_at = NULL,
+    `UPDATE club_invitations SET token_hash = ?, status = 'sent', expires_at = ?, opened_at = NULL, decided_at = NULL, emailed_at = NULL,
        address_attempts = 0, codes_sent = 0, code_hash = NULL, code_expires_at = NULL, code_attempts = 0
      WHERE id = ? AND status NOT IN ('accepted', 'declined')`,
   ).bind(await sha256Hex(token), now + INVITATION_TTL_MS, row.id).run()
@@ -499,10 +531,11 @@ invitationsApp.post('/accept', async (c) => {
   }
 
   const origin = new URL(c.req.url).origin
-  const titles = firstStepTitles(invitedFederations(invited))
+  const federationIds = invitedFederations(invited)
+  const titles = firstStepTitles(federationIds)
   const admins = await generalAdminEmails(db)
   await sendEmails(c.env, [
-    welcomeEmail(email, { firstName, clubName, origin, steps: FIRST_STEP_ORDER.map((id) => titles[id].title) }),
+    welcomeEmail(email, { firstName, clubName, origin, steps: firstStepOrder(federationIds).map((id) => titles[id].title) }),
     ...admins.map((to) => invitationAcceptedEmail(to, {
       name: `${firstName} ${lastName}`, email, clubName, clubUrl: `${origin}/clubs/${encodeURIComponent(clubId)}`,
     })),

@@ -23,7 +23,8 @@ export type InvitationStoredStatus = 'sent' | 'opened' | 'accepted' | 'declined'
 export type InvitationStatus = InvitationStoredStatus | 'expired'
 
 export const INVITATION_STATUS_LABELS: Record<InvitationStatus, string> = {
-  sent: 'Envoyée',
+  // Whether it was sent is not in the status: it may leave from our own mailbox.
+  sent: 'Pas encore ouverte',
   opened: 'Ouverte',
   accepted: 'Acceptée',
   declined: 'Refusée',
@@ -66,6 +67,8 @@ export interface ClubInvitation extends InvitedClub {
   status: InvitationStatus
   createdAt: string
   expiresAt: string
+  /** When the app e-mailed it, if it did. */
+  emailedAt?: string
   openedAt?: string
   decidedAt?: string
   /** Who refused, if they typed an address, and why. */
@@ -82,7 +85,7 @@ export type InvitationRefusal =
   | 'missing_name' | 'missing_number' | 'invalid_number' | 'missing_email'
   | 'duplicate_clubs' | 'number_conflict' | 'already_invited' | 'do_not_contact'
   // Answering one
-  | 'not_invited' | 'locked' | 'invalid_code' | 'email_failed' | 'invalid_licence'
+  | 'not_invited' | 'locked' | 'invalid_code' | 'email_failed' | 'send_failed' | 'invalid_licence'
   | 'address_taken' | 'licence_taken' | 'archived' | 'general_admin' | 'full'
   | 'invalid_token' | 'expired' | 'revoked' | 'accepted' | 'declined'
 
@@ -99,6 +102,7 @@ export const INVITATION_REFUSAL_MESSAGES: Record<InvitationRefusal, string> = {
   locked: 'Trop de tentatives : ce lien est bloqué. Demandez-nous un nouveau lien.',
   invalid_code: 'Ce code n’est pas valable. Vérifiez-le, ou demandez-en un nouveau.',
   email_failed: 'Le code n’a pas pu être envoyé. Réessayez dans un instant.',
+  send_failed: 'L’invitation n’a pas pu être envoyée. Réessayez dans un instant.',
   invalid_licence: 'Le numéro de licence ne semble pas valide (5 à 8 chiffres).',
   address_taken: 'Cette adresse est déjà celle d’une autre personne sur Club Ping. Confirmez sous le nom de cette personne, ou contactez-nous.',
   licence_taken: 'Cette licence est déjà enregistrée dans ce club, sous un autre nom ou une autre adresse. Laissez-la vide, ou contactez-nous.',
@@ -418,7 +422,11 @@ export function parseInvitationCsv(text: string): InvitationCsv {
 export const invitationUrl = (origin: string, token: string) => `${origin}/invitation/${token}`
 
 export interface InvitationLink {
+  id: string
+  token: string
   draft: InvitationDraft
+  /** Who « Bonjour … » is for, when the federation's record says. */
+  firstName?: string
   url: string
   /** The club had asked not to be contacted, and was invited anyway. */
   overridden: boolean

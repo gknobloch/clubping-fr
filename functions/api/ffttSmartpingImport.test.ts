@@ -13,6 +13,7 @@ import {
   SMARTPING_ORGANIZATIONS,
   SMARTPING_POOLS_GE7,
 } from '../../src/lib/__fixtures__/smartping'
+import { DEFAULT_TEAM_COLOR } from '../../src/lib/teamColors'
 import { parseSmartpingPools } from '../../src/lib/ffttSmartping'
 
 // #853 — FFTT closed GraphQL. The competitions, divisions, season and
@@ -327,7 +328,7 @@ describe('the teams import, across championships', () => {
     w.heldCompetition('men', 'Championnat par équipes', MEN, { id: '27', contest: '18368' })
     w.d1.exec("INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id) VALUES ('234595', 'phase-27-1', 'GE Elite', 1, 4, 0, 'men')")
     w.d1.exec(`INSERT INTO groups (id, division_id, number, team_ids, is_archived, group_id) VALUES ('g-elite-3', '234595', 3, '["${SENIOR_1}"]', 0, '1502291')`)
-    w.d1.exec(`INSERT INTO teams (id, club_id, phase_id, number, group_id, team_id) VALUES ('${SENIOR_1}', 'rix', 'phase-27-1', 1, 'g-elite-3', '5458')`)
+    w.d1.exec(`INSERT INTO teams (id, club_id, phase_id, number, group_id, team_id, game_location_id) VALUES ('${SENIOR_1}', 'rix', 'phase-27-1', 1, 'g-elite-3', '5458', 'addr')`)
     return w
   }
 
@@ -412,5 +413,42 @@ describe('the teams import, across championships', () => {
       { game_id: '700001', home_team_id: youthTeam.id },
       { game_id: '700002', home_team_id: SENIOR_1 },
     ])
+  })
+
+  // #852 — the review names each team's captain, and a colour comes with it.
+  it('creates a team with its captain on its roster, and a colour of its own', async () => {
+    const w = await rixheim()
+    addMember(w.d1.exec, { id: 'cap', firstName: 'Léa', email: 'cap@example.fr', clubId: 'rix' })
+    addMember(w.d1.exec, { id: 'stranger', firstName: 'Hugo', email: 'hugo@example.fr' })
+    const [a, b] = overrides(['54939', '54968'])
+    const res = await (await w.call('POST', '/teams/import', {
+      clubId: 'rix', season, ffttTeams: [youth1, youth4],
+      teams: [{ ...a, captainId: 'cap' }, { ...b, captainId: 'stranger' }],
+    })).json() as { createdTeams: Array<{ captainId: string; playerIds: string[]; color: string }> }
+    // Somebody else's member is no captain of this club.
+    expect(res.createdTeams.map((t) => [t.captainId, t.playerIds])).toEqual([['cap', ['cap']], ['', []]])
+    const rows = w.d1.rows<{ captain_id: string; player_ids: string; color: string }>(
+      "SELECT captain_id, player_ids, color FROM teams WHERE team_id IN ('54939', '54968') ORDER BY number")
+    expect(rows.map((r) => [r.captain_id, r.player_ids])).toEqual([['cap', '["cap"]'], ['', '[]']])
+    expect(new Set([DEFAULT_TEAM_COLOR, ...rows.map((r) => r.color)]).size).toBe(3)
+  })
+
+  it('sets up a team another club’s calendar had created', async () => {
+    const w = await rixheim()
+    w.d1.exec(`UPDATE teams SET game_location_id = '', team_id = NULL WHERE id = '${SENIOR_1}'`)
+    addMember(w.d1.exec, { id: 'cap', firstName: 'Léa', email: 'cap@example.fr', clubId: 'rix' })
+    const preview = await (await w.call('POST', '/fftt/teams-preview', { clubId: 'rix', season, ffttTeams: [senior1] })).json() as { teams: object[] }
+    expect(preview.teams[0]).toMatchObject({ exists: true, incomplete: true, importable: true, moved: false })
+    const body = { clubId: 'rix', season, ffttTeams: [senior1], teams: [{ id: '5458', gameLocationId: 'addr', defaultDay: 'Jeudi', defaultTime: '20h00', captainId: 'cap' }] }
+    const res = await (await w.call('POST', '/teams/import', body)).json() as { createdTeams: unknown[]; completedTeams: object[] }
+    expect(res.createdTeams).toEqual([])
+    expect(res.completedTeams).toEqual([expect.objectContaining({ id: SENIOR_1, captainId: 'cap', playerIds: ['cap'], defaultDay: 'Jeudi' })])
+    expect(w.d1.rows('SELECT captain_id, default_time, group_id, team_id FROM teams'))
+      .toEqual([{ captain_id: 'cap', default_time: '20h00', group_id: 'g-elite-3', team_id: '5458' }])
+    // Set up now, so it is « déjà présente » the next time, whatever is sent.
+    const again = await (await w.call('POST', '/teams/import', { ...body, teams: [{ ...body.teams[0], captainId: '', defaultDay: 'Lundi' }] })).json() as { completedTeams: unknown[]; skipped: Array<{ reason: string }> }
+    expect(again.completedTeams).toEqual([])
+    expect(again.skipped.map((t) => t.reason)).toEqual(['already_exists'])
+    expect(w.d1.rows('SELECT captain_id, default_day FROM teams')).toEqual([{ captain_id: 'cap', default_day: 'Jeudi' }])
   })
 })

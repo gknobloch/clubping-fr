@@ -55,12 +55,12 @@ export function ClubInvitations() {
   const renew = async (i: ClubInvitation) => {
     if (isOpenInvitation(i.status) && !(await confirm({
       title: `Refaire le lien de ${i.clubName} ?`,
-      message: 'Le lien déjà envoyé ne fonctionnera plus. Le nouveau est valable 60 jours.',
+      message: 'Le lien déjà donné ne fonctionnera plus. Le nouveau est valable 60 jours.',
       confirmLabel: 'Refaire le lien',
     }))) return
     try {
       const { token: link } = await renewInvitation(i.id, headers)
-      setRenewed({ draft: { ...EMPTY_DRAFT, ...i }, url: invitationUrl(window.location.origin, link), overridden: false })
+      setRenewed({ id: i.id, token: link, draft: { ...EMPTY_DRAFT, ...i }, url: invitationUrl(window.location.origin, link), overridden: false })
     } catch (e) {
       setError((e as Error).message)
       return
@@ -70,7 +70,7 @@ export function ClubInvitations() {
   const revoke = async (i: ClubInvitation) => {
     if (!(await confirm({
       title: `Révoquer l’invitation de ${i.clubName} ?`,
-      message: 'Le lien envoyé ne fonctionnera plus.',
+      message: 'Le lien déjà donné ne fonctionnera plus.',
       confirmLabel: 'Révoquer',
     }))) return
     try {
@@ -95,7 +95,7 @@ export function ClubInvitations() {
         Invitations{all.length > 0 ? ` (${all.length})` : ''}
       </h2>
       <p className="text-sm text-slate-600">
-        Un lien par club, à joindre à votre message. Le club confirme son adresse, et son correspondant
+        Un lien par club, envoyé par e-mail depuis ici ou joint à votre propre message. Le club confirme son adresse, et son correspondant
         en devient l’administrateur ; le club est créé s’il n’existe pas encore.
       </p>
       <div className="flex flex-wrap gap-2">
@@ -140,6 +140,7 @@ export function ClubInvitations() {
                 ) : (
                   <p className="break-words text-slate-500">
                     {i.emails.join(', ')} ·{' '}
+                    {i.emailedAt && isOpenInvitation(i.status) && `envoyée par e-mail le ${day(i.emailedAt)} · `}
                     {i.status === 'accepted' ? `acceptée le ${day(i.decidedAt ?? i.createdAt)}`
                       : isOpenInvitation(i.status) ? `jusqu’au ${day(i.expiresAt)}`
                       : `créée le ${day(i.createdAt)}`}
@@ -167,7 +168,7 @@ export function ClubInvitations() {
         <ModalShell onClose={() => setRenewed(null)} labelledBy="renewed-title">
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-lg">
             <h2 id="renewed-title" className="mb-3 font-display text-lg font-semibold text-slate-800">Nouveau lien</h2>
-            <InvitationLinks links={[renewed]} onClose={() => setRenewed(null)} />
+            <InvitationLinks links={[renewed]} onSent={() => void load()} onClose={() => setRenewed(null)} />
           </div>
         </ModalShell>
       )}

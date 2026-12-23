@@ -36,6 +36,7 @@ async function readText(file: File): Promise<string> {
 export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
   invitations: readonly ClubInvitation[]
   onClose: () => void
+  /** The list has changed: links made, invitations sent. */
   onCreated: () => void
 }) {
   const { token } = useAuth()
@@ -100,7 +101,7 @@ export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
       const refused: Array<{ clubName: string; message: string }> = []
       results.forEach((r, n) => {
         const { draft, declined } = sent[n]
-        if (r.ok) links.push({ draft, url: invitationUrl(window.location.origin, r.token), overridden: declined })
+        if (r.ok) links.push({ id: r.id, token: r.token, draft, url: invitationUrl(window.location.origin, r.token), overridden: declined })
         else refused.push({ clubName: draft.clubName, message: r.message })
       })
       setDone({ links, refused })
@@ -118,7 +119,7 @@ export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
     <ModalShell onClose={onClose} labelledBy="import-invitations-title">
       <div className="w-full max-w-2xl rounded-xl bg-white p-6 shadow-lg">
         <h2 id="import-invitations-title" className="font-display text-lg font-semibold text-slate-800">Inviter des clubs</h2>
-        {done ? <div className="mt-3"><InvitationLinks {...done} onClose={onClose} /></div> : (
+        {done ? <div className="mt-3"><InvitationLinks {...done} onSent={onCreated} onClose={onClose} /></div> : (
           <>
             <p className="mt-2 text-sm text-slate-600">
               Un fichier CSV, une ligne par club, avec les colonnes <strong>Club</strong>, <strong>N° FFTT</strong> et/ou{' '}

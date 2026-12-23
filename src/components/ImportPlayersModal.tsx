@@ -10,6 +10,7 @@ import {
   importCandidates,
   fetchClubLicencesFromBrowser,
   fetchFfttPlayerFromBrowser,
+  listedMemberIds,
   playerImportWrites,
   playersMissingFromFftt,
   sameClubNumber,
@@ -57,6 +58,8 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
   const [licenceInput, setLicenceInput] = useState('')
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const [licences, setLicences] = useState<FfttLicence[]>([])
+  /** Whether the rows are the club's whole listing, which alone says who is licensed (#488). */
+  const [clubWide, setClubWide] = useState(false)
   const [missing, setMissing] = useState<Player[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   /**
@@ -95,6 +98,7 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
 
   /** Everything a fresh fetch replaces. */
   const showRows = (next: FfttLicence[], missingPlayers: Player[]) => {
+    setClubWide(false)
     setLicences(next)
     setConfirmed(new Map())
     setMissing(missingPlayers)
@@ -164,12 +168,8 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
     // for the whole club at once, since only a club-wide fetch can say who is
     // absent from it (#488).
     if (seasonId) {
-      const listed = new Set(ours.map((l) => l.licence.trim()))
-      setClubSeasonLicences(
-        clubId,
-        seasonId,
-        clubPlayers.filter((p) => listed.has((p.licenseNumber ?? '').trim())).map((p) => p.id),
-      )
+      setClubSeasonLicences(clubId, seasonId, listedMemberIds(ours, clubPlayers))
+      setClubWide(true)
     }
   }
 
@@ -222,6 +222,10 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
     for (const u of writes.updates) updatePlayer(u.id, u.patch)
     setPlayerPhasePoints(writes.points)
     setPlayerSeasonCategories(writes.categories)
+    // Again, now that whoever this import creates exists.
+    if (clubWide && seasonId) {
+      setClubSeasonLicences(clubId, seasonId, listedMemberIds(licences, clubPlayers, writes))
+    }
     setLicences([])
     setConfirmed(new Map())
     setSelected(new Set())

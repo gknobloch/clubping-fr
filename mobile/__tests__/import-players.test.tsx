@@ -358,6 +358,15 @@ describe('la recherche par licence', () => {
     expect(screen.queryByTestId('import-card-425881')).toBeNull()
   })
 
+  it('counts the licensees it has just created as licensed (#488)', async () => {
+    await openScreen()
+    expect(setClubSeasonLicences).toHaveBeenLastCalledWith('c1', expect.anything(), [])
+    await importAndConfirm()
+    const [{ creates }] = applyPlayerImport.mock.calls[0]
+    expect(creates).toHaveLength(1)
+    await waitFor(() => expect(setClubSeasonLicences).toHaveBeenLastCalledWith('c1', expect.anything(), [creates[0].id]))
+  })
+
   it('records nothing about the season’s licences — one is not a listing (#488)', async () => {
     await openScreen()
     setClubSeasonLicences.mockClear()

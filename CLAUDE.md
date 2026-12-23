@@ -1826,7 +1826,9 @@ invisible dans le diff comme dans la revue.
   club and must not empty it.
 - It is written when the listing is fetched, not when the fields are applied:
   who holds a licence is a fact about FFTT's answer, not about which checkboxes
-  an admin ticked.
+  an admin ticked. **And again once the import has created or corrected
+  members** (`listedMemberIds`): on the first write a new club has nobody to
+  record, and everybody it had just imported read « Sans licence » (#852).
 - It **never filters and never blocks** — an unvalidated licence is usually a
   renewal in flight. The tag rides next to the name, and the line-up names
   whoever is picked, on web and mobile alike.
@@ -2662,8 +2664,15 @@ invisible dans le diff comme dans la revue.
   nous vérifions ; ici, nous écrivons au club, et son correspondant devient
   administrateur en ouvrant un lien. L'administrateur général crée les liens
   sur `/demandes` (un club, ou un CSV) ou depuis un club de `/clubs`
-  (« Inviter… »). **Club Ping n'envoie pas l'invitation** : il rend un lien par
-  club et un CSV à joindre au publipostage.
+  (« Inviter… »).
+- **Créer un lien n'envoie rien ; l'envoyer est un second geste** (`POST
+  /club-invitations/:id/send`), le message sous les yeux et modifiable
+  (`src/lib/invitationMessage.ts`, `{prénom}`, `{club}`, `{lien}`). Un e-mail
+  par adresse invitée, signé de l'administrateur, les réponses à **son**
+  adresse. L'API n'a que l'empreinte du lien : le navigateur le lui rend, et le
+  message doit le contenir. `emailed_at` (0082) dit quand ; un lien refait
+  l'efface. Le lien, le message ou un CSV peuvent toujours partir d'ailleurs,
+  d'où « Pas encore ouverte » et non « Envoyée ».
 - `src/lib/clubInvitations.ts` est la règle, web et API ; `invitationRoutes.ts`
   les routes. Celles du club (`/invitations/open|code|verify|accept|decline`)
   sont **publiques, en POST, le jeton dans le corps** ; aucune autre n'est
@@ -2703,14 +2712,29 @@ invisible dans le diff comme dans la revue.
 - **Les listes de correspondants sont des données personnelles** : jamais dans
   le dépôt ni dans une fixture. L'anonymisation de la base dev supprime les
   invitations.
-- **Premiers pas** (`/premiers-pas`, `src/lib/firstSteps.ts`) : cinq étapes,
-  dont trois se lisent sur la donnée (licenciés, équipes, capitaines) et deux
-  se disent (« La fiche est à jour », le partage de l'app) — d'où
-  `club_first_steps`, une ligne seulement pour un club entré par une
-  invitation et sans administrateur. Pas de ligne, pas de premiers pas : c'est
-  le cas de tous les autres clubs. Les consignes suivent les fédérations du
-  club. Tant qu'il en reste, une ligne en tête de « À faire » (#817) et un
-  bandeau sur `/club` ; dans l'app, la ligne ouvre le site, où sont les imports.
+- **Premiers pas** (`/premiers-pas`, `src/lib/firstSteps.ts`) : la fiche, les
+  licenciés, les équipes, le calendrier, le partage de l'app. À l'AGR seule,
+  quatre étapes : un PDF apporte équipes et rencontres ensemble
+  (`firstStepOrder`). Le milieu se lit sur la donnée ; la fiche et le partage se
+  disent — d'où `club_first_steps`, une ligne seulement pour un club entré par
+  une invitation et sans administrateur. Pas de ligne, pas de premiers pas :
+  c'est le cas de tous les autres clubs. **Les équipes sont faites quand chacune
+  a son capitaine, le calendrier quand chacune a plus d'un match** : une équipe
+  sans capitaine et un seul match sont ce que le calendrier d'un autre club
+  laisse d'un adversaire. Tant qu'il en reste, une ligne en tête de « À faire »
+  (#817) et un bandeau sur `/club` ; dans l'app, la ligne ouvre le site, où sont
+  les imports.
+- **Importer une équipe la règle** (`ImportTeamsModal`, et la revue d'un
+  calendrier AGR pour les équipes de son propre club) : le capitaine s'y choisit
+  (`CaptainSelect`, premier de l'effectif, facultatif ; l'API n'admet qu'un
+  membre du club), et une couleur vient avec (`newTeamColor`,
+  `src/lib/teamColors.ts`) : celle de la même équipe dans une autre phase, sinon
+  la première que le club n'a pas dans celle-ci. Pas un tirage au sort, qui
+  donnerait deux fois la même.
+- **Une équipe connue comme adversaire seulement est « À compléter »**, plus
+  « Déjà présente » : ni salle, ni capitaine, ni effectif, elle vient du
+  calendrier d'un autre club, et l'import de son propre club la règle. Une
+  équipe déjà réglée n'est jamais touchée.
 - **La salle se lit depuis le navigateur du nouvel administrateur** (la FFTT
   bloque Cloudflare, #613) : `POST /clubs/:id/fftt-venue` admet donc aussi
   l'administrateur du club lui-même, qui n'a encore aucune poule.

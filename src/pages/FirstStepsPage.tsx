@@ -68,7 +68,7 @@ export function FirstStepsPage() {
       <p className="text-sm text-slate-600">
         {left === 0
           ? `Tout est prêt : ${club.displayName} peut jouer avec Club Ping.`
-          : 'Cinq étapes pour que le club puisse jouer avec Club Ping. Elles se cochent quand elles sont faites. Les imports se font sur un ordinateur.'}
+          : `${steps.length === 4 ? 'Quatre' : 'Cinq'} étapes pour que le club puisse jouer avec Club Ping. Elles se cochent quand elles sont faites. Les imports se font sur un ordinateur.`}
       </p>
 
       <ol className="space-y-3">
@@ -153,5 +153,5 @@ const OPEN_LABELS: Partial<Record<string, string>> = {
   club: 'Ouvrir la fiche du club',
   members: 'Ouvrir les joueurs',
   teams: 'Ouvrir les équipes',
-  captains: 'Choisir les capitaines',
+  calendar: 'Ouvrir les journées',
 }

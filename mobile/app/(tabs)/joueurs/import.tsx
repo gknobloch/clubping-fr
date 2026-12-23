@@ -27,6 +27,7 @@ import {
   fetchFfttPlayerFromBrowser,
   fieldKey,
   importCandidates,
+  listedMemberIds,
   personCandidates,
   playerImportWrites,
   playersMissingFromFftt,
@@ -140,6 +141,8 @@ export default function ImportPlayersScreen() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   /** Licensees FFTT lists that we already hold, field for field. */
   const [upToDate, setUpToDate] = useState(0)
+  /** The club-wide listing the review came from, for who is licensed (#488). */
+  const listing = useRef<FfttLicence[]>([])
   const [missing, setMissing] = useState<Player[]>([])
   const [scope, setScope] = useState<Scope>('club')
   const [licenceInput, setLicenceInput] = useState('')
@@ -302,12 +305,8 @@ export default function ImportPlayersScreen() {
     // absent from it (#488). Best-effort: it is a by-product of the fetch, and
     // failing to record it must not stand between the member and the review.
     if (phase?.seasonId) {
-      const listed = new Set(ours.map((l) => l.licence.trim()))
-      setClubSeasonLicences(
-        club.id,
-        phase.seasonId,
-        clubPlayers.filter((p) => listed.has((p.licenseNumber ?? '').trim())).map((p) => p.id),
-      ).catch(() => {})
+      listing.current = ours
+      setClubSeasonLicences(club.id, phase.seasonId, listedMemberIds(ours, clubPlayers)).catch(() => {})
     }
     // `players` and the rest are read at call time — see `showRows`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -409,6 +408,13 @@ export default function ImportPlayersScreen() {
     setStatus({ kind: 'importing' })
     try {
       await applyPlayerImport(writes)
+      // Again, now that whoever this import creates exists (#852). Only a
+      // club-wide listing may say it (#488), and it stays a by-product.
+      if (scope === 'club' && !fromPdf && club && phase?.seasonId && listing.current.length > 0) {
+        await setClubSeasonLicences(
+          club.id, phase.seasonId, listedMemberIds(listing.current, clubPlayers, writes),
+        ).catch(() => {})
+      }
       setStatus({ kind: 'done', created, updated })
     } catch {
       // Say so and stay on the review: the ticks are still there, and the

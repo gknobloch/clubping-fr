@@ -3,7 +3,7 @@
 // `node:sqlite`: accepting an invitation writes a club, its affiliations, its
 // hall, a person and a profile in one batch — whether they land together, once,
 // and in the right tables is a question for the real schema.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { app } from './[[path]]'
 import { sessionKey } from './auth'
 import { addMember, migratedD1 } from './migratedD1.testkit'
@@ -22,12 +22,12 @@ async function world() {
     d1.exec('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, 0, ?)',
       await sessionKey(`token-${id}`), id, Date.now() + 3_600_000)
   }
-  const call = async (path: string, body?: unknown, as?: string) => {
+  const call = async (path: string, body?: unknown, as?: string, env: Record<string, string> = {}) => {
     const res = await app.fetch(new Request(`http://localhost/api${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'Content-Type': 'application/json', ...(as ? { Authorization: `Bearer token-${as}` } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }), { DB: d1.db })
+    }), { DB: d1.db, ...env })
     return { status: res.status, body: (await res.json()) as Record<string, any> } // eslint-disable-line @typescript-eslint/no-explicit-any
   }
   const invite = async (line: object) =>
@@ -67,6 +67,47 @@ describe('creating invitations (#852)', () => {
     w.exec("INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('club-fftt-06680901', '06680901', 'Valmont', 0), ('club-agr-680901', '', 'Valmont ASL', 0)")
     w.exec("INSERT INTO club_federations (club_id, federation_id, affiliation_number) VALUES ('club-agr-680901', 'agr', '680901')")
     expect(await w.invite({ ...FFTT, agrNumber: '680901' })).toMatchObject({ ok: false, reason: 'duplicate_clubs' })
+  })
+
+  it('is e-mailed on request, to the invited addresses, with its own link', async () => {
+    const w = await world()
+    const { id, token } = await w.invite({ ...FFTT, emails: ['lea@example.fr', 'club@example.fr'] })
+    const other = await w.invite(AGR)
+    const emailedAt = async () => (await w.call('/club-invitations', undefined, 'ga')).body.invitations.find((i: { id: string }) => i.id === id).emailedAt
+    expect(await emailedAt()).toBeUndefined()
+    const path = `/club-invitations/${id}/send`
+    const message = `Bonjour,\nhttp://localhost/invitation/${token}`
+    expect((await w.call(path, { token, message }, 'someone')).status).toBe(403)
+    // No link in it, another club's link, or a token that is not this invitation's.
+    for (const bad of [{ token, message: 'Bonjour' }, { token, message: `http://localhost/invitation/${other.token}` }, { token: other.token, message }]) {
+      expect((await w.call(path, bad, 'ga')).status).toBe(400)
+    }
+    expect(await emailedAt()).toBeUndefined()
+
+    const posted: Array<Record<string, unknown>> = []
+    const answer = { ok: true }
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      posted.push(JSON.parse(init.body as string))
+      return new Response('{}', { status: answer.ok ? 200 : 500 })
+    })
+    try {
+      const env = { RESEND_API_KEY: 'test' }
+      answer.ok = false
+      expect((await w.call(path, { token, message }, 'ga', env)).body).toMatchObject({ error: 'send_failed' })
+      expect(await emailedAt()).toBeUndefined()
+      answer.ok = true
+      posted.length = 0
+      expect((await w.call(path, { token, message }, 'ga', env)).body).toEqual({ ok: true, sent: 2, failed: 0 })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(posted.map((m) => m.to).flat()).toEqual(['lea@example.fr', 'club@example.fr'])
+    expect(posted[0]).toMatchObject({ subject: 'Club Ping : une invitation pour Valmont TT', reply_to: 'jade@example.fr' })
+    expect(posted[0].text).toContain(token)
+    expect(await emailedAt()).toBeTruthy()
+    // A new link has not been sent to anybody.
+    await w.call(`/club-invitations/${id}/renew`, {}, 'ga')
+    expect(await emailedAt()).toBeUndefined()
   })
 
   it('a renewed link replaces the old one; a revoked one is dead', async () => {
