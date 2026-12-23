@@ -1,39 +1,20 @@
-// FFTT club-teams import logic (#229, reworked in #231 follow-up), shared by
-// the API and the web UI.
+// FFTT club-teams import logic (#229, #853), shared by the API and the web UI.
 //
-// Source: POST https://apiv2.fftt.com/api/graphql
-//   { poolOpponents(opponent_team_clubs_identifier: "<affiliation>",
-//                   pool_group_tour_division_contest_season_current: true) ... }
-// One node per engaged team of the club for the current season, carrying the
-// team (FFTT id + name), its apiv2 pool (id + poule number) and its division
-// (id, name, phase). The original dafunker source was dropped: FFTT blocks
-// Cloudflare egress IPs, so the browser fetches apiv2 directly (CORS *) and
-// hands the parsed payload to our API.
+// Source: GET https://fftt.dafunker.com/v1/proxy/xml_equipe.php?force=1&numclu=<affiliation>
+//   <equipe><idepr>18368</idepr><idequipe>18098</idequipe>
+//     <libequipe>RIXHEIM PPA (5) - Phase 1</libequipe>
+//     <libdivision>GE 6 Phase 1 Poule 28</libdivision>
+//     <liendivision><![CDATA[cx_poule=1502367&D1=234149&organisme_pere=14]]></liendivision>
+//   </equipe>
+// One element per engagement of the club this season: the team (FFTT id +
+// label, phase in the label), its division (D1) and its poule (cx_poule — the
+// same id smartping gives a pool). Read by the browser (ffttGamesXml.ts), as
+// FFTT blocks Cloudflare; the parsed payload goes to our API. It replaced
+// apiv2's GraphQL `poolOpponents` when FFTT closed that API (#853): the
+// division's identifier and parent are not in it, and stay blank.
 
-import { divisionDisplayName, ffttIdFromIri } from './ffttDivisions'
+import { divisionDisplayName } from './ffttDivisions'
 import { teamNumberFromName } from './ffttGames'
-
-/** A poolOpponents node as returned by the GraphQL query. */
-export interface FfttPoolOpponentNode {
-  opponent?: {
-    team?: { id: string; name: string } | null
-  } | null
-  pool?: {
-    id: string
-    name?: string | null
-    group?: {
-      tour?: {
-        division?: {
-          id: string
-          identifier?: string | null
-          name?: string | null
-          phase?: { id: string } | null
-          parent?: { id: string } | null
-        } | null
-      } | null
-    } | null
-  } | null
-}
 
 /** A parsed, importable club team engagement. */
 export interface FfttClubTeam {
@@ -47,67 +28,83 @@ export interface FfttClubTeam {
   divisionId: string
   /** Division display name, phase marker stripped (#275): "GE 2 Phase 1" → "GE 2". */
   divisionName: string
-  /** FFTT division identifier, e.g. "GE2P1"; '' when the payload omits it. */
+  /** FFTT division identifier, e.g. "GE2P1"; '' since FFTT stopped publishing it (#853). */
   divisionIdentifier: string
-  /** FFTT id of the division's parent (#236); null when it has none. */
+  /** FFTT id of the division's parent (#236); null — no longer published (#853). */
   divisionParentId: string | null
-  /** apiv2 pool id — becomes the local group id (the id space the games import queries). */
+  /** FFTT pool id (dafunker's cx_poule) — becomes the local group's FFTT pool id. */
   poolId: string
-  /** Poule number (pool name "9" → 9); null when unreadable. */
+  /** Poule number ("… Poule 9" → 9); null when unreadable. */
   poolNumber: number | null
   /** Original team label, for display. */
   label: string
+  /**
+   * The FFTT contest (championship) it is engaged in, for the season: its id
+   * and its FFTT name. A club's listing mixes the senior championship with
+   * youth championships and cups (#853). Optional: older payloads lacked it.
+   */
+  contestId?: string
+  contestName?: string
 }
 
-/** "3" → 3 (pool names are the poule number); null when unreadable. */
-function poolNumber(name: string | null | undefined): number | null {
-  const trimmed = (name ?? '').trim()
-  return /^\d+$/.test(trimmed) ? Number(trimmed) : null
+/** The text fields of one `<equipe>` of xml_equipe.php. */
+export interface DafunkerEquipe {
+  /** The contest's FFTT id for the season, and its name. */
+  idepr?: string
+  libepr?: string
+  idequipe: string
+  libequipe: string
+  libdivision: string
+  liendivision: string
 }
+
+const PHASE_IN_LABEL_RE = /\s*-\s*phase\s*([1-9])\s*$/i
+const POULE_IN_DIVISION_RE = /\s*poule\s+(\d+)\s*$/i
 
 /**
- * Parse one poolOpponents node, or null when it lacks the team, pool or
- * division (an engagement without those cannot be imported), or a readable
- * team number.
+ * One engagement as an importable team, or null when it has no team id, no
+ * readable number, or no poule — a cup draw ("Coupe du Haut-Rhin") lists an
+ * empty `cx_poule`, and a team without a poule has no calendar to import.
  */
-export function parsePoolOpponent(node: FfttPoolOpponentNode): FfttClubTeam | null {
-  const team = node.opponent?.team
-  const pool = node.pool
-  const division = pool?.group?.tour?.division
-  if (!team?.id || !team.name || !pool?.id || !division?.id) return null
-  const number = teamNumberFromName(team.name)
+export function clubTeamFromDafunker(e: DafunkerEquipe): FfttClubTeam | null {
+  const params = new URLSearchParams(e.liendivision)
+  const divisionId = params.get('D1') ?? ''
+  const poolId = params.get('cx_poule') ?? ''
+  if (!/^\d{1,10}$/.test(e.idequipe) || !/^\d{1,10}$/.test(divisionId) || !/^\d{1,10}$/.test(poolId)) return null
+  const rawLabel = e.libequipe.replace(/\s+/g, ' ').trim()
+  const phase = rawLabel.match(PHASE_IN_LABEL_RE)
+  const label = rawLabel.replace(PHASE_IN_LABEL_RE, '')
+  const number = teamNumberFromName(label)
   if (number === null) return null
-  const phase = division.phase ? Number(ffttIdFromIri(division.phase.id)) : NaN
+  const division = e.libdivision.replace(/\s+/g, ' ').trim()
+  const poule = division.match(POULE_IN_DIVISION_RE)
   return {
-    id: ffttIdFromIri(team.id),
+    id: e.idequipe,
     number,
-    phase: Number.isInteger(phase) && phase >= 1 ? phase : null,
-    divisionId: ffttIdFromIri(division.id),
-    divisionName:
-      divisionDisplayName((division.name ?? '').trim()) || `Division ${ffttIdFromIri(division.id)}`,
-    divisionIdentifier: (division.identifier ?? '').trim(),
-    divisionParentId: division.parent ? ffttIdFromIri(division.parent.id) : null,
-    poolId: ffttIdFromIri(pool.id),
-    poolNumber: poolNumber(pool.name),
-    label: team.name.trim(),
+    phase: phase ? Number(phase[1]) : null,
+    divisionId,
+    divisionName: divisionDisplayName(division.replace(POULE_IN_DIVISION_RE, '')) || `Division ${divisionId}`,
+    divisionIdentifier: '',
+    divisionParentId: null,
+    poolId,
+    poolNumber: poule ? Number(poule[1]) : null,
+    label,
+    ...(e.idepr && /^\d{1,10}$/.test(e.idepr)
+      ? { contestId: e.idepr, contestName: (e.libepr ?? '').replace(/\s+/g, ' ').trim() }
+      : {}),
   }
 }
 
-/** Parse a poolOpponents response, dropping unusable nodes, ordered by team number. */
-export function parsePoolOpponents(
-  edges: Array<{ node?: FfttPoolOpponentNode }> | undefined,
-): FfttClubTeam[] {
-  const teams = (edges ?? []).flatMap((e) => {
-    const t = e.node ? parsePoolOpponent(e.node) : null
-    return t ? [t] : []
+/** Every importable engagement, one per FFTT team id, ordered by phase then number. */
+export function clubTeamsFromDafunker(equipes: DafunkerEquipe[]): FfttClubTeam[] {
+  const seen = new Set<string>()
+  const teams = equipes.flatMap((e) => {
+    const t = clubTeamFromDafunker(e)
+    // One team can be engaged in several youth divisions at once: the import
+    // keeps a team in one poule, so the first engagement listed wins.
+    if (!t || seen.has(t.id)) return []
+    seen.add(t.id)
+    return [t]
   })
   return teams.sort((a, b) => (a.phase ?? 9) - (b.phase ?? 9) || a.number - b.number)
-}
-
-/** The GraphQL document the browser sends to apiv2 for a club's engagements. */
-export function poolOpponentsQuery(affiliation: string): string {
-  const safe = affiliation.replace(/[^0-9A-Za-z]/g, '')
-  return `{ poolOpponents(opponent_team_clubs_identifier: "${safe}", pool_group_tour_division_contest_season_current: true, first: 60) ` +
-    `{ edges { node { opponent { team { id name } } ` +
-    `pool { id name group { tour { division { id identifier name phase { id } parent { id } } } } } } } } }`
 }

@@ -11,6 +11,7 @@ import {
   type ParsedScheduleDocument,
 } from '@/lib/ffttScheduleDocument'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
+import { pickByCompetition, teamCompetitionId } from '@/lib/teamCompetition'
 
 type FileStatus = 'reading' | 'ready' | 'error'
 
@@ -262,11 +263,20 @@ export function ImportScheduleDocumentModal({
 
   const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`
 
-  const teamPreview = (t: ParsedScheduleDocument['teams'][number], phaseId: string | undefined) => {
+  const teamPreview = (t: ParsedScheduleDocument['teams'][number], phaseId: string | undefined, divisionId: string) => {
     if (!t.affiliationValid) return { label: 'Numéro d’affiliation illisible — ignorée', className: 'bg-red-100 text-red-700' }
     const club = clubs.find((c) => c.affiliationNumber === t.affiliationNumber)
     if (!club) return { label: 'Nouveau club', className: 'bg-sky-100 text-sky-700' }
-    const team = phaseId ? teams.find((tm) => tm.clubId === club.id && tm.number === t.number && tm.phaseId === phaseId) : undefined
+    // Its number within the division's championship, as the import reads it (#855).
+    const competitionId = divisions.find((d) => d.id === divisionId)?.competitionId ?? null
+    const team = phaseId
+      ? pickByCompetition(
+        teams
+          .filter((tm) => tm.clubId === club.id && tm.number === t.number && tm.phaseId === phaseId)
+          .map((tm) => ({ ...tm, competitionId: teamCompetitionId(tm, divisions) })),
+        competitionId,
+      )
+      : undefined
     return team
       ? { label: 'Déjà présente', className: 'bg-slate-100 text-slate-500' }
       : { label: 'Nouvelle équipe', className: 'bg-sky-100 text-sky-700' }
@@ -508,7 +518,7 @@ export function ImportScheduleDocumentModal({
 
                         <div className="flex flex-wrap gap-1">
                           {p.teams.map((t) => {
-                            const b = teamPreview(t, phase?.id)
+                            const b = teamPreview(t, phase?.id, entry.divisionChoice)
                             return (
                               <span key={`${t.affiliationNumber}-${t.number}`} className={`rounded px-1.5 py-0.5 text-xs ${b.className}`} title={t.name}>
                                 {t.name} n° {t.number} · {b.label}

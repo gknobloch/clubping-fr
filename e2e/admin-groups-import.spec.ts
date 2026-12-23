@@ -24,11 +24,11 @@ const importResult = {
 test.describe('General admin — Groups screen and FFTT import', () => {
   test.beforeEach(async ({ page }) => {
     await loginAs(page, 'admin')
-    // 198609 is an FFTT-aligned division id (#275), so the client queries
-    // apiv2 for its pools before hitting our API. Kept hermetic by answering
-    // with an empty pool list — the preview itself is mocked below.
-    await page.route('https://apiv2.fftt.com/api/graphql', (route) =>
-      route.fulfill({ json: { data: { pools: { edges: [] } } } }))
+    // 198609 is an FFTT-aligned division id (#275), so the client lists its
+    // pools on smartping (#853) before hitting our API. Kept hermetic by
+    // answering with an empty pool list — the preview itself is mocked below.
+    await page.route('https://apiv2.fftt.com/api/public/smartping/**', (route) =>
+      route.fulfill({ json: { items: [] } }))
   })
 
   test('scopes to a phase then a division, with no Division/Phase table columns', async ({ page }) => {

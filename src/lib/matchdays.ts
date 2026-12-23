@@ -4,6 +4,7 @@
 import type { Team, Game, MatchDay, GameSelection, Division, Group, Competition } from '../types'
 import { getMondayOf, getSundayOf, todayIso } from './weeks'
 import { federationOfTeam } from './licences'
+import { sameCompetition, teamCompetitionId } from './teamCompetition'
 
 /** What the AGR's one-match-per-journée rule needs to know of two teams (#651). */
 export interface RoundRuleContext {
@@ -60,6 +61,9 @@ export function playersCommittedElsewhere(
     if (sel.teamId === currentTeamId) continue
     const team = clubTeamById.get(sel.teamId)
     if (!team) continue
+    // Another championship's journée N is another date (#855): Rixheim's
+    // youth calendar numbers its own journées.
+    if (current && ctx && !sameCompetition(teamCompetitionId(current, ctx.divisions), teamCompetitionId(team, ctx.divisions))) continue
     if (current && mayPlayBothInRound(current, team, roundNumber, ctx)) continue
     const game = games.find((g) => g.id === sel.gameId)
     if (!game || mdNumberById.get(game.matchDayId) !== roundNumber) continue

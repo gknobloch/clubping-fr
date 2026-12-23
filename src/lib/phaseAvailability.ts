@@ -1,6 +1,7 @@
 import { gameDate, playersCommittedElsewhere } from './matchdays'
 import { sortByName } from './sortByName'
 import type { GameWithMatchDay } from './teamPhases'
+import { teamsOfSameCompetition } from './teamCompetition'
 import type {
   AvailabilityStatus, Division, Game, GameAvailability, GameSelection, Group, MatchDay, Player, Team,
 } from '../types'
@@ -77,7 +78,7 @@ export interface PhaseAvailabilityGrid {
  * player did not answer is a match they have not said yes to.
  */
 export function phaseAvailabilityGrid(
-  team: Pick<Team, 'id' | 'playerIds'> & Partial<Pick<Team, 'clubId' | 'phaseId'>>,
+  team: Pick<Team, 'id' | 'playerIds'> & Partial<Pick<Team, 'clubId' | 'phaseId' | 'divisionId'>>,
   games: Pick<GameWithMatchDay, 'id' | 'matchDay'>[],
   players: Player[],
   gameAvailabilities: GameAvailability[],
@@ -86,7 +87,11 @@ export function phaseAvailabilityGrid(
    * The rest of the club's calendar, to see who is lent elsewhere. Without
    * it, nobody is — the grid of one team, as before.
    */
-  club?: { teams: Team[]; games: Game[]; matchDays: MatchDay[] },
+  club?: {
+    teams: Team[]; games: Game[]; matchDays: MatchDay[]
+    /** To keep to the team's championship (#855): a youth journée 3 is another date. */
+    divisions?: ReadonlyArray<Pick<Division, 'id' | 'competitionId'>>
+  },
 ): PhaseAvailabilityGrid {
   const gameIds = new Set(games.map((g) => g.id))
 
@@ -108,8 +113,14 @@ export function phaseAvailabilityGrid(
 
   // Per match, who another team of the club fields on that journée. The
   // club's teams *of this phase*: a journée number restarts at 1 each phase.
+  // And of its championship (#855): the youth calendar numbers its journées
+  // on its own dates, and its team 1 is not the senior team 1.
   const clubTeams = club
-    ? club.teams.filter((t) => t.clubId === team.clubId && t.phaseId === team.phaseId)
+    ? teamsOfSameCompetition(
+      team,
+      club.teams.filter((t) => t.clubId === team.clubId && t.phaseId === team.phaseId),
+      club.divisions,
+    )
     : []
   const lentByGame = games.map((g) => {
     if (!club || !g.matchDay) return new Map<string, Team>()

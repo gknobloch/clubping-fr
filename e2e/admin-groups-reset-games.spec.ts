@@ -13,10 +13,10 @@ import { loginAs, acceptConfirm, declineConfirm } from './helpers'
 test.describe('General admin — réinitialiser les matchs d’un groupe (#270)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAs(page, 'admin')
-    // 198609 is an FFTT-aligned division id (#275), so the client may query
-    // apiv2 for its pools. Answer with an empty list to stay hermetic.
-    await page.route('https://apiv2.fftt.com/api/graphql', (route) =>
-      route.fulfill({ json: { data: { pools: { edges: [] } } } }))
+    // 198609 is an FFTT-aligned division id (#275), so the client may list
+    // its pools on smartping (#853). Answer with an empty list to stay hermetic.
+    await page.route('https://apiv2.fftt.com/api/public/smartping/**', (route) =>
+      route.fulfill({ json: { items: [] } }))
   })
 
   test('team-1 has games to begin with', async ({ page }) => {

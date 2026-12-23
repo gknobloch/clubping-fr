@@ -1720,6 +1720,98 @@ invisible dans le diff comme dans la revue.
   category, not an empty one — an empty string would read as a code we simply
   do not recognise.
 
+### FFTT sans GraphQL (#853)
+- **FFTT a fermé son API GraphQL** (décembre 2026) : `POST /api/graphql` et
+  `/api/organizations/all` répondent 401 « JWT Token not found ». Ce qui reste
+  ouvert, sans jeton ni origine, en `access-control-allow-origin: *`, ce sont
+  les points d'accès publics de malicence (`/api/public/smartping/…`) :
+  organisations, compétitions, divisions, poules, rencontres, classement. Et
+  dafunker, qu'on lisait déjà. `src/lib/ffttSmartping.ts` les lit, sans DOM ;
+  les réponses réelles sont dans `__fixtures__/smartping.ts`.
+- **La saison est l'en-tête `Current-Season`** (« 27 »), exposé au
+  navigateur : smartping ne sert que la saison en cours, donc une autre saison
+  n'a rien à importer plutôt que la liste de celle-ci sous un faux numéro.
+- **Une organisation se type sur son identifiant** (F, Z, L, D →
+  Federation, Zone, League, Committee) : smartping ne dit plus `@type`.
+- **Une division porte sa phase dans son nom** (« GE 3 Phase 1 (Phase 1) »,
+  « Phase 1 - Departementale 1 (Phase 1) », « Departementale 1 - Phase 2 ») :
+  les deux phases arrivent ensemble, filtrées sur le « (Phase N) » final, et
+  `divisionDisplayName` retire les trois formes. **Plus d'identifiant ni de
+  parente** : l'ordre se lit sur le nom (`divisionLevelKey` — nationale,
+  pré-nationale, régionale, pré-régionale, départementale, puis le numéro,
+  « Elite » et « Super » d'abord), et les joueurs par rencontre aussi
+  (`playersPerGameFor('GE 7')` = 3). Un ordre de départ : l'administrateur
+  range sur Divisions, et rien ne le verrouille sans parente (#694).
+- **Les équipes d'un club viennent de `xml_equipe` de dafunker**
+  (`clubTeamsFromDafunker`) : l'id d'équipe, le numéro et la phase lus sur
+  « RIXHEIM PPA (5) - Phase 1 », la division (`D1`) et la poule (`cx_poule`).
+  Une coupe n'a pas de `cx_poule` et n'est pas importée ; une équipe engagée
+  dans plusieurs divisions jeunes l'est une fois.
+- **Chaque engagement nomme sa compétition** (`idepr` / `libepr`) : la revue
+  des équipes se filtre par compétition, et s'ouvre sur le championnat par
+  équipes quand le club y joue. Une division créée par cet import est rangée
+  sous sa compétition (`competitionForContest`, comme l'import des divisions).
+- **Une équipe ne se retrouve par son numéro que si elle n'a pas d'id FFTT** :
+  les jeunes de Rixheim sont numérotés 1, 2, 3 dans la même phase que ses
+  seniors. Lue par numéro, l'équipe jeunes 1 était « l'équipe 1, qui change de
+  poule », et l'importer déplaçait l'équipe senior dans une poule jeunes.
+  Elle est maintenant importée à côté (#855, ci-dessous) ; « Numéro déjà pris »
+  ne reste que pour un second numéro 1 **du même championnat**.
+- **Une division se lit en entier** : 45 poules en GE 7, plus dans un grand
+  comité — la borne était à 40, et smartping les liste dans l'ordre du texte
+  (Poule 1, 10, 11 … 9), donc ce sont les poules 5 à 9 qui manquaient.
+  `parseSmartpingPools` les remet dans l'ordre des numéros.
+- **Un id de poule smartping est un `cx_poule` dafunker** : les poules d'une
+  division (import des groupes, et le dernier recours du calendrier) se
+  listent sur smartping, puis chaque calendrier se lit sur dafunker avec cet
+  id. Une poule sans calendrier publié reste la poule du groupe.
+- Le serveur lit smartping pour la saison, les organisations, les
+  compétitions et les divisions, là où il lisait GraphQL — le même hôte, qui
+  lui répondait. Équipes, poules et calendriers restent lus par le navigateur
+  (dafunker bloque Cloudflare). Si apiv2 se mettait à refuser Cloudflare, ces
+  quatre lectures passeraient au navigateur comme les autres : les analyseurs
+  sont déjà partagés.
+
+### Une équipe par numéro et par championnat (#855)
+- **Un club numérote ses équipes par championnat** : les jeunes de Rixheim
+  sont 1, 2, 3 dans la même phase que ses seniors 1 à 8. « L'équipe 1 du club
+  dans cette phase » ne nomme une équipe qu'avec sa compétition, lue par sa
+  division (`teamCompetitionId`). `src/lib/teamCompetition.ts` est la règle,
+  web, app et API.
+- **Une compétition inconnue vaut n'importe laquelle** (`sameCompetition`,
+  `pickByCompetition`) : une division créée à la main, ou par un import d'avant
+  #853, n'en a pas, et la lire comme une autre fabriquerait un doublon de
+  chaque équipe au réimport. Entre deux championnats connus, rien n'est
+  deviné.
+- **L'id d'une équipe ne change pas, et celui d'une nouvelle ne dépend que de
+  ce qui existe** (`freeTeamId`) : `teamIdFor` (#282) tant qu'il est libre,
+  sinon le même suivi de sa compétition (`team-06680011-27-1-1-<compétition>`).
+  Seule la seconde équipe d'un numéro reçoit le suffixe ; les seniors, créées
+  d'abord partout, gardent leurs ids. Aucune migration, et `/data` ne change
+  pas de forme.
+- **Partout où un numéro désignait une équipe**, la compétition est comparée :
+  l'import des équipes (`clubTeamKeys`), le calendrier FFTT et le fichier
+  (`makeTeamResolver`, la compétition de la division de la poule), le
+  calendrier de l'AGR et la phase retour, les résultats FFTT (la poule
+  d'abord), la création à la main (« Le club a déjà une équipe N dans ce
+  championnat »), les phases d'une équipe (`teamPhaseEntries`, `divisions`),
+  la phase retour à préparer, les prêts du planning de la phase et
+  `playersCommittedElsewhere` — la journée 3 des jeunes est une autre date.
+- **Le brûlage se compte par championnat** : une échelle par compétition,
+  celle de l'effectif du joueur d'abord (`computeBrulage`), et
+  `isPlayerEligibleForTeam` ne regarde que celle de l'équipe visée. Deux
+  matchs en jeunes 1 ne brûlent personne pour l'équipe senior 2.
+- **Le nom seul suffit tant qu'un club n'a qu'un championnat** : la liste des
+  équipes (web et app) ajoute la compétition devant la division, et range par
+  compétition puis par numéro (`teamCompetitionTag`,
+  `compareTeamsByCompetition`), seulement quand le club en joue plusieurs.
+- **Les apps jusqu'à 1.12.0 ne le savent pas** (une mise à jour OTA n'atteint
+  que la même version) : elles mélangent jeunes et seniors dans le brûlage,
+  les phases d'une équipe et les prêts, sans rien écrire de faux — elles ne
+  créent pas d'équipe. La matrice des Journées et l'axe « journée » du
+  balayage d'un match montrent toujours toutes les équipes du club de la
+  phase.
+
 ### Licence non validée (#488)
 - The club import already computed "Absents de la liste FFTT" and threw it away
   on close. It is now recorded per season in `player_season_licences`: **a row
@@ -1752,28 +1844,29 @@ invisible dans le diff comme dans la revue.
 - **The mobile app reads both per-season tables** (#482's category, this one),
   which is the first time it has carried either; `withDefaults` fills them in
   for an offline cache written before they existed.
-- **A competition is FFTT data, imported like everything else.** The `contests`
-  query without its `identifier` filter lists an organisation's championships;
+- **A competition is FFTT data, imported like everything else.** Smartping's
+  `contests` listing (#853) names an organisation's championships;
   `/competitions` imports from that, and the manual add is the fallback for what
   FFTT does not run. Never make typing one in the primary path.
-- **A competition is matched on its contest identifier; the FFTT name only
-  disambiguates.** `findCompetitionForContest` is the one place: exact
-  (identifier, name) wins; failing that, a single stored row under that
-  identifier is *adopted and its stale name corrected*, but only when FFTT's
-  listing also shows one contest under it. Both halves of that guard are
-  load-bearing — without the first a renamed competition duplicates itself
-  (migration 0049), without the second importing FFTT's two `TO` contests in one
-  batch fuses them.
-- The id is per-season (18368 vs 15954 for the same championship), so keying on
-  it would mint a new competition every August and orphan every category and
-  club group. The identifier alone is not unique either: org 15 lists `TO` twice
-  in one season. `fftt_contest_name` is kept apart from `display_name` so a
-  rename cannot break the match — **never backfill one from the other**, which
-  is exactly what 0048 got wrong.
-- **A request names a contest by its FFTT id**, resolved out of the listing in
-  JavaScript. Never re-add an `identifier:` filter to the `contests` query: it
-  would silently return whichever of two contests came first. Nothing from a
-  request reaches a GraphQL string literal any more.
+- **A competition is matched per season on the contest's id, then on its FFTT
+  name** (#853, `competition_fftt_contests`, 0080). The id is exact within a
+  season and the same in every organisation, but fresh every August (18368 vs
+  15954 for the same championship), so it is recorded per season, never stored
+  on the competition. A season not seen yet is matched on `fftt_contest_name` —
+  one competition carrying it, and not already tied to another contest that
+  season. `findCompetitionForContest` is the one place. The `identifier` ("1")
+  that used to key it went with GraphQL; `fftt_contest_identifier` stays, read
+  and written by nothing.
+- **A rename is the admin's to recognise**: a contest matching nothing offers
+  the competitions with no contest this season (`adoptable`), and choosing one
+  (`adoptId`, `adoptCompetitionId`) files it there and moves its FFTT name to
+  the new one. `fftt_contest_name` is kept apart from `display_name` so a
+  rename on screen cannot break the match — **never backfill one from the
+  other**, which is exactly what 0048 got wrong.
+- **A request names a contest by its FFTT id**, picked out of the listing in
+  JavaScript; without one, the men's team championship by its FFTT name
+  (`FFTT_CHAMPIONSHIP_CONTEST_NAME`). Nothing from a request reaches FFTT but
+  digits.
 - **The divisions import knows its competition** and files its divisions itself.
   Re-importing fills a blank `competition_id`; it never overwrites a filing a
   general admin has made.

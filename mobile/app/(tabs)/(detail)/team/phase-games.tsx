@@ -73,10 +73,10 @@ export default function PhaseGamesScreen() {
   const entries = useMemo(
     () => (
       baseTeam
-        ? teamPhaseEntries(baseTeam, teams, phases, matchDays, games, { includeEmpty: true })
+        ? teamPhaseEntries(baseTeam, teams, phases, matchDays, games, { includeEmpty: true, divisions })
         : []
     ),
-    [baseTeam, teams, phases, matchDays, games],
+    [baseTeam, teams, phases, matchDays, games, divisions],
   )
   const ordered = useMemo(
     () => [...entries].sort((a, b) => a.label.localeCompare(b.label)),

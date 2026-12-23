@@ -41,8 +41,10 @@ export function ImportDivisionsModal({
   // championship's divisions were unreachable however many competitions were
   // configured. The list is FFTT's own, for the organisation and season chosen.
   const [contests, setContests] = useState<FfttCompetitionPreview[] | null>(null)
-  /** FFTT's contest id — exact, where an identifier names more than one. */
+  /** FFTT's contest id for the season. */
   const [contestId, setContestId] = useState('')
+  /** A competition we hold that the contest is, FFTT having renamed it (#853). */
+  const [adoptId, setAdoptId] = useState('')
   /** Which divisions of the preview to actually import (#482). */
   const [picked, setPicked] = useState<Set<string>>(new Set())
 
@@ -87,8 +89,9 @@ export function ImportDivisionsModal({
     setPreviewState('idle')
     if (!organizationId || !seasonId) return
     let cancelled = false
-    fetchCompetitionsPreview(organizationId, seasonId).then((list) => {
-      if (cancelled || !list) return
+    fetchCompetitionsPreview(organizationId, seasonId).then((result) => {
+      if (cancelled || !result) return
+      const list = result.competitions
       setContests(list)
       // One championship needs no choosing; several do.
       if (list.length === 1) setContestId(list[0].id)
@@ -101,6 +104,7 @@ export function ImportDivisionsModal({
     setPreview(null)
     setImportedCount(null)
     setImportError(false)
+    setAdoptId('')
     const result = await fetchDivisionsPreview(organizationId, seasonId, phase, contestId)
     if (result === 'no_contest') {
       setPreviewState('no_contest')
@@ -136,7 +140,7 @@ export function ImportDivisionsModal({
     setImporting(true)
     setImportError(false)
     const result = await importFfttDivisions(
-      organizationId, seasonId, phase, contestId, [...picked],
+      organizationId, seasonId, phase, contestId, [...picked], adoptId || undefined,
     )
     setImporting(false)
     if (result) {
@@ -312,10 +316,31 @@ export function ImportDivisionsModal({
               <p className="text-sm text-slate-600">
                 Compétition :{' '}
                 <span className="font-medium text-slate-800">{preview.competition.displayName}</span>
-                {!preview.competition.exists && (
+                {!preview.competition.exists && !adoptId && (
                   <span className="text-slate-500"> — elle sera créée, ouverte à toutes les catégories</span>
                 )}
               </p>
+              {/* FFTT renames a championship now and then; without the
+                  identifier it used to publish, a new name reads as a new
+                  competition unless the admin says which one it is (#853). */}
+              {!preview.competition.exists && (preview.adoptable?.length ?? 0) > 0 && (
+                <div>
+                  <label htmlFor="import-div-adopt" className="block text-sm font-medium text-slate-700">
+                    Ou c’est une compétition déjà présente, renommée par la FFTT
+                  </label>
+                  <select
+                    id="import-div-adopt"
+                    value={adoptId}
+                    onChange={(e) => setAdoptId(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">Non, une nouvelle compétition</option>
+                    {preview.adoptable!.map((a) => (
+                      <option key={a.id} value={a.id}>{a.displayName}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {!preview.phaseExists && (
                 <p className="text-sm text-amber-700">
                   La phase « Phase {phase} » n’existe pas encore pour {seasonName} : elle sera créée (inactive).

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useAppData, type FfttTeamsPreview, type FfttTeamsImportResult, type TeamImportOverride } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
+import { FFTT_CHAMPIONSHIP_CONTEST_NAME } from '@/lib/ffttSmartping'
 
 const DAYS_OF_WEEK = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche']
 const HOURS = Array.from({ length: 13 }, (_, i) => i + 9) // 9..21
@@ -83,6 +84,8 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
   const [imported, setImported] = useState<FfttTeamsImportResult | null>(null)
 
   const [rows, setRows] = useState<Record<string, RowState>>({})
+  /** The contest shown — '' for all (#853). */
+  const [contestFilter, setContestFilter] = useState('')
 
   // Bulk defaults — only applied to rows on demand, via "Appliquer à tous".
   const [bulkLocation, setBulkLocation] = useState('')
@@ -97,6 +100,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
     setPreviewState('idle')
     setImported(null)
     setRows({})
+    setContestFilter('')
   }
 
   const handleSearch = async () => {
@@ -111,6 +115,12 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
     }
     setPreview(result)
     setPreviewState('done')
+    // A club's listing mixes the senior championship with youth ones and cups
+    // (#853): open on the senior one when the club plays it.
+    const filter = result.teams.some((t) => t.contestName === FFTT_CHAMPIONSHIP_CONTEST_NAME)
+      ? result.teams.find((t) => t.contestName === FFTT_CHAMPIONSHIP_CONTEST_NAME)!.contestId!
+      : ''
+    setContestFilter(filter)
     const defaultAddr = addresses.find((a) => a.isDefault) ?? addresses[0]
     setBulkLocation(defaultAddr?.id ?? '')
     setBulkDay('')
@@ -118,7 +128,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
     const initialRows: Record<string, RowState> = {}
     for (const t of result.teams) {
       initialRows[t.id] = {
-        selected: t.importable,
+        selected: t.importable && (!filter || t.contestId === filter),
         gameLocationId: t.importable && !t.moved ? (defaultAddr?.id ?? '') : '',
         defaultDay: '',
         defaultTime: '',
@@ -127,7 +137,19 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
     setRows(initialRows)
   }
 
-  const importable = useMemo(() => (preview?.teams ?? []).filter((t) => t.importable), [preview])
+  /** The contests the listing holds, in order of first appearance. */
+  const contests = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const t of preview?.teams ?? []) {
+      if (t.contestId && !byId.has(t.contestId)) byId.set(t.contestId, t.competitionName || t.contestName || t.contestId)
+    }
+    return [...byId].map(([id, name]) => ({ id, name }))
+  }, [preview])
+  const shownTeams = useMemo(
+    () => (preview?.teams ?? []).filter((t) => !contestFilter || t.contestId === contestFilter),
+    [preview, contestFilter],
+  )
+  const importable = useMemo(() => shownTeams.filter((t) => t.importable), [shownTeams])
   const seasonMissing = !!preview && !preview.season.exists
 
   const updateRow = (id: string, patch: Partial<RowState>) =>
@@ -189,6 +211,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
   const badge = (t: FfttTeamsPreview['teams'][number]) => {
     if (t.moved) return { label: 'Change de poule', className: 'bg-amber-100 text-amber-700' }
     if (t.exists) return { label: 'Déjà présente', className: 'bg-slate-100 text-slate-500' }
+    if (t.numberTaken) return { label: 'Numéro déjà pris', className: 'bg-amber-100 text-amber-700' }
     if (seasonMissing) return { label: 'Saison manquante', className: 'bg-amber-100 text-amber-700' }
     if (!t.divisionExists && t.importable) return { label: 'Division à importer', className: 'bg-sky-100 text-sky-700' }
     if (!t.importable) return { label: 'Division inconnue', className: 'bg-amber-100 text-amber-700' }
@@ -281,6 +304,36 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                 </p>
               )}
 
+              {contests.length > 1 && (
+                <div>
+                  <label htmlFor="import-teams-contest" className="block text-sm font-medium text-slate-700">
+                    Compétition
+                  </label>
+                  <select
+                    id="import-teams-contest"
+                    value={contestFilter}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      setContestFilter(next)
+                      // Only what is shown is imported: a hidden team never rides along.
+                      setRows((prev) => {
+                        const out = { ...prev }
+                        for (const t of preview.teams) {
+                          if (t.importable) out[t.id] = { ...out[t.id], selected: !next || t.contestId === next }
+                        }
+                        return out
+                      })
+                    }}
+                    className={inputClass}
+                  >
+                    <option value="">Toutes les compétitions</option>
+                    {contests.map((ct) => (
+                      <option key={ct.id} value={ct.id}>{ct.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {preview.teams.length === 0 ? (
                 <p className="text-sm text-slate-600">Aucune équipe engagée trouvée pour ce club.</p>
               ) : (
@@ -357,7 +410,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                       )}
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {preview.teams.map((t) => {
+                      {shownTeams.map((t) => {
                         const b = badge(t)
                         const row = rows[t.id]
                         return (
@@ -378,6 +431,14 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                                 {t.phase ? `Phase ${t.phase}` : 'Phase inconnue'} · {t.divisionName}
                                 {t.poolNumber !== null ? ` · Poule ${t.poolNumber}` : ''}
                               </p>
+                              {!contestFilter && contests.length > 1 && t.contestId && (
+                                <p className="text-xs text-slate-400">{t.competitionName || t.contestName}</p>
+                              )}
+                              {t.numberTaken && (
+                                <p className="text-xs text-amber-700">
+                                  Le numéro {t.number} est déjà celui d’une autre équipe du club dans ce championnat pour cette phase.
+                                </p>
+                              )}
                               {t.moved && (
                                 <p className="text-xs text-amber-700">
                                   Aujourd’hui : {t.fromDivisionName ?? 'poule inconnue'}

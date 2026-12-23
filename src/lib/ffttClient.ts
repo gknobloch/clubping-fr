@@ -1,29 +1,22 @@
-// Browser-side FFTT GraphQL client (#231 follow-up). FFTT blocks Cloudflare's
-// egress IPs, so server-side fetches from Pages Functions fail systematically
-// while the user's browser reaches apiv2 without trouble — and apiv2 sends
-// `access-control-allow-origin: *`. FFTT-facing reads therefore run in the
-// browser; the parsed payload is handed to our API, which stays authoritative
-// over validation and persistence.
+// Browser-side FFTT client (#231 follow-up, #853). FFTT blocks Cloudflare's
+// egress IPs for some of its hosts, so the team, pool and calendar reads run
+// in the browser and the parsed payload is handed to our API, which stays
+// authoritative over validation and persistence. apiv2's public smartping
+// endpoints send `access-control-allow-origin: *` and expose the
+// `Current-Season` header; its GraphQL API answers 401 since December 2026.
 
-import { seasonIdFromFftt, seasonNameFromFftt } from './season'
+import { CURRENT_SEASON_HEADER, SMARTPING_CONTESTS_URL_FOR_SEASON, seasonFromCurrentSeasonHeader } from './ffttSmartping'
 
-const FFTT_GRAPHQL_URL = 'https://apiv2.fftt.com/api/graphql'
 const TIMEOUT_MS = 15000
 
-/** Run a GraphQL query against apiv2 from the browser; null when unreachable. */
-export async function ffttGraphqlFromBrowser<T>(query: string): Promise<T | null> {
+/** One smartping GET from the browser: its JSON body and the season it was served for; null when unreachable. */
+export async function fetchSmartpingFromBrowser(url: string): Promise<{ body: unknown; season: string | null } | null> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const res = await fetch(FFTT_GRAPHQL_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query }),
-      signal: controller.signal,
-    })
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal })
     if (!res.ok) return null
-    const body = (await res.json()) as { data?: T }
-    return body.data ?? null
+    return { body: await res.json(), season: res.headers.get(CURRENT_SEASON_HEADER) }
   } catch {
     return null
   } finally {
@@ -46,12 +39,8 @@ export async function fetchTextFromBrowser(url: string): Promise<string | null> 
   }
 }
 
-/** The FFTT current season, normalized ("/api/seasons/27", "2026 - 2027"). */
+/** The FFTT current season, read on the `Current-Season` header ("27" → "2026/2027"). */
 export async function fetchFfttCurrentSeasonFromBrowser(): Promise<{ id: string; displayName: string } | null> {
-  const data = await ffttGraphqlFromBrowser<{ seasons?: { edges?: Array<{ node?: { id?: string; name?: string } }> } }>(
-    '{ seasons(current: true) { edges { node { id name } } } }',
-  )
-  const node = data?.seasons?.edges?.[0]?.node
-  if (!node?.id || !node.name) return null
-  return { id: seasonIdFromFftt(node.id), displayName: seasonNameFromFftt(node.name) }
+  const r = await fetchSmartpingFromBrowser(SMARTPING_CONTESTS_URL_FOR_SEASON)
+  return seasonFromCurrentSeasonHeader(r?.season)
 }

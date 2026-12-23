@@ -279,7 +279,7 @@ type MatchContext = {
   phaseId: string
   matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
   games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
-  teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'teamId'>[]
+  teams: (Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'teamId'> & Partial<Pick<Team, 'groupId'>>)[]
   clubs: Pick<Club, 'id' | 'affiliationNumber'>[]
 }
 
@@ -298,7 +298,7 @@ type MatchContext = {
  * one of its clubs, and the calendar import may have filed it under the other,
  * so club and number find nothing.
  */
-function ffttSideResolver(ctx: Pick<MatchContext, 'phaseId' | 'teams' | 'clubs'>) {
+function ffttSideResolver(ctx: Pick<MatchContext, 'groupId' | 'phaseId' | 'teams' | 'clubs'>) {
   return (side: FfttMatchTeam): string | null => {
     const byId = ctx.teams.find((t) => t.id === side.teamId && t.phaseId === ctx.phaseId)
       ?? ctx.teams.find((t) => !!t.teamId && t.teamId === side.teamId && t.phaseId === ctx.phaseId)
@@ -306,9 +306,14 @@ function ffttSideResolver(ctx: Pick<MatchContext, 'phaseId' | 'teams' | 'clubs'>
     if (!side.clubIdentifier || side.teamNumber === null) return null
     const clubId = ctx.clubs.find((c) => c.affiliationNumber === side.clubIdentifier)?.id
       ?? clubIdFromAffiliation(side.clubIdentifier)
-    const team = clubId
-      ? ctx.teams.find((t) => t.clubId === clubId && t.number === side.teamNumber && t.phaseId === ctx.phaseId)
-      : undefined
+    const candidates = clubId
+      ? ctx.teams.filter((t) => t.clubId === clubId && t.number === side.teamNumber && t.phaseId === ctx.phaseId)
+      : []
+    // A club numbers its teams per championship (#855): with a youth team 1
+    // beside the senior one, the side is the one in this poule.
+    const team = candidates.length > 1
+      ? candidates.find((t) => t.groupId === ctx.groupId) ?? candidates[0]
+      : candidates[0]
     return team?.id ?? null
   }
 }

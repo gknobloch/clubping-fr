@@ -1,6 +1,6 @@
 // Shared domain logic — the mobile match screen's pager (#552). Free of any
 // browser/RN/Node deps, like the rest of this folder.
-import type { Game, MatchDay, Phase, Team } from '../types'
+import type { Division, Game, MatchDay, Phase, Team } from '../types'
 import { teamPhaseEntries } from './teamPhases'
 
 /**
@@ -52,6 +52,8 @@ export interface GameNeighbourData {
   games: Game[]
   matchDays: MatchDay[]
   phases: Phase[]
+  /** To keep the team axis to the team's championship (#855). */
+  divisions?: ReadonlyArray<Pick<Division, 'id' | 'competitionId'>>
 }
 
 /**
@@ -104,7 +106,7 @@ function roundSteps(team: Team, matchDay: MatchDay, data: GameNeighbourData): Ga
  */
 function teamSteps(team: Team, data: GameNeighbourData): GameStep[] {
   const entry = teamPhaseEntries(team, data.teams, data.phases, data.matchDays, data.games, {
-    includeEmpty: true,
+    includeEmpty: true, divisions: data.divisions,
   }).find((e) => e.teamId === team.id)
   return (entry?.games ?? []).flatMap((g) =>
     g.matchDay

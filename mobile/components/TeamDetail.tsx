@@ -107,8 +107,8 @@ export function TeamDetail({
   // Whether this team (by club+number) has any games across phases — drives the
   // single "Tous les matchs de cette équipe" link.
   const hasGames = useMemo(
-    () => (team ? teamPhaseEntries(team, teams, phases, matchDays, games).length > 0 : false),
-    [team, teams, phases, matchDays, games],
+    () => (team ? teamPhaseEntries(team, teams, phases, matchDays, games, { divisions }).length > 0 : false),
+    [team, teams, phases, matchDays, games, divisions],
   )
 
   // Players available to join this team: active, same club, not on another team

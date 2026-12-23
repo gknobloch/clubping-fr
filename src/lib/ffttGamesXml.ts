@@ -3,7 +3,7 @@
 // browser like the other FFTT/dafunker imports (ffttClient.ts, ffttClub.ts):
 // FFTT/dafunker block Cloudflare's egress IPs.
 //
-// Unlike apiv2's divisionPoolsQuery, xml_result_equ.php only returns one pool
+// Unlike apiv2's old GraphQL pools query, xml_result_equ.php only returns one pool
 // at a time — `D1` alone (no `cx_poule`) always returns just the division's
 // first pool, never the whole division (confirmed empirically; an earlier
 // draft of this file assumed otherwise). Reaching a specific pool requires
@@ -18,8 +18,8 @@
 // three-tier (see fetchGamesPreview in DataContext.tsx): look up cx_poule via
 // xml_equipe.php using an affiliation number from one of the group's own
 // teams (correct whenever available); else try `cx_poule=<Group.id>`
-// directly (correct for #229-origin groups); else fall back to apiv2's
-// whole-division fetch. dafunker validates that `cx_poule` actually belongs
+// directly (correct for #229-origin groups); else list the division's pools
+// on smartping (#853) and read each one here with its id as `cx_poule`. dafunker validates that `cx_poule` actually belongs
 // to the given `D1` (a mismatched pair returns an empty `<liste/>`, not
 // another division's data), so a wrong guess only ever comes back empty —
 // never a false positive.
@@ -47,6 +47,7 @@
 // (#804) are read from this same endpoint by ffttResults.ts.
 
 import { teamNumberFromName, type FfttMatch, type FfttMatchTeam, type FfttPool } from './ffttGames'
+import type { DafunkerEquipe } from './ffttTeams'
 
 const RESULTS_URL = 'https://fftt.dafunker.com/v1/proxy/xml_result_equ.php'
 const EQUIPE_URL = 'https://fftt.dafunker.com/v1/proxy/xml_equipe.php'
@@ -77,17 +78,28 @@ export interface DafunkerClubTeamPool {
 
 const POULE_NUMBER_RE = /Poule\s+(\d+)/i
 
-/** Parse an xml_equipe.php response into each team's (D1, cx_poule, poule number). */
-export function parseDafunkerClubTeamsXml(xml: string): DafunkerClubTeamPool[] {
+/** The `<equipe>` elements of an xml_equipe.php response, as text (#853: the teams import reads them too). */
+export function parseDafunkerEquipesXml(xml: string): DafunkerEquipe[] {
   const doc = new DOMParser().parseFromString(unwrapCdata(xml), 'application/xml')
   if (doc.querySelector('parsererror')) return []
+  return Array.from(doc.querySelectorAll('equipe')).map((eq) => ({
+    idepr: text(eq, 'idepr'),
+    libepr: text(eq, 'libepr'),
+    idequipe: text(eq, 'idequipe'),
+    libequipe: text(eq, 'libequipe'),
+    libdivision: text(eq, 'libdivision'),
+    liendivision: text(eq, 'liendivision'),
+  }))
+}
 
-  return Array.from(doc.querySelectorAll('equipe')).flatMap((eq) => {
-    const params = new URLSearchParams(text(eq, 'liendivision'))
+/** Parse an xml_equipe.php response into each team's (D1, cx_poule, poule number). */
+export function parseDafunkerClubTeamsXml(xml: string): DafunkerClubTeamPool[] {
+  return parseDafunkerEquipesXml(xml).flatMap((eq) => {
+    const params = new URLSearchParams(eq.liendivision)
     const divisionId = params.get('D1')
     const cxPoule = params.get('cx_poule')
     if (!divisionId || !cxPoule) return []
-    const poolNumber = text(eq, 'libdivision').match(POULE_NUMBER_RE)
+    const poolNumber = eq.libdivision.match(POULE_NUMBER_RE)
     return [{ divisionId, cxPoule, poolNumber: poolNumber ? Number(poolNumber[1]) : null }]
   })
 }

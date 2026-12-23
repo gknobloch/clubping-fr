@@ -31,19 +31,6 @@ export function seasonNumber(seasonId: string): number {
   return Number.isFinite(n) ? n : 0
 }
 
-/** Normalize an FFTT season name ("Saison 2025 / 2026") to our display name ("2025/2026"). */
-export function seasonNameFromFftt(ffttName: string): string {
-  return ffttName
-    .replace(/^Saison\s*/i, '')
-    .replace(/\s*\/\s*/, '/')
-    .trim()
-}
-
-/** Extract the numeric id from an FFTT IRI ("/api/seasons/27" → "27"). */
-export function seasonIdFromFftt(ffttIri: string): string {
-  return ffttIri.slice(ffttIri.lastIndexOf('/') + 1)
-}
-
 /**
  * The season everything unqualified means: the one being played.
  *
