@@ -1720,6 +1720,44 @@ invisible dans le diff comme dans la revue.
   category, not an empty one — an empty string would read as a code we simply
   do not recognise.
 
+### FFTT sans GraphQL (#853)
+- **FFTT a fermé son API GraphQL** (décembre 2026) : `POST /api/graphql` et
+  `/api/organizations/all` répondent 401 « JWT Token not found ». Ce qui reste
+  ouvert, sans jeton ni origine, en `access-control-allow-origin: *`, ce sont
+  les points d'accès publics de malicence (`/api/public/smartping/…`) :
+  organisations, compétitions, divisions, poules, rencontres, classement. Et
+  dafunker, qu'on lisait déjà. `src/lib/ffttSmartping.ts` les lit, sans DOM ;
+  les réponses réelles sont dans `__fixtures__/smartping.ts`.
+- **La saison est l'en-tête `Current-Season`** (« 27 »), exposé au
+  navigateur : smartping ne sert que la saison en cours, donc une autre saison
+  n'a rien à importer plutôt que la liste de celle-ci sous un faux numéro.
+- **Une organisation se type sur son identifiant** (F, Z, L, D →
+  Federation, Zone, League, Committee) : smartping ne dit plus `@type`.
+- **Une division porte sa phase dans son nom** (« GE 3 Phase 1 (Phase 1) »,
+  « Phase 1 - Departementale 1 (Phase 1) », « Departementale 1 - Phase 2 ») :
+  les deux phases arrivent ensemble, filtrées sur le « (Phase N) » final, et
+  `divisionDisplayName` retire les trois formes. **Plus d'identifiant ni de
+  parente** : l'ordre se lit sur le nom (`divisionLevelKey` — nationale,
+  pré-nationale, régionale, pré-régionale, départementale, puis le numéro,
+  « Elite » et « Super » d'abord), et les joueurs par rencontre aussi
+  (`playersPerGameFor('GE 7')` = 3). Un ordre de départ : l'administrateur
+  range sur Divisions, et rien ne le verrouille sans parente (#694).
+- **Les équipes d'un club viennent de `xml_equipe` de dafunker**
+  (`clubTeamsFromDafunker`) : l'id d'équipe, le numéro et la phase lus sur
+  « RIXHEIM PPA (5) - Phase 1 », la division (`D1`) et la poule (`cx_poule`).
+  Une coupe n'a pas de `cx_poule` et n'est pas importée ; une équipe engagée
+  dans plusieurs divisions jeunes l'est une fois.
+- **Un id de poule smartping est un `cx_poule` dafunker** : les poules d'une
+  division (import des groupes, et le dernier recours du calendrier) se
+  listent sur smartping, puis chaque calendrier se lit sur dafunker avec cet
+  id. Une poule sans calendrier publié reste la poule du groupe.
+- Le serveur lit smartping pour la saison, les organisations, les
+  compétitions et les divisions, là où il lisait GraphQL — le même hôte, qui
+  lui répondait. Équipes, poules et calendriers restent lus par le navigateur
+  (dafunker bloque Cloudflare). Si apiv2 se mettait à refuser Cloudflare, ces
+  quatre lectures passeraient au navigateur comme les autres : les analyseurs
+  sont déjà partagés.
+
 ### Licence non validée (#488)
 - The club import already computed "Absents de la liste FFTT" and threw it away
   on close. It is now recorded per season in `player_season_licences`: **a row
@@ -1752,28 +1790,29 @@ invisible dans le diff comme dans la revue.
 - **The mobile app reads both per-season tables** (#482's category, this one),
   which is the first time it has carried either; `withDefaults` fills them in
   for an offline cache written before they existed.
-- **A competition is FFTT data, imported like everything else.** The `contests`
-  query without its `identifier` filter lists an organisation's championships;
+- **A competition is FFTT data, imported like everything else.** Smartping's
+  `contests` listing (#853) names an organisation's championships;
   `/competitions` imports from that, and the manual add is the fallback for what
   FFTT does not run. Never make typing one in the primary path.
-- **A competition is matched on its contest identifier; the FFTT name only
-  disambiguates.** `findCompetitionForContest` is the one place: exact
-  (identifier, name) wins; failing that, a single stored row under that
-  identifier is *adopted and its stale name corrected*, but only when FFTT's
-  listing also shows one contest under it. Both halves of that guard are
-  load-bearing — without the first a renamed competition duplicates itself
-  (migration 0049), without the second importing FFTT's two `TO` contests in one
-  batch fuses them.
-- The id is per-season (18368 vs 15954 for the same championship), so keying on
-  it would mint a new competition every August and orphan every category and
-  club group. The identifier alone is not unique either: org 15 lists `TO` twice
-  in one season. `fftt_contest_name` is kept apart from `display_name` so a
-  rename cannot break the match — **never backfill one from the other**, which
-  is exactly what 0048 got wrong.
-- **A request names a contest by its FFTT id**, resolved out of the listing in
-  JavaScript. Never re-add an `identifier:` filter to the `contests` query: it
-  would silently return whichever of two contests came first. Nothing from a
-  request reaches a GraphQL string literal any more.
+- **A competition is matched per season on the contest's id, then on its FFTT
+  name** (#853, `competition_fftt_contests`, 0080). The id is exact within a
+  season and the same in every organisation, but fresh every August (18368 vs
+  15954 for the same championship), so it is recorded per season, never stored
+  on the competition. A season not seen yet is matched on `fftt_contest_name` —
+  one competition carrying it, and not already tied to another contest that
+  season. `findCompetitionForContest` is the one place. The `identifier` ("1")
+  that used to key it went with GraphQL; `fftt_contest_identifier` stays, read
+  and written by nothing.
+- **A rename is the admin's to recognise**: a contest matching nothing offers
+  the competitions with no contest this season (`adoptable`), and choosing one
+  (`adoptId`, `adoptCompetitionId`) files it there and moves its FFTT name to
+  the new one. `fftt_contest_name` is kept apart from `display_name` so a
+  rename on screen cannot break the match — **never backfill one from the
+  other**, which is exactly what 0048 got wrong.
+- **A request names a contest by its FFTT id**, picked out of the listing in
+  JavaScript; without one, the men's team championship by its FFTT name
+  (`FFTT_CHAMPIONSHIP_CONTEST_NAME`). Nothing from a request reaches FFTT but
+  digits.
 - **The divisions import knows its competition** and files its divisions itself.
   Re-importing fills a blank `competition_id`; it never overwrites a filing a
   general admin has made.

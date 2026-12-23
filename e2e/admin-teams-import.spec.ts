@@ -5,40 +5,32 @@ import { loginAs } from './helpers'
 const PREVIEW = '**/api/fftt/teams-preview*'
 const IMPORT = '**/api/teams/import'
 
-// The browser fetches apiv2 GraphQL directly (#231 follow-up: FFTT blocks
-// Cloudflare egress, apiv2 allows CORS) — always mocked so E2E stays hermetic.
-const FFTT_GRAPHQL = 'https://apiv2.fftt.com/api/graphql'
+// The browser reads FFTT directly (FFTT blocks Cloudflare egress): the club's
+// engagements on dafunker's xml_equipe, the season on smartping's
+// Current-Season header (#853, GraphQL is closed). Always mocked so E2E stays
+// hermetic.
+const DAFUNKER_EQUIPE = '**/fftt.dafunker.com/v1/proxy/xml_equipe.php*'
+const SMARTPING = 'https://apiv2.fftt.com/api/public/smartping/**'
 
-const graphqlTeamNode = (teamId: string, teamName: string, poolId: string, poolName: string, divisionId: string, divisionName: string) => ({
-  node: {
-    opponent: { team: { id: `/api/teams/${teamId}`, name: teamName } },
-    pool: {
-      id: `/api/pools/${poolId}`, name: poolName,
-      group: { tour: { division: { id: `/api/divisions/${divisionId}`, name: divisionName, phase: { id: '/api/phases/1' } } } },
-    },
-  },
-})
+const equipe = (teamId: string, label: string, poolId: string, poolNumber: number, divisionId: string, divisionName: string) =>
+  `<equipe><idepr>18368</idepr><libepr>FED_Championnat de France par Equipes Masculin</libepr>` +
+  `<idequipe>${teamId}</idequipe><libequipe>${label} - Phase 1</libequipe>` +
+  `<libdivision>${divisionName} Poule ${poolNumber}</libdivision>` +
+  `<liendivision><![CDATA[cx_poule=${poolId}&D1=${divisionId}&organisme_pere=14]]></liendivision></equipe>`
 
-async function mockFfttGraphql(page: Page) {
-  await page.route(FFTT_GRAPHQL, (route) => {
-    const body = route.request().postData() ?? ''
-    if (body.includes('seasons(current: true)')) {
-      return route.fulfill({ json: { data: { seasons: { edges: [{ node: { id: '/api/seasons/26', name: '2025 / 2026' } }] } } } })
-    }
-    return route.fulfill({
-      json: {
-        data: {
-          poolOpponents: {
-            edges: [
-              graphqlTeamNode('9101', 'PPA RIXHEIM 1', '801', '3', '901', 'GE 1'),
-              graphqlTeamNode('9110', 'PPA RIXHEIM 10', '807', '5', '907', 'GE 7'),
-              graphqlTeamNode('9111', 'PPA RIXHEIM 11', '808', '2', '234700', 'GE 8 Phase 1'),
-            ],
-          },
-        },
-      },
-    })
-  })
+async function mockFftt(page: Page) {
+  await page.route(SMARTPING, (route) => route.fulfill({
+    json: { items: [] },
+    headers: { 'Current-Season': '26', 'Access-Control-Expose-Headers': 'Current-Season', 'Access-Control-Allow-Origin': '*' },
+  }))
+  await page.route(DAFUNKER_EQUIPE, (route) => route.fulfill({
+    contentType: 'text/xml',
+    body: '<?xml version="1.0" encoding="ISO-8859-1"?><liste>' +
+      equipe('9101', 'RIXHEIM PPA 1', '801', 3, '901', 'GE 1 Phase 1') +
+      equipe('9110', 'RIXHEIM PPA 10', '807', 5, '907', 'GE 7 Phase 1') +
+      equipe('9111', 'RIXHEIM PPA 11', '808', 2, '234700', 'GE 8 Phase 1') +
+      '</liste>',
+  }))
 }
 
 // Matches the mock data: club-fftt-06680011 (PPA Rixheim) already has teams
@@ -92,7 +84,7 @@ const importResult = {
 test.describe('General admin — Teams FFTT import', () => {
   test.beforeEach(async ({ page }) => {
     await loginAs(page, 'admin')
-    await mockFfttGraphql(page)
+    await mockFftt(page)
   })
 
   test('import is the primary action, manual add still available', async ({ page }) => {
@@ -249,9 +241,9 @@ test.describe('General admin — Teams FFTT import', () => {
   })
 
   test('reports when the FFTT API is unreachable from the browser', async ({ page }) => {
-    // The real prod failure path: the browser can't reach apiv2 — no request
+    // The real prod failure path: the browser can't reach FFTT — no request
     // ever hits our API.
-    await page.route(FFTT_GRAPHQL, (route) => route.abort())
+    await page.route(DAFUNKER_EQUIPE, (route) => route.abort())
 
     await page.goto('/equipes')
     await page.getByRole('button', { name: 'Importer depuis la FFTT' }).click()
@@ -284,7 +276,7 @@ test.describe('General admin — Teams FFTT import', () => {
 test.describe('Club admin — Teams FFTT import', () => {
   test('the club is locked to the admin’s own club', async ({ page }) => {
     await loginAs(page, 'club.admin')
-    await mockFfttGraphql(page)
+    await mockFftt(page)
     await page.route(PREVIEW, (route) => route.fulfill({ json: preview }))
 
     await page.goto('/equipes')

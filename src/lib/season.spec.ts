@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseSeasonName, seasonIdFromFftt, seasonIdFromName, seasonNameFromFftt } from './season'
+import { parseSeasonName, seasonIdFromName } from './season'
 
 describe('parseSeasonName', () => {
   it('parses a valid season name', () => {
@@ -36,19 +36,3 @@ describe('seasonIdFromName', () => {
   })
 })
 
-describe('seasonNameFromFftt', () => {
-  it('normalizes the FFTT name format', () => {
-    expect(seasonNameFromFftt('Saison 2026 / 2027')).toBe('2026/2027')
-    expect(seasonNameFromFftt('Saison 2025 / 2026')).toBe('2025/2026')
-  })
-
-  it('leaves an already-normalized name unchanged', () => {
-    expect(seasonNameFromFftt('2026/2027')).toBe('2026/2027')
-  })
-})
-
-describe('seasonIdFromFftt', () => {
-  it('extracts the numeric id from the IRI', () => {
-    expect(seasonIdFromFftt('/api/seasons/27')).toBe('27')
-  })
-})

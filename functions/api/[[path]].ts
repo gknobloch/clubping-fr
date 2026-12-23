@@ -24,7 +24,7 @@ import {
   fixtureOverride, mayAnswerOnFixture, mayManageTeam,
   type AuthorityPlayer, type AuthorityTeam, type AuthorityViewer,
 } from '../../src/lib/teamAuthority'
-import { seasonIdFromFftt, seasonIdFromName, seasonNameFromFftt, seasonNumber } from '../../src/lib/season'
+import { seasonIdFromName, seasonNumber } from '../../src/lib/season'
 import { addressTakenMessage } from '../../src/lib/addressOwner'
 import { usualHomeSlot } from '../../src/lib/agrScheduleDocument'
 import { pdfTextLines } from '../../src/lib/pdfLines'
@@ -33,7 +33,12 @@ import { teamsLeavingTheirPoule } from '../../src/lib/scheduleTeamMoves'
 import { clubNameFromFederation } from '../../src/lib/ffttNames'
 import { clubMergeKeeper, clubMergeRefusal } from '../../src/lib/clubMerge'
 import { personMergeRefusal } from '../../src/lib/namesakes'
-import { divisionDisplayName, ffttIdFromIri, isFfttContestIdentifier, orderDivisions, playersPerGameFor, FFTT_CHAMPIONSHIP_CONTEST_IDENTIFIER, PLAYERS_PER_GAME_DEFAULT, type FfttDivision } from '../../src/lib/ffttDivisions'
+import { divisionDisplayName, playersPerGameFor, PLAYERS_PER_GAME_DEFAULT, type FfttDivision } from '../../src/lib/ffttDivisions'
+import {
+  CURRENT_SEASON_HEADER, FFTT_CHAMPIONSHIP_CONTEST_NAME, SMARTPING_ORGANIZATIONS_URL, orderDivisionsByLevel,
+  parseSmartpingContests, parseSmartpingDivisions, parseSmartpingOrganizations, seasonFromCurrentSeasonHeader,
+  smartpingContestsUrl, smartpingDivisionsUrl,
+} from '../../src/lib/ffttSmartping'
 import { clubIdFromAffiliation, gameIdFor, homeGameDate, teamIdFor } from '../../src/lib/entityIds'
 import { FFTT_PHASES, ffttPhaseIdForName, localPhaseId, phaseIdFor, phaseOrderKey } from '../../src/lib/ffttPhases'
 import { type FfttClubTeam } from '../../src/lib/ffttTeams'
@@ -729,34 +734,23 @@ async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response
   return null
 }
 
-// FFTT GraphQL API — source of truth for season ids and names (#217).
-const FFTT_GRAPHQL_URL = 'https://apiv2.fftt.com/api/graphql'
-
-// Run a GraphQL query against the FFTT API; null when unreachable/invalid.
-async function ffttGraphql<T>(query: string): Promise<T | null> {
-  const res = await fetchWithRetry(FFTT_GRAPHQL_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
-  })
+// FFTT's public smartping endpoints (#853) — GraphQL answers 401 since FFTT
+// closed it. One GET, its JSON body and the season it was served for (every
+// answer carries `Current-Season`); null when unreachable or not JSON.
+async function fetchSmartping(url: string): Promise<{ body: unknown; season: string | null } | null> {
+  const res = await fetchWithRetry(url, { headers: { Accept: 'application/json' } })
   if (!res) return null
   try {
-    const body = await res.json() as { data?: T }
-    return body.data ?? null
+    return { body: await res.json(), season: res.headers.get(CURRENT_SEASON_HEADER) }
   } catch {
     return null
   }
 }
 
-type FfttEdges<N> = { edges?: Array<{ node?: N }> }
-
+// The FFTT current season (#217): the header of the smallest listing there is.
 async function fetchFfttCurrentSeason(): Promise<{ id: string; displayName: string } | null> {
-  const data = await ffttGraphql<{ seasons?: FfttEdges<{ id?: string; name?: string }> }>(
-    '{ seasons(current: true) { edges { node { id name } } } }',
-  )
-  const node = data?.seasons?.edges?.[0]?.node
-  if (!node?.id || !node.name) return null
-  return { id: seasonIdFromFftt(node.id), displayName: seasonNameFromFftt(node.name) }
+  const r = await fetchSmartping(smartpingContestsUrl(1))
+  return seasonFromCurrentSeasonHeader(r?.season)
 }
 
 // GET /seasons/fftt-current — the FFTT current season + whether it exists
@@ -847,16 +841,12 @@ app.get('/fftt/organizations', async (c) => {
 // POST /fftt/organizations/refresh — re-fetch the list from FFTT and replace the cache.
 app.post('/fftt/organizations/refresh', async (c) => {
   if (!isGeneralAdmin(c)) return c.json(notAllowed, 403)
-  let members: Array<{ '@type': string; id: number; identifier: string; name: string }>
-  try {
-    const res = await fetch('https://apiv2.fftt.com/api/organizations/all')
-    if (!res.ok) return c.json({ error: 'fftt_unavailable' }, 502)
-    const body = await res.json() as { 'hydra:member'?: typeof members }
-    if (!body['hydra:member']?.length) return c.json({ error: 'fftt_unavailable' }, 502)
-    members = body['hydra:member']
-  } catch {
-    return c.json({ error: 'fftt_unavailable' }, 502)
-  }
+  // The public listing (#853): `/api/organizations/all` answers 401 since FFTT
+  // closed its API, and this one carries no `@type` — it is read on the
+  // identifier (`parseSmartpingOrganizations`).
+  const listing = await fetchSmartping(SMARTPING_ORGANIZATIONS_URL)
+  const members = listing ? parseSmartpingOrganizations(listing.body) : null
+  if (!members?.length) return c.json({ error: 'fftt_unavailable' }, 502)
   const db = c.env.DB
   const now = new Date().toISOString()
   const stmts = [
@@ -864,7 +854,7 @@ app.post('/fftt/organizations/refresh', async (c) => {
     db.prepare("DELETE FROM organizations WHERE federation_id = 'fftt'"),
     ...members.map((m) =>
       db.prepare('INSERT INTO organizations (id, type, identifier, name, updated_at) VALUES (?, ?, ?, ?, ?)')
-        .bind(String(m.id), m['@type'], m.identifier, m.name, now),
+        .bind(m.id, m.type, m.identifier, m.name, now),
     ),
   ]
   // Chunked: D1 batches are capped well below the ~130 rows FFTT returns.
@@ -873,158 +863,106 @@ app.post('/fftt/organizations/refresh', async (c) => {
   return c.json({ organizations: r.results })
 })
 
-/** The FFTT contest a divisions import runs against — one competition (#482). */
+/** An FFTT contest — one championship — as the imports read it (#482, #853). */
 interface FfttContest {
-  /** FFTT's own id, fresh per (organisation, season) — never a key of ours. */
+  /** FFTT's id: the same in every organisation, fresh every season. */
   id: string
-  /** The stable identity: "1" is the men's team championship. */
-  identifier: string
+  /** FFTT's name, trimmed — the only thing that carries over to next season. */
   name: string
 }
 
 /**
- * Every contest FFTT runs for an (organisation, season) — its competitions.
+ * Every team championship FFTT runs for an organisation — its competitions.
  *
- * The same query as the divisions import's first leg, minus the `identifier`
- * filter: dropping it is what turns "the men's team championship" into "the
- * list of championships", which is what a general admin picks from (#482).
+ * Smartping only serves the current season (#853), so asking for another one
+ * answers with nothing to import rather than with this season's list under
+ * the wrong number. Null when FFTT is unreachable.
  */
 async function fetchFfttContests(
   organizationId: number,
   seasonId: number,
 ): Promise<FfttContest[] | null> {
-  const data = await ffttGraphql<{
-    contests?: FfttEdges<{ id: string; identifier: string; name: string }>
-  }>(
-    `{ contests(divisions_organization_id: ${organizationId} season_id: ${seasonId}) { edges { node { id identifier name } } } }`,
-  )
-  if (data === null) return null
-  return (data.contests?.edges ?? []).flatMap((e) => e.node?.identifier ? [{
-    id: ffttIdFromIri(e.node.id),
-    identifier: e.node.identifier.trim(),
-    // Trimmed: the live listing has trailing spaces on several names
-    // ("Inscription aux Championnats du Grand Est Vétérans "), and the name is
-    // half of a competition's key.
-    name: e.node.name.trim(),
-  }] : [])
+  const r = await fetchSmartping(smartpingContestsUrl(organizationId))
+  const contests = r ? parseSmartpingContests(r.body) : null
+  if (!r || !contests) return null
+  return r.season === String(seasonId) ? contests : []
 }
 
 /**
- * The contest a request means, out of everything FFTT runs for that scope.
- *
- * Picked from the listing rather than asked for with an `identifier:` filter,
- * for two reasons. An identifier does not identify one contest — org 15 lists
- * "TO" twice in a single season — so a filtered query would return two nodes
- * and the caller would silently get whichever came first. And picking in
- * JavaScript means no value from a request ever reaches a GraphQL string
- * literal, which removes the escaping question rather than answering it.
- *
- * `contestId` is exact. `contestIdentifier` is the older client's way of asking
- * and takes the first match, which is what that client already got.
+ * The contest a request means, out of everything FFTT runs for that scope:
+ * by its id when the caller names one, else the men's team championship by
+ * name — what an older client, which sends an identifier or nothing, always
+ * got. Picked in JavaScript, so nothing from a request reaches FFTT but digits.
  */
 async function resolveFfttContest(
   organizationId: number,
   seasonId: number,
-  want: { contestId?: string; contestIdentifier?: string },
+  want: { contestId?: string },
 ): Promise<{ contests: FfttContest[]; contest: FfttContest | null } | null> {
   const contests = await fetchFfttContests(organizationId, seasonId)
   if (!contests) return null
   const contest = want.contestId
     ? contests.find((c) => c.id === want.contestId) ?? null
-    : contests.find((c) => c.identifier === want.contestIdentifier) ?? null
+    : contests.find((c) => c.name === FFTT_CHAMPIONSHIP_CONTEST_NAME) ?? null
   return { contests, contest }
 }
 
-// Fetch one championship contest then its divisions from FFTT. The contest is
-// pinned to one identifier (see FFTT_CHAMPIONSHIP_CONTEST_IDENTIFIER), which is
-// what lets the import file its divisions under a competition (#482).
-// null = FFTT unreachable; contest null = no championship for those params.
+// The divisions of one contest and one phase, top of the ladder first. Smartping
+// lists both phases together and publishes no parent (#853): the phase is read
+// on each name's "(Phase N)" marker and the order on the name itself
+// (`orderDivisionsByLevel`). Null when FFTT is unreachable.
 async function fetchFfttDivisions(
   organizationId: number,
   phase: number,
-  /** Resolved from the contest listing by `resolveFfttContest` — never a filter. */
   contest: FfttContest,
 ): Promise<{ divisions: FfttDivision[] } | null> {
-  const contestId = contest.id
-  const divData = await ffttGraphql<{
-    divisions?: FfttEdges<{ id: string; identifier: string; name: string; parent: { id: string } | null }>
-  }>(
-    `{ divisions(contest_id: ${Number(contestId)} organization_id: ${organizationId} phase_id: ${phase}) { edges { node { id identifier name parent { id } } } } }`,
-  )
-  if (divData === null) return null
-  const divisions: FfttDivision[] = (divData.divisions?.edges ?? []).flatMap((e) => e.node ? [{
-    id: ffttIdFromIri(e.node.id),
-    identifier: e.node.identifier,
-    name: e.node.name,
-    parentId: e.node.parent ? ffttIdFromIri(e.node.parent.id) : null,
-  }] : [])
-  return { divisions }
+  const r = await fetchSmartping(smartpingDivisionsUrl(organizationId, contest.id))
+  const divisions = r ? parseSmartpingDivisions(r.body, phase) : null
+  return divisions ? { divisions: orderDivisionsByLevel(divisions) } : null
 }
 
 /**
- * The competition an FFTT contest is, created the first time one is seen.
+ * The competition row an FFTT contest belongs to, if we hold one (#853).
  *
- * Keyed on the contest IDENTIFIER rather than its id, because FFTT issues a
- * fresh id per (organisation, season): keying on that would mint a new
- * competition every August and orphan the categories and club derogations
- * configured against the old one, while the app quietly stopped restricting
- * anything. See migration 0046.
+ *   1. The contest's id for that season, recorded at a previous import
+ *      (competition_fftt_contests): exact, and it holds through a rename
+ *      FFTT makes mid-season.
+ *   2. Otherwise FFTT's name (`fftt_contest_name`) — the only thing that
+ *      carries over to a new season, the id being fresh every August. Only
+ *      when exactly one competition carries it, and only one that has no id
+ *      for this season yet: a row already tied to another contest this season
+ *      is that contest's.
+ *   3. Otherwise none: a new competition — or, when FFTT has renamed it over
+ *      the summer, one an admin re-attaches by choosing it at import
+ *      (`competitionForContest`'s `adoptId`).
  *
- * Created with NO categories, which admits every one of them. An import must
- * never start restricting who may be fielded — narrowing the competition is a
- * general admin's move, on /competitions, and until they make it this row only
- * records what the divisions belong to.
- *
- * The name is FFTT's, verbatim ("FED_Championnat de France par Equipes
- * Masculin"), the same way division names keep their own prefixes
- * (`divisionDisplayName`). It is a starting point, not a verdict: /competitions
- * renames it.
- */
-/**
- * The competition row an FFTT contest belongs to, if we hold one.
- *
- * The name **disambiguates, it does not identify**. That distinction is the
- * whole of this function, and it was learnt the hard way:
- *
- *   1. An exact (identifier, FFTT name) match is the competition.
- *   2. No exact match, exactly ONE row carries that identifier, AND FFTT lists
- *      only one contest under it — that is the same competition, with a stored
- *      FFTT name that has gone stale. Nothing else could be meant, so it is
- *      adopted and the stored name corrected.
- *   3. Otherwise the name is the only thing that can decide, and a miss means a
- *      new competition.
- *
- * Both halves of step 2's guard are needed. Without the first, a renamed
- * competition duplicates itself; without the second, importing FFTT's two "TO"
- * contests in one go would see the row just created for the first and adopt it
- * for the second, quietly fusing two unrelated championships.
- *
- * Step 2 is what a strict pair key lacked, and its absence duplicated a
- * competition the moment its stored name drifted — which migration 0048 caused
- * for every renamed competition by backfilling `display_name` into it, and
- * which FFTT will cause on its own the first time it fixes a typo or moves a
- * tournament's year out of its title ("…BEAUVAIS 2425").
+ * The identifier ("1") GraphQL gave until December 2026 is not published any
+ * more; see migration 0080.
  */
 async function findCompetitionForContest(
   db: Env['Bindings']['DB'],
   contest: FfttContest,
-  /** Everything FFTT lists for this scope — how we know the identifier is ours alone. */
-  listing: FfttContest[],
-): Promise<{ id: string; staleName: boolean } | null> {
-  const byIdentifier = await db
-    .prepare('SELECT id, fftt_contest_name FROM competitions WHERE fftt_contest_identifier = ?')
-    .bind(contest.identifier)
-    .all<{ id: string; fftt_contest_name: string | null }>()
-  const rows = byIdentifier.results
-  const exact = rows.find((r) => r.fftt_contest_name === contest.name)
-  if (exact) return { id: exact.id, staleName: false }
-
-  const sharedInListing = listing.filter((c) => c.identifier === contest.identifier).length
-  return rows.length === 1 && sharedInListing === 1 ? { id: rows[0].id, staleName: true } : null
+  seasonId: string,
+): Promise<{ id: string; recorded: boolean } | null> {
+  const byId = await db
+    .prepare('SELECT competition_id FROM competition_fftt_contests WHERE season_id = ? AND contest_id = ?')
+    .bind(seasonId, contest.id)
+    .first<{ competition_id: string }>()
+  if (byId) return { id: byId.competition_id, recorded: true }
+  const byName = await db
+    .prepare(
+      `SELECT id FROM competitions c WHERE c.fftt_contest_name = ?
+         AND NOT EXISTS (SELECT 1 FROM competition_fftt_contests x WHERE x.competition_id = c.id AND x.season_id = ?)`,
+    )
+    .bind(contest.name, seasonId)
+    .all<{ id: string }>()
+  return byName.results.length === 1 ? { id: byName.results[0].id, recorded: false } : null
 }
 
 /**
- * The competition an FFTT contest is, created the first time one is seen.
+ * The competition an FFTT contest is, created the first time one is seen, and
+ * its id for this season recorded either way — what the next import of the
+ * season matches on.
  *
  * Created with NO categories, which admits every one of them. An import must
  * never start restricting who may be fielded — narrowing the competition is a
@@ -1032,45 +970,75 @@ async function findCompetitionForContest(
  * records what the divisions belong to.
  *
  * The display name is the general admin's; `fftt_contest_name` is FFTT's and is
- * never touched by a rename, which is what lets the two live side by side.
+ * never touched by a rename on screen, which is what lets the two live side by
+ * side. It follows FFTT: re-attaching a renamed contest (`adoptId`) stores the
+ * new name, so next season finds it again.
  */
 async function competitionForContest(
   db: Env['Bindings']['DB'],
   contest: FfttContest,
-  listing: FfttContest[],
-  /** The name a general admin chose at import; FFTT's is the fallback. */
-  displayName?: string,
+  seasonId: string,
+  opts: {
+    /** The name a general admin chose at import; FFTT's is the fallback. */
+    displayName?: string
+    /** An existing competition the admin says this contest is (a renamed one). */
+    adoptId?: string
+  } = {},
 ): Promise<string> {
-  const found = await findCompetitionForContest(db, contest, listing)
-  if (found) {
-    // Adopting: correct the stored FFTT name so the next import matches
-    // exactly, without touching what the competition is called on screen.
-    if (found.staleName) {
-      await db.prepare('UPDATE competitions SET fftt_contest_name = ? WHERE id = ?')
-        .bind(contest.name, found.id).run()
+  const found = await findCompetitionForContest(db, contest, seasonId)
+  let id = found?.id
+  if (!id && opts.adoptId) {
+    const adoptable = await db
+      .prepare(
+        `SELECT id FROM competitions c WHERE c.id = ? AND COALESCE(c.federation_id, 'fftt') = 'fftt'
+           AND NOT EXISTS (SELECT 1 FROM competition_fftt_contests x WHERE x.competition_id = c.id AND x.season_id = ?)`,
+      )
+      .bind(opts.adoptId, seasonId)
+      .first<{ id: string }>()
+    if (adoptable) {
+      id = adoptable.id
+      await db.prepare('UPDATE competitions SET fftt_contest_name = ? WHERE id = ?').bind(contest.name, id).run()
     }
-    return found.id
   }
-
-  const id = newId('comp')
-  const nextOrder = await db
-    .prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM competitions')
-    .first<{ next: number }>()
-  await db.prepare(
-    // An FFTT contest is the FFTT's, by definition (#643).
-    `INSERT INTO competitions (id, display_name, categories, sort_order, is_archived, fftt_contest_identifier, fftt_contest_name, federation_id)
-     VALUES (?, ?, '[]', ?, 0, ?, ?, 'fftt')`,
-  ).bind(id, displayName ?? contest.name, nextOrder?.next ?? 1, contest.identifier, contest.name).run()
+  if (!id) {
+    id = newId('comp')
+    const nextOrder = await db
+      .prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS next FROM competitions')
+      .first<{ next: number }>()
+    await db.prepare(
+      // An FFTT contest is the FFTT's, by definition (#643).
+      `INSERT INTO competitions (id, display_name, categories, sort_order, is_archived, fftt_contest_name, federation_id)
+       VALUES (?, ?, '[]', ?, 0, ?, 'fftt')`,
+    ).bind(id, opts.displayName ?? contest.name, nextOrder?.next ?? 1, contest.name).run()
+  }
+  if (!found?.recorded) {
+    await db.prepare('INSERT OR IGNORE INTO competition_fftt_contests (competition_id, season_id, contest_id) VALUES (?, ?, ?)')
+      .bind(id, seasonId, contest.id).run()
+  }
   return id
 }
 
-
 /**
- * The (organisation, season) an FFTT read is scoped to.
- *
- * Both are numbers, so both are checked as such — nothing here reaches a query
- * as text (see `isFfttContestIdentifier` for the one value that does).
+ * The FFTT competitions a contest of this season could be, when it matches
+ * none (#853): those with no contest recorded for the season yet. FFTT renames
+ * a championship now and then ("…BEAUVAIS 2425"), and without the identifier
+ * only the admin can tell a rename from a new one.
  */
+async function adoptableCompetitions(db: Env['Bindings']['DB'], seasonId: string) {
+  const r = await db
+    .prepare(
+      `SELECT id, display_name FROM competitions c
+        WHERE COALESCE(c.federation_id, 'fftt') = 'fftt' AND c.is_archived = 0 AND c.fftt_contest_name IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM competition_fftt_contests x WHERE x.competition_id = c.id AND x.season_id = ?)
+        ORDER BY c.sort_order, c.display_name`,
+    )
+    .bind(seasonId)
+    .all<{ id: string; display_name: string }>()
+  return r.results.map((x) => ({ id: x.id, displayName: x.display_name }))
+}
+
+
+/** The (organisation, season) an FFTT read is scoped to — two numbers, checked as such. */
 const orgSeasonParams = (organizationId: unknown, seasonId: unknown) => {
   const org = Number(organizationId), season = Number(seasonId)
   if (!Number.isInteger(org) || org <= 0 || !Number.isInteger(season) || season <= 0) return null
@@ -1078,25 +1046,21 @@ const orgSeasonParams = (organizationId: unknown, seasonId: unknown) => {
 }
 
 const importParams = (
-  organizationId: unknown, seasonId: unknown, phase: unknown,
-  contestId: unknown, contestIdentifier: unknown,
+  organizationId: unknown, seasonId: unknown, phase: unknown, contestId: unknown,
 ) => {
   const scope = orgSeasonParams(organizationId, seasonId)
   const ph = Number(phase)
   if (!scope || !FFTT_PHASES.some((p) => Number(p.id) === ph)) return null
   // The contest is named by its FFTT id, which is exact. An older client sends
   // an identifier instead, or nothing at all — and nothing meant the men's team
-  // championship, the only contest this import could read before #482, so that
-  // client keeps behaving exactly as it did.
+  // championship, the only contest this import could read before #482.
   const wantId = typeof contestId === 'string' && /^\d{1,10}$/.test(contestId) ? contestId : undefined
-  const wantIdentifier = isFfttContestIdentifier(contestIdentifier)
-    ? contestIdentifier
-    : FFTT_CHAMPIONSHIP_CONTEST_IDENTIFIER
-  return {
-    ...scope, ph,
-    want: wantId ? { contestId: wantId } : { contestIdentifier: wantIdentifier },
-  }
+  return { ...scope, ph, want: wantId ? { contestId: wantId } : {} }
 }
+
+/** An admin's choice of competition to re-attach a contest to, when it is an id at all. */
+const adoptIdOf = (v: unknown): string | undefined =>
+  typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : undefined
 
 // Existing divisions of a phase, for skip-matching by FFTT id or name.
 async function phaseDivisions(db: Env['Bindings']['DB'], phaseId: string) {
@@ -1122,7 +1086,7 @@ async function phaseDivisions(db: Env['Bindings']['DB'], phaseId: string) {
 app.get('/fftt/divisions-preview', async (c) => {
   const p = importParams(
     c.req.query('organizationId'), c.req.query('seasonId'), c.req.query('phase'),
-    c.req.query('contestId'), c.req.query('contestIdentifier'),
+    c.req.query('contestId'),
   )
   if (!p) return c.json({ error: 'invalid_params' }, 400)
   const resolved = await resolveFfttContest(p.org, p.season, p.want)
@@ -1138,17 +1102,17 @@ app.get('/fftt/divisions-preview', async (c) => {
     : { ids: new Set<string>(), names: new Set<string>(), unfiled: new Set<string>(), maxRank: 0 }
   // Which competition the import would file these under — looked up, never
   // created: a preview writes nothing (#482).
-  const found = await findCompetitionForContest(c.env.DB, resolved.contest, resolved.contests)
+  const found = await findCompetitionForContest(c.env.DB, resolved.contest, String(p.season))
   const competitionRow = found
     ? await c.env.DB.prepare('SELECT id, display_name FROM competitions WHERE id = ?')
       .bind(found.id).first<{ id: string; display_name: string }>()
     : null
-  const divisions = orderDivisions(result.divisions).map((d, i) => {
+  const divisions = result.divisions.map((d, i) => {
     const displayName = divisionDisplayName(d.name)
     const exists = existing.ids.has(d.id) || existing.names.has(displayName.toLowerCase())
     return {
-      id: d.id, identifier: d.identifier, name: displayName, rank: i + 1,
-      playersPerGame: playersPerGameFor(d.identifier),
+      id: d.id, name: displayName, rank: i + 1,
+      playersPerGame: playersPerGameFor(d.identifier || displayName),
       exists,
       // Present, but filed under nothing: importing would attach it (#482).
       attachable: exists && (existing.unfiled.has(d.id) || existing.unfiled.has(displayName.toLowerCase())),
@@ -1159,6 +1123,8 @@ app.get('/fftt/divisions-preview', async (c) => {
     competition: competitionRow
       ? { id: competitionRow.id, displayName: competitionRow.display_name, exists: true }
       : { displayName: resolved.contest.name, exists: false },
+    // A contest we cannot place may be one FFTT renamed (#853): what it could be.
+    ...(competitionRow ? {} : { adoptable: await adoptableCompetitions(c.env.DB, String(p.season)) }),
     phaseExists: !!phaseRow,
     divisions,
   })
@@ -1166,9 +1132,9 @@ app.get('/fftt/divisions-preview', async (c) => {
 
 // --- FFTT competitions import (#482) ---
 //
-// A competition is FFTT data, like clubs, divisions and teams are: the same
-// `contests` query the divisions import runs, with the identifier filter taken
-// off, lists every championship an organisation runs for a season. Typing one
+// A competition is FFTT data, like clubs, divisions and teams are: the
+// contests listing the divisions import reads names every championship an
+// organisation runs this season. Typing one
 // in by hand to mirror a row the federation already publishes is the
 // duplication the rest of this app exists to avoid — so the import is the
 // primary way in, and /competitions' manual add is the fallback for what FFTT
@@ -1181,28 +1147,28 @@ app.get('/fftt/competitions-preview', async (c) => {
   const contests = await fetchFfttContests(p.org, p.season)
   if (!contests) return c.json({ error: 'fftt_unavailable' }, 502)
 
-  const held = await c.env.DB
-    .prepare('SELECT id, display_name, fftt_contest_identifier, fftt_contest_name FROM competitions WHERE fftt_contest_identifier IS NOT NULL')
-    .all<Pick<CompetitionRow, 'id' | 'display_name' | 'fftt_contest_identifier' | 'fftt_contest_name'>>()
-  // Keyed on the pair, because an identifier alone names more than one contest
-  // — org 15 lists "TO" twice in a single season (migration 0048).
-  const key = (identifier: string, name: string | null) => `${identifier}\u0000${name ?? ''}`
-  const heldBy = new Map(held.results.map((r) => [key(r.fftt_contest_identifier as string, r.fftt_contest_name), r]))
+  const season = String(p.season)
+  const competitions = []
+  for (const contest of contests) {
+    const found = await findCompetitionForContest(c.env.DB, contest, season)
+    const local = found
+      ? await c.env.DB.prepare('SELECT display_name FROM competitions WHERE id = ?')
+        .bind(found.id).first<{ display_name: string }>()
+      : null
+    competitions.push({
+      // The FFTT id: exact for this season, and how a later request names it.
+      id: contest.id,
+      name: contest.name,
+      // Held already — the import will skip it, and the name we show is ours
+      // rather than FFTT's, since a general admin may have renamed it.
+      exists: !!found,
+      ...(local ? { localName: local.display_name } : {}),
+    })
+  }
   return c.json({
-    competitions: contests.map((contest) => {
-      const local = heldBy.get(key(contest.identifier, contest.name))
-      return {
-        // The FFTT id: exact, and how a later request names this contest
-        // without an identifier having to identify anything.
-        id: contest.id,
-        identifier: contest.identifier,
-        name: contest.name,
-        // Held already — the import will skip it, and the name we show is ours
-        // rather than FFTT's, since a general admin may have renamed it.
-        exists: !!local,
-        ...(local ? { localName: local.display_name } : {}),
-      }
-    }),
+    competitions,
+    // What a contest we cannot place could be, if FFTT renamed it (#853).
+    adoptable: await adoptableCompetitions(c.env.DB, season),
   })
 })
 
@@ -1216,8 +1182,8 @@ const chosenName = (v: unknown): string | undefined => {
  * POST /competitions/import — create the competitions the caller ticked.
  *
  * Re-fetches from FFTT rather than trusting the posted list, the same rule the
- * divisions import follows: the client says *which* identifiers exist, and an
- * identifier FFTT does not run is ignored. The NAME is the caller's to choose,
+ * divisions import follows: the client says *which* contests it wants, and an
+ * id FFTT does not run this season is ignored. The NAME is the caller's to choose,
  * though — FFTT's are export labels ("FED_Championnat de France par Equipes
  * Masculin"), and renaming one on /competitions the moment after importing it
  * is a step worth saving. Blank falls back to FFTT's.
@@ -1229,13 +1195,13 @@ app.post('/competitions/import', async (c) => {
   if (!isGeneralAdmin(c)) return c.json({ error: 'not_allowed' }, 403)
   const b = await c.req.json<{ organizationId?: unknown; seasonId?: unknown; selections?: unknown }>()
   const p = orgSeasonParams(b.organizationId, b.seasonId)
-  // Selected by FFTT id: the identifier does not identify one contest, so a
-  // list of identifiers could not say which "TO" was meant (migration 0048).
+  // Selected by FFTT id, exact for the season. `adoptId` says the contest is
+  // a competition we hold under an older FFTT name (#853).
   const selections = (Array.isArray(b.selections) ? b.selections : [])
     .flatMap((raw) => {
-      const sel = raw as { contestId?: unknown; name?: unknown }
+      const sel = raw as { contestId?: unknown; name?: unknown; adoptId?: unknown }
       return typeof sel?.contestId === 'string' && /^\d{1,10}$/.test(sel.contestId)
-        ? [{ contestId: sel.contestId, name: chosenName(sel.name) }]
+        ? [{ contestId: sel.contestId, name: chosenName(sel.name), adoptId: adoptIdOf(sel.adoptId) }]
         : []
     })
   if (!p || selections.length === 0) return c.json({ error: 'invalid_params' }, 400)
@@ -1243,19 +1209,25 @@ app.post('/competitions/import', async (c) => {
   const contests = await fetchFfttContests(p.org, p.season)
   if (!contests) return c.json({ error: 'fftt_unavailable' }, 502)
 
-  const asked = new Map(selections.map((sel) => [sel.contestId, sel.name]))
+  const asked = new Map(selections.map((sel) => [sel.contestId, sel]))
+  const season = String(p.season)
   const created: Competition[] = []
-  const skipped: Array<{ identifier: string; name: string }> = []
+  const skipped: Array<{ name: string }> = []
+  const adopted: Array<{ id: string; name: string }> = []
   for (const contest of contests) {
-    if (!asked.has(contest.id)) continue
-    // Asked before creating, and through the same resolver the import uses, so
-    // a competition whose stored FFTT name has gone stale reads as held rather
-    // than as missing. Creating runs either way: on an adopted row it only
-    // corrects that stale name, and never touches the display name.
-    const before = await findCompetitionForContest(c.env.DB, contest, contests)
-    const id = await competitionForContest(c.env.DB, contest, contests, asked.get(contest.id))
+    const sel = asked.get(contest.id)
+    if (!sel) continue
+    // Asked before creating, and through the same resolver the import uses.
+    // Creating runs either way: on a held row it only records this season's
+    // id, and never touches the display name.
+    const before = await findCompetitionForContest(c.env.DB, contest, season)
+    const id = await competitionForContest(c.env.DB, contest, season, { displayName: sel.name, adoptId: sel.adoptId })
     if (before) {
-      skipped.push({ identifier: contest.identifier, name: contest.name })
+      skipped.push({ name: contest.name })
+      continue
+    }
+    if (id === sel.adoptId) {
+      adopted.push({ id, name: contest.name })
       continue
     }
     const row = await c.env.DB
@@ -1270,7 +1242,7 @@ app.post('/competitions/import', async (c) => {
       })
     }
   }
-  return c.json({ created, skipped })
+  return c.json({ created, skipped, adopted })
 })
 
 type ImportedPhase = { id: string; seasonId: unknown; name: unknown; displayName: unknown; status: unknown }
@@ -1295,7 +1267,9 @@ async function importDivisions(
   db: Env['Bindings']['DB'],
   p: {
     org: number; season: number; ph: number
-    want: { contestId?: string; contestIdentifier?: string }
+    want: { contestId?: string }
+    /** A competition the admin says this contest is, FFTT having renamed it (#853). */
+    adoptCompetitionId?: string
     /**
      * FFTT ids of the divisions to act on. Undefined imports every one FFTT
      * lists, which is what an older client sends and what the import always
@@ -1336,13 +1310,13 @@ async function importDivisions(
   // these divisions belong to — the modal has been printing its name all along
   // (#482). Resolving it here is what stops a general admin re-stating it by
   // hand, division by division, on /divisions.
-  const competitionId = await competitionForContest(db, resolved.contest, resolved.contests)
+  const competitionId = await competitionForContest(db, resolved.contest, String(p.season), { adoptId: p.adoptCompetitionId })
 
   const existing = await phaseDivisions(db, phaseId)
   let rank = existing.maxRank
   const created: ImportedDivision[] = []
   const skipped: Array<{ id: string; name: string }> = []
-  for (const d of orderDivisions(result.divisions)) {
+  for (const d of result.divisions) {
     const displayName = divisionDisplayName(d.name)
     if (p.only && !p.only.has(d.id)) continue
     if (existing.ids.has(d.id) || existing.names.has(displayName.toLowerCase())) {
@@ -1352,8 +1326,8 @@ async function importDivisions(
     rank += 1
     created.push({
       id: d.id, phaseId, displayName, rank,
-      playersPerGame: playersPerGameFor(d.identifier), isArchived: false,
-      identifier: d.identifier, competitionId,
+      playersPerGame: playersPerGameFor(d.identifier || displayName), isArchived: false,
+      ...(d.identifier ? { identifier: d.identifier } : {}), competitionId,
       // The organisation the import ran for (#692) — a league's GE divisions,
       // a committee's departmental ones: what the Organisation filter reads.
       organizationId: String(p.org),
@@ -1363,7 +1337,7 @@ async function importDivisions(
   if (created.length) {
     await db.batch(created.map((d) =>
       db.prepare('INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, identifier, competition_id, organization_id) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)')
-        .bind(d.id, d.phaseId, d.displayName, d.rank, d.playersPerGame, d.parentId ?? null, d.identifier, d.competitionId ?? null, d.organizationId ?? null),
+        .bind(d.id, d.phaseId, d.displayName, d.rank, d.playersPerGame, d.parentId ?? null, d.identifier ?? null, d.competitionId ?? null, d.organizationId ?? null),
     ))
   }
   // Divisions already present — imported before this existed, or created by
@@ -1394,12 +1368,12 @@ async function importDivisions(
 app.post('/divisions/import', async (c) => {
   if (!isGeneralAdmin(c)) return c.json(notAllowed, 403)
   const b = await c.req.json()
-  const p = importParams(b.organizationId, b.seasonId, b.phase, b.contestId, b.contestIdentifier)
+  const p = importParams(b.organizationId, b.seasonId, b.phase, b.contestId)
   if (!p) return c.json({ error: 'invalid_params' }, 400)
   const only: Set<string> | undefined = Array.isArray(b.divisionIds)
     ? new Set<string>(b.divisionIds.filter((id: unknown): id is string => typeof id === 'string'))
     : undefined
-  const result = await importDivisions(c.env.DB, { ...p, only })
+  const result = await importDivisions(c.env.DB, { ...p, only, adoptCompetitionId: adoptIdOf(b.adoptCompetitionId) })
   if (result === 'season_not_found') return c.json({ error: 'season_not_found' }, 404)
   if (result === 'fftt_unavailable') return c.json({ error: 'fftt_unavailable' }, 502)
   if (result === 'no_divisions') return c.json({ error: 'no_divisions' }, 404)
@@ -1652,8 +1626,9 @@ app.post('/teams/import', async (c) => {
     // parentId (#236) is the FFTT id of a division that may not exist locally
     // yet (e.g. a lower pool imported before its parent) — same caveat as the
     // dedicated divisions import; the lock simply has no effect until it does.
-    const playersPerGame = t.divisionIdentifier
-      ? playersPerGameFor(t.divisionIdentifier) : PLAYERS_PER_GAME_DEFAULT
+    // Read on the identifier when an older payload carries one, else on the
+    // name: FFTT no longer publishes the identifier (#853).
+    const playersPerGame = playersPerGameFor(t.divisionIdentifier || t.divisionName)
     await db.prepare('INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, identifier) VALUES (?, ?, ?, ?, ?, 0, ?, ?)')
       .bind(t.divisionId, phaseRow.id, t.divisionName, rank, playersPerGame, t.divisionParentId, t.divisionIdentifier || null).run()
     const division = {

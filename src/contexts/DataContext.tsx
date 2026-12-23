@@ -75,13 +75,14 @@ import { seasonIdFromName } from '@/lib/season'
 import { ffttPhaseIdForName, phaseIdFor } from '@/lib/ffttPhases'
 import { withActivePhase, withActiveSeason, withPhaseAlignedToSeason } from '@/lib/seasonActivation'
 import type { AgrScheduleJournee } from '@/lib/agrScheduleDocument'
-import { fetchFfttCurrentSeasonFromBrowser, fetchTextFromBrowser, ffttGraphqlFromBrowser } from '@/lib/ffttClient'
+import { fetchFfttCurrentSeasonFromBrowser, fetchSmartpingFromBrowser, fetchTextFromBrowser } from '@/lib/ffttClient'
+import { parseSmartpingPools, smartpingPoolsUrl, type SmartpingPool } from '@/lib/ffttSmartping'
 import { clubIdFromAffiliation, gameIdFor, teamIdFor } from '@/lib/entityIds'
 import { clubIdForAffiliation } from '@/lib/federations'
-import { parsePoolOpponents, poolOpponentsQuery, type FfttClubTeam, type FfttPoolOpponentNode } from '@/lib/ffttTeams'
-import { divisionPoolsQuery, parseDivisionPools, selectPoolForGroup, type FfttDivisionPoolsData, type FfttPool } from '@/lib/ffttGames'
+import { clubTeamsFromDafunker, type FfttClubTeam } from '@/lib/ffttTeams'
+import { selectPoolForGroup, type FfttPool } from '@/lib/ffttGames'
 import {
-  dafunkerClubTeamsUrl, dafunkerResultsUrl, parseDafunkerClubTeamsXml, parseDafunkerResultsXml,
+  dafunkerClubTeamsUrl, dafunkerResultsUrl, parseDafunkerClubTeamsXml, parseDafunkerEquipesXml, parseDafunkerResultsXml,
 } from '@/lib/ffttGamesXml'
 import {
   fetchPoolResults as fetchPoolResultsFrom, fetchPublishedPoolResults as fetchPublishedPoolResultsFrom,
@@ -162,20 +163,24 @@ async function fetchAgrSheetThroughApi(rencontre: AgrSheetRef | null): Promise<s
 }
 
 /** How the web reads published results and sheets: the FFTT from the browser, the AGR through the API. */
+/** A division's pools, listed on smartping (#853); null when FFTT is unreachable. */
+async function fetchDivisionPools(divisionId: string): Promise<SmartpingPool[] | null> {
+  const r = await fetchSmartpingFromBrowser(smartpingPoolsUrl(divisionId))
+  return r ? parseSmartpingPools(r.body) : null
+}
+
 const RESULTS_FETCHERS: ResultsFetchers = {
   fftt: fetchTextFromBrowser, agr: fetchAgrPageThroughApi, agrSheet: fetchAgrSheetThroughApi,
 }
 
 /** One contest in the FFTT competitions preview (GET /api/fftt/competitions-preview, #482). */
 export interface FfttCompetitionPreview {
-  /** FFTT's id for this contest — exact, and how a request names it. */
-  id: string
   /**
-   * FFTT's identifier. Half of a competition's identity, not the whole of it:
-   * one identifier can name several contests (org 15 lists "TO" twice), so the
-   * pair (identifier, name) is what is unique.
+   * FFTT's id for this contest — exact for the season, and how a request
+   * names it. Fresh every season: a competition is matched on it season by
+   * season, then on its FFTT name (#853).
    */
-  identifier: string
+  id: string
   /** FFTT's own name for it. */
   name: string
   /** Already held locally: the import skips it. */
@@ -184,24 +189,42 @@ export interface FfttCompetitionPreview {
   localName?: string
 }
 
+/**
+ * A competition we hold that no FFTT contest has been matched to this season:
+ * what a contest FFTT renamed could be (#853). Offered, never assumed.
+ */
+export interface AdoptableCompetition {
+  id: string
+  displayName: string
+}
+
+/** GET /api/fftt/competitions-preview. */
+export interface FfttCompetitionsPreview {
+  competitions: FfttCompetitionPreview[]
+  adoptable: AdoptableCompetition[]
+}
+
 /** One championship the admin ticked, with the name they want it stored under. */
 export interface FfttCompetitionSelection {
-  /** FFTT's contest id — exact, where an identifier would be ambiguous. */
+  /** FFTT's contest id for the season. */
   contestId: string
   /** Blank or absent falls back to FFTT's own name. */
   name?: string
+  /** A competition we hold that this contest is, under a new FFTT name (#853). */
+  adoptId?: string
 }
 
 /** Response of POST /api/competitions/import. */
 export interface FfttCompetitionsImportResult {
   created: Competition[]
-  skipped: Array<{ identifier: string; name: string }>
+  skipped: Array<{ name: string }>
+  /** Contests filed under a competition we already held (#853). */
+  adopted?: Array<{ id: string; name: string }>
 }
 
 /** One division in the FFTT import preview (GET /api/fftt/divisions-preview). */
 export interface FfttDivisionPreview {
   id: string
-  identifier: string
   name: string
   rank: number
   playersPerGame: number
@@ -216,13 +239,15 @@ export interface FfttDivisionPreview {
 }
 
 export interface FfttDivisionsPreview {
-  contest: { id: string; identifier: string; name: string }
+  contest: { id: string; name: string }
   /**
    * The competition the import will file these divisions under (#482). The
    * import is pinned to one FFTT contest, so it already knows; `exists: false`
    * means the competition does not exist yet and the import will create it.
    */
   competition: { id?: string; displayName: string; exists: boolean }
+  /** When the competition is new: those it could be instead, FFTT having renamed it (#853). */
+  adoptable?: AdoptableCompetition[]
   phaseExists: boolean
   divisions: FfttDivisionPreview[]
 }
@@ -633,7 +658,7 @@ interface DataContextValue extends DataState {
   fetchOrganizations: (refresh?: boolean) => Promise<Organization[] | null>
   /** Preview the FFTT divisions for (organization, season, phase 1|2). */
   /** The championships FFTT runs for an (organisation, season) (#482). */
-  fetchCompetitionsPreview: (organizationId: string, seasonId: string) => Promise<FfttCompetitionPreview[] | null>
+  fetchCompetitionsPreview: (organizationId: string, seasonId: string) => Promise<FfttCompetitionsPreview | null>
   importFfttCompetitions: (
     organizationId: string, seasonId: string, selections: FfttCompetitionSelection[],
   ) => Promise<FfttCompetitionsImportResult | null>
@@ -644,6 +669,8 @@ interface DataContextValue extends DataState {
     contestId?: string,
     /** Which divisions to act on; omitted means every one the preview offered. */
     divisionIds?: string[],
+    /** A competition we hold that the contest is, FFTT having renamed it (#853). */
+    adoptCompetitionId?: string,
   ) => Promise<FfttDivisionsImportResult | null>
   /** Preview a club's FFTT teams (#229); 'club_not_found' or null on failure. */
   fetchTeamsPreview: (clubId: string) => Promise<FfttTeamsPreview | 'club_not_found' | null>
@@ -1075,13 +1102,13 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   const fetchCompetitionsPreview = useCallback(async (
     organizationId: string, seasonId: string,
-  ): Promise<FfttCompetitionPreview[] | null> => {
+  ): Promise<FfttCompetitionsPreview | null> => {
     try {
       const params = new URLSearchParams({ organizationId, seasonId })
       const r = await fetch(`/api/fftt/competitions-preview?${params}`, { headers: authHeaders() })
       if (!r.ok) return null
-      const body = (await r.json()) as { competitions: FfttCompetitionPreview[] }
-      return body.competitions
+      const body = (await r.json()) as Partial<FfttCompetitionsPreview>
+      return { competitions: body.competitions ?? [], adoptable: body.adoptable ?? [] }
     } catch {
       return null
     }
@@ -1124,13 +1151,16 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   const importFfttDivisions = useCallback(async (
     organizationId: string, seasonId: string, phase: number,
-    contestId?: string, divisionIds?: string[],
+    contestId?: string, divisionIds?: string[], adoptCompetitionId?: string,
   ): Promise<FfttDivisionsImportResult | null> => {
     try {
       const r = await fetch('/api/divisions/import', {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify({ organizationId, seasonId, phase, contestId, divisionIds }),
+        body: JSON.stringify({
+          organizationId, seasonId, phase, contestId, divisionIds,
+          ...(adoptCompetitionId ? { adoptCompetitionId } : {}),
+        }),
       })
       if (!r.ok) return null
       const result = (await r.json()) as FfttDivisionsImportResult
@@ -1144,7 +1174,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   // --- FFTT teams import (#229, transport reworked in #231 follow-up) ---
   // FFTT blocks Cloudflare's egress IPs, so the FFTT reads happen here in the
-  // browser (apiv2 allows CORS) and the parsed payload is handed to our API,
+  // browser (dafunker's xml_equipe, #853 — apiv2's GraphQL is closed; the
+  // season comes from smartping) and the parsed payload is handed to our API,
   // which validates and persists. The payload of the last successful preview
   // is kept per club so the import sends exactly what the admin previewed.
   const teamsPayloadRef = useRef<Record<string, { season: { id: string; displayName: string }; ffttTeams: FfttClubTeam[] }>>({})
@@ -1155,14 +1186,12 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     try {
       const club = clubs.find((cl) => cl.id === clubId)
       if (!club) return 'club_not_found'
-      const [season, data] = await Promise.all([
+      const [season, xml] = await Promise.all([
         fetchFfttCurrentSeasonFromBrowser(),
-        ffttGraphqlFromBrowser<{ poolOpponents?: { edges?: Array<{ node?: FfttPoolOpponentNode }> } }>(
-          poolOpponentsQuery(club.affiliationNumber),
-        ),
+        fetchTextFromBrowser(dafunkerClubTeamsUrl(club.affiliationNumber)),
       ])
-      if (!season || data === null) return null
-      const ffttTeams = parsePoolOpponents(data.poolOpponents?.edges)
+      if (!season || xml === null) return null
+      const ffttTeams = clubTeamsFromDafunker(parseDafunkerEquipesXml(xml))
       const r = await fetch('/api/fftt/teams-preview', {
         method: 'POST',
         headers: authHeaders(),
@@ -1255,8 +1284,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   //  1. Direct guess: try `cx_poule=<Group.id>` (correct for #229-origin
   //     groups; dafunker validates cx_poule against the division, so a wrong
   //     guess just comes back empty, never another pool's data).
-  //  2. apiv2 whole-division fallback, reconciled via selectPoolForGroup, for
-  //     whatever tiers 0-1 still didn't resolve.
+  //  2. The division's pools listed on smartping (#853), each read on
+  //     dafunker with its id as cx_poule, reconciled via selectPoolForGroup,
+  //     for whatever tiers 0-1 still didn't resolve.
   const gamesPayloadRef = useRef<Record<string, Array<{ divisionId: string; pools: FfttPool[] }>>>({})
 
   const fetchGamesPreview = useCallback(async (groupIds: string[], teamId?: string): Promise<FfttGamesPreview | null> => {
@@ -1305,13 +1335,22 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       }))
       for (const r of direct) if (r) addPools(r.divisionId, r.pools)
 
-      // Tier 2: apiv2 whole-division fallback for divisions still missing a
-      // pool for at least one of their requested groups.
+      // Tier 2: every pool of the divisions still missing one for a requested
+      // group — listed on smartping, read on dafunker.
       const unresolvedDivisions = divisionIds.filter((divisionId) =>
         requested.some((g) => g.divisionId === divisionId && !isResolved(g)))
       const fallback = await Promise.all(unresolvedDivisions.map(async (divisionId) => {
-        const data = await ffttGraphqlFromBrowser<FfttDivisionPoolsData>(divisionPoolsQuery(divisionId))
-        return data === null ? null : { divisionId, pools: parseDivisionPools(data) }
+        const listed = await fetchDivisionPools(divisionId)
+        if (!listed) return null
+        const pools = await Promise.all(listed.map(async (pool) => {
+          const xml = await fetchTextFromBrowser(dafunkerResultsUrl(divisionId, pool.id))
+          if (xml === null) return []
+          // dafunker numbers the pool it was asked for; the id is smartping's.
+          // A pool with no calendar yet is still the group's pool.
+          const read = parseDafunkerResultsXml(xml)[0]
+          return [{ id: pool.id, poolNumber: pool.poolNumber ?? read?.poolNumber ?? null, matches: read?.matches ?? [] }]
+        }))
+        return { divisionId, pools: pools.flat() }
       }))
       for (const r of fallback) if (r) addPools(r.divisionId, r.pools)
 
@@ -1495,8 +1534,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   }, [applyImportDeletions, fillMissingClubVenues])
 
   // --- FFTT groups import (#237, same browser-side transport as the games
-  // import above: FFTT blocks Cloudflare egress, so the browser fetches the
-  // division's pools from apiv2 and hands the parsed payload to our API.) ---
+  // import above: FFTT blocks Cloudflare egress, so the browser lists the
+  // division's pools on smartping (#853) and hands them to our API.) ---
   const groupsPayloadRef = useRef<Record<string, FfttPool[]>>({})
 
   const fetchGroupsPreview = useCallback(async (divisionId: string): Promise<FfttGroupsPreview | null> => {
@@ -1505,9 +1544,11 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       // division that predates the FFTT imports simply has no pools to offer.
       let pools: FfttPool[] = []
       if (/^\d+$/.test(divisionId)) {
-        const data = await ffttGraphqlFromBrowser<FfttDivisionPoolsData>(divisionPoolsQuery(divisionId))
-        if (data === null) return null
-        pools = parseDivisionPools(data)
+        const listed = await fetchDivisionPools(divisionId)
+        if (!listed) return null
+        // The groups import reads pools, not matches: the calendar is the
+        // games import's.
+        pools = listed.map((p) => ({ id: p.id, poolNumber: p.poolNumber, matches: [] }))
       }
       const r = await fetch('/api/fftt/groups-preview', {
         method: 'POST',

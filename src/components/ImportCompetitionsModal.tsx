@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Organization } from '@/types'
-import { useAppData, type FfttCompetitionPreview } from '@/contexts/DataContext'
+import { useAppData, type AdoptableCompetition, type FfttCompetitionPreview } from '@/contexts/DataContext'
 import { groupOrganizationsByType } from '@/lib/ffttOrganizations'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
@@ -42,8 +42,15 @@ export function ImportCompetitionsModal({
   const [preview, setPreview] = useState<FfttCompetitionPreview[] | null>(null)
   const [previewState, setPreviewState] = useState<PreviewState>('idle')
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  /** Per-identifier name, prefilled from FFTT and editable before importing. */
+  /** Per-contest name, prefilled from FFTT and editable before importing. */
   const [names, setNames] = useState<Record<string, string>>({})
+  /**
+   * Competitions we hold that no contest matched this season (#853), and the
+   * one the admin says a contest is. FFTT renames a championship now and then,
+   * and without the identifier it used to publish only the admin can tell.
+   */
+  const [adoptable, setAdoptable] = useState<AdoptableCompetition[]>([])
+  const [adoptions, setAdoptions] = useState<Record<string, string>>({})
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState(false)
   const [importedCount, setImportedCount] = useState<number | null>(null)
@@ -71,18 +78,19 @@ export function ImportCompetitionsModal({
       setPreviewState('error')
       return
     }
-    setPreview(result)
+    setPreview(result.competitions)
+    setAdoptable(result.adoptable)
+    setAdoptions({})
     // Nothing ticked. FFTT lists everything an organisation runs — some twenty
     // entries for a league, most of them individual tournaments this app has no
     // use for — so importing is opt-in, one championship at a time.
     setPicked(new Set())
-    setNames(Object.fromEntries(result.map((c) => [c.id, c.localName ?? c.name])))
+    setNames(Object.fromEntries(result.competitions.map((c) => [c.id, c.localName ?? c.name])))
     setPreviewState('done')
   }
 
-  // Keyed on the FFTT contest id, never the identifier: one identifier can name
-  // two contests in a single listing, which as a React key merged them into one
-  // checkbox (migration 0048).
+  // Keyed on the FFTT contest id: exact for the season, where a name could
+  // repeat (org 15 once listed two "TO" contests, migration 0048).
   const toggle = (contestId: string) =>
     setPicked((prev) => {
       const next = new Set(prev)
@@ -96,11 +104,14 @@ export function ImportCompetitionsModal({
     setImportError(false)
     const result = await importFfttCompetitions(
       organizationId, seasonId,
-      [...picked].map((contestId) => ({ contestId, name: names[contestId] })),
+      [...picked].map((contestId) => ({
+        contestId, name: names[contestId],
+        ...(adoptions[contestId] ? { adoptId: adoptions[contestId] } : {}),
+      })),
     )
     setImporting(false)
     if (result) {
-      setImportedCount(result.created.length)
+      setImportedCount(result.created.length + (result.adopted?.length ?? 0))
       setPreview(null)
       setPreviewState('idle')
     } else {
@@ -241,6 +252,19 @@ export function ImportCompetitionsModal({
                       <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">
                         Déjà présente
                       </span>
+                    )}
+                    {!c.exists && picked.has(c.id) && adoptable.length > 0 && (
+                      <select
+                        value={adoptions[c.id] ?? ''}
+                        onChange={(e) => setAdoptions((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                        aria-label={`Compétition pour « ${c.name} »`}
+                        className="w-40 shrink-0 rounded-lg border border-slate-300 px-2 py-1.5 text-slate-900 sm:w-48"
+                      >
+                        <option value="">Nouvelle compétition</option>
+                        {adoptable.map((a) => (
+                          <option key={a.id} value={a.id}>C’est « {a.displayName} »</option>
+                        ))}
+                      </select>
                     )}
                   </li>
                 ))}

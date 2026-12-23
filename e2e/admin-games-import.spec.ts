@@ -48,17 +48,15 @@ test.describe('General admin — Games FFTT import', () => {
     await loginAs(page, 'admin')
     // The mock data is FFTT-aligned since #275, so the games preview really
     // runs its three-tier pool resolution before hitting our API. Kept
-    // hermetic: dafunker (tiers 0-1) answers empty, and apiv2 (tier 2)
-    // answers with a single poule 1 — enough for selectPoolForGroup to
-    // resolve every mock group, which are all numbered 1. Without a resolved
-    // pool the preview short-circuits to "FFTT unreachable" and never reaches
-    // the mocked endpoints below.
+    // hermetic: dafunker answers empty, and smartping (tier 2, #853) lists a
+    // single poule 1 — enough for selectPoolForGroup to resolve every mock
+    // group, which are all numbered 1. Without a resolved pool the preview
+    // short-circuits to "FFTT unreachable" and never reaches the mocked
+    // endpoints below.
     await page.route('**/fftt.dafunker.com/**', (route) =>
       route.fulfill({ body: '', contentType: 'text/xml' }))
-    await page.route('https://apiv2.fftt.com/api/graphql', (route) =>
-      route.fulfill({
-        json: { data: { pools: { edges: [{ node: { id: '/api/pools/9001', name: '1', sportMatches: { edges: [] } } }] } } },
-      }))
+    await page.route('https://apiv2.fftt.com/api/public/smartping/team/pools*', (route) =>
+      route.fulfill({ json: { items: [{ id: 9001, name: 'Poule 1' }] } }))
   })
 
   test('imports a team’s pool calendar from /equipes', async ({ page }) => {
@@ -86,7 +84,7 @@ test.describe('General admin — Games FFTT import', () => {
     await expect(page.getByText('Adversaires créés : 1 équipe et 1 club.')).toBeVisible()
 
     // The import sends exactly the pools the preview resolved (the tier-2
-    // apiv2 poule 1 mocked above), never a re-fetched list. From /equipes it
+    // smartping poule 1 mocked above), never a re-fetched list. From /equipes it
     // is also scoped to that one team (#287) — its pool's other fixtures are
     // not imported.
     expect(importBody).toEqual({
@@ -119,7 +117,7 @@ test.describe('General admin — Games FFTT import', () => {
     await expect(page.getByText('1 match importé, 1 journée créée.')).toBeVisible()
 
     // The import sends exactly the pools the preview resolved (the tier-2
-    // apiv2 poule 1 mocked above), never a re-fetched list.
+    // smartping poule 1 mocked above), never a re-fetched list.
     expect(importBody).toEqual({
       groupIds: ['group-1'],
       pools: [{ divisionId: '198609', pools: [{ id: '9001', poolNumber: 1, matches: [] }] }],

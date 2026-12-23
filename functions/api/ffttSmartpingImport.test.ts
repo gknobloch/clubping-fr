@@ -1,0 +1,273 @@
+// @vitest-environment node
+//
+// `node:sqlite`, every migration: a competition is found through
+// competition_fftt_contests, a join only a real database can check.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { app } from './[[path]]'
+import { sessionKey } from './auth'
+import { addMember, migratedD1 } from './migratedD1.testkit'
+import {
+  SMARTPING_CONTESTS_GRAND_EST,
+  SMARTPING_DIVISIONS_GRAND_EST,
+  SMARTPING_DIVISIONS_HAUT_RHIN,
+  SMARTPING_ORGANIZATIONS,
+} from '../../src/lib/__fixtures__/smartping'
+
+// #853 — FFTT closed GraphQL. The competitions, divisions, season and
+// organisations imports read its public smartping endpoints instead, which
+// carry no contest identifier: a competition is matched on the contest's id
+// for the season, then on its FFTT name. These run on the real answers.
+
+const MEN = 'FED_Championnat de France par Equipes Masculin'
+
+/**
+ * FFTT as smartping serves it: every answer stamped with its season. `season`
+ * is what the header says; `contests` replaces the listing (a rename, say).
+ */
+function mockSmartping(opts: { season?: string; contests?: unknown } = {}) {
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input))
+    const headers = { 'Content-Type': 'application/json', 'Current-Season': opts.season ?? '27' }
+    const body =
+      url.pathname.endsWith('/organizations') ? SMARTPING_ORGANIZATIONS
+      : url.pathname.endsWith('/contests') ? (opts.contests ?? SMARTPING_CONTESTS_GRAND_EST)
+      : url.pathname.endsWith('/divisions')
+        ? (url.searchParams.get('organization') === '72' ? SMARTPING_DIVISIONS_HAUT_RHIN : SMARTPING_DIVISIONS_GRAND_EST)
+      : null
+    return body ? new Response(JSON.stringify(body), { status: 200, headers }) : new Response('{}', { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+async function world() {
+  const d1 = migratedD1()
+  addMember(d1.exec, { id: 'ga', firstName: 'Jade', email: 'jade@example.fr', clubId: null, role: 'general_admin' })
+  d1.exec("INSERT INTO seasons (id, display_name, status) VALUES ('26', '2025/2026', 'archived'), ('27', '2026/2027', 'active')")
+  d1.exec('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, 0, ?)',
+    await sessionKey('token-ga'), 'ga', Date.now() + 3_600_000)
+  const call = (method: string, path: string, body?: unknown) => app.fetch(new Request(`http://localhost/api${path}`, {
+    method,
+    headers: { Authorization: 'Bearer token-ga', 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }), { DB: d1.db })
+  const competitions = () => d1.rows<{ id: string; display_name: string; fftt_contest_name: string | null; categories: string }>(
+    'SELECT id, display_name, fftt_contest_name, categories FROM competitions ORDER BY sort_order')
+  const contests = () => d1.rows<{ competition_id: string; season_id: string; contest_id: string }>(
+    'SELECT competition_id, season_id, contest_id FROM competition_fftt_contests ORDER BY season_id, contest_id')
+  const divisions = () => d1.rows<{ id: string; display_name: string; rank: number; players_per_game: number; competition_id: string | null; identifier: string | null; parent_id: string | null }>(
+    'SELECT id, display_name, rank, players_per_game, competition_id, identifier, parent_id FROM divisions ORDER BY rank')
+  /** A competition held from an earlier season: an FFTT name, no id for 27. */
+  const heldCompetition = (id: string, displayName: string, ffttName: string, season?: { id: string; contest: string }) => {
+    d1.exec(`INSERT INTO competitions (id, display_name, categories, sort_order, is_archived, fftt_contest_name, federation_id)
+      VALUES (?, ?, '["S"]', 1, 0, ?, 'fftt')`, id, displayName, ffttName)
+    if (season) {
+      d1.exec('INSERT INTO competition_fftt_contests (competition_id, season_id, contest_id) VALUES (?, ?, ?)', id, season.id, season.contest)
+    }
+  }
+  return { d1, call, competitions, contests, divisions, heldCompetition }
+}
+
+describe('the current season, from the Current-Season header', () => {
+  it('reads 2026/2027 off the header', async () => {
+    mockSmartping({ season: '27' })
+    const w = await world()
+    const res = await w.call('GET', '/seasons/fftt-current')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ id: '27', displayName: '2026/2027', exists: true, status: 'active' })
+  })
+})
+
+describe('POST /fftt/organizations/refresh', () => {
+  it('replaces the FFTT organisations, typed on their identifier, and leaves the AGR’s', async () => {
+    mockSmartping()
+    const w = await world()
+    expect((await w.call('POST', '/fftt/organizations/refresh')).status).toBe(200)
+    const rows = w.d1.rows<{ id: string; type: string; identifier: string; federation_id: string }>(
+      'SELECT id, type, identifier, federation_id FROM organizations ORDER BY federation_id, id')
+    expect(rows.filter((r) => r.federation_id === 'fftt').map((r) => [r.id, r.type, r.identifier])).toEqual([
+      ['1', 'Federation', 'FEDE'], ['14', 'League', 'L06'], ['16', 'League', 'L08'],
+      ['4', 'Zone', 'Z05'], ['71', 'Committee', 'D67'], ['72', 'Committee', 'D68'],
+    ])
+    expect(rows.filter((r) => r.federation_id === 'agr').map((r) => r.id)).toEqual(['agr-67', 'agr-68'])
+  })
+
+  it('keeps the cache when FFTT answers with something else', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"code":401,"message":"JWT Token not found"}', { status: 401 })))
+    const w = await world()
+    w.d1.exec("INSERT INTO organizations (id, type, identifier, name, updated_at) VALUES ('14', 'League', 'L06', 'GRAND-EST', '')")
+    expect((await w.call('POST', '/fftt/organizations/refresh')).status).toBe(502)
+    expect(w.d1.rows("SELECT id FROM organizations WHERE federation_id = 'fftt'")).toEqual([{ id: '14' }])
+  })
+})
+
+describe('the competitions import', () => {
+  it('lists every championship, and finds one held from last season by its FFTT name', async () => {
+    mockSmartping()
+    const w = await world()
+    w.heldCompetition('comp-men', 'Championnat masculin', MEN, { id: '26', contest: '15954' })
+    const res = await w.call('GET', '/fftt/competitions-preview?organizationId=14&seasonId=27')
+    const body = await res.json() as { competitions: Array<{ id: string; name: string; exists: boolean; localName?: string }> }
+    expect(body.competitions).toHaveLength(9)
+    expect(body.competitions.find((c) => c.id === '18368')).toEqual(
+      { id: '18368', name: MEN, exists: true, localName: 'Championnat masculin' })
+    expect(body.competitions.find((c) => c.id === '18369')?.exists).toBe(false)
+  })
+
+  it('creates the ticked ones open to every category, and records their id for the season', async () => {
+    mockSmartping()
+    const w = await world()
+    const res = await w.call('POST', '/competitions/import', {
+      organizationId: 14, seasonId: 27,
+      selections: [{ contestId: '18369', name: 'Championnat féminin' }, { contestId: '18721', name: ' ' }, { contestId: '99999' }],
+    })
+    expect(res.status).toBe(200)
+    expect(w.competitions().map((c) => [c.display_name, c.fftt_contest_name, c.categories])).toEqual([
+      ['Championnat féminin', 'FED_Championnat de France par Equipes Féminin', '[]'],
+      ['FED_Championnat par Equipes Jeunes', 'FED_Championnat par Equipes Jeunes', '[]'],
+    ])
+    expect(w.contests().map((c) => c.contest_id)).toEqual(['18369', '18721'])
+  })
+
+  it('skips one already held, and records this season’s id against it', async () => {
+    mockSmartping()
+    const w = await world()
+    w.heldCompetition('comp-men', 'Championnat masculin', MEN, { id: '26', contest: '15954' })
+    const res = await w.call('POST', '/competitions/import', { organizationId: 14, seasonId: 27, selections: [{ contestId: '18368' }] })
+    expect(await res.json()).toMatchObject({ created: [], skipped: [{ name: MEN }] })
+    expect(w.competitions()).toHaveLength(1)
+    expect(w.contests()).toEqual([
+      { competition_id: 'comp-men', season_id: '26', contest_id: '15954' },
+      { competition_id: 'comp-men', season_id: '27', contest_id: '18368' },
+    ])
+  })
+
+  it('finds a contest on its id within a season, whatever FFTT now calls it', async () => {
+    const w = await world()
+    w.heldCompetition('comp-men', 'Championnat masculin', MEN, { id: '27', contest: '18368' })
+    mockSmartping({ contests: { items: [{ id: 18368, name: 'FED_Championnat de France Masculin' }] } })
+    const res = await w.call('GET', '/fftt/competitions-preview?organizationId=14&seasonId=27')
+    expect((await res.json() as { competitions: Array<{ exists: boolean }> }).competitions[0].exists).toBe(true)
+  })
+
+  it('offers a renamed one to re-attach, and re-attaching follows FFTT’s new name', async () => {
+    const w = await world()
+    w.heldCompetition('comp-top', 'Top de zone', 'TOP DE ZONE 2526', { id: '26', contest: '15001' })
+    mockSmartping({ contests: { items: [{ id: 18647, name: 'TOP DE ZONE 2627' }] } })
+    const preview = await (await w.call('GET', '/fftt/competitions-preview?organizationId=14&seasonId=27')).json() as {
+      competitions: Array<{ exists: boolean }>; adoptable: Array<{ id: string; displayName: string }>
+    }
+    expect(preview.competitions[0].exists).toBe(false)
+    expect(preview.adoptable).toEqual([{ id: 'comp-top', displayName: 'Top de zone' }])
+
+    const res = await w.call('POST', '/competitions/import', {
+      organizationId: 14, seasonId: 27, selections: [{ contestId: '18647', adoptId: 'comp-top' }],
+    })
+    expect(await res.json()).toMatchObject({ created: [], adopted: [{ id: 'comp-top', name: 'TOP DE ZONE 2627' }] })
+    expect(w.competitions().map((c) => [c.id, c.display_name, c.fftt_contest_name])).toEqual([
+      ['comp-top', 'Top de zone', 'TOP DE ZONE 2627'],
+    ])
+  })
+
+  it('never re-attaches a competition already tied to another contest this season', async () => {
+    const w = await world()
+    w.heldCompetition('comp-men', 'Championnat masculin', MEN, { id: '27', contest: '18368' })
+    mockSmartping()
+    await w.call('POST', '/competitions/import', {
+      organizationId: 14, seasonId: 27, selections: [{ contestId: '18369', adoptId: 'comp-men' }],
+    })
+    expect(w.competitions()).toHaveLength(2)
+    expect(w.contests().filter((c) => c.competition_id === 'comp-men').map((c) => c.contest_id)).toEqual(['18368'])
+  })
+
+  it('finds nothing to import for a season smartping is not serving', async () => {
+    mockSmartping({ season: '27' })
+    const w = await world()
+    const res = await w.call('GET', '/fftt/competitions-preview?organizationId=14&seasonId=26')
+    expect(await res.json()).toMatchObject({ competitions: [] })
+  })
+})
+
+describe('the divisions import', () => {
+  it('imports one phase, top of the ladder first, filed under the competition it creates', async () => {
+    mockSmartping()
+    const w = await world()
+    const res = await w.call('POST', '/divisions/import', { organizationId: 14, seasonId: 27, phase: 1, contestId: '18368' })
+    expect(res.status).toBe(200)
+    const [competition] = w.competitions()
+    expect(competition).toMatchObject({ display_name: MEN, categories: '[]' })
+    const rows = w.divisions()
+    expect(rows.map((d) => [d.display_name, d.rank, d.players_per_game])).toEqual([
+      ['GE Elite', 1, 4], ['GE 1', 2, 4], ['GE 2', 3, 4], ['GE 3', 4, 4],
+      ['GE 4', 5, 4], ['GE 5', 6, 4], ['GE 6', 7, 4], ['GE 7', 8, 3],
+    ])
+    expect(new Set(rows.map((d) => d.competition_id))).toEqual(new Set([competition.id]))
+    // Neither is published any more.
+    expect(rows.every((d) => d.identifier === null && d.parent_id === null)).toBe(true)
+    expect(w.contests()).toEqual([{ competition_id: competition.id, season_id: '27', contest_id: '18368' }])
+  })
+
+  it('reads the men’s team championship by name when no contest is named', async () => {
+    mockSmartping()
+    const w = await world()
+    w.heldCompetition('comp-men', 'Championnat masculin', MEN)
+    expect((await w.call('POST', '/divisions/import', { organizationId: 72, seasonId: 27, phase: 2 })).status).toBe(200)
+    // Haut-Rhin names two divisions alike: two FFTT ids, two divisions.
+    expect(w.divisions().map((d) => d.display_name)).toEqual([
+      'Departementale 1', 'Departementale 1', 'Departementale 2',
+      'Departementale 3', 'Departementale 4', 'Departementale 4',
+    ])
+    expect(new Set(w.divisions().map((d) => d.competition_id))).toEqual(new Set(['comp-men']))
+  })
+
+  it('previews against what the phase holds, without writing', async () => {
+    mockSmartping()
+    const w = await world()
+    w.heldCompetition('comp-men', 'Championnat masculin', MEN)
+    w.d1.exec("INSERT INTO phases (id, season_id, name, display_name, status) VALUES ('phase-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active')")
+    w.d1.exec("INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived) VALUES ('234322', 'phase-27-1', 'GE 1', 1, 4, 0)")
+    const res = await w.call('GET', '/fftt/divisions-preview?organizationId=14&seasonId=27&phase=1&contestId=18368')
+    const body = await res.json() as {
+      contest: { id: string; name: string }; competition: { id?: string; exists: boolean }
+      divisions: Array<{ id: string; name: string; exists: boolean; attachable?: boolean; playersPerGame: number }>
+    }
+    expect(body.contest).toEqual({ id: '18368', name: MEN })
+    expect(body.competition).toMatchObject({ id: 'comp-men', exists: true })
+    expect(body.divisions.find((d) => d.id === '234322')).toMatchObject({ exists: true, attachable: true })
+    expect(body.divisions.find((d) => d.name === 'GE 7')?.playersPerGame).toBe(3)
+    expect(w.contests()).toEqual([])
+  })
+
+  it('says there is no such contest for an id FFTT does not run', async () => {
+    mockSmartping()
+    const w = await world()
+    const res = await w.call('GET', '/fftt/divisions-preview?organizationId=14&seasonId=27&phase=1&contestId=1')
+    expect(res.status).toBe(404)
+  })
+
+  it('files the divisions under a renamed competition the admin names', async () => {
+    const w = await world()
+    w.heldCompetition('comp-men', 'Championnat masculin', 'FED_Championnat Masculin (ancien nom)', { id: '26', contest: '15954' })
+    mockSmartping()
+    const preview = await (await w.call('GET', '/fftt/divisions-preview?organizationId=14&seasonId=27&phase=1&contestId=18368')).json() as {
+      competition: { exists: boolean }; adoptable?: Array<{ id: string }>
+    }
+    expect(preview.competition.exists).toBe(false)
+    expect(preview.adoptable).toEqual([{ id: 'comp-men', displayName: 'Championnat masculin' }])
+    await w.call('POST', '/divisions/import', { organizationId: 14, seasonId: 27, phase: 1, contestId: '18368', adoptCompetitionId: 'comp-men' })
+    expect(w.competitions().map((c) => [c.id, c.fftt_contest_name])).toEqual([['comp-men', MEN]])
+    expect(new Set(w.divisions().map((d) => d.competition_id))).toEqual(new Set(['comp-men']))
+  })
+
+  it('sends FFTT nothing from the request but digits', async () => {
+    const fetchMock = mockSmartping()
+    const w = await world()
+    await w.call('GET', '/fftt/divisions-preview?organizationId=14&seasonId=27&phase=1&contestId=18368')
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
+      'https://apiv2.fftt.com/api/public/smartping/contests?organization=14&type=E',
+      'https://apiv2.fftt.com/api/public/smartping/divisions?organization=14&contest=18368&type=E',
+    ])
+  })
+})
