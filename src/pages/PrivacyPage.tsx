@@ -93,6 +93,13 @@ export function PrivacyPage() {
               </li>
             </ul>
             <p>
+              Si votre club a reçu une invitation à rejoindre Club Ping, nous conservons les
+              adresses e-mail auxquelles elle a été envoyée — celles que les fédérations publient
+              pour joindre le club — afin de vérifier que c'est bien lui qui répond. S'il refuse,
+              ces adresses sont effacées : seuls restent le nom du club, la date, et, si vous
+              nous les donnez, votre adresse et votre motif, pour ne plus vous solliciter.
+            </p>
+            <p>
               L'application ne collecte aucune donnée de localisation, n'accède ni à vos contacts
               ni à votre microphone, et n'enregistre aucun son.
             </p>

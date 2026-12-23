@@ -14,6 +14,7 @@ import type {
   Club,
   ClubAffiliation,
   ClubChannel,
+  ClubFirstSteps,
   DelegationPerson,
   Delegations,
   FederationLicence,
@@ -70,6 +71,7 @@ import {
 import { clearCache, readCache, writeCache } from '@/lib/offlineCache'
 import { fillVenuesFromFftt, type ClubVenue, type VenueFillResult } from '@/lib/clubVenues'
 import { fetchClubDetailXmlFromBrowser } from '@/lib/ffttClub'
+import type { FirstStepMark } from '@/lib/firstSteps'
 import { withoutDivision } from '@/lib/ffttDivisions'
 import { seasonIdFromName } from '@/lib/season'
 import { ffttPhaseIdForName, phaseIdFor } from '@/lib/ffttPhases'
@@ -771,6 +773,9 @@ interface DataContextValue extends DataState {
   playerSeasonLicences: PlayerSeasonLicence[]
   /** Replace what the FFTT listed for a club and season — see #488. */
   setClubSeasonLicences: (clubId: string, seasonId: string, playerIds: string[]) => void
+  /** First steps of the clubs the viewer administers that came by an invitation (#852). */
+  clubFirstSteps: ClubFirstSteps[]
+  markFirstStep: (clubId: string, mark: FirstStepMark) => void
   memberGroups: MemberGroup[]
   /** Create one of a club's groups (#602). Awaited: a clashing name is the API's to refuse. */
   addMemberGroup: (clubId: string, displayName: string) => Promise<MemberGroupResult>
@@ -870,6 +875,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   const [playerSeasonLicences, setPlayerSeasonLicencesState] = useState<PlayerSeasonLicence[]>(
     initialData?.playerSeasonLicences ?? [],
   )
+  const [clubFirstSteps, setClubFirstSteps] = useState<ClubFirstSteps[]>(initialData?.clubFirstSteps ?? [])
   const [memberGroups, setMemberGroups] = useState<MemberGroup[]>(initialData?.memberGroups ?? [])
   const [trainings, setTrainings] = useState<Training[]>(initialData?.trainings ?? [])
   const [trainingSessions, setTrainingSessions] = useState<TrainingSession[]>(initialData?.trainingSessions ?? [])
@@ -932,6 +938,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       // Defaulted like the tables before it: a cache written before #602
       // carries none, and "no groups" is the right reading of that.
       setMemberGroups(data.memberGroups ?? [])
+      setClubFirstSteps(data.clubFirstSteps ?? [])
       // Likewise before #608: a cache with no trainings has none to show.
       setTrainings(data.trainings ?? [])
       setTrainingSessions(data.trainingSessions ?? [])
@@ -2646,6 +2653,11 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     [persist, memberGroups],
   )
 
+  const markFirstStep = useCallback((clubId: string, mark: FirstStepMark) => {
+    setClubFirstSteps((prev) => prev.map((s) => (s.clubId === clubId ? { ...s, [mark]: true } : s)))
+    if (persist) api(`/clubs/${clubId}/first-steps`, { method: 'POST', body: JSON.stringify({ mark }) })
+  }, [persist])
+
   const deleteMemberGroup = useCallback((clubId: string, groupId: string) => {
     setMemberGroups((prev) => prev.filter((g) => g.id !== groupId))
     // A competition restricted to it opens back up, as the API does (#604).
@@ -3040,6 +3052,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       setPlayerSeasonCategories,
       clearPlayerSeasonCategory,
       setClubSeasonLicences,
+      clubFirstSteps,
+      markFirstStep,
       memberGroups,
       addMemberGroup,
       renameMemberGroup,
@@ -3077,6 +3091,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       clubs, seasons, phases, groups, teams, players, playerPhasePoints,
       playerSeasonCategories, setPlayerSeasonCategories, clearPlayerSeasonCategory,
       playerSeasonLicences, setClubSeasonLicences,
+      clubFirstSteps, markFirstStep,
       memberGroups, addMemberGroup, renameMemberGroup, deleteMemberGroup,
       setMemberGroupMembers, setGroupsOfMember,
       trainings, trainingSessions, trainingAvailabilities, addTraining, updateTraining, deleteTraining,

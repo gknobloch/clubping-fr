@@ -499,6 +499,17 @@ export interface GameSelection {
   playerIds: string[]
 }
 
+/** Where a club invited by a link stands (#852) — see src/lib/firstSteps.ts. */
+export interface ClubFirstSteps {
+  clubId: string
+  /** « Vérifier la fiche du club », marked by hand. */
+  checked: boolean
+  /** « Partager l'app aux membres », marked by hand. */
+  shared: boolean
+  /** Finished, or put away by the admin. It does not come back. */
+  done: boolean
+}
+
 /**
  * The whole dataset the app holds — and, byte for byte, the body of
  * GET /api/data.
@@ -542,6 +553,11 @@ export interface DataState {
    * people is nobody else's business.
    */
   memberGroups: MemberGroup[]
+  /**
+   * The first steps of the clubs the viewer administers that came in by an
+   * invitation (#852). Optional: absent from a cache written before it.
+   */
+  clubFirstSteps?: ClubFirstSteps[]
   /**
    * The viewer's own club's trainings (#608), scoped like `memberGroups`: a
    * club's training schedule, and who says they are coming, is its own.

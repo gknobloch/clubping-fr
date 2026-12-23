@@ -59,6 +59,8 @@ import {
 import { sendEmails } from './email'
 import { notificationsApp, notifyAvailabilityChange } from './notificationRoutes'
 import { foldReviewPrompt, reviewPromptApp } from './reviewPromptRoutes'
+import { clubInvitationsApp, invitationsApp } from './invitationRoutes'
+import { isFirstStepMark } from '../../src/lib/firstSteps'
 import { clientVersionApp } from './clientVersion'
 import {
   clubConfirmationEmail, decisionEmail, newRequestForAdminEmail, type RequestSummary,
@@ -112,6 +114,10 @@ app.route('/notifications', notificationsApp)
 
 // Asking for a store review, and the person's answer (#781).
 app.route('/review-prompt', reviewPromptApp)
+
+// Inviting a club by a link (#852): the general admin's side, and the link's.
+app.route('/club-invitations', clubInvitationsApp)
+app.route('/invitations', invitationsApp)
 
 // The version floor the store clients check themselves against (#508).
 app.route('/client-version', clientVersionApp)
@@ -367,7 +373,7 @@ app.get('/data', async (c) => {
     availsR, selectionsR, usersR, avatarsR, clubLogosR,
     competitionsR, competitionGroupsR, memberGroupsR, memberGroupMembersR,
     trainingsR, trainingSessionsR, trainingAvailsR,
-    federationsR, clubFederationsR, federationLicencesR, organizationsR,
+    federationsR, clubFederationsR, federationLicencesR, organizationsR, firstStepsR,
   ] = await Promise.all([
     db.prepare('SELECT * FROM seasons').all<SeasonRow>(),
     // The FFTT's first (#724): apps up to 1.7.0 take « the » active phase as
@@ -417,6 +423,8 @@ app.get('/data', async (c) => {
         WHERE federation_id != 'fftt' OR id IN (SELECT organization_id FROM divisions WHERE organization_id IS NOT NULL)
         ORDER BY federation_id, name`,
     ).all<OrganizationRow>(),
+    db.prepare('SELECT club_id, checked_at, shared_at, done_at FROM club_first_steps')
+      .all<{ club_id: string; checked_at: number | null; shared_at: number | null; done_at: number | null }>(),
   ])
   const avatarUpdatedAt = new Map(
     avatarsR.results.map((r) => [r.user_id as string, r.updated_at as string]),
@@ -594,6 +602,10 @@ app.get('/data', async (c) => {
       seasonId: r.season_id, playerId: r.player_id,
     })),
     memberGroups,
+    // A club that came in by an invitation (#852), to its own administrators.
+    clubFirstSteps: firstStepsR.results
+      .filter((r) => administers(managingViewer(c), r.club_id))
+      .map((r) => ({ clubId: r.club_id, checked: !!r.checked_at, shared: !!r.shared_at, done: !!r.done_at })),
     trainings: visibleTrainings.map(trainingFromRow),
     trainingSessions: trainingSessionsR.results
       .filter((r) => visibleTrainingIds.has(r.training_id))
@@ -4438,6 +4450,21 @@ app.patch('/clubs/:id', async (c) => {
   return c.json({ ok: true })
 })
 
+/**
+ * Mark one of a club's first steps by hand (#852): its details checked, the app
+ * shared, or the whole list put away. The rest is read off the data. Nothing
+ * for a club without a row: it did not come in by an invitation.
+ */
+app.post('/clubs/:id/first-steps', async (c) => {
+  if (!administers(managingViewer(c), c.req.param('id'))) return c.json(notAllowed, 403)
+  const { mark } = await c.req.json<{ mark?: unknown }>().catch(() => ({ mark: undefined }))
+  if (!isFirstStepMark(mark)) return c.json({ error: 'bad_request' }, 400)
+  const column = { checked: 'checked_at', shared: 'shared_at', done: 'done_at' }[mark]
+  await c.env.DB.prepare(`UPDATE club_first_steps SET ${column} = COALESCE(${column}, ?) WHERE club_id = ?`)
+    .bind(Date.now(), c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+
 /** A federation's name for a club: trimmed, and null when it says nothing (#643). */
 const cleanName = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() ? v.trim() : null
@@ -4501,6 +4528,9 @@ app.delete('/clubs/:id', async (c) => {
     db.prepare('DELETE FROM club_channels WHERE club_id = ?').bind(id),
     db.prepare('DELETE FROM club_federations WHERE club_id = ?').bind(id),
     db.prepare('DELETE FROM club_logos WHERE club_id = ?').bind(id),
+    db.prepare('DELETE FROM club_first_steps WHERE club_id = ?').bind(id),
+    // The invitation finds the club by its numbers again, or creates it (#852).
+    db.prepare('UPDATE club_invitations SET club_id = NULL WHERE club_id = ?').bind(id),
     db.prepare(
       'DELETE FROM member_group_members WHERE group_id IN (SELECT id FROM member_groups WHERE club_id = ?)',
     ).bind(id),
@@ -4611,6 +4641,9 @@ app.post('/clubs/:id/merge-into', async (c) => {
     move('club_competition_groups'),
     move('trainings'),
     move('club_admin_requests'),
+    move('club_invitations'),
+    // One row per club: the kept club's own, if it has one (#852).
+    db.prepare('UPDATE OR IGNORE club_first_steps SET club_id = ? WHERE club_id = ?').bind(keepId, removeId),
     db.prepare('DELETE FROM fftt_club_teams_cache WHERE club_id = ?').bind(removeId),
     db.prepare('DELETE FROM clubs WHERE id = ?').bind(removeId),
   ])
@@ -4646,13 +4679,15 @@ app.post('/clubs/:clubId/addresses', async (c) => {
  *
  * Who: a general admin, or an admin of a club that shares a poule with this
  * one — the people whose import created it — and only while it has no
- * administrator of its own. A club on the app keeps its own address.
+ * administrator of its own. A club on the app keeps its own address, and its
+ * own administrator may fill it: that is how a club just come in by an
+ * invitation gets its hall (#852).
  */
 app.post('/clubs/:clubId/fftt-venue', async (c) => {
   const clubId = c.req.param('clubId')
   const db = c.env.DB
   const viewer = managingViewer(c)
-  if (viewer.role !== 'general_admin') {
+  if (!administers(viewer, clubId)) {
     const ownAdmin = await db
       .prepare("SELECT id FROM profiles WHERE role = 'club_admin' AND club_id = ? LIMIT 1")
       .bind(clubId).first()

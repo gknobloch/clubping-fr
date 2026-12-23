@@ -1,0 +1,182 @@
+import { expect, test, type Page, type Route } from '@playwright/test'
+import { loginAs } from './helpers'
+
+// #852 — a club invited by a link. There is no backend here: the API's own
+// rules run on a migrated SQLite (functions/api/clubInvitations.test.ts); this
+// is the page's half, from the link to the first steps, and the general
+// admin's list.
+
+const TOKEN = 'a'.repeat(64)
+const FFTT = { id: 'fftt', number: '06680901' }
+const AGR = { id: 'agr', number: '680901' }
+
+const json = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+
+/** The API as one invitation meets it; `sent` collects what the page posts. */
+async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAdmin = false) {
+  const sent: Record<string, Record<string, string>> = {}
+  let signedIn = false
+  const clubId = federations[0].id === 'fftt' ? 'club-fftt-06680901' : 'club-agr-680901'
+  const user = { id: 'user-lea', role: 'club_admin', isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', clubId }
+  const affiliations = federations.filter((f) => f.id === 'agr').map((f) => ({ federationId: 'agr', affiliationNumber: f.number }))
+  const club = {
+    id: clubId, displayName: 'Valmont TT', isArchived: false, addresses: [], channels: [],
+    affiliationNumber: federations[0].id === 'fftt' ? FFTT.number : '', affiliations,
+  }
+  const empty = Object.fromEntries([
+    'divisions', 'competitions', 'competitionGroups', 'groups', 'teams', 'players', 'playerPhasePoints',
+    'playerSeasonCategories', 'playerSeasonLicences', 'memberGroups', 'trainings', 'trainingSessions',
+    'trainingAvailabilities', 'matchDays', 'games', 'gameAvailabilities', 'gameSelections',
+  ].map((k) => [k, []]))
+  await page.route('**/api/auth/me', (r) => json(r, signedIn ? { user, profiles: [] } : {}, signedIn ? 200 : 401))
+  await page.route('**/api/data', (r) => (signedIn
+    ? json(r, {
+      ...empty, clubs: [club], users: [user],
+      federations: [{ id: 'fftt', shortName: 'FFTT', name: 'FFTT' }, { id: 'agr', shortName: 'AGR', name: 'AGR' }],
+      seasons: [{ id: '27', displayName: '2026/2027', status: 'active' }],
+      phases: [{ id: 'phase-27-1', seasonId: '27', name: 'phase1', displayName: 'Phase 1', status: 'active' }],
+      clubFirstSteps: hasAdmin ? [] : [{ clubId, checked: false, shared: false, done: false }],
+    })
+    : json(r, { error: 'unauthorized' }, 401)))
+  await page.route('**/api/clubs/*/first-steps', (r) => json(r, { ok: true }))
+  // The hall, read by the browser from FFTT: not here.
+  await page.route('**/xml_club_detail.php**', (r) => r.fulfill({ status: 503 }))
+  await page.route('**/api/invitations/*', (r) => {
+    const step = r.request().url().split('/').pop()!
+    const body = r.request().postDataJSON() as Record<string, string>
+    sent[step] = body
+    if (step === 'open') return json(r, { status: 'opened', clubName: 'Valmont TT', federations, hasAdmin })
+    if (step === 'code' && body.email !== 'lea@example.fr') {
+      return json(r, { error: 'not_invited', message: 'Cette adresse n’est pas celle à laquelle l’invitation a été envoyée.' }, 403)
+    }
+    if (step === 'accept') {
+      signedIn = true
+      return json(r, { token: 'session', user, profiles: [] })
+    }
+    return json(r, { ok: true, firstName: 'Léa', lastName: '' })
+  })
+  return sent
+}
+
+async function acceptInvitation(page: Page) {
+  await page.goto(`/invitation/${TOKEN}`)
+  await expect(page.getByText('Valmont TT', { exact: true })).toBeVisible()
+  await page.getByLabel('Votre adresse e-mail').fill('lea@example.fr')
+  await page.getByRole('button', { name: 'Recevoir un code' }).click()
+  await page.getByLabel('Code reçu par e-mail').fill('123456')
+  await page.getByRole('button', { name: 'Continuer' }).click()
+  // The first name we already had comes filled in.
+  await expect(page.getByLabel('Prénom')).toHaveValue('Léa')
+  await page.getByLabel('Nom', { exact: true }).fill('Dubois')
+  await page.getByRole('button', { name: 'Je confirme' }).click()
+}
+
+const CASES = [
+  { name: 'un club de la FFTT', federations: [FFTT], numbers: 'FFTT n° 06680901', says: /^FFTT : la liste/, silent: 'AGR' },
+  { name: 'un club de l’AGR seule', federations: [AGR], numbers: 'AGR n° 680901', says: /^AGR : depuis le PDF/, silent: 'FFTT' },
+  { name: 'un club des deux', federations: [FFTT, AGR], numbers: 'FFTT n° 06680901 · AGR n° 680901', says: /^FFTT : .* ; AGR : /, silent: null },
+]
+
+test.describe('Invitation d’un club (#852)', () => {
+  for (const c of CASES) {
+    test(`du lien aux premiers pas — ${c.name}`, async ({ page }) => {
+      const sent = await mockInvitation(page, c.federations)
+      await page.goto(`/invitation/${TOKEN}`)
+      await expect(page.getByText(c.numbers)).toBeVisible()
+      await acceptInvitation(page)
+
+      await expect(page).toHaveURL('/premiers-pas')
+      expect(sent.accept).toMatchObject({ token: TOKEN, email: 'lea@example.fr', code: '123456', firstName: 'Léa', lastName: 'Dubois' })
+      const members = page.getByTestId('first-step-members')
+      await expect(members.getByText(c.says)).toBeVisible()
+      if (c.silent) await expect(members).not.toContainText(c.silent)
+
+      // A step a person vouches for; then the club and the accueil count what is left.
+      await page.getByRole('button', { name: 'La fiche est à jour' }).click()
+      await expect(page.getByTestId('first-step-club').getByText('fait')).toBeAttached()
+    })
+  }
+
+  test('ce qui reste se lit sur l’accueil et sur le club', async ({ page }) => {
+    await mockInvitation(page, [FFTT])
+    await acceptInvitation(page)
+    await expect(page).toHaveURL('/premiers-pas')
+    await page.goto('/club')
+    await expect(page.getByRole('link', { name: /Premiers pas.*Il reste 5 étapes/ })).toBeVisible()
+    await page.goto('/')
+    await page.getByRole('link', { name: /Premiers pas du club/ }).click()
+    await expect(page).toHaveURL('/premiers-pas')
+    await page.getByRole('button', { name: 'Ne plus afficher ces étapes' }).click()
+    await expect(page).toHaveURL('/club')
+    await expect(page.getByRole('link', { name: /Premiers pas/ })).toHaveCount(0)
+  })
+
+  test('un club déjà administré le dit, et mène à sa page', async ({ page }) => {
+    await mockInvitation(page, [FFTT], true)
+    await page.goto(`/invitation/${TOKEN}`)
+    await expect(page.getByText('Ce club est déjà sur Club Ping et a un administrateur.')).toBeVisible()
+    await acceptInvitation(page)
+    await expect(page).toHaveURL('/club')
+  })
+
+  test('refuse une adresse qui n’est pas invitée', async ({ page }) => {
+    await mockInvitation(page, [FFTT])
+    await page.goto(`/invitation/${TOKEN}`)
+    await page.getByLabel('Votre adresse e-mail').fill('autre@example.fr')
+    await page.getByRole('button', { name: 'Recevoir un code' }).click()
+    await expect(page.getByRole('alert')).toContainText('n’est pas celle à laquelle')
+  })
+
+  test('« Ne plus me contacter » s’enregistre avec son motif, sans code', async ({ page }) => {
+    const sent = await mockInvitation(page, [FFTT])
+    await page.goto(`/invitation/${TOKEN}`)
+    await page.getByRole('button', { name: 'Ne plus me contacter' }).click()
+    await page.getByLabel('Nous avons déjà un outil').check()
+    await page.getByRole('button', { name: 'Confirmer : ne plus me contacter' }).click()
+    await expect(page.getByText('Valmont TT ne recevra plus d’invitation')).toBeVisible()
+    expect(sent.decline).toEqual({ token: TOKEN, email: '', reason: 'Nous avons déjà un outil' })
+    expect(sent.code).toBeUndefined()
+  })
+})
+
+test.describe('Inviter des clubs, côté administrateur général (#852)', () => {
+  test('un refus se lit sur /demandes, et le CSV ne le réinvite que si on le coche', async ({ page }) => {
+    const invitation = {
+      id: 'inv-1', clubName: 'BEAUVAL TT', ffttNumber: '06680902', agrNumber: '', agrName: '', organizationId: '',
+      emails: [], status: 'declined', createdAt: '2026-12-01T10:00:00Z', expiresAt: '2027-02-01T10:00:00Z',
+      decidedAt: '2026-12-05T10:00:00Z', declineReason: 'Nous avons déjà un outil',
+    }
+    let created: Array<Record<string, unknown>> = []
+    await page.route('**/api/onboarding/requests', (r) => json(r, { requests: [] }))
+    await page.route('**/api/club-invitations', (r) => {
+      if (r.request().method() === 'GET') return json(r, { invitations: [invitation] })
+      created = (r.request().postDataJSON() as { invitations: Array<Record<string, unknown>> }).invitations
+      return json(r, { results: created.map((_, i) => ({ ok: true, id: `n-${i}`, token: String(i).repeat(64) })) })
+    })
+    await loginAs(page, 'admin@example.com')
+    await page.goto('/demandes')
+    const row = page.getByTestId('invitation-inv-1')
+    await expect(row).toContainText('Refusée')
+    await expect(row).toContainText('Ne plus contacter — le 5 décembre 2026 : « Nous avons déjà un outil »')
+
+    await page.getByRole('button', { name: 'Inviter depuis un CSV' }).click()
+    await page.getByLabel('Fichier CSV').setInputFiles({
+      name: 'clubs.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('Club;N° FFTT;N° AGR;Correspondant;Emails\nVALMONT TT;06680901;;Léa Dubois;lea@example.fr\nBEAUVAL TT;06680902;;;b@example.fr\nSANS ADRESSE;06680903;;;\n'),
+    })
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText('Ce club a demandé à ne plus être contacté.')).toBeVisible()
+    await expect(dialog.getByText('Aucune adresse e-mail valide.')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Créer le lien' }).click()
+    await expect(dialog.getByText(`/invitation/${'0'.repeat(64)}`)).toBeVisible()
+    // The refusal was not ticked; the correspondent's name stayed here.
+    expect(created).toHaveLength(1)
+    expect(created[0]).toMatchObject({ clubName: 'VALMONT TT', ffttNumber: '06680901', emails: ['lea@example.fr'] })
+    expect(created[0]).not.toHaveProperty('correspondent')
+
+    const download = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Télécharger le CSV' }).click()
+    expect((await download).suggestedFilename()).toBe('invitations-club-ping.csv')
+  })
+})

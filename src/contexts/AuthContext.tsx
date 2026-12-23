@@ -136,6 +136,11 @@ interface AuthContextValue {
   loginWithIdToken: (provider: 'google' | 'apple', idToken: string) => Promise<void>
   logout: () => void
   /**
+   * Take a session the API opened outside the sign-in form: accepting a
+   * club's invitation proves the address with its own code (#852).
+   */
+  adoptSession: (session: AuthSession) => void
+  /**
    * Every profile the member's address signs in as, them included (#640).
    * Empty until the server has said — offline, the switcher is not offered:
    * switching mints a session, which takes a network.
@@ -396,6 +401,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       verifyCode,
       loginWithIdToken,
       logout,
+      adoptSession: applySession,
       profiles: realUser ? profiles : devProfiles,
       refreshProfiles,
       switchProfile,
@@ -404,7 +410,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }),
     // devUsers matters: the list arrives asynchronously on a preview, and
     // omitting it would leave the picker showing the mock fallback forever.
-    [user, realToken, loading, requestCode, verifyCode, loginWithIdToken, logout, realUser, profiles, devProfiles, switchProfile, refreshProfiles, devUsers, devLoginAs],
+    [user, realToken, loading, requestCode, verifyCode, loginWithIdToken, logout, applySession, realUser, profiles, devProfiles, switchProfile, refreshProfiles, devUsers, devLoginAs],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -1,7 +1,8 @@
+import { Linking } from 'react-native'
 import { fireEvent, screen } from '@testing-library/react-native'
 import { render } from '@/__tests__/support/render'
 import type {
-  Club, Division, Game, GameAvailability, GameSelection, Group, MatchDay, Phase, Player,
+  Club, ClubFirstSteps, Division, Game, GameAvailability, GameSelection, Group, MatchDay, Phase, Player,
   PlayerSeasonLicence, Season, Team, User,
 } from '@shared/types'
 import { AccueilTodoCard } from '@/components/AccueilTodoCard'
@@ -18,6 +19,7 @@ const TODAY = '2026-12-13'
 const mockAuth: { user: User | null } = { user: null }
 const mockData = {
   clubs: [] as Club[],
+  clubFirstSteps: [] as ClubFirstSteps[],
   seasons: [] as Season[],
   teams: [] as Team[],
   phases: [] as Phase[],
@@ -125,4 +127,17 @@ it('says a « Non » in a full line-up', () => {
   render(<AccueilTodoCard today={TODAY} />)
 
   expect(screen.getByText('Compo 3/3 · 1 « Non » — match dans 3 jours')).toBeTruthy()
+})
+
+// A club that came in by an invitation (#852): its list is on the site.
+it("ouvre les premiers pas du club sur le site", () => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true)
+  mockAuth.user = { id: 'adm', role: 'club_admin', isPlayer: false, clubId: 'c1' } as User
+  mockData.clubFirstSteps = [{ clubId: 'c1', checked: true, shared: false, done: false }]
+  render(<AccueilTodoCard today={TODAY} />)
+  expect(screen.getByText('Premiers pas du club')).toBeTruthy()
+  fireEvent.press(screen.getByTestId('home-todo-firstSteps'))
+  expect(open).toHaveBeenCalledWith(expect.stringMatching(/\/premiers-pas$/))
+  expect(mockPush).not.toHaveBeenCalled()
+  mockData.clubFirstSteps = []
 })

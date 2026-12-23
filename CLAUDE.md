@@ -2657,6 +2657,55 @@ invisible dans le diff comme dans la revue.
   adresse. La donnée vient du navigateur, comme les noms de clubs que l'import
   crée déjà : la confiance est la même.
 
+### Inviter un club par un lien (#852)
+- **L'inverse de la demande d'accès (#474)** : là, quelqu'un demande un club et
+  nous vérifions ; ici, nous écrivons au club, et son correspondant devient
+  administrateur en ouvrant un lien. L'administrateur général crée les liens
+  sur `/demandes` (un club, ou un CSV) ou depuis un club de `/clubs`
+  (« Inviter… »). **Club Ping n'envoie pas l'invitation** : il rend un lien par
+  club et un CSV à joindre au publipostage.
+- `src/lib/clubInvitations.ts` est la règle, web et API ; `invitationRoutes.ts`
+  les routes. Celles du club (`/invitations/open|code|verify|accept|decline`)
+  sont **publiques, en POST, le jeton dans le corps** ; aucune autre n'est
+  ouverte par `PUBLIC_INVITATION_PATH`.
+- **Le lien ne suffit pas** : il se transfère. Accepter demande un code reçu à
+  l'une des adresses invitées. Le jeton est haché en base — un lien n'est donc
+  montré qu'**une fois** ; perdu, il se refait, et l'ancien meurt. Usage
+  unique, 60 jours ; par lien, cinq essais par code, dix codes, dix adresses
+  fausses, puis il faut le refaire.
+- **Deux clics ne font qu'un administrateur** : l'acceptation est un seul batch
+  dont la première écriture met `status` à NULL quand l'invitation n'est plus
+  ouverte ; la colonne est `NOT NULL`, donc tout le batch échoue.
+- **Le club se reconnaît à un numéro, ou à son nom AGR exact**
+  (`findInvitedClub`) ; un nom qui ressemble (`possibleClub`) est une question
+  de la revue, jamais une réponse. Deux fiches pour un club, ou un numéro qui
+  en contredit un autre, refusent la ligne : elles se fusionnent d'abord
+  (#730). Rien n'est créé avant l'acceptation ; un club qui existe ne voit que
+  ses blancs remplis.
+- **La personne suit #655** : une adresse connue garde sa personne (un profil
+  de plus, ou un membre du club promu) ; une adresse qui est celle de quelqu'un
+  d'autre refuse et n'écrit rien. Un club déjà administré gagne un second
+  administrateur, et la page le dit avant.
+- **Un refus se retient, pas les adresses.** « Ne plus me contacter » ne
+  demande pas de code ; il garde le club, la date, le motif et l'adresse si on
+  la donne, et efface celles de l'invitation (RGPD, dit sur `/confidentialite`).
+  Réinviter un club qui a refusé se fait à la main (« Inviter quand même »,
+  ou la case du CSV, décochée d'office) — l'API le refuse sinon.
+- **Les listes de correspondants sont des données personnelles** : jamais dans
+  le dépôt ni dans une fixture. L'anonymisation de la base dev supprime les
+  invitations.
+- **Premiers pas** (`/premiers-pas`, `src/lib/firstSteps.ts`) : cinq étapes,
+  dont trois se lisent sur la donnée (licenciés, équipes, capitaines) et deux
+  se disent (« La fiche est à jour », le partage de l'app) — d'où
+  `club_first_steps`, une ligne seulement pour un club entré par une
+  invitation et sans administrateur. Pas de ligne, pas de premiers pas : c'est
+  le cas de tous les autres clubs. Les consignes suivent les fédérations du
+  club. Tant qu'il en reste, une ligne en tête de « À faire » (#817) et un
+  bandeau sur `/club` ; dans l'app, la ligne ouvre le site, où sont les imports.
+- **La salle se lit depuis le navigateur du nouvel administrateur** (la FFTT
+  bloque Cloudflare, #613) : `POST /clubs/:id/fftt-venue` admet donc aussi
+  l'administrateur du club lui-même, qui n'a encore aucune poule.
+
 ### Import from a file (#260, #486)
 - **One FFTT export holds every poule of a division**, one page each (the real
   "GE 7 phase 1" file holds poules 42 to 45). The extracted lines are cut into

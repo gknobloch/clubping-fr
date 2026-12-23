@@ -33,6 +33,7 @@ import type {
   Federation,
   PlayerSeasonCategory,
   PlayerSeasonLicence,
+  ClubFirstSteps,
   MemberGroup,
   Training,
   TrainingSession,
@@ -73,6 +74,8 @@ interface DataState {
   playerSeasonLicences: PlayerSeasonLicence[]
   /** The member's own club's groups (#602) — every club's for a general admin. */
   memberGroups: MemberGroup[]
+  /** The first steps of a club that came in by an invitation (#852). */
+  clubFirstSteps: ClubFirstSteps[]
   /** The member's own club's trainings (#608), scoped like its groups. */
   trainings: Training[]
   trainingSessions: TrainingSession[]
@@ -100,6 +103,7 @@ const emptyState: DataState = {
   playerSeasonCategories: [],
   playerSeasonLicences: [],
   memberGroups: [],
+  clubFirstSteps: [],
   trainings: [],
   trainingSessions: [],
   trainingAvailabilities: [],
@@ -130,6 +134,7 @@ const withDefaults = (data: DataState): DataState => ({
   playerSeasonCategories: data.playerSeasonCategories ?? [],
   playerSeasonLicences: data.playerSeasonLicences ?? [],
   memberGroups: data.memberGroups ?? [],
+  clubFirstSteps: data.clubFirstSteps ?? [],
   // A cache written before #608 has no trainings, which is what it shows.
   trainings: data.trainings ?? [],
   trainingSessions: data.trainingSessions ?? [],

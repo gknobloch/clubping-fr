@@ -28,6 +28,12 @@ const PUBLIC_ONBOARDING_PATH = /^\/api\/onboarding\/requests$/
 // neither can reach anything else.
 const PUBLIC_CONFIRM_PATH = /^\/api\/onboarding\/confirm$/
 
+// Answering a club's invitation (#852). Whoever opens the link has no account
+// yet — getting one is the point. Each of these reads its token from the BODY,
+// never the URL, and reaches that one invitation.
+// Creating and listing them is /club-invitations, a general admin's, guarded.
+const PUBLIC_INVITATION_PATH = /^\/api\/invitations\/(open|code|verify|accept|decline)$/
+
 // The daily push sweep (#495). Pages Functions have no cron trigger, so it is
 // driven from outside — .github/workflows/notify.yml — and there is nobody at
 // the keyboard to hold a session. It is NOT unauthenticated: it carries a
@@ -65,6 +71,7 @@ export function needsSession(method: string, path: string): boolean {
   if (method === 'GET' && PUBLIC_IMAGE_PATH.test(path)) return false
   if (method === 'POST' && PUBLIC_ONBOARDING_PATH.test(path)) return false
   if ((method === 'GET' || method === 'POST') && PUBLIC_CONFIRM_PATH.test(path)) return false
+  if (method === 'POST' && PUBLIC_INVITATION_PATH.test(path)) return false
   if (method === 'POST' && PUBLIC_DISPATCH_PATH.test(path)) return false
   if (method === 'GET' && PUBLIC_CLIENT_VERSION_PATH.test(path)) return false
   if (method === 'GET' && PUBLIC_TRAINING_CALENDAR_PATH.test(path)) return false
