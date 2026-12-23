@@ -2668,6 +2668,15 @@ invisible dans le diff comme dans la revue.
   les routes. Celles du club (`/invitations/open|code|verify|accept|decline`)
   sont **publiques, en POST, le jeton dans le corps** ; aucune autre n'est
   ouverte par `PUBLIC_INVITATION_PATH`.
+- **« Rechercher un club »** (`ClubSearch`, `src/lib/clubSearch.ts`) remplit la
+  fiche d'une invitation : nos clubs d'abord, puis l'annuaire de la FFTT, par
+  nom (`xml_club_b.php`, dont le paramètre `ville` cherche en fait dans le nom)
+  ou par numéro. **La FFTT ne cherche qu'une suite de caractères** — « saint
+  louis » manque SAINT-LOUIS —, donc on lui demande le mot le plus parlant
+  (`ffttSearchTerm`) et `clubNameMatches` lit les autres. L'adresse proposée est
+  celle du correspondant publié ; **une adresse tapée n'est jamais remplacée**.
+  L'AGR n'a pas d'annuaire : un club à elle seule se trouve s'il est déjà dans
+  l'app, sinon il se saisit.
 - **Le lien ne suffit pas** : il se transfère. Accepter demande un code reçu à
   l'une des adresses invitées. Le jeton est haché en base — un lien n'est donc
   montré qu'**une fois** ; perdu, il se refait, et l'ancien meurt. Usage

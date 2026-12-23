@@ -179,4 +179,43 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
     await dialog.getByRole('button', { name: 'Télécharger le CSV' }).click()
     expect((await download).suggestedFilename()).toBe('invitations-club-ping.csv')
   })
+
+  test('un club se cherche à la FFTT, et son correspondant remplit l’adresse', async ({ page }) => {
+    let created: Array<Record<string, unknown>> = []
+    let asked = ''
+    await page.route('**/api/onboarding/requests', (r) => json(r, { requests: [] }))
+    await page.route('**/api/club-invitations', (r) => {
+      if (r.request().method() === 'GET') return json(r, { invitations: [] })
+      created = (r.request().postDataJSON() as { invitations: Array<Record<string, unknown>> }).invitations
+      return json(r, { results: [{ ok: true, id: 'n-0', token: TOKEN }] })
+    })
+    await page.route('**/xml_club_b.php**', (r) => {
+      asked = new URL(r.request().url()).searchParams.get('ville') ?? ''
+      return r.fulfill({ contentType: 'text/xml', body: `<liste>
+        <club><numero>06680901</numero><nom>VALMONT-SUR-LAC TT</nom></club>
+        <club><numero>06680904</numero><nom>VALMONT PPC</nom></club></liste>` })
+    })
+    await page.route('**/xml_club_detail.php**', (r) => r.fulfill({ contentType: 'text/xml', body: `<liste><club>
+      <numero>06680901</numero><nom>VALMONT-SUR-LAC TT</nom><nomsalle>Salle du Lac</nomsalle>
+      <adressesalle1>1 rue du Lac</adressesalle1><codepsalle>68999</codepsalle><villesalle>VALMONT</villesalle>
+      <nomcor>DUBOIS</nomcor><prenomcor>Léa</prenomcor><mailcor>lea@example.fr</mailcor></club></liste>` }))
+    await loginAs(page, 'admin@example.com')
+    await page.goto('/demandes')
+    await page.getByRole('button', { name: 'Inviter un club' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Rechercher un club').fill('lac valmont')
+    await dialog.getByLabel('Rechercher un club').press('Enter')
+    await expect(dialog.getByRole('list', { name: 'Clubs trouvés' }).getByRole('button')).toHaveCount(1)
+    expect(asked).toBe('valmont')
+    await dialog.getByRole('button', { name: /Valmont-sur-Lac TT.*FFTT 06680901/ }).click()
+    await expect(dialog.getByLabel('N° FFTT')).toHaveValue('06680901')
+    await expect(dialog.getByLabel('Adresse e-mail du correspondant')).toHaveValue('lea@example.fr')
+    await expect(dialog.getByText('Adresse publiée par la FFTT : Léa Dubois.')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Créer le lien' }).click()
+    await expect(dialog.getByText(`/invitation/${TOKEN}`)).toBeVisible()
+    expect(created[0]).toMatchObject({
+      clubName: 'Valmont-sur-Lac TT', ffttNumber: '06680901', emails: ['lea@example.fr'],
+      venue: { label: 'Salle du Lac', street: '1 rue du Lac', postalCode: '68999', city: 'Valmont' },
+    })
+  })
 })
