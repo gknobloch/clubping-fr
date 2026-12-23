@@ -1747,6 +1747,20 @@ invisible dans le diff comme dans la revue.
   « RIXHEIM PPA (5) - Phase 1 », la division (`D1`) et la poule (`cx_poule`).
   Une coupe n'a pas de `cx_poule` et n'est pas importée ; une équipe engagée
   dans plusieurs divisions jeunes l'est une fois.
+- **Chaque engagement nomme sa compétition** (`idepr` / `libepr`) : la revue
+  des équipes se filtre par compétition, et s'ouvre sur le championnat par
+  équipes quand le club y joue. Une division créée par cet import est rangée
+  sous sa compétition (`competitionForContest`, comme l'import des divisions).
+- **Une équipe ne se retrouve par son numéro que si elle n'a pas d'id FFTT** :
+  les jeunes de Rixheim sont numérotés 1, 2, 3 dans la même phase que ses
+  seniors. Lue par numéro, l'équipe jeunes 1 était « l'équipe 1, qui change de
+  poule », et l'importer déplaçait l'équipe senior dans une poule jeunes. Une
+  équipe d'une autre compétition dont le numéro est pris n'est pas importable
+  (« Numéro déjà pris ») : son id dérive de (club, phase, numéro) (#282).
+- **Une division se lit en entier** : 45 poules en GE 7, plus dans un grand
+  comité — la borne était à 40, et smartping les liste dans l'ordre du texte
+  (Poule 1, 10, 11 … 9), donc ce sont les poules 5 à 9 qui manquaient.
+  `parseSmartpingPools` les remet dans l'ordre des numéros.
 - **Un id de poule smartping est un `cx_poule` dafunker** : les poules d'une
   division (import des groupes, et le dernier recours du calendrier) se
   listent sur smartping, puis chaque calendrier se lit sur dafunker avec cet

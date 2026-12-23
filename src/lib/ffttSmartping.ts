@@ -228,15 +228,21 @@ export interface SmartpingPool {
   poolNumber: number | null
 }
 
+/**
+ * A division's pools, by number. Smartping lists them in text order
+ * ("Poule 1", "Poule 10" … "Poule 9"), which reads as pools missing from the
+ * middle of a long division.
+ */
 export function parseSmartpingPools(body: unknown): SmartpingPool[] | null {
   const items = itemsOf(body)
   if (!items) return null
-  return items.flatMap((p) => {
+  const pools = items.flatMap((p) => {
     const id = idOf(p.id)
     if (!id) return []
     const m = nameOf(p.name).match(/(\d+)/)
     return [{ id, poolNumber: m ? Number(m[1]) : null }]
   })
+  return pools.sort((a, b) => (a.poolNumber ?? Infinity) - (b.poolNumber ?? Infinity))
 }
 
 /**

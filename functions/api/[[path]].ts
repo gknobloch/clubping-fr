@@ -1422,6 +1422,13 @@ function parseTeamsPayload(raw: unknown): FfttClubTeam[] {
       poolId: x.poolId,
       poolNumber,
       label: typeof x.label === 'string' ? x.label.trim().slice(0, 80) : '',
+      // The contest it is engaged in (#853) — read for display and filing only.
+      ...(typeof x.contestId === 'string' && NUMERIC_ID.test(x.contestId)
+        ? {
+          contestId: x.contestId,
+          contestName: typeof x.contestName === 'string' ? x.contestName.replace(/\s+/g, ' ').trim().slice(0, 120) : '',
+        }
+        : {}),
     })
   }
   return out.sort((a, b) => (a.phase ?? 9) - (b.phase ?? 9) || a.number - b.number)
@@ -1468,8 +1475,21 @@ async function clubTeamKeys(db: Env['Bindings']['DB'], clubId: string) {
      */
     find(ffttId: string, phaseId: string, number: number) {
       return rows.find((t) => t.phaseId === phaseId && (t.ffttId === ffttId || t.id === ffttId))
-        ?? rows.find((t) => t.phaseId === phaseId && t.number === number)
+        // By number only for a team that carries no FFTT id of its own (one
+        // created by hand or from a PDF). One that carries another is another
+        // team: a youth "RIXHEIM PPA 1" is not the senior team 1 (#853), and
+        // reading it as a move dragged the senior team into a youth poule.
+        ?? rows.find((t) => t.phaseId === phaseId && t.number === number && !t.ffttId)
         ?? null
+    },
+    /**
+     * Whether (phase, number) is held by ANOTHER team — one `find` does not
+     * return. Its local id derives from (club, phase, number) (#282), so this
+     * engagement cannot be created beside it: two championships numbering
+     * their teams from 1 in the same phase (#853).
+     */
+    taken(ffttId: string, phaseId: string, number: number) {
+      return !this.find(ffttId, phaseId, number) && rows.some((t) => t.phaseId === phaseId && t.number === number)
     },
     /** A team this run just created, so a payload listing it twice still
      *  matches instead of inserting it again. */
@@ -1515,19 +1535,37 @@ app.post('/fftt/teams-preview', async (c) => {
   }))
   const groupById = new Map(groups.map((g) => [g.id, g]))
   const existing = await clubTeamKeys(c.env.DB, clubId)
+  // The phase a team lands in when its division is still to be created: the
+  // FFTT's phase of that name in the season (#645).
+  const phaseRows = await c.env.DB
+    .prepare("SELECT id, name FROM phases WHERE season_id = ? AND COALESCE(federation_id, 'fftt') = 'fftt'")
+    .bind(ctx.season.id).all<{ id: string; name: string }>()
+  const phaseIdByName = new Map(phaseRows.results.map((p) => [p.name, p.id]))
+  // Our name for each contest, when we hold the competition (#853).
+  const competitionNames = new Map<string, string>()
+  for (const contestId of new Set(ctx.teams.flatMap((t) => t.contestId ? [t.contestId] : []))) {
+    const contest = ctx.teams.find((t) => t.contestId === contestId)!
+    const found = await findCompetitionForContest(c.env.DB, { id: contestId, name: contest.contestName ?? '' }, ctx.season.id)
+    const row = found
+      ? await c.env.DB.prepare('SELECT display_name FROM competitions WHERE id = ?').bind(found.id).first<{ display_name: string }>()
+      : null
+    if (row) competitionNames.set(contestId, row.display_name)
+  }
 
   return c.json({
     club: { id: ctx.club.id, displayName: ctx.club.display_name },
     season: ctx.season,
     teams: ctx.teams.map((t) => {
       const division = divisionById.get(t.divisionId)
-      const exists = existing.ids.has(t.id) ||
-        (!!division && existing.byPhaseNumber.has(`${division.phase_id}|${t.number}`))
+      const phaseId = (division?.phase_id as string | undefined)
+        ?? (t.phase !== null ? phaseIdByName.get(`Phase ${t.phase}`) : undefined)
+      const local = phaseId ? existing.find(t.id, phaseId, t.number) : null
+      // Its number is held, in that phase, by a team of another championship.
+      const numberTaken = !!phaseId && existing.taken(t.id, phaseId, t.number)
+      const exists = existing.ids.has(t.id) || !!local
       // Already here, but FFTT now engages it in another poule (#422): the
       // repêchage case. Reported as a move rather than as "déjà présente",
       // which is what made a mid-season change impossible to follow.
-      const local = division
-        ? existing.find(t.id, division.phase_id as string, t.number) : null
       const target = localGroupForPool(groups, t)
       const from = local ? groupById.get(local.groupId) : undefined
       const moved = !!local && (!target || target.id !== local.groupId)
@@ -1540,7 +1578,14 @@ app.post('/fftt/teams-preview', async (c) => {
         divisionName: (division?.display_name as string | undefined) ?? t.divisionName,
         divisionExists: !!division,
         poolNumber: t.poolNumber,
+        ...(t.contestId ? {
+          contestId: t.contestId,
+          contestName: t.contestName ?? '',
+          competitionName: competitionNames.get(t.contestId) ?? t.contestName ?? '',
+        } : {}),
         exists,
+        /** Its number is another team's in this phase: it cannot be created (#853). */
+        numberTaken,
         /** Engaged elsewhere than where it sits locally — an import moves it. */
         moved,
         /** The poule it currently sits in, when it moves. */
@@ -1551,7 +1596,7 @@ app.post('/fftt/teams-preview', async (c) => {
         // Importable = not already there (or there but in another poule), and
         // the division is known or can be auto-imported (needs a detectable
         // phase and an existing season).
-        importable: (!exists || moved) && ctx.season.exists && (!!division || t.phase !== null),
+        importable: (!exists || moved) && !numberTaken && ctx.season.exists && (!!division || t.phase !== null),
       }
     }),
   })
@@ -1603,11 +1648,14 @@ app.post('/teams/import', async (c) => {
   const phaseByKey = new Map(phaseRowsAll.results.map((p) => [`${p.season_id}|${p.name}`, p]))
   const rankRows = await db.prepare('SELECT phase_id, MAX(rank) AS max_rank FROM divisions GROUP BY phase_id').all()
   const maxRankByPhase = new Map(rankRows.results.map((r) => [r.phase_id as string, (r.max_rank as number | null) ?? 0]))
+  const existing = await clubTeamKeys(db, clubId)
 
   for (const t of teamsToImport) {
     if (divisionById.has(t.divisionId) || t.phase === null) continue
     const phaseName = `Phase ${t.phase}`
     let phaseRow = phaseByKey.get(`${ctx.season.id}|${phaseName}`)
+    // A team the guard below will refuse must not leave a division behind.
+    if (phaseRow && existing.taken(t.id, phaseRow.id as string, t.number)) continue
     if (!phaseRow) {
       // Created 'upcoming' on purpose: activation stays a manual step on /phases.
       const id = localPhaseId(ctx.season.id, t.phase)
@@ -1629,11 +1677,17 @@ app.post('/teams/import', async (c) => {
     // Read on the identifier when an older payload carries one, else on the
     // name: FFTT no longer publishes the identifier (#853).
     const playersPerGame = playersPerGameFor(t.divisionIdentifier || t.divisionName)
-    await db.prepare('INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, identifier) VALUES (?, ?, ?, ?, ?, 0, ?, ?)')
-      .bind(t.divisionId, phaseRow.id, t.divisionName, rank, playersPerGame, t.divisionParentId, t.divisionIdentifier || null).run()
+    // Filed under its championship, as the divisions import files its own
+    // (#482): the engagement names its contest since #853.
+    const competitionId = t.contestId && t.contestName
+      ? await competitionForContest(db, { id: t.contestId, name: t.contestName }, ctx.season.id)
+      : null
+    await db.prepare('INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, identifier, competition_id) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)')
+      .bind(t.divisionId, phaseRow.id, t.divisionName, rank, playersPerGame, t.divisionParentId, t.divisionIdentifier || null, competitionId).run()
     const division = {
       id: t.divisionId, phaseId: phaseRow.id as string, displayName: t.divisionName,
       rank, playersPerGame, isArchived: false,
+      ...(competitionId ? { competitionId } : {}),
       ...(t.divisionIdentifier ? { identifier: t.divisionIdentifier } : {}),
       ...(t.divisionParentId ? { parentId: t.divisionParentId } : {}),
     }
@@ -1647,7 +1701,6 @@ app.post('/teams/import', async (c) => {
     teamIds: jsonParseIds(g.team_ids), isArchived: bool(g.is_archived),
     groupId: (g.group_id as string | null) ?? undefined,
   }))
-  const existing = await clubTeamKeys(db, clubId)
 
   const createdGroups: typeof groups = []
   const touchedGroups = new Map<string, (typeof groups)[number]>()
@@ -1656,7 +1709,7 @@ app.post('/teams/import', async (c) => {
   const createdTeams: Array<Record<string, unknown>> = []
   /** Teams already here, engaged in another poule than the one they sit in (#422). */
   const movedTeams: Array<{ id: string; groupId: string; previousGroupId: string; ffttId: string }> = []
-  const skipped: Array<{ id: string; label: string; reason: 'already_exists' | 'division_missing' | 'invalid_location' }> = []
+  const skipped: Array<{ id: string; label: string; reason: 'already_exists' | 'division_missing' | 'invalid_location' | 'number_taken' }> = []
 
   for (const t of teamsToImport) {
     const override = requestedById.get(t.id)!
@@ -1669,6 +1722,10 @@ app.post('/teams/import', async (c) => {
     // Re-verify existence right before insert (never trust the preview's
     // snapshot — a concurrent import or manual creation may have landed since).
     const local = existing.find(t.id, phaseId, t.number)
+    if (existing.taken(t.id, phaseId, t.number)) {
+      skipped.push({ id: t.id, label: t.label, reason: 'number_taken' })
+      continue
+    }
 
     // The pool FFTT engages it in, when we already know it: by FFTT pool id or
     // by (division, number) (#278). Looked up before the existence check — a
@@ -1790,16 +1847,29 @@ app.post('/teams/import', async (c) => {
 // the importing club), this creates every pool of the division — including
 // ones with no team yet — so the group structure can be set up ahead of time.
 
+/**
+ * The most pools one division is taken to have. GE 7 Phase 1 has 45, and a
+ * departmental division of a large committee more: 40 silently dropped the
+ * rest of a division (#853). A bound, not a guess at the real maximum.
+ */
+const MAX_POOLS_PER_DIVISION = 300
+
+/** A poule number as a payload may carry it: 1 to 999, or null. */
+const poolNumberOf = (raw: unknown): number | null =>
+  typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 999 ? raw : null
+
+/** D1 batches are capped well below what a large division holds: written in chunks. */
+const D1_BATCH_CHUNK = 50
+
 function parsePoolsList(raw: unknown): Array<{ id: string; number: number | null }> {
   if (!Array.isArray(raw)) return []
   const out: Array<{ id: string; number: number | null }> = []
   const seen = new Set<string>()
-  for (const p of raw.slice(0, 40)) {
+  for (const p of raw.slice(0, MAX_POOLS_PER_DIVISION)) {
     if (!p || typeof p !== 'object') continue
     const x = p as Record<string, unknown>
     if (typeof x.id !== 'string' || !NUMERIC_ID.test(x.id) || seen.has(x.id)) continue
-    const number = typeof x.poolNumber === 'number' && Number.isInteger(x.poolNumber) && x.poolNumber >= 1 && x.poolNumber <= 99
-      ? x.poolNumber : null
+    const number = poolNumberOf(x.poolNumber)
     seen.add(x.id)
     out.push({ id: x.id, number })
   }
@@ -1872,8 +1942,8 @@ app.post('/groups/import', async (c) => {
     ctx.existingIds.add(p.id)
     ctx.existingNumbers.add(number)
   }
-  if (created.length) {
-    await c.env.DB.batch(created.map((g) =>
+  for (let i = 0; i < created.length; i += D1_BATCH_CHUNK) {
+    await c.env.DB.batch(created.slice(i, i + D1_BATCH_CHUNK).map((g) =>
       c.env.DB.prepare('INSERT INTO groups (id, division_id, number, team_ids, is_archived, group_id) VALUES (?, ?, ?, ?, 0, ?)')
         .bind(g.id, g.divisionId, g.number, jsonStr(g.teamIds), g.groupId)))
   }
@@ -1917,12 +1987,13 @@ function parsePoolsPayload(raw: unknown): Map<string, FfttPool[]> {
     if (typeof e.divisionId !== 'string' || !NUMERIC_ID.test(e.divisionId) || byDivision.has(e.divisionId)) continue
     if (!Array.isArray(e.pools)) continue
     const pools: FfttPool[] = []
-    for (const p of (e.pools as unknown[]).slice(0, 30)) {
+    // Every pool of the division can travel when the calendar falls back to
+    // listing them (#853): 30 could drop the very pool a group asked for.
+    for (const p of (e.pools as unknown[]).slice(0, MAX_POOLS_PER_DIVISION)) {
       if (!p || typeof p !== 'object') continue
       const x = p as Record<string, unknown>
       if (typeof x.id !== 'string' || !NUMERIC_ID.test(x.id)) continue
-      const poolNumber = typeof x.poolNumber === 'number' && Number.isInteger(x.poolNumber) && x.poolNumber >= 1 && x.poolNumber <= 99
-        ? x.poolNumber : null
+      const poolNumber = poolNumberOf(x.poolNumber)
       const matches: FfttMatch[] = []
       const seenMatchIds = new Set<string>()
       for (const m of (Array.isArray(x.matches) ? x.matches as unknown[] : []).slice(0, 200)) {

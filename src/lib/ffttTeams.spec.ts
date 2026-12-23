@@ -7,6 +7,8 @@ import { DAFUNKER_EQUIPE_RIXHEIM } from './__fixtures__/dafunkerEquipe'
 // real answer: GraphQL's poolOpponents is closed.
 
 const EQUIPE = {
+  idepr: '18368',
+  libepr: 'FED_Championnat de France par Equipes Masculin',
   idequipe: '18098',
   libequipe: 'RIXHEIM PPA (5) - Phase 1',
   libdivision: 'GE 6 Phase 1 Poule 28',
@@ -19,6 +21,7 @@ describe('clubTeamFromDafunker', () => {
       id: '18098', number: 5, phase: 1,
       divisionId: '234149', divisionName: 'GE 6', divisionIdentifier: '', divisionParentId: null,
       poolId: '1502367', poolNumber: 28, label: 'RIXHEIM PPA (5)',
+      contestId: '18368', contestName: 'FED_Championnat de France par Equipes Masculin',
     })
   })
 
@@ -46,5 +49,11 @@ describe('clubTeamsFromDafunker', () => {
   it('keeps one engagement per team, and none without a poule', () => {
     expect(new Set(teams.map((t) => t.id)).size).toBe(teams.length)
     expect(teams.some((t) => t.divisionName.startsWith('Coupe'))).toBe(false)
+  })
+
+  it('names the contest of each engagement', () => {
+    expect([...new Set(teams.map((t) => t.contestName))]).toEqual([
+      'FED_Championnat de France par Equipes Masculin', 'Championat d\'Alsace Jeunes',
+    ])
   })
 })

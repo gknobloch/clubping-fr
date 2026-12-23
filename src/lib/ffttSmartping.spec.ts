@@ -18,6 +18,7 @@ import {
   SMARTPING_DIVISIONS_HAUT_RHIN,
   SMARTPING_ORGANIZATIONS,
   SMARTPING_POOLS_GE_ELITE,
+  SMARTPING_POOLS_GE7,
 } from './__fixtures__/smartping'
 
 // #853 — FFTT closed GraphQL; these are the public endpoints that replace it,
@@ -115,6 +116,11 @@ describe('pools', () => {
     expect(parseSmartpingPools(SMARTPING_POOLS_GE_ELITE)).toEqual([
       { id: '1502289', poolNumber: 1 }, { id: '1502290', poolNumber: 2 }, { id: '1502291', poolNumber: 3 },
     ])
+  })
+
+  it('orders a long division by number, not in FFTT’s text order', () => {
+    const pools = parseSmartpingPools(SMARTPING_POOLS_GE7)!
+    expect(pools.map((p) => p.poolNumber)).toEqual(Array.from({ length: 45 }, (_, i) => i + 1))
   })
 })
 

@@ -274,8 +274,17 @@ export interface FfttTeamPreview {
   /** False = the division will be auto-imported (needs a detectable phase). */
   divisionExists: boolean
   poolNumber: number | null
+  /**
+   * The FFTT contest it is engaged in (#853): its id, and the name to show —
+   * ours when the competition exists here, FFTT's otherwise.
+   */
+  contestId?: string
+  contestName?: string
+  competitionName?: string
   /** Already present locally — will be skipped on import. */
   exists: boolean
+  /** Its number is held, in that phase, by a team of another championship. */
+  numberTaken?: boolean
   /** Already present, but FFTT engages it in another poule: an import moves it (#422). */
   moved?: boolean
   /** The poule it sits in today, when it moves. */

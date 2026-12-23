@@ -227,3 +227,189 @@ export const SMARTPING_POOLS_GE_ELITE = {
   ]
 }
 
+
+/** /team/pools?division=234612 — GE 7 Phase 1, 45 pools, listed in text order (#853). */
+export const SMARTPING_POOLS_GE7 = {
+  "items": [
+    {
+      "id": 1509486,
+      "name": "Poule 1"
+    },
+    {
+      "id": 1509503,
+      "name": "Poule 10"
+    },
+    {
+      "id": 1509504,
+      "name": "Poule 11"
+    },
+    {
+      "id": 1509487,
+      "name": "Poule 12"
+    },
+    {
+      "id": 1509505,
+      "name": "Poule 13"
+    },
+    {
+      "id": 1509506,
+      "name": "Poule 14"
+    },
+    {
+      "id": 1509507,
+      "name": "Poule 15"
+    },
+    {
+      "id": 1509508,
+      "name": "Poule 16"
+    },
+    {
+      "id": 1509509,
+      "name": "Poule 17"
+    },
+    {
+      "id": 1509510,
+      "name": "Poule 18"
+    },
+    {
+      "id": 1509511,
+      "name": "Poule 19"
+    },
+    {
+      "id": 1509495,
+      "name": "Poule 2"
+    },
+    {
+      "id": 1509512,
+      "name": "Poule 20"
+    },
+    {
+      "id": 1509513,
+      "name": "Poule 21"
+    },
+    {
+      "id": 1509514,
+      "name": "Poule 22"
+    },
+    {
+      "id": 1509488,
+      "name": "Poule 23"
+    },
+    {
+      "id": 1509515,
+      "name": "Poule 24"
+    },
+    {
+      "id": 1509516,
+      "name": "Poule 25"
+    },
+    {
+      "id": 1509517,
+      "name": "Poule 26"
+    },
+    {
+      "id": 1509518,
+      "name": "Poule 27"
+    },
+    {
+      "id": 1509519,
+      "name": "Poule 28"
+    },
+    {
+      "id": 1509520,
+      "name": "Poule 29"
+    },
+    {
+      "id": 1509496,
+      "name": "Poule 3"
+    },
+    {
+      "id": 1509521,
+      "name": "Poule 30"
+    },
+    {
+      "id": 1509522,
+      "name": "Poule 31"
+    },
+    {
+      "id": 1509523,
+      "name": "Poule 32"
+    },
+    {
+      "id": 1509524,
+      "name": "Poule 33"
+    },
+    {
+      "id": 1509489,
+      "name": "Poule 34"
+    },
+    {
+      "id": 1509525,
+      "name": "Poule 35"
+    },
+    {
+      "id": 1509526,
+      "name": "Poule 36"
+    },
+    {
+      "id": 1509527,
+      "name": "Poule 37"
+    },
+    {
+      "id": 1509528,
+      "name": "Poule 38"
+    },
+    {
+      "id": 1509529,
+      "name": "Poule 39"
+    },
+    {
+      "id": 1509497,
+      "name": "Poule 4"
+    },
+    {
+      "id": 1509530,
+      "name": "Poule 40"
+    },
+    {
+      "id": 1509490,
+      "name": "Poule 41"
+    },
+    {
+      "id": 1509491,
+      "name": "Poule 42"
+    },
+    {
+      "id": 1509492,
+      "name": "Poule 43"
+    },
+    {
+      "id": 1509493,
+      "name": "Poule 44"
+    },
+    {
+      "id": 1509494,
+      "name": "Poule 45"
+    },
+    {
+      "id": 1509498,
+      "name": "Poule 5"
+    },
+    {
+      "id": 1509499,
+      "name": "Poule 6"
+    },
+    {
+      "id": 1509500,
+      "name": "Poule 7"
+    },
+    {
+      "id": 1509501,
+      "name": "Poule 8"
+    },
+    {
+      "id": 1509502,
+      "name": "Poule 9"
+    }
+  ]
+}

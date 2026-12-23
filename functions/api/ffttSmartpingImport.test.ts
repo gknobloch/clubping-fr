@@ -11,7 +11,9 @@ import {
   SMARTPING_DIVISIONS_GRAND_EST,
   SMARTPING_DIVISIONS_HAUT_RHIN,
   SMARTPING_ORGANIZATIONS,
+  SMARTPING_POOLS_GE7,
 } from '../../src/lib/__fixtures__/smartping'
+import { parseSmartpingPools } from '../../src/lib/ffttSmartping'
 
 // #853 — FFTT closed GraphQL. The competitions, divisions, season and
 // organisations imports read its public smartping endpoints instead, which
@@ -269,5 +271,95 @@ describe('the divisions import', () => {
       'https://apiv2.fftt.com/api/public/smartping/contests?organization=14&type=E',
       'https://apiv2.fftt.com/api/public/smartping/divisions?organization=14&contest=18368&type=E',
     ])
+  })
+})
+
+describe('the groups import of a large division', () => {
+  // GE 7 Phase 1 has 45 pools; the payload used to stop at 40, and smartping
+  // lists them in text order (Poule 1, 10, 11 … 9), so the last ones lost were
+  // poules 5 to 9.
+  it('creates every pool smartping lists', async () => {
+    const w = await world()
+    w.d1.exec("INSERT INTO phases (id, season_id, name, display_name, status) VALUES ('phase-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active')")
+    w.d1.exec("INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived) VALUES ('234612', 'phase-27-1', 'GE 7', 1, 3, 0)")
+    const pools = parseSmartpingPools(SMARTPING_POOLS_GE7)!.map((p) => ({ ...p, matches: [] }))
+    expect(pools).toHaveLength(45)
+
+    const preview = await (await w.call('POST', '/fftt/groups-preview', { divisionId: '234612', pools })).json() as {
+      groups: Array<{ number: number | null }>
+    }
+    expect(preview.groups).toHaveLength(45)
+
+    const res = await w.call('POST', '/groups/import', { divisionId: '234612', pools })
+    expect(res.status).toBe(200)
+    const numbers = w.d1.rows<{ number: number }>("SELECT number FROM groups WHERE division_id = '234612' ORDER BY number")
+      .map((g) => g.number)
+    expect(numbers).toEqual(Array.from({ length: 45 }, (_, i) => i + 1))
+  })
+})
+
+describe('the teams import, across championships', () => {
+  // A club's listing names the contest of each engagement (#853). Rixheim's
+  // youth teams are numbered 1, 2, 3 in the same phase as its senior teams:
+  // read by number, youth team 1 was "senior team 1, moved", and importing it
+  // dragged the senior team into a youth poule.
+  const season = { id: '27', displayName: '2026/2027' }
+  const senior1 = {
+    id: '5458', number: 1, phase: 1, divisionId: '234595', divisionName: 'GE Elite', divisionIdentifier: '',
+    divisionParentId: null, poolId: '1502291', poolNumber: 3, label: 'RIXHEIM PPA 1',
+    contestId: '18368', contestName: MEN,
+  }
+  const youth1 = {
+    id: '54939', number: 1, phase: 1, divisionId: '241001', divisionName: 'CHPT JEUNES JUNIORS D3 TOUR 1',
+    divisionIdentifier: '', divisionParentId: null, poolId: '1600001', poolNumber: 1, label: 'RIXHEIM PPA (1)',
+    contestId: '18404', contestName: "Championat d'Alsace Jeunes",
+  }
+  const youth4 = { ...youth1, id: '54968', number: 4, label: 'RIXHEIM PPA 4' }
+
+  async function rixheim() {
+    const w = await world()
+    w.d1.exec("INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('rix', '06680011', 'Rixheim PPA', 0)")
+    w.d1.exec("INSERT INTO club_addresses (id, club_id, label, street, postal_code, city, is_default) VALUES ('addr', 'rix', 'Complexe Sportif', '', '68170', 'Rixheim', 1)")
+    w.d1.exec("INSERT INTO phases (id, season_id, name, display_name, status) VALUES ('phase-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active')")
+    w.heldCompetition('men', 'Championnat par équipes', MEN, { id: '27', contest: '18368' })
+    w.d1.exec("INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id) VALUES ('234595', 'phase-27-1', 'GE Elite', 1, 4, 0, 'men')")
+    w.d1.exec("INSERT INTO groups (id, division_id, number, team_ids, is_archived, group_id) VALUES ('g-elite-3', '234595', 3, '[\"rix-1\"]', 0, '1502291')")
+    w.d1.exec("INSERT INTO teams (id, club_id, phase_id, number, group_id, team_id) VALUES ('rix-1', 'rix', 'phase-27-1', 1, 'g-elite-3', '5458')")
+    return w
+  }
+
+  it('names the competition of each team, ours when we hold it', async () => {
+    const w = await rixheim()
+    const res = await w.call('POST', '/fftt/teams-preview', { clubId: 'rix', season, ffttTeams: [senior1, youth1, youth4] })
+    const body = await res.json() as { teams: Array<Record<string, unknown>> }
+    expect(body.teams.map((t) => [t.id, t.contestId, t.competitionName])).toEqual([
+      ['5458', '18368', 'Championnat par équipes'],
+      ['54939', '18404', "Championat d'Alsace Jeunes"],
+      ['54968', '18404', "Championat d'Alsace Jeunes"],
+    ])
+  })
+
+  it('never reads a youth team 1 as the senior team 1', async () => {
+    const w = await rixheim()
+    const res = await w.call('POST', '/fftt/teams-preview', { clubId: 'rix', season, ffttTeams: [senior1, youth1, youth4] })
+    const body = await res.json() as { teams: Array<{ id: string; exists: boolean; moved: boolean; numberTaken: boolean; importable: boolean }> }
+    const byId = new Map(body.teams.map((t) => [t.id, t]))
+    expect(byId.get('5458')).toMatchObject({ exists: true, moved: false, importable: false })
+    expect(byId.get('54939')).toMatchObject({ exists: false, moved: false, numberTaken: true, importable: false })
+    expect(byId.get('54968')).toMatchObject({ exists: false, numberTaken: false, importable: true })
+
+    const overrides = (ids: string[]) => ids.map((id) => ({ id, gameLocationId: 'addr', defaultDay: '', defaultTime: '' }))
+    const imported = await (await w.call('POST', '/teams/import', {
+      clubId: 'rix', season, ffttTeams: [senior1, youth1, youth4], teams: overrides(['54939', '54968']),
+    })).json() as { createdTeams: Array<{ teamId: string }>; movedTeams: unknown[]; skipped: Array<{ id: string; reason: string }> }
+    expect(imported.movedTeams).toEqual([])
+    expect(imported.skipped).toEqual([{ id: '54939', label: 'RIXHEIM PPA (1)', reason: 'number_taken' }])
+    expect(imported.createdTeams.map((t) => t.teamId)).toEqual(['54968'])
+    // The senior team stays where it plays, and the youth division is filed
+    // under its own championship; none is left behind for the refused team.
+    expect(w.d1.rows("SELECT group_id FROM teams WHERE id = 'rix-1'")).toEqual([{ group_id: 'g-elite-3' }])
+    const youth = w.d1.rows<{ competition_id: string }>("SELECT competition_id FROM divisions WHERE id = '241001'")
+    expect(youth).toHaveLength(1)
+    expect(w.contests().find((c) => c.contest_id === '18404')?.competition_id).toBe(youth[0].competition_id)
   })
 })

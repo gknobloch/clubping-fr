@@ -83,6 +83,8 @@ export function parseDafunkerEquipesXml(xml: string): DafunkerEquipe[] {
   const doc = new DOMParser().parseFromString(unwrapCdata(xml), 'application/xml')
   if (doc.querySelector('parsererror')) return []
   return Array.from(doc.querySelectorAll('equipe')).map((eq) => ({
+    idepr: text(eq, 'idepr'),
+    libepr: text(eq, 'libepr'),
     idequipe: text(eq, 'idequipe'),
     libequipe: text(eq, 'libequipe'),
     libdivision: text(eq, 'libdivision'),

@@ -38,10 +38,20 @@ export interface FfttClubTeam {
   poolNumber: number | null
   /** Original team label, for display. */
   label: string
+  /**
+   * The FFTT contest (championship) it is engaged in, for the season: its id
+   * and its FFTT name. A club's listing mixes the senior championship with
+   * youth championships and cups (#853). Optional: older payloads lacked it.
+   */
+  contestId?: string
+  contestName?: string
 }
 
 /** The text fields of one `<equipe>` of xml_equipe.php. */
 export interface DafunkerEquipe {
+  /** The contest's FFTT id for the season, and its name. */
+  idepr?: string
+  libepr?: string
   idequipe: string
   libequipe: string
   libdivision: string
@@ -79,6 +89,9 @@ export function clubTeamFromDafunker(e: DafunkerEquipe): FfttClubTeam | null {
     poolId,
     poolNumber: poule ? Number(poule[1]) : null,
     label,
+    ...(e.idepr && /^\d{1,10}$/.test(e.idepr)
+      ? { contestId: e.idepr, contestName: (e.libepr ?? '').replace(/\s+/g, ' ').trim() }
+      : {}),
   }
 }
 
