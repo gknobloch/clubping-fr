@@ -1754,9 +1754,9 @@ invisible dans le diff comme dans la revue.
 - **Une équipe ne se retrouve par son numéro que si elle n'a pas d'id FFTT** :
   les jeunes de Rixheim sont numérotés 1, 2, 3 dans la même phase que ses
   seniors. Lue par numéro, l'équipe jeunes 1 était « l'équipe 1, qui change de
-  poule », et l'importer déplaçait l'équipe senior dans une poule jeunes. Une
-  équipe d'une autre compétition dont le numéro est pris n'est pas importable
-  (« Numéro déjà pris ») : son id dérive de (club, phase, numéro) (#282).
+  poule », et l'importer déplaçait l'équipe senior dans une poule jeunes.
+  Elle est maintenant importée à côté (#855, ci-dessous) ; « Numéro déjà pris »
+  ne reste que pour un second numéro 1 **du même championnat**.
 - **Une division se lit en entier** : 45 poules en GE 7, plus dans un grand
   comité — la borne était à 40, et smartping les liste dans l'ordre du texte
   (Poule 1, 10, 11 … 9), donc ce sont les poules 5 à 9 qui manquaient.
@@ -1771,6 +1771,46 @@ invisible dans le diff comme dans la revue.
   (dafunker bloque Cloudflare). Si apiv2 se mettait à refuser Cloudflare, ces
   quatre lectures passeraient au navigateur comme les autres : les analyseurs
   sont déjà partagés.
+
+### Une équipe par numéro et par championnat (#855)
+- **Un club numérote ses équipes par championnat** : les jeunes de Rixheim
+  sont 1, 2, 3 dans la même phase que ses seniors 1 à 8. « L'équipe 1 du club
+  dans cette phase » ne nomme une équipe qu'avec sa compétition, lue par sa
+  division (`teamCompetitionId`). `src/lib/teamCompetition.ts` est la règle,
+  web, app et API.
+- **Une compétition inconnue vaut n'importe laquelle** (`sameCompetition`,
+  `pickByCompetition`) : une division créée à la main, ou par un import d'avant
+  #853, n'en a pas, et la lire comme une autre fabriquerait un doublon de
+  chaque équipe au réimport. Entre deux championnats connus, rien n'est
+  deviné.
+- **L'id d'une équipe ne change pas, et celui d'une nouvelle ne dépend que de
+  ce qui existe** (`freeTeamId`) : `teamIdFor` (#282) tant qu'il est libre,
+  sinon le même suivi de sa compétition (`team-06680011-27-1-1-<compétition>`).
+  Seule la seconde équipe d'un numéro reçoit le suffixe ; les seniors, créées
+  d'abord partout, gardent leurs ids. Aucune migration, et `/data` ne change
+  pas de forme.
+- **Partout où un numéro désignait une équipe**, la compétition est comparée :
+  l'import des équipes (`clubTeamKeys`), le calendrier FFTT et le fichier
+  (`makeTeamResolver`, la compétition de la division de la poule), le
+  calendrier de l'AGR et la phase retour, les résultats FFTT (la poule
+  d'abord), la création à la main (« Le club a déjà une équipe N dans ce
+  championnat »), les phases d'une équipe (`teamPhaseEntries`, `divisions`),
+  la phase retour à préparer, les prêts du planning de la phase et
+  `playersCommittedElsewhere` — la journée 3 des jeunes est une autre date.
+- **Le brûlage se compte par championnat** : une échelle par compétition,
+  celle de l'effectif du joueur d'abord (`computeBrulage`), et
+  `isPlayerEligibleForTeam` ne regarde que celle de l'équipe visée. Deux
+  matchs en jeunes 1 ne brûlent personne pour l'équipe senior 2.
+- **Le nom seul suffit tant qu'un club n'a qu'un championnat** : la liste des
+  équipes (web et app) ajoute la compétition devant la division, et range par
+  compétition puis par numéro (`teamCompetitionTag`,
+  `compareTeamsByCompetition`), seulement quand le club en joue plusieurs.
+- **Les apps jusqu'à 1.12.0 ne le savent pas** (une mise à jour OTA n'atteint
+  que la même version) : elles mélangent jeunes et seniors dans le brûlage,
+  les phases d'une équipe et les prêts, sans rien écrire de faux — elles ne
+  créent pas d'équipe. La matrice des Journées et l'axe « journée » du
+  balayage d'un match montrent toujours toutes les équipes du club de la
+  phase.
 
 ### Licence non validée (#488)
 - The club import already computed "Absents de la liste FFTT" and threw it away

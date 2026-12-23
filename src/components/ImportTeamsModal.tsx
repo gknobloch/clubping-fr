@@ -436,7 +436,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                               )}
                               {t.numberTaken && (
                                 <p className="text-xs text-amber-700">
-                                  Le numéro {t.number} est déjà celui d’une autre équipe du club dans cette phase.
+                                  Le numéro {t.number} est déjà celui d’une autre équipe du club dans ce championnat pour cette phase.
                                 </p>
                               )}
                               {t.moved && (

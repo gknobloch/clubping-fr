@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppData } from '@/contexts/DataContext'
 import { poolLabel } from '@shared/lib/poolLabel'
+import { compareTeamsByCompetition, teamCompetitionTag } from '@shared/lib/teamCompetition'
 import { phaseScope } from '@shared/lib/phaseScope'
 import { federationOfPhase } from '@shared/lib/federations'
 import { FederationSwitch } from '@/components/FederationSwitch'
@@ -98,8 +99,8 @@ export default function EquipesScreen() {
     () =>
       visibleTeams
         .filter((t) => t.phaseId === phase?.id)
-        .sort((a, b) => a.number - b.number),
-    [visibleTeams, phase],
+        .sort(compareTeamsByCompetition(divisions, competitions)),
+    [visibleTeams, phase, divisions, competitions],
   )
 
   // « Classement » (#806): the standings of the poules the viewer's club
@@ -188,6 +189,8 @@ export default function EquipesScreen() {
       renderItem={({ item: team }) => {
         const division = divisions.find((d) => d.id === team.divisionId)
         const pool = poolLabel(team, groups, { divisions, competitions })
+        // A club with youth and senior teams numbers each from 1 (#855).
+        const competitionTag = teamCompetitionTag(team, phaseTeams, divisions, competitions)
         const isSelected = team.id === selectedTeam?.id
         return (
           <TouchableOpacity
@@ -201,6 +204,7 @@ export default function EquipesScreen() {
               <Text style={styles.teamName}>{getTeamName(team, clubs)}</Text>
               {division && (
                 <View style={styles.levelRow}>
+                  {competitionTag ? <Text style={styles.levelBadge}>{competitionTag}</Text> : null}
                   <Text style={styles.levelBadge}>{division.displayName}</Text>
                   {pool ? <Text style={styles.levelBadge}>{pool}</Text> : null}
                 </View>

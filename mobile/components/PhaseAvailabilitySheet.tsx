@@ -123,8 +123,8 @@ export function PhaseAvailabilityPanel({
   const [paneWidth, setPaneWidth] = useState(0)
 
   const entry = useMemo(
-    () => teamPhaseEntries(team, teams, phases, matchDays, games).find((e) => e.teamId === team.id),
-    [team, teams, phases, matchDays, games],
+    () => teamPhaseEntries(team, teams, phases, matchDays, games, { divisions }).find((e) => e.teamId === team.id),
+    [team, teams, phases, matchDays, games, divisions],
   )
   const phaseGames = useMemo(() => entry?.games ?? [], [entry])
 
@@ -136,8 +136,9 @@ export function PhaseAvailabilityPanel({
         teams,
         games,
         matchDays,
+        divisions,
       }),
-    [team, phaseGames, players, gameAvailabilities, gameSelections, teams, games, matchDays],
+    [team, phaseGames, players, gameAvailabilities, gameSelections, teams, games, matchDays, divisions],
   )
   const columns = useMemo(() => phaseAvailabilityColumns(phaseGames), [phaseGames])
   const required = playersRequired(team, groups, divisions)

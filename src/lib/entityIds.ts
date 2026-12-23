@@ -47,6 +47,29 @@ export function teamIdFor(clubId: string, phaseId: string, number: number | stri
 }
 
 /**
+ * The id for a NEW team of (club, phase, number): `teamIdFor` when it is free,
+ * else the same id followed by its competition (#855) — a club numbers its
+ * teams per championship, so its youth team 1 and its senior team 1 share the
+ * triple. Only the second one to be created gets the suffix: every id that
+ * exists keeps its value, and the senior championship, created first
+ * everywhere, keeps the ids #282 gave it. `scope` is the competition id, or
+ * the FFTT team id when the competition is unknown; a counter follows if even
+ * that is taken.
+ */
+export function freeTeamId(
+  isTaken: (id: string) => boolean,
+  clubId: string, phaseId: string, number: number | string,
+  scope: string | null | undefined,
+): string {
+  const base = teamIdFor(clubId, phaseId, number)
+  if (!isTaken(base)) return base
+  const suffix = (scope ?? '').replace(/^comp-/, '').replace(/[^A-Za-z0-9_-]/g, '') || 'x'
+  let id = `${base}-${suffix}`
+  for (let n = 2; isTaken(id); n++) id = `${base}-${suffix}-${n}`
+  return id
+}
+
+/**
  * Local game id: `game-<matchDay>-<home>-<away>`, with the `team-` prefix
  * dropped from both sides so the result stays legible.
  * `(matchDayId, homeTeamId, awayTeamId)` is unique in practice — two teams

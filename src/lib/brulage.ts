@@ -3,6 +3,7 @@
 // The type import below is type-only, so it carries no runtime dependency.
 import type { Team, Game, MatchDay, GameSelection, Phase, Division, Competition } from '../types'
 import { federationOfTeam } from './licences'
+import { clubHasSeveralCompetitions, sameCompetition, teamCompetitionId, teamsOfSameCompetition } from './teamCompetition'
 
 /**
  * What the AGR rule needs beyond one phase's teams (#651): the club's teams
@@ -47,6 +48,17 @@ export function computeBrulage(
   asOfMatchDayId: string | null = null,
   ctx?: BrulageContext,
 ): BrulageInfo {
+  // A club numbers its teams per championship (#855): its youth team 1 and
+  // its senior team 1 are two ladders, each burned on its own. The first one
+  // that burns the player is the answer, their roster's championship first.
+  const ladders = competitionLadders(playerId, clubTeams, ctx)
+  if (ladders.length > 1) {
+    for (const ladder of ladders) {
+      const info = computeBrulage(playerId, ladder, matchDays, games, gameSelections, asOfMatchDayId, ctx)
+      if (info.burnedIntoTeamId) return info
+    }
+    return { burnedIntoTeamNumber: null, burnedIntoTeamId: null }
+  }
   if (clubTeams.length === 0) return { burnedIntoTeamNumber: null, burnedIntoTeamId: null }
   const agr = agrSeason(clubTeams, ctx)
   if (agr) {
@@ -111,6 +123,9 @@ export function isPlayerEligibleForTeam(
   matchDayId: string,
   ctx?: BrulageContext,
 ): boolean {
+  // Only the target's championship counts (#855): a youth match says nothing
+  // of the senior ladder.
+  clubTeams = teamsOfSameCompetition(targetTeam, clubTeams, ctx?.divisions)
   const agr = agrSeason(clubTeams, ctx)
   if (agr) {
     // A titulaire never plays below their team (art. 92); above it, always —
@@ -210,7 +225,32 @@ function agrSeason(clubTeams: Team[], ctx: BrulageContext | undefined): AgrSeaso
     .sort((a, b) => phaseNumber(a) - phaseNumber(b))
   const phaseRank = new Map(seasonPhases.map((p, i) => [p.id, i]))
   const clubId = clubTeams[0].clubId
-  return { teams: ctx.teams.filter((t) => t.clubId === clubId && phaseRank.has(t.phaseId)), phaseRank }
+  // A team is its number across phases — within its championship (#855).
+  const competitionId = teamCompetitionId(clubTeams[0], ctx.divisions)
+  return {
+    teams: ctx.teams.filter((t) => t.clubId === clubId && phaseRank.has(t.phaseId)
+      && sameCompetition(competitionId, teamCompetitionId(t, ctx.divisions))),
+    phaseRank,
+  }
+}
+
+/**
+ * The club's teams cut into one ladder per championship (#855), the one
+ * whose roster holds the player first. A single ladder — one championship, or
+ * no divisions to read — is the list as given.
+ */
+function competitionLadders(playerId: string, clubTeams: Team[], ctx: BrulageContext | undefined): Team[][] {
+  if (!ctx || !clubHasSeveralCompetitions(clubTeams, ctx.divisions)) return [clubTeams]
+  const keys: string[] = []
+  const byNumber = [...clubTeams].sort((a, b) => a.number - b.number)
+  const own = byNumber.find((t) => t.playerIds.includes(playerId))
+  const ownKey = own ? teamCompetitionId(own, ctx.divisions) : null
+  if (ownKey) keys.push(ownKey)
+  for (const t of byNumber) {
+    const k = teamCompetitionId(t, ctx.divisions)
+    if (k && !keys.includes(k)) keys.push(k)
+  }
+  return keys.map((k) => clubTeams.filter((t) => sameCompetition(k, teamCompetitionId(t, ctx.divisions))))
 }
 
 export interface AgrTitularity {
@@ -293,7 +333,7 @@ export function agrPickConsequence(
   matchDayId: string,
   ctx?: BrulageContext,
 ): { superiorGames: number; becomesTitularOf: number | null } | null {
-  const agr = agrSeason(clubTeams, ctx)
+  const agr = agrSeason(teamsOfSameCompetition(targetTeam, clubTeams, ctx?.divisions), ctx)
   if (!agr) return null
   const t = agrTitularity(playerId, agr, matchDays, games, gameSelections, matchDayId)
   if (t.titularNumber === null || targetTeam.number >= t.titularNumber) return null

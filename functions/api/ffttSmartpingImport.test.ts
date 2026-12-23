@@ -302,7 +302,8 @@ describe('the teams import, across championships', () => {
   // A club's listing names the contest of each engagement (#853). Rixheim's
   // youth teams are numbered 1, 2, 3 in the same phase as its senior teams:
   // read by number, youth team 1 was "senior team 1, moved", and importing it
-  // dragged the senior team into a youth poule.
+  // dragged the senior team into a youth poule. A club numbers its teams per
+  // championship (#855): the youth team 1 is a team of its own.
   const season = { id: '27', displayName: '2026/2027' }
   const senior1 = {
     id: '5458', number: 1, phase: 1, divisionId: '234595', divisionName: 'GE Elite', divisionIdentifier: '',
@@ -315,6 +316,8 @@ describe('the teams import, across championships', () => {
     contestId: '18404', contestName: "Championat d'Alsace Jeunes",
   }
   const youth4 = { ...youth1, id: '54968', number: 4, label: 'RIXHEIM PPA 4' }
+  /** The id #282 derives for Rixheim's team 1 of phase 27-1 — the senior team's. */
+  const SENIOR_1 = 'team-rix-27-1-1'
 
   async function rixheim() {
     const w = await world()
@@ -323,9 +326,17 @@ describe('the teams import, across championships', () => {
     w.d1.exec("INSERT INTO phases (id, season_id, name, display_name, status) VALUES ('phase-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active')")
     w.heldCompetition('men', 'Championnat par équipes', MEN, { id: '27', contest: '18368' })
     w.d1.exec("INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id) VALUES ('234595', 'phase-27-1', 'GE Elite', 1, 4, 0, 'men')")
-    w.d1.exec("INSERT INTO groups (id, division_id, number, team_ids, is_archived, group_id) VALUES ('g-elite-3', '234595', 3, '[\"rix-1\"]', 0, '1502291')")
-    w.d1.exec("INSERT INTO teams (id, club_id, phase_id, number, group_id, team_id) VALUES ('rix-1', 'rix', 'phase-27-1', 1, 'g-elite-3', '5458')")
+    w.d1.exec(`INSERT INTO groups (id, division_id, number, team_ids, is_archived, group_id) VALUES ('g-elite-3', '234595', 3, '["${SENIOR_1}"]', 0, '1502291')`)
+    w.d1.exec(`INSERT INTO teams (id, club_id, phase_id, number, group_id, team_id) VALUES ('${SENIOR_1}', 'rix', 'phase-27-1', 1, 'g-elite-3', '5458')`)
     return w
+  }
+
+  const overrides = (ids: string[]) => ids.map((id) => ({ id, gameLocationId: 'addr', defaultDay: '', defaultTime: '' }))
+  type Imported = { createdTeams: Array<{ id: string; teamId: string; groupId: string }>; movedTeams: unknown[]; skipped: Array<{ id: string; reason: string }> }
+  async function importYouth(w: Awaited<ReturnType<typeof rixheim>>) {
+    return await (await w.call('POST', '/teams/import', {
+      clubId: 'rix', season, ffttTeams: [senior1, youth1, youth4], teams: overrides(['54939', '54968']),
+    })).json() as Imported
   }
 
   it('names the competition of each team, ours when we hold it', async () => {
@@ -339,27 +350,67 @@ describe('the teams import, across championships', () => {
     ])
   })
 
-  it('never reads a youth team 1 as the senior team 1', async () => {
+  it('imports the youth team 1 beside the senior team 1, never as it', async () => {
     const w = await rixheim()
     const res = await w.call('POST', '/fftt/teams-preview', { clubId: 'rix', season, ffttTeams: [senior1, youth1, youth4] })
     const body = await res.json() as { teams: Array<{ id: string; exists: boolean; moved: boolean; numberTaken: boolean; importable: boolean }> }
     const byId = new Map(body.teams.map((t) => [t.id, t]))
     expect(byId.get('5458')).toMatchObject({ exists: true, moved: false, importable: false })
-    expect(byId.get('54939')).toMatchObject({ exists: false, moved: false, numberTaken: true, importable: false })
+    expect(byId.get('54939')).toMatchObject({ exists: false, moved: false, numberTaken: false, importable: true })
     expect(byId.get('54968')).toMatchObject({ exists: false, numberTaken: false, importable: true })
 
-    const overrides = (ids: string[]) => ids.map((id) => ({ id, gameLocationId: 'addr', defaultDay: '', defaultTime: '' }))
-    const imported = await (await w.call('POST', '/teams/import', {
-      clubId: 'rix', season, ffttTeams: [senior1, youth1, youth4], teams: overrides(['54939', '54968']),
-    })).json() as { createdTeams: Array<{ teamId: string }>; movedTeams: unknown[]; skipped: Array<{ id: string; reason: string }> }
+    const imported = await importYouth(w)
     expect(imported.movedTeams).toEqual([])
-    expect(imported.skipped).toEqual([{ id: '54939', label: 'RIXHEIM PPA (1)', reason: 'number_taken' }])
-    expect(imported.createdTeams.map((t) => t.teamId)).toEqual(['54968'])
+    expect(imported.skipped).toEqual([])
+    const youthCompetition = w.contests().find((c) => c.contest_id === '18404')!.competition_id
+    // The senior team keeps the id #282 gave it; the youth team 1 takes it
+    // followed by its championship, and the youth team 4 the plain one.
+    expect(imported.createdTeams.map((t) => [t.teamId, t.id])).toEqual([
+      ['54939', `${SENIOR_1}-${youthCompetition.replace(/^comp-/, '')}`],
+      ['54968', 'team-rix-27-1-4'],
+    ])
     // The senior team stays where it plays, and the youth division is filed
-    // under its own championship; none is left behind for the refused team.
-    expect(w.d1.rows("SELECT group_id FROM teams WHERE id = 'rix-1'")).toEqual([{ group_id: 'g-elite-3' }])
-    const youth = w.d1.rows<{ competition_id: string }>("SELECT competition_id FROM divisions WHERE id = '241001'")
-    expect(youth).toHaveLength(1)
-    expect(w.contests().find((c) => c.contest_id === '18404')?.competition_id).toBe(youth[0].competition_id)
+    // under its own championship.
+    expect(w.d1.rows(`SELECT group_id FROM teams WHERE id = '${SENIOR_1}'`)).toEqual([{ group_id: 'g-elite-3' }])
+    expect(w.d1.rows("SELECT competition_id FROM divisions WHERE id = '241001'")).toEqual([{ competition_id: youthCompetition }])
+
+    // Imported again, nothing is created twice.
+    const again = await importYouth(w)
+    expect(again.createdTeams).toEqual([])
+    expect(again.skipped.map((t) => t.reason)).toEqual(['already_exists', 'already_exists'])
+  })
+
+  it('still refuses a second team of a number in the same championship', async () => {
+    const w = await rixheim()
+    await importYouth(w)
+    // Another FFTT team claiming youth number 1: the club numbers once per championship.
+    const other = { ...youth1, id: '59999', label: 'RIXHEIM PPA 1 bis' }
+    const res = await w.call('POST', '/fftt/teams-preview', { clubId: 'rix', season, ffttTeams: [other] })
+    const body = await res.json() as { teams: Array<{ numberTaken: boolean; importable: boolean }> }
+    expect(body.teams[0]).toMatchObject({ numberTaken: true, importable: false })
+  })
+
+  it('files each calendar on its own team 1', async () => {
+    const w = await rixheim()
+    const imported = await importYouth(w)
+    const youthTeam = imported.createdTeams.find((t) => t.teamId === '54939')!
+    const side = (teamId: string, clubIdentifier: string, clubName: string, teamNumber: number) => ({
+      teamId, teamName: `${clubName} ${teamNumber}`, teamNumber, clubIdentifier, clubName,
+    })
+    const pools = [
+      { divisionId: '241001', pools: [{ id: '1600001', poolNumber: 1, matches: [
+        { id: '700001', round: 1, date: '2026-10-03', home: side('54939', '06680011', 'RIXHEIM PPA', 1), away: side('60001', '06680099', 'ILLZACH', 1) },
+      ] }] },
+      { divisionId: '234595', pools: [{ id: '1502291', poolNumber: 3, matches: [
+        { id: '700002', round: 1, date: '2026-09-26', home: side('5458', '06680011', 'RIXHEIM PPA', 1), away: side('60002', '06680098', 'MULHOUSE', 1) },
+      ] }] },
+    ]
+    const res = await w.call('POST', '/games/import', { groupIds: [youthTeam.groupId, 'g-elite-3'], pools })
+    expect(res.status).toBe(200)
+    const games = w.d1.rows<{ game_id: string; home_team_id: string }>('SELECT game_id, home_team_id FROM games ORDER BY game_id')
+    expect(games).toEqual([
+      { game_id: '700001', home_team_id: youthTeam.id },
+      { game_id: '700002', home_team_id: SENIOR_1 },
+    ])
   })
 })

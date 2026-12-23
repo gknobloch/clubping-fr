@@ -77,7 +77,7 @@ import { withActivePhase, withActiveSeason, withPhaseAlignedToSeason } from '@/l
 import type { AgrScheduleJournee } from '@/lib/agrScheduleDocument'
 import { fetchFfttCurrentSeasonFromBrowser, fetchSmartpingFromBrowser, fetchTextFromBrowser } from '@/lib/ffttClient'
 import { parseSmartpingPools, smartpingPoolsUrl, type SmartpingPool } from '@/lib/ffttSmartping'
-import { clubIdFromAffiliation, gameIdFor, teamIdFor } from '@/lib/entityIds'
+import { clubIdFromAffiliation, freeTeamId, gameIdFor } from '@/lib/entityIds'
 import { clubIdForAffiliation } from '@/lib/federations'
 import { clubTeamsFromDafunker, type FfttClubTeam } from '@/lib/ffttTeams'
 import { selectPoolForGroup, type FfttPool } from '@/lib/ffttGames'
@@ -2233,8 +2233,11 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   const addTeam = useCallback((data: Omit<Team, 'id'>) => {
     // Derived from (club, phase, number) (#282) so a team created here and the
-    // same team imported later land on one row instead of two.
-    const id = teamIdFor(data.clubId, data.phaseId, data.number)
+    // same team imported later land on one row instead of two — followed by
+    // its competition when another championship's team holds that id (#855).
+    const taken = new Set(teams.map((t) => t.id))
+    const competitionId = divisions.find((d) => d.id === data.divisionId)?.competitionId ?? null
+    const id = freeTeamId((x) => taken.has(x), data.clubId, data.phaseId, data.number, competitionId ?? data.teamId)
     const team: Team = { ...data, id }
     setTeams((prev) => {
       const phaseId = team.phaseId
@@ -2258,7 +2261,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       return [...updated, team]
     })
     return team
-  }, [persist])
+  }, [persist, teams, divisions])
 
   const archiveTeam = useCallback((id: string) => {
     setTeams((prev) => prev.map((t) => (t.id === id ? { ...t, isArchived: true } : t)))

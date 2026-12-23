@@ -39,7 +39,8 @@ import {
   parseSmartpingContests, parseSmartpingDivisions, parseSmartpingOrganizations, seasonFromCurrentSeasonHeader,
   smartpingContestsUrl, smartpingDivisionsUrl,
 } from '../../src/lib/ffttSmartping'
-import { clubIdFromAffiliation, gameIdFor, homeGameDate, teamIdFor } from '../../src/lib/entityIds'
+import { clubIdFromAffiliation, freeTeamId, gameIdFor, homeGameDate } from '../../src/lib/entityIds'
+import { pickByCompetition } from '../../src/lib/teamCompetition'
 import { FFTT_PHASES, ffttPhaseIdForName, localPhaseId, phaseIdFor, phaseOrderKey } from '../../src/lib/ffttPhases'
 import { type FfttClubTeam } from '../../src/lib/ffttTeams'
 import { selectPoolForGroup, type FfttMatch, type FfttMatchTeam, type FfttPool } from '../../src/lib/ffttGames'
@@ -1455,45 +1456,56 @@ async function teamsImportContext(db: Env['Bindings']['DB'], clubId: string, sea
   return { club, teams, season: { ...season, exists: !!seasonRow }, seasonRow }
 }
 
-// Existing teams of a club, for skip-matching by FFTT id or (phase, number).
+// Existing teams of a club, for skip-matching by FFTT id or (phase, number,
+// competition) — a club numbers its teams per championship (#855).
 async function clubTeamKeys(db: Env['Bindings']['DB'], clubId: string) {
-  const r = await db.prepare('SELECT id, phase_id, number, group_id, team_id FROM teams WHERE club_id = ?')
-    .bind(clubId).all()
+  const r = await db.prepare(
+    `SELECT t.id, t.phase_id, t.number, t.group_id, t.team_id, d.competition_id
+       FROM teams t LEFT JOIN groups g ON g.id = t.group_id LEFT JOIN divisions d ON d.id = g.division_id
+      WHERE t.club_id = ?`,
+  ).bind(clubId).all()
   const rows = r.results.map((t) => ({
     id: t.id as string, phaseId: t.phase_id as string, number: t.number as number,
     groupId: (t.group_id as string | null) ?? '', ffttId: (t.team_id as string | null) ?? null,
+    competitionId: (t.competition_id as string | null) ?? null,
   }))
   return {
     ids: new Set(rows.map((t) => t.id)),
-    byPhaseNumber: new Set(rows.map((t) => `${t.phaseId}|${t.number}`)),
     /**
      * The local row behind an FFTT engagement (#422): by FFTT team id, else by
-     * (phase, number) — the same two keys the skip check uses, but returning
-     * the team rather than a yes/no, so an engagement that moved pool can be
-     * moved instead of reported as already there. Phase-scoped: a move only
-     * means anything within one.
+     * (phase, number) within its competition — returning the team rather than
+     * a yes/no, so an engagement that moved pool can be moved instead of
+     * reported as already there. Phase-scoped: a move only means anything
+     * within one.
      */
-    find(ffttId: string, phaseId: string, number: number) {
+    find(ffttId: string, phaseId: string, number: number, competitionId: string | null) {
       return rows.find((t) => t.phaseId === phaseId && (t.ffttId === ffttId || t.id === ffttId))
         // By number only for a team that carries no FFTT id of its own (one
-        // created by hand or from a PDF). One that carries another is another
-        // team: a youth "RIXHEIM PPA 1" is not the senior team 1 (#853), and
-        // reading it as a move dragged the senior team into a youth poule.
-        ?? rows.find((t) => t.phaseId === phaseId && t.number === number && !t.ffttId)
+        // created by hand or from a PDF), and only in the same championship
+        // (#855). One that carries another is another team: a youth
+        // "RIXHEIM PPA 1" is not the senior team 1 (#853), and reading it as
+        // a move dragged the senior team into a youth poule.
+        ?? pickByCompetition(
+          rows.filter((t) => t.phaseId === phaseId && t.number === number && !t.ffttId),
+          competitionId,
+        )
         ?? null
     },
     /**
-     * Whether (phase, number) is held by ANOTHER team — one `find` does not
-     * return. Its local id derives from (club, phase, number) (#282), so this
-     * engagement cannot be created beside it: two championships numbering
-     * their teams from 1 in the same phase (#853).
+     * Whether (phase, number) is held, in this same championship, by ANOTHER
+     * team — one `find` does not return. A club numbers its teams once per
+     * championship, so this is an inconsistency to show, not a case to
+     * create. Another championship's team 1 is no obstacle (#855): the new
+     * one takes the next id (`freeTeamId`). Both competitions must be known
+     * to say so — an unknown one is never read as a clash.
      */
-    taken(ffttId: string, phaseId: string, number: number) {
-      return !this.find(ffttId, phaseId, number) && rows.some((t) => t.phaseId === phaseId && t.number === number)
+    taken(ffttId: string, phaseId: string, number: number, competitionId: string | null) {
+      return !this.find(ffttId, phaseId, number, competitionId) && !!competitionId
+        && rows.some((t) => t.phaseId === phaseId && t.number === number && t.competitionId === competitionId)
     },
     /** A team this run just created, so a payload listing it twice still
      *  matches instead of inserting it again. */
-    register(row: { id: string; phaseId: string; number: number; groupId: string; ffttId: string | null }) {
+    register(row: { id: string; phaseId: string; number: number; groupId: string; ffttId: string | null; competitionId: string | null }) {
       rows.push(row)
     },
   }
@@ -1526,7 +1538,7 @@ app.post('/fftt/teams-preview', async (c) => {
     return c.json({ error: ctx.error }, ctx.error === 'club_not_found' ? 404 : 400)
   }
 
-  const divisionRows = await c.env.DB.prepare('SELECT id, display_name, phase_id FROM divisions').all()
+  const divisionRows = await c.env.DB.prepare('SELECT id, display_name, phase_id, competition_id FROM divisions').all()
   const divisionById = new Map(divisionRows.results.map((d) => [d.id as string, d]))
   const groupRows = await c.env.DB.prepare('SELECT id, division_id, number, group_id FROM groups').all()
   const groups = groupRows.results.map((g) => ({
@@ -1541,14 +1553,17 @@ app.post('/fftt/teams-preview', async (c) => {
     .prepare("SELECT id, name FROM phases WHERE season_id = ? AND COALESCE(federation_id, 'fftt') = 'fftt'")
     .bind(ctx.season.id).all<{ id: string; name: string }>()
   const phaseIdByName = new Map(phaseRows.results.map((p) => [p.name, p.id]))
-  // Our name for each contest, when we hold the competition (#853).
+  // Our name for each contest, when we hold the competition (#853), and its
+  // id — what a team's number is unique within (#855).
   const competitionNames = new Map<string, string>()
+  const competitionIds = new Map<string, string>()
   for (const contestId of new Set(ctx.teams.flatMap((t) => t.contestId ? [t.contestId] : []))) {
     const contest = ctx.teams.find((t) => t.contestId === contestId)!
     const found = await findCompetitionForContest(c.env.DB, { id: contestId, name: contest.contestName ?? '' }, ctx.season.id)
     const row = found
       ? await c.env.DB.prepare('SELECT display_name FROM competitions WHERE id = ?').bind(found.id).first<{ display_name: string }>()
       : null
+    if (found) competitionIds.set(contestId, found.id)
     if (row) competitionNames.set(contestId, row.display_name)
   }
 
@@ -1559,9 +1574,12 @@ app.post('/fftt/teams-preview', async (c) => {
       const division = divisionById.get(t.divisionId)
       const phaseId = (division?.phase_id as string | undefined)
         ?? (t.phase !== null ? phaseIdByName.get(`Phase ${t.phase}`) : undefined)
-      const local = phaseId ? existing.find(t.id, phaseId, t.number) : null
-      // Its number is held, in that phase, by a team of another championship.
-      const numberTaken = !!phaseId && existing.taken(t.id, phaseId, t.number)
+      // The division's own filing first: it is what the team will sit in.
+      const competitionId = (division?.competition_id as string | null | undefined)
+        ?? (t.contestId ? competitionIds.get(t.contestId) : undefined) ?? null
+      const local = phaseId ? existing.find(t.id, phaseId, t.number, competitionId) : null
+      // Its number is held, in that phase and that championship, by another team.
+      const numberTaken = !!phaseId && existing.taken(t.id, phaseId, t.number, competitionId)
       const exists = existing.ids.has(t.id) || !!local
       // Already here, but FFTT now engages it in another poule (#422): the
       // repêchage case. Reported as a move rather than as "déjà présente",
@@ -1641,7 +1659,7 @@ app.post('/teams/import', async (c) => {
   // Cloudflare egress) and remains the precise path for full division lists.
   const createdPhases: ImportedPhase[] = []
   const createdDivisions: ImportedDivision[] = []
-  const divisionRows = await db.prepare('SELECT id, phase_id FROM divisions').all()
+  const divisionRows = await db.prepare('SELECT id, phase_id, competition_id FROM divisions').all()
   const divisionById = new Map(divisionRows.results.map((d) => [d.id as string, d]))
   // The FFTT's phases only — keyed by (season, name), which the AGR's share (#645).
   const phaseRowsAll = await db.prepare("SELECT id, season_id, name, display_name, status FROM phases WHERE COALESCE(federation_id, 'fftt') = 'fftt'").all()
@@ -1655,7 +1673,15 @@ app.post('/teams/import', async (c) => {
     const phaseName = `Phase ${t.phase}`
     let phaseRow = phaseByKey.get(`${ctx.season.id}|${phaseName}`)
     // A team the guard below will refuse must not leave a division behind.
-    if (phaseRow && existing.taken(t.id, phaseRow.id as string, t.number)) continue
+    const known = t.contestId
+      ? (await findCompetitionForContest(db, { id: t.contestId, name: t.contestName ?? '' }, ctx.season.id))?.id ?? null
+      : null
+    if (phaseRow && existing.taken(t.id, phaseRow.id as string, t.number, known)) continue
+    // Filed under its championship, as the divisions import files its own
+    // (#482): the engagement names its contest since #853.
+    const competitionId = t.contestId && t.contestName
+      ? await competitionForContest(db, { id: t.contestId, name: t.contestName }, ctx.season.id)
+      : null
     if (!phaseRow) {
       // Created 'upcoming' on purpose: activation stays a manual step on /phases.
       const id = localPhaseId(ctx.season.id, t.phase)
@@ -1677,11 +1703,6 @@ app.post('/teams/import', async (c) => {
     // Read on the identifier when an older payload carries one, else on the
     // name: FFTT no longer publishes the identifier (#853).
     const playersPerGame = playersPerGameFor(t.divisionIdentifier || t.divisionName)
-    // Filed under its championship, as the divisions import files its own
-    // (#482): the engagement names its contest since #853.
-    const competitionId = t.contestId && t.contestName
-      ? await competitionForContest(db, { id: t.contestId, name: t.contestName }, ctx.season.id)
-      : null
     await db.prepare('INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, identifier, competition_id) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)')
       .bind(t.divisionId, phaseRow.id, t.divisionName, rank, playersPerGame, t.divisionParentId, t.divisionIdentifier || null, competitionId).run()
     const division = {
@@ -1692,7 +1713,7 @@ app.post('/teams/import', async (c) => {
       ...(t.divisionParentId ? { parentId: t.divisionParentId } : {}),
     }
     createdDivisions.push(division)
-    divisionById.set(t.divisionId, { id: t.divisionId, phase_id: phaseRow.id })
+    divisionById.set(t.divisionId, { id: t.divisionId, phase_id: phaseRow.id, competition_id: competitionId })
   }
 
   const groupRows = await db.prepare('SELECT id, division_id, number, team_ids, is_archived, group_id FROM groups').all()
@@ -1719,10 +1740,15 @@ app.post('/teams/import', async (c) => {
       continue
     }
     const phaseId = division.phase_id as string
+    // Read, never created here: a division filed under nothing stays so.
+    const competitionId = (division.competition_id as string | null | undefined)
+      ?? (t.contestId
+        ? (await findCompetitionForContest(db, { id: t.contestId, name: t.contestName ?? '' }, ctx.season.id))?.id ?? null
+        : null)
     // Re-verify existence right before insert (never trust the preview's
     // snapshot — a concurrent import or manual creation may have landed since).
-    const local = existing.find(t.id, phaseId, t.number)
-    if (existing.taken(t.id, phaseId, t.number)) {
+    const local = existing.find(t.id, phaseId, t.number, competitionId)
+    if (existing.taken(t.id, phaseId, t.number, competitionId)) {
       skipped.push({ id: t.id, label: t.label, reason: 'number_taken' })
       continue
     }
@@ -1776,10 +1802,12 @@ app.post('/teams/import', async (c) => {
       continue
     }
 
-    // Local id derived from (club, phase, number) (#282); the FFTT team id is
-    // kept in its own column so a re-import matches instead of duplicating.
+    // Local id derived from (club, phase, number) (#282), followed by its
+    // competition when another championship's team already holds that one
+    // (#855); the FFTT team id is kept in its own column so a re-import
+    // matches instead of duplicating.
     const team = {
-      id: teamIdFor(clubId, phaseId, t.number), teamId: t.id, clubId, phaseId, number: t.number,
+      id: freeTeamId((id) => existing.ids.has(id), clubId, phaseId, t.number, competitionId ?? t.id), teamId: t.id, clubId, phaseId, number: t.number,
       divisionId: t.divisionId, groupId: group.id, gameLocationId: override.gameLocationId,
       defaultDay: override.defaultDay, defaultTime: override.defaultTime,
       captainId: '', playerIds: [] as string[], isArchived: false,
@@ -1788,8 +1816,8 @@ app.post('/teams/import', async (c) => {
     touchedGroups.set(group.id, group)
     createdTeams.push(team)
     existing.ids.add(t.id)
-    existing.byPhaseNumber.add(`${phaseId}|${t.number}`)
-    existing.register({ id: team.id, phaseId, number: t.number, groupId: group.id, ffttId: t.id })
+    existing.ids.add(team.id)
+    existing.register({ id: team.id, phaseId, number: t.number, groupId: group.id, ffttId: t.id, competitionId })
   }
 
   const stmts = [
@@ -2023,6 +2051,8 @@ interface GamesGroupContext {
   group?: { id: string; divisionId: string; number: number; teamIds: string[] }
   divisionName?: string
   phaseId?: string
+  /** The competition the pool's division is filed under — its teams' numbering (#855). */
+  competitionId?: string | null
   matches?: FfttMatch[]
 }
 
@@ -2037,7 +2067,7 @@ async function gamesImportContext(
 ): Promise<GamesGroupContext[]> {
   const groupRows = await db.prepare('SELECT id, division_id, number, team_ids FROM groups').all()
   const groupById = new Map(groupRows.results.map((g) => [g.id as string, g]))
-  const divisionRows = await db.prepare('SELECT id, display_name, phase_id FROM divisions').all()
+  const divisionRows = await db.prepare('SELECT id, display_name, phase_id, competition_id FROM divisions').all()
   const divisionById = new Map(divisionRows.results.map((d) => [d.id as string, d]))
   const poolsByDivision = parsePoolsPayload(poolsRaw)
 
@@ -2080,6 +2110,7 @@ async function gamesImportContext(
       groupId, group,
       divisionName: division.display_name as string,
       phaseId: division.phase_id as string,
+      competitionId: (division.competition_id as string | null) ?? null,
     }
     const pools = poolsByDivision.get(g.division_id as string)
     if (pools === undefined) return { ...identity, error: 'fftt_unavailable' }
@@ -2098,14 +2129,31 @@ async function gamesImportContext(
   })
 }
 
+/** Every team with the competition its division is filed under (#855). */
+const TEAMS_WITH_COMPETITION_SQL = `SELECT t.id, t.club_id, t.phase_id, t.number, t.default_day, d.competition_id
+  FROM teams t LEFT JOIN groups g ON g.id = t.group_id LEFT JOIN divisions d ON d.id = g.division_id`
+
 // Resolve an FFTT match side to a local team of the given phase: by FFTT id
-// first (imported teams share ids), then by club affiliation + team number.
+// first (imported teams share ids), then by club affiliation + team number
+// within the pool's competition — a club numbers its teams per championship,
+// so its youth team 1 is not its senior team 1 (#855).
 function makeTeamResolver(
   clubRows: Array<Record<string, unknown>>, teamRows: Array<Record<string, unknown>>,
 ) {
   const clubByAffiliation = new Map(clubRows.map((c) => [c.affiliation_number as string, c.id as string]))
   const teamByIdPhase = new Map(teamRows.map((t) => [`${t.id}|${t.phase_id}`, t.id as string]))
-  const teamByClubNumberPhase = new Map(teamRows.map((t) => [`${t.club_id}|${t.number}|${t.phase_id}`, t.id as string]))
+  type Candidate = { id: string; competitionId: string | null }
+  const teamsByClubNumberPhase = new Map<string, Candidate[]>()
+  const addCandidate = (key: string, candidate: Candidate) => {
+    const list = teamsByClubNumberPhase.get(key)
+    if (list) list.push(candidate)
+    else teamsByClubNumberPhase.set(key, [candidate])
+  }
+  for (const t of teamRows) {
+    addCandidate(`${t.club_id}|${t.number}|${t.phase_id}`, {
+      id: t.id as string, competitionId: (t.competition_id as string | null | undefined) ?? null,
+    })
+  }
   const teamIds = new Set(teamRows.map((t) => t.id as string))
   // Each team's playing day, so the games import can put a home fixture on it (#287).
   const defaultDayById = new Map(teamRows.map((t) => [t.id as string, (t.default_day as string | null) ?? '']))
@@ -2116,7 +2164,7 @@ function makeTeamResolver(
     defaultDayOf(teamId: string): string {
       return defaultDayById.get(teamId) ?? ''
     },
-    resolve(side: FfttMatchTeam, phaseId: string): string | null {
+    resolve(side: FfttMatchTeam, phaseId: string, competitionId: string | null = null): string | null {
       const byId = teamByIdPhase.get(`${side.teamId}|${phaseId}`)
       if (byId) return byId
       // Second lookup key: the club id derived from the affiliation number
@@ -2134,15 +2182,19 @@ function makeTeamResolver(
         ? clubByAffiliation.get(side.clubIdentifier) ?? clubIdFromAffiliation(side.clubIdentifier) ?? undefined
         : undefined
       if (clubId && side.teamNumber !== null) {
-        return teamByClubNumberPhase.get(`${clubId}|${side.teamNumber}|${phaseId}`) ?? null
+        const candidates = teamsByClubNumberPhase.get(`${clubId}|${side.teamNumber}|${phaseId}`) ?? []
+        return pickByCompetition(candidates, competitionId)?.id ?? null
       }
       return null
     },
-    register(teamId: string, clubId: string, number: number, phaseId: string, ffttTeamId: string, defaultDay = '') {
+    register(
+      teamId: string, clubId: string, number: number, phaseId: string, ffttTeamId: string, defaultDay = '',
+      competitionId: string | null = null,
+    ) {
       teamIds.add(teamId)
       defaultDayById.set(teamId, defaultDay)
       teamByIdPhase.set(`${ffttTeamId}|${phaseId}`, teamId)
-      teamByClubNumberPhase.set(`${clubId}|${number}|${phaseId}`, teamId)
+      addCandidate(`${clubId}|${number}|${phaseId}`, { id: teamId, competitionId })
     },
   }
 }
@@ -2238,7 +2290,7 @@ app.post('/fftt/games-preview', async (c) => {
 
   const [clubRows, teamRows, mdRows, gameRows] = await Promise.all([
     db.prepare('SELECT id, affiliation_number FROM clubs').all(),
-    db.prepare('SELECT id, club_id, phase_id, number, default_day FROM teams').all(),
+    db.prepare(TEAMS_WITH_COMPETITION_SQL).all(),
     db.prepare('SELECT id, group_id, number FROM match_days').all(),
     db.prepare('SELECT id, match_day_id, home_team_id, away_team_id, date, game_id, source FROM games').all(),
   ])
@@ -2290,8 +2342,8 @@ app.post('/fftt/games-preview', async (c) => {
       }
       // Already here, by FFTT match id or by pairing on the same journée.
       const mdId = matchDayIdByKey.get(`${ctx.groupId}|${m.round}`)
-      const homeId = resolver.resolve(m.home, ctx.phaseId!)
-      const awayId = resolver.resolve(m.away, ctx.phaseId!)
+      const homeId = resolver.resolve(m.home, ctx.phaseId!, ctx.competitionId)
+      const awayId = resolver.resolve(m.away, ctx.phaseId!, ctx.competitionId)
       const byPairing = mdId && homeId && awayId
         ? existingByPairing.get(`${mdId}|${homeId}|${awayId}`)
         : undefined
@@ -2313,7 +2365,7 @@ app.post('/fftt/games-preview', async (c) => {
         if (storedDate && storedDate !== wouldWrite) dateMismatches++
       } else newGames++
       for (const side of [m.home, m.away]) {
-        if (resolver.resolve(side, ctx.phaseId!)) continue
+        if (resolver.resolve(side, ctx.phaseId!, ctx.competitionId)) continue
         groupNewTeams.add(`${side.clubIdentifier}|${side.teamName}`)
         newTeamKeys.add(`${side.clubIdentifier}|${side.teamName}|${ctx.phaseId}`)
         if (side.clubIdentifier && !resolver.clubByAffiliation.has(side.clubIdentifier)) {
@@ -2330,7 +2382,7 @@ app.post('/fftt/games-preview', async (c) => {
     if (!onlyTeamId) {
       const sourceRounds = ffttSourceRounds(
         ctx.matches,
-        (side) => resolver.resolve(side, ctx.phaseId!),
+        (side) => resolver.resolve(side, ctx.phaseId!, ctx.competitionId),
         (round) => matchDayIdByKey.get(`${ctx.groupId}|${round}`),
       )
       obsolete = obsoleteGames(existingByGroup.get(ctx.groupId) ?? [], sourceRounds)
@@ -2402,7 +2454,7 @@ app.post('/games/import', async (c) => {
 
   const [clubRows, teamRows, mdRows, gameRows] = await Promise.all([
     db.prepare('SELECT id, affiliation_number FROM clubs').all(),
-    db.prepare('SELECT id, club_id, phase_id, number, default_day FROM teams').all(),
+    db.prepare(TEAMS_WITH_COMPETITION_SQL).all(),
     db.prepare('SELECT id, group_id, number, date FROM match_days').all(),
     db.prepare('SELECT id, match_day_id, home_team_id, away_team_id, date, game_id, source FROM games').all(),
   ])
@@ -2487,14 +2539,17 @@ app.post('/games/import', async (c) => {
     // recursive one with the wrong arguments. It returned null, and every
     // opponent team was inserted with a NULL id (#284).
     const resolveOrCreateTeam = (side: FfttMatchTeam): string | null => {
-      const existing = resolver.resolve(side, ctx.phaseId!)
+      const existing = resolver.resolve(side, ctx.phaseId!, ctx.competitionId)
       if (existing) return existing
       const clubId = clubIdFor(side)
       if (!clubId || side.teamNumber === null) return null
       // Derived from (club, phase, number) (#282), which is phase-scoped by
       // construction — the old "suffix the FFTT id when it's taken" hack is
-      // gone. The FFTT team id lives in team_id.
-      const id = teamIdFor(clubId, ctx.phaseId!, side.teamNumber)
+      // gone. The FFTT team id lives in team_id. Another championship's team
+      // of that number already holding the id, this one takes the next (#855).
+      const id = freeTeamId(
+        (taken) => resolver.teamIds.has(taken), clubId, ctx.phaseId!, side.teamNumber, ctx.competitionId ?? side.teamId,
+      )
       // Belt and braces (#284): never queue a team without an id. The bug this
       // guards against pushed 84 NULL-id rows into production before anyone
       // noticed, because the caller only checks the RETURN value.
@@ -2504,7 +2559,7 @@ app.post('/games/import', async (c) => {
         groupId: group.id, gameLocationId: '',
         defaultDay: '', defaultTime: '', captainId: '', playerIds: [], isArchived: false,
       })
-      resolver.register(id, clubId, side.teamNumber, ctx.phaseId!, side.teamId, '')
+      resolver.register(id, clubId, side.teamNumber, ctx.phaseId!, side.teamId, '', ctx.competitionId)
       if (!group.teamIds.includes(id)) group.teamIds.push(id)
       touchedGroups.set(group.id, group)
       return id
@@ -2529,7 +2584,7 @@ app.post('/games/import', async (c) => {
           // back to it. Writing m.date raw here undid the shift the creating
           // import had already applied — a second run put every home fixture
           // back on the Sunday.
-          const at = homeGameDate(m.date, resolver.defaultDayOf(resolver.resolve(m.home, ctx.phaseId!) ?? ''))
+          const at = homeGameDate(m.date, resolver.defaultDayOf(resolver.resolve(m.home, ctx.phaseId!, ctx.competitionId) ?? ''))
           if (existingGameDateById.get(m.id) !== at) {
             updatedGames.push({ id: m.id, date: at })
             touchedMatchDayIds.add(md.id as string)
@@ -2588,7 +2643,7 @@ app.post('/games/import', async (c) => {
     if (removeObsolete) {
       const sourceRounds = ffttSourceRounds(
         ctx.matches,
-        (side) => resolver.resolve(side, ctx.phaseId!),
+        (side) => resolver.resolve(side, ctx.phaseId!, ctx.competitionId),
         (round) => matchDayByKey.get(`${ctx.groupId}|${round}`)?.id as string | undefined,
       )
       const groupGames = existingByGroup.get(ctx.groupId) ?? []
@@ -2896,10 +2951,10 @@ app.post('/schedule-documents/import', async (c) => {
   const [seasonRows, phaseRows, divisionRows, groupRows, clubRows, teamRows, mdRows, gameRows] = await Promise.all([
     db.prepare('SELECT id, display_name FROM seasons').all(),
     db.prepare('SELECT id, season_id, name, display_name, status FROM phases').all(),
-    db.prepare('SELECT id, phase_id, display_name, rank, players_per_game FROM divisions').all(),
+    db.prepare('SELECT id, phase_id, display_name, rank, players_per_game, competition_id FROM divisions').all(),
     db.prepare('SELECT id, division_id, number, team_ids FROM groups').all(),
     db.prepare('SELECT id, affiliation_number FROM clubs').all(),
-    db.prepare('SELECT id, club_id, phase_id, number, default_day FROM teams').all(),
+    db.prepare(TEAMS_WITH_COMPETITION_SQL).all(),
     db.prepare('SELECT id, group_id, number, date FROM match_days').all(),
     db.prepare('SELECT id, match_day_id, home_team_id, away_team_id, date, time, source FROM games').all(),
   ])
@@ -2907,6 +2962,8 @@ app.post('/schedule-documents/import', async (c) => {
   const seasonById = new Map(seasonRows.results.map((s) => [s.id as string, s]))
   const phaseExists = new Set(phaseRows.results.map((p) => p.id as string))
   const divisionExists = new Set(divisionRows.results.map((d) => d.id as string))
+  /** The championship each division is filed under: its teams' numbering (#855). */
+  const competitionOfDivisionId = new Map(divisionRows.results.map((d) => [d.id as string, (d.competition_id as string | null) ?? null]))
   const divisionMaxRankByPhase = new Map<string, number>()
   for (const d of divisionRows.results) {
     const k = d.phase_id as string
@@ -3048,13 +3105,15 @@ app.post('/schedule-documents/import', async (c) => {
         teamId: `doc-${t.affiliationNumber}-${t.number}`, teamName: t.name,
         teamNumber: t.number, clubIdentifier: t.affiliationNumber, clubName: t.name,
       }
-      let teamId = resolver.resolve(side, phaseId)
+      const competitionId = competitionOfDivisionId.get(divisionId) ?? null
+      let teamId = resolver.resolve(side, phaseId, competitionId)
       if (!teamId) {
         const clubId = clubIdFor(t.name, t.affiliationNumber)
         // Derived (#282): the PDF path and the FFTT path now land on the same
         // id for the same team, instead of doc-* alongside the FFTT id. No
-        // FFTT team id is available here, so team_id stays NULL.
-        teamId = teamIdFor(clubId, phaseId, t.number)
+        // FFTT team id is available here, so team_id stays NULL. Followed by
+        // the championship when another one's team holds that id (#855).
+        teamId = freeTeamId((id) => resolver.teamIds.has(id), clubId, phaseId, t.number, competitionId ?? side.teamId)
         createdTeams.push({
           id: teamId, clubId, phaseId, number: t.number, groupId,
           // The roster states this club's playing day and time (#294), which
@@ -3063,7 +3122,7 @@ app.post('/schedule-documents/import', async (c) => {
           gameLocationId: '', defaultDay: t.day, defaultTime: t.time,
           captainId: '', playerIds: [], isArchived: false,
         })
-        resolver.register(teamId, clubId, t.number, phaseId, side.teamId, t.day)
+        resolver.register(teamId, clubId, t.number, phaseId, side.teamId, t.day, competitionId)
       } else if (t.day || t.time) {
         // Already known, but possibly without a playing day — adopt the
         // document's rather than leave the team blank. Never overwrite a day
@@ -3511,13 +3570,24 @@ app.post('/federation-schedules/import', async (c) => {
       for (const sd of [m.home, m.away]) sides.set(`${sd.club}|${sd.number}`, { clubId: clubIdOf.get(sd.club)!, number: sd.number, name: sd.club })
     }
   }
-  const existingTeams = await db.prepare('SELECT id, club_id, number, group_id FROM teams WHERE phase_id = ?')
-    .bind(input.phaseId).all<{ id: string; club_id: string; number: number; group_id: string }>()
+  // Within the calendar's competition: a club numbers its teams per
+  // championship (#855).
+  const existingTeams = await db.prepare(
+    `SELECT t.id, t.club_id, t.number, t.group_id, d.competition_id AS competitionId
+       FROM teams t LEFT JOIN groups g ON g.id = t.group_id LEFT JOIN divisions d ON d.id = g.division_id
+      WHERE t.phase_id = ?`,
+  ).bind(input.phaseId).all<{ id: string; club_id: string; number: number; group_id: string; competitionId: string | null }>()
+  const phaseTeamIds = new Set(existingTeams.results.map((t) => t.id))
   const teamIdOf = new Map<string, string>()
   let createdTeams = 0
   for (const [k, sd] of sides) {
-    const existing = existingTeams.results.find((t) => t.club_id === sd.clubId && t.number === sd.number)
-    const id = existing?.id ?? teamIdFor(sd.clubId, input.phaseId, sd.number)
+    const existing = pickByCompetition(
+      existingTeams.results.filter((t) => t.club_id === sd.clubId && t.number === sd.number),
+      input.competitionId,
+    )
+    const id = existing?.id
+      ?? freeTeamId((taken) => phaseTeamIds.has(taken), sd.clubId, input.phaseId, sd.number, input.competitionId)
+    phaseTeamIds.add(id)
     teamIdOf.set(k, id)
     teamIds.add(id)
     if (!existing) {
@@ -3829,14 +3899,25 @@ async function mirrorReturnLeg(db: D1Database, groupId: string): Promise<MirrorR
       captain_id: string; player_ids: string; color: string | null; whatsapp_link: string | null
     }>()).results
     : []
-  const phase2Teams = await db.prepare('SELECT id, club_id, number FROM teams WHERE phase_id = ?')
-    .bind(next.id).all<{ id: string; club_id: string; number: number }>()
+  // Within the division's competition: a club numbers its teams per
+  // championship (#855).
+  const phase2Teams = await db.prepare(
+    `SELECT t.id, t.club_id, t.number, d.competition_id AS competitionId
+       FROM teams t LEFT JOIN groups g ON g.id = t.group_id LEFT JOIN divisions d ON d.id = g.division_id
+      WHERE t.phase_id = ?`,
+  ).bind(next.id).all<{ id: string; club_id: string; number: number; competitionId: string | null }>()
+  const phase2Ids = new Set(phase2Teams.results.map((t) => t.id))
   const teamOf = new Map<string, string>()
   const team2Ids = new Set(existingGroup ? jsonParseIds(existingGroup.team_ids) : [])
   let createdTeams = 0
   for (const t of sourceTeams) {
-    const existing = phase2Teams.results.find((p) => p.club_id === t.club_id && p.number === t.number)
-    const id = existing?.id ?? teamIdFor(t.club_id, next.id, t.number)
+    const existing = pickByCompetition(
+      phase2Teams.results.filter((p) => p.club_id === t.club_id && p.number === t.number),
+      division.competition_id,
+    )
+    const id = existing?.id
+      ?? freeTeamId((taken) => phase2Ids.has(taken), t.club_id, next.id, t.number, division.competition_id)
+    phase2Ids.add(id)
     teamOf.set(t.id, id)
     team2Ids.add(id)
     if (existing) continue

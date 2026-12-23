@@ -26,6 +26,7 @@ import {
   FFTT_FEDERATION_ID, clubIsIn, divisionsOfFederation, federationChoices, federationOfDivision,
 } from '@/lib/federations'
 import { poolLabel, poolTitle } from '@/lib/poolLabel'
+import { compareTeamsByCompetition, pickByCompetition, teamCompetitionId, teamCompetitionTag } from '@/lib/teamCompetition'
 import { competitionGroupOf, competitionOfDivision, eligiblePlayers } from '@/lib/competitionEligibility'
 import { activeSeasonId } from '@/lib/season'
 import { withSeasonCategory } from '@/lib/seasonCategories'
@@ -111,8 +112,8 @@ export function TeamsPage() {
   const [calendarOpen, setCalendarOpen] = useState(false)
 
   const teams = useMemo(
-    () => teamsInScope.filter((t) => t.phaseId === phase?.id).sort((a, b) => a.number - b.number),
-    [teamsInScope, phase],
+    () => teamsInScope.filter((t) => t.phaseId === phase?.id).sort(compareTeamsByCompetition(divisions, competitions)),
+    [teamsInScope, phase, divisions, competitions],
   )
 
   const clubsForSelect =
@@ -217,6 +218,20 @@ export function TeamsPage() {
         eligibilitySeasonId,
       )
     : []
+
+  /**
+   * The club already has a team of this number in this phase and this
+   * championship. Another championship's team of the same number is no clash:
+   * a club numbers its youth teams 1, 2, 3 beside its senior ones (#855).
+   */
+  const numberClash = useMemo(() => {
+    if (!form.clubId || !form.phaseId) return false
+    const competitionId = divisions.find((d) => d.id === form.divisionId)?.competitionId ?? null
+    const same = allTeams
+      .filter((t) => t.id !== editing?.id && t.clubId === form.clubId && t.phaseId === form.phaseId && t.number === form.number)
+      .map((t) => ({ ...t, competitionId: teamCompetitionId(t, divisions) }))
+    return !!pickByCompetition(same, competitionId)
+  }, [allTeams, divisions, form.clubId, form.phaseId, form.divisionId, form.number, editing?.id])
 
   /** Player IDs already assigned to another team in the same phase (excluding current team). */
   const playerIdsInOtherTeams = useMemo(() => {
@@ -346,6 +361,7 @@ export function TeamsPage() {
         : form.playerIds[0] ?? ''
 
   const handleSave = async () => {
+    if (numberClash) return
     if (editing) {
       // Changing poule is a move, and it costs the fixtures of the poule left
       // behind (#422) — asked before anything is saved, never slipped in as a
@@ -523,6 +539,8 @@ export function TeamsPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {teams.map((team) => {
             const division = divisions.find((d) => d.id === team.divisionId)
+            // A club with youth and senior teams numbers each from 1 (#855).
+            const competitionTag = teamCompetitionTag(team, teams, divisions, competitions)
             return (
               <div
                 key={team.id}
@@ -542,7 +560,7 @@ export function TeamsPage() {
                       </p>
                       {division && (
                         <p className="truncate text-xs font-medium text-slate-500">
-                          {division.displayName}{poolLabel(team, groups, { divisions, competitions }) ? ` · ${poolLabel(team, groups, { divisions, competitions })}` : ''}
+                          {competitionTag ? `${competitionTag} · ` : ''}{division.displayName}{poolLabel(team, groups, { divisions, competitions }) ? ` · ${poolLabel(team, groups, { divisions, competitions })}` : ''}
                         </p>
                       )}
                       {team.isArchived && (
@@ -661,8 +679,14 @@ export function TeamsPage() {
                     min={1}
                     value={form.number}
                     onChange={(e) => setForm((f) => ({ ...f, number: Number(e.target.value) || 1 }))}
+                    aria-describedby={numberClash ? 'team-number-clash' : undefined}
                     className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
                   />
+                  {numberClash && (
+                    <p id="team-number-clash" className="mt-1 text-xs text-red-600">
+                      Le club a déjà une équipe {form.number} dans ce championnat pour cette phase.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label htmlFor="team-color" className="block text-sm font-medium text-slate-700">Couleur</label>
@@ -950,6 +974,7 @@ export function TeamsPage() {
                   // A team always belongs to a poule: picking a division
                   // without one leaves the move half-stated (#422).
                   !form.groupId ||
+                  numberClash ||
                   (creating &&
                   (!form.clubId ||
                     !form.phaseId ||

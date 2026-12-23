@@ -121,8 +121,8 @@ export function MatchDetail({
   // the same param to decide which section stays lit, and the two must agree.
   const axis = gameAxisFromParam(from)
   const neighbours = useMemo(
-    () => gameNeighbours({ gameId: id, teamId }, axis, { teams, games, matchDays, phases }),
-    [id, teamId, axis, teams, games, matchDays, phases],
+    () => gameNeighbours({ gameId: id, teamId }, axis, { teams, games, matchDays, phases, divisions }),
+    [id, teamId, axis, teams, games, matchDays, phases, divisions],
   )
 
   // In place, never pushed: back has to return to the list this match came

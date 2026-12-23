@@ -1,5 +1,6 @@
 import type { Division, Phase, Team } from '@/types'
 import { federationOfPhase } from '@/lib/federations'
+import { sameCompetition, teamCompetitionId } from '@/lib/teamCompetition'
 
 /**
  * Phase retour (#649) — what the screens need to offer preparing one. The
@@ -36,5 +37,9 @@ export function returnLegToPrepare(
   if (division?.secondPhase !== 'return_leg') return false
   const next = nextPhaseOf(ctx.phases, ctx.phases.find((p) => p.id === team.phaseId))
   if (!next) return false
-  return !ctx.teams.some((t) => t.phaseId === next.id && t.clubId === team.clubId && t.number === team.number)
+  // Its number in its own championship (#855): a youth team 1 already in
+  // phase 2 is not this team's return leg.
+  const competitionId = division.competitionId ?? null
+  return !ctx.teams.some((t) => t.phaseId === next.id && t.clubId === team.clubId && t.number === team.number
+    && sameCompetition(competitionId, teamCompetitionId(t, ctx.divisions)))
 }

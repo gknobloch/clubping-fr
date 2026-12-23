@@ -43,11 +43,11 @@ export function TeamDetailPage() {
   const ordered = useMemo(
     () =>
       baseTeam
-        ? teamPhaseEntries(baseTeam, teams, phases, matchDays, games).sort((a, b) =>
+        ? teamPhaseEntries(baseTeam, teams, phases, matchDays, games, { divisions }).sort((a, b) =>
             a.label.localeCompare(b.label),
           )
         : [],
-    [baseTeam, teams, phases, matchDays, games],
+    [baseTeam, teams, phases, matchDays, games, divisions],
   )
 
   // Default: the linked team's own phase, else the active one, else the most
@@ -77,9 +77,10 @@ export function TeamDetailPage() {
             teams,
             games,
             matchDays,
+            divisions,
           })
         : EMPTY_PHASE_GRID,
-    [team, games_, players, gameAvailabilities, gameSelections, teams, games, matchDays],
+    [team, games_, players, gameAvailabilities, gameSelections, teams, games, matchDays, divisions],
   )
   const phaseColumns = useMemo(() => phaseAvailabilityColumns(games_), [games_])
   // Members the federation has not listed a licence for this season (#488):
