@@ -5,8 +5,8 @@ import { ModalShell } from '@/components/ModalShell'
 import { BASE_BUTTON_CLASS, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { AwayIcon, DownloadIcon, EditIcon, HomeIcon, PlusIcon } from '@/components/icons'
 import {
-  formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
-  scoreFitsTotal, type GameOutcome, type GameScore,
+  forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  scoreFitsTotal, spokenScore, type GameOutcome, type GameScore,
 } from '@/lib/gameScore'
 import { fetchGameScore, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch } from '@/lib/poolResults'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@/lib/outcomeGlyphs'
@@ -58,6 +58,7 @@ export function ScoreLine({ score, side, large = false, onEdit }: {
         <span className="font-semibold tabular-nums text-slate-800">
           <span className="sr-only">Résultat </span>
           {formatScore(score)}
+          {score.forfeit && <span className="sr-only"> (forfait)</span>}
         </span>
       </span>
     )
@@ -70,6 +71,7 @@ export function ScoreLine({ score, side, large = false, onEdit }: {
         <span className="sr-only">Résultat </span>
         {formatScore(score)}
       </span>
+      {score.forfeit && <span className="text-sm text-slate-600">Forfait</span>}
       {onEdit && <EditIcon className="h-4 w-4 text-slate-500" />}
     </>
   )
@@ -80,7 +82,7 @@ export function ScoreLine({ score, side, large = false, onEdit }: {
       className={`${className} hover:brightness-[0.98]`}
       style={{ backgroundColor: soft, borderColor: tint }}
       onClick={onEdit}
-      aria-label={`${OUTCOME_LABELS[outcome]}, ${formatScore(score)} — modifier le résultat`}
+      aria-label={`${OUTCOME_LABELS[outcome]}, ${spokenScore(score)} — modifier le résultat`}
     >
       {body}
     </button>
@@ -155,7 +157,8 @@ const FIELD_CLASS =
  * the division's (#801) — 10, 14 or 20 games for three, four or six players —
  * so leaving one field fills in the other (3 → 11), whichever was typed last,
  * and saving straight from a field does the same. A score the total cannot
- * hold is refused, and said.
+ * hold is refused, and said. Nothing for one side may be a forfeit (#858):
+ * the dialog then asks, since the standings give it no point.
  *
  * Where a poule's results are published, « Récupérer depuis la FFTT » (#804)
  * or « … depuis l'AGR » (#831) fills both fields with the published score;
@@ -175,6 +178,7 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   const [home, setHome] = useState(score ? String(score.home) : '')
   const [away, setAway] = useState(score ? String(score.away) : '')
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
+  const [forfeited, setForfeited] = useState(!!score?.forfeit)
   const [refused, setRefused] = useState(false)
   const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
   const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
@@ -210,20 +214,21 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
+      setForfeited(!!result.score.forfeit)
     }
     setFetched(result)
   }
 
+  const typed = h !== null && a !== null ? { home: h, away: a } : null
+  const pair = typed && scoreFitsTotal(typed, total) ? typed : lastEdited ? deduced(lastEdited) : null
+  const forfeitSide = forfeitSideOf(pair)
+
   const save = () => {
-    const typed = h !== null && a !== null ? { home: h, away: a } : null
-    const pair = typed && scoreFitsTotal(typed, total)
-      ? typed
-      : lastEdited ? deduced(lastEdited) : null
     if (!pair) {
       setRefused(true)
       return
     }
-    setGameScore(game.id, pair)
+    setGameScore(game.id, forfeited && forfeitSide ? { ...pair, forfeit: forfeitSide } : pair)
     onClose()
   }
 
@@ -271,6 +276,7 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
                   onChange={(e) => {
                     row.set(e.target.value.replace(/\D/g, ''))
                     setLastEdited(row.side)
+                    setForfeited(false)
                     setRefused(false)
                   }}
                   onBlur={() => deduce(row.side)}
@@ -280,6 +286,16 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
             )
           })}
         </div>
+
+        {forfeitSide && (
+          <label className="mt-2 flex min-h-11 items-center gap-2.5 text-sm text-slate-700">
+            <input
+              type="checkbox" checked={forfeited} onChange={(e) => setForfeited(e.target.checked)}
+              className="h-5 w-5 rounded border-slate-300 text-accent-600 focus:ring-accent-500"
+            />
+            Forfait de {nameOf(forfeitSide === 'home' ? game.homeTeamId : game.awayTeamId)}
+          </label>
+        )}
 
         {published && (
           <div className="mt-3">

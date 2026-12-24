@@ -3,15 +3,15 @@
 import type { Competition, Division, Game, Group, MatchDay, Team } from '../types'
 import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID, federationOfDivision } from './federations'
 import { isAgrResultsGroup } from './agrResults'
+import type { GameScore } from './gameScore'
 
 // ---------------------------------------------------------------------------
 // A poule's standings, computed from the scores we hold (#806) — not read from
 // the FFTT, so they say exactly what the app knows, and a result typed at the
 // table counts the minute it is saved.
 //
-// FFTT points (règlements sportifs, I.201): a win 3, a draw 2, a loss 1 (a
-// forfeit 0, which a score alone does not say: the FFTT publishes it as a
-// score the division's total cannot hold, and #804 never writes that one).
+// FFTT points (règlements sportifs, I.201): a win 3, a draw 2, a loss 1, a
+// forfeit 0.
 //
 // Ties follow I.202.2, « cas où toutes les parties sont jouées » — every
 // poule here: a score holds the division's whole total (#801). First the
@@ -32,12 +32,15 @@ import { isAgrResultsGroup } from './agrResults'
 // 2, 7-7 is 3 each — and ties are broken (art. 80) by the parties won over
 // the whole poule, then by the parties won in the games between the tied
 // teams, then by the points of those games; manches and points de manche, its
-// last two, are not in a score either. Its Haut-Rhin poules only, whose
-// results can be imported (`isAgrResultsGroup`): elsewhere a poule holds only
-// what its own clubs typed, and standings would read as complete.
+// last two, are not in a score either. Only where its results can be imported
+// (`isAgrResultsGroup`): elsewhere a poule holds only what its own clubs
+// typed, and standings would read as complete.
 //
-// Neither publishes a forfeit as a score its division's total holds, so a
-// forfeit's points (0 to the side at fault, 5 at the AGR) are not counted.
+// A forfeit (#858) is a match played whose loser takes no point at all, and
+// whose winner takes the best win's, with every party of it: the AGR's own
+// standings say so (« 14 - F », 5 and 0). The score alone would give the side
+// at fault the point of a defeat, so the game says which side it is
+// (`Game.forfeit`).
 // ---------------------------------------------------------------------------
 
 export const FFTT_MATCH_POINTS = { win: 3, draw: 2, loss: 1 } as const
@@ -61,8 +64,8 @@ export function agrMatchPoints(own: number, other: number): number {
 /** What a standings table says its points are, under it. */
 export function standingsPointsNote(federationId: string): string {
   return federationId === AGR_FEDERATION_ID
-    ? 'Victoire 5 ou 4 points, nul 3, défaite 2 ou 1, selon l’écart.'
-    : 'Victoire 3 points, nul 2, défaite 1.'
+    ? 'Victoire 5 ou 4 points, nul 3, défaite 2 ou 1, selon l’écart ; forfait 0.'
+    : 'Victoire 3 points, nul 2, défaite 1, forfait 0.'
 }
 
 export interface StandingRow {
@@ -88,7 +91,7 @@ export interface PoolStandings {
 interface StandingData {
   groups: Pick<Group, 'id' | 'teamIds'>[]
   matchDays: Pick<MatchDay, 'id' | 'groupId' | 'date'>[]
-  games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'date'>[]
+  games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'forfeit' | 'date'>[]
 }
 
 type StandingsContext = {
@@ -98,7 +101,7 @@ type StandingsContext = {
 
 /**
  * Whose rules a poule's standings follow — its division's federation — or
- * null when it gets none: an FFTT poule, or an AGR one of the Haut-Rhin.
+ * null when it gets none: an FFTT poule, or an AGR one its site publishes.
  */
 export function standingsFederationOf(group: Pick<Group, 'divisionId'> | undefined, data: StandingsContext): string | null {
   if (!group) return null
@@ -128,7 +131,7 @@ export function teamsWithStandings<T extends Pick<Team, 'number' | 'groupId' | '
     .sort((a, b) => a.number - b.number)
 }
 
-type Scored = { home: string; away: string; hs: number; as: number }
+type Scored = { home: string; away: string; hs: number; as: number; forfeit?: GameScore['forfeit'] }
 type Tallied = Omit<StandingRow, 'rank'>
 
 /**
@@ -138,6 +141,8 @@ type Tallied = Omit<StandingRow, 'rank'>
  */
 interface Rules {
   points: (own: number, other: number) => number
+  /** What beating a side that forfeited gives; the side itself takes none. */
+  forfeitWin: number
   overall: (a: Tallied, b: Tallied) => number
   meetings: (a: Tallied, b: Tallied) => number
 }
@@ -149,6 +154,7 @@ function compareQuotient(aFor: number, aAgainst: number, bFor: number, bAgainst:
 }
 
 const FFTT_RULES: Rules = {
+  forfeitWin: FFTT_MATCH_POINTS.win,
   points: (own, other) => own > other ? FFTT_MATCH_POINTS.win : own === other ? FFTT_MATCH_POINTS.draw : FFTT_MATCH_POINTS.loss,
   // I.202.2: the parties quotient over the whole poule…
   overall: (a, b) => compareQuotient(a.partiesFor, a.partiesAgainst, b.partiesFor, b.partiesAgainst),
@@ -158,6 +164,7 @@ const FFTT_RULES: Rules = {
 
 const AGR_RULES: Rules = {
   points: agrMatchPoints,
+  forfeitWin: 5,
   // Art. 80 a: the parties won over the whole poule…
   overall: (a, b) => b.partiesFor - a.partiesFor,
   // …b: the parties won in the games between them, c: the points of those games.
@@ -171,12 +178,12 @@ function tally(teamIds: string[], scored: Scored[], rules: Rules): Map<string, T
   for (const g of scored) {
     const home = rows.get(g.home)
     const away = rows.get(g.away)
-    for (const [row, mine, theirs] of [[home, g.hs, g.as], [away, g.as, g.hs]] as const) {
+    for (const [row, side, mine, theirs] of [[home, 'home', g.hs, g.as], [away, 'away', g.as, g.hs]] as const) {
       if (!row) continue
       row.played += 1
       row.partiesFor += mine
       row.partiesAgainst += theirs
-      row.points += rules.points(mine, theirs)
+      row.points += !g.forfeit ? rules.points(mine, theirs) : g.forfeit === side ? 0 : rules.forfeitWin
       if (mine > theirs) row.won += 1
       else if (mine === theirs) row.drawn += 1
       else row.lost += 1
@@ -246,7 +253,7 @@ export function poolStandings(
   const fixtures = data.games.filter((g) => days.has(g.matchDayId))
   const scored: Scored[] = fixtures
     .filter((g) => g.homeScore != null && g.awayScore != null)
-    .map((g) => ({ home: g.homeTeamId, away: g.awayTeamId, hs: g.homeScore!, as: g.awayScore! }))
+    .map((g) => ({ home: g.homeTeamId, away: g.awayTeamId, hs: g.homeScore!, as: g.awayScore!, forfeit: g.forfeit }))
   const missing = fixtures.filter((g) => {
     if (g.homeScore != null && g.awayScore != null) return false
     const date = g.date ?? days.get(g.matchDayId)?.date

@@ -120,6 +120,10 @@ export interface DivisionRow {
   second_phase: string | null
   /** 0073 (#692): the organisation that runs it — an FFTT league or committee, the AGR's Haut-Rhin. */
   organization_id?: string | null
+  /** 0083 (#858): the AGR's sector, by its site's code. */
+  sector?: string | null
+  /** 0083 (#858): the parties of a match, where the players do not say it. */
+  score_total?: number | null
 }
 
 export interface CompetitionRow {
@@ -275,6 +279,8 @@ export interface GameRow {
   /** The result's points (#793); both null until entered. */
   home_score: number | null
   away_score: number | null
+  /** 0083 (#858): the side that forfeited; null for a match played. */
+  forfeit?: string | null
 }
 
 export interface GameAvailabilityRow {

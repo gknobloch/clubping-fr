@@ -1,4 +1,4 @@
-// Who played an AGR rencontre, from the Haut-Rhin's own match sheet (#846) —
+// Who played an AGR rencontre, from the AGR's own match sheet (#846) —
 // the AGR's twin of the FFTT's sheets (#807, #844). Shared by the web
 // (@/lib/agrGameSheet), the app (@shared/lib/agrGameSheet) and the API, which
 // relays it for the web; no DOM.
@@ -27,9 +27,10 @@
 // FFTT's code it shares (which does).
 
 import { FIELD_PATTERNS, FORM_FIELDS, agrTeamName, cellText, cells, decodeEntities, type AgrPoolRef, type AgrTeamName } from './agrResults'
+import { agrSiteUrl, type AgrSite } from './agrSites'
 import type { FfttGameSheet, SheetGame, SheetPlayer } from './gameSheetTypes'
 
-export const AGR_68_CONSULTATION_URL = 'https://agr-tt.fr/agrtt68/AGR/RESULTATS/RESULTATS-Championnat_consultation.php'
+export const agrConsultationUrl = (site: AgrSite): string => agrSiteUrl(site, 'RESULTATS/RESULTATS-Championnat_consultation.php')
 
 // ---------------------------------------------------------------------------
 // The menu
@@ -187,7 +188,7 @@ export function parseAgrGameSheet(html: string): FfttGameSheet | null {
  * The consultation menu for `null`, a rencontre's sheet for its selection —
  * `''` when the AGR has no sheet for it, `null` when it did not answer.
  */
-export type AgrSheetFetch = (ref: AgrSheetRef | null) => Promise<string | null>
+export type AgrSheetFetch = (ref: AgrSheetRef | null, site: AgrSite) => Promise<string | null>
 
 /**
  * Fetch from the site directly — the app's way, and the API's when it relays
@@ -196,12 +197,14 @@ export type AgrSheetFetch = (ref: AgrSheetRef | null) => Promise<string | null>
  */
 export async function fetchAgrSheetDirect(
   ref: AgrSheetRef | null,
+  site: AgrSite,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 15000,
 ): Promise<string | null> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
-  const post = (body: string) => fetchImpl(AGR_68_CONSULTATION_URL, {
+  const url = agrConsultationUrl(site)
+  const post = (body: string) => fetchImpl(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
@@ -209,7 +212,7 @@ export async function fetchAgrSheetDirect(
   })
   try {
     if (!ref) {
-      const res = await fetchImpl(AGR_68_CONSULTATION_URL, { signal: controller.signal })
+      const res = await fetchImpl(url, { signal: controller.signal })
       return res.ok ? await res.text() : null
     }
     const selected = await post(agrSheetSelectionBody(ref))

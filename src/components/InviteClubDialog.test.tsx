@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { agr67Page } from '@/lib/__fixtures__/agrBasRhin'
 import { agrPage } from '@/lib/__fixtures__/agrDirectory'
 import type { Club } from '@/types'
 import { InviteClubDialog } from './InviteClubDialog'
@@ -59,7 +60,7 @@ describe('InviteClubDialog', () => {
   })
 
   it('finds a club in the AGR’s directory, and proposes its correspondent’s addresses (#857)', async () => {
-    api.agr.mockImplementation(async (ref: { page: string }) => agrPage(ref))
+    api.agr.mockImplementation(async (ref: { page: string }, site: string) => (site === '67' ? agr67Page(ref) : agrPage(ref)))
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'landser{Enter}')
@@ -70,6 +71,19 @@ describe('InviteClubDialog', () => {
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
       clubName: 'Landser ASL', agrNumber: '680036', agrName: 'LANDSER ASL', organizationId: 'agr-68', ffttNumber: '',
       venue: { label: 'Salle Communale', street: 'Rue du Stade', postalCode: '', city: 'Landser' },
+    })
+  })
+
+  it('finds a club of the Bas-Rhin on its own site (#858)', async () => {
+    api.agr.mockImplementation(async (ref: { page: string }, site: string) => (site === '67' ? agr67Page(ref) : agrPage(ref)))
+    const user = userEvent.setup()
+    render(<InviteClubDialog onClose={() => {}} />)
+    await user.type(screen.getByLabelText('Rechercher un club'), 'rohrwiller{Enter}')
+    await user.click(await screen.findByRole('button', { name: /Rohrwiller AS.*AGR 670904/ }))
+    expect(await screen.findByText('Adresse publiée par l’AGR : Léo Morel.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
+      agrNumber: '670904', organizationId: 'agr-67', emails: ['leo.morel@example.fr'], venue: { city: 'Rohrwiller' },
     })
   })
 

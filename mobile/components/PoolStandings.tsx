@@ -48,7 +48,7 @@ type Import =
  * played and parties; the team on screen stands out, and the poule's
  * federation counts (#831). V / N / D join them once the card is wide enough
  * (`STANDINGS_RECORD_MIN_WIDTH`) — a phone turned sideways, a tablet. Says how many played fixtures still lack a score,
- * and offers to fetch them from their source — the FFTT, the AGR's Haut-Rhin
+ * and offers to fetch them from their source — the FFTT, the AGR's
  * — to whoever runs a team of the poule (`mayImportPoolResults`).
  *
  * A blank fills; a score entered otherwise is shown — ours struck through,

@@ -319,7 +319,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : 
 
 /**
  * Fills the clubs the imports created bare with the hall their federation
- * publishes (#613) — the FFTT, or the AGR's Haut-Rhin (#857). The imports do it themselves for what they create from now
+ * publishes (#613) — the FFTT, or the AGR (#857). The imports do it themselves for what they create from now
  * on; this is for the clubs created before, and for any FFTT did not answer
  * the first time. It only ever fills a blank, so running it twice is harmless.
  *

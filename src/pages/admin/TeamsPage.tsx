@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { divisionTitle } from '@/lib/agrSites'
 import { Link } from 'react-router-dom'
 import type { Club, Team } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
@@ -568,7 +569,7 @@ export function TeamsPage() {
                       </p>
                       {division && (
                         <p className="truncate text-xs font-medium text-slate-500">
-                          {competitionTag ? `${competitionTag} · ` : ''}{division.displayName}{poolLabel(team, groups, { divisions, competitions }) ? ` · ${poolLabel(team, groups, { divisions, competitions })}` : ''}
+                          {competitionTag ? `${competitionTag} · ` : ''}{divisionTitle(division)}{poolLabel(team, groups, { divisions, competitions }) ? ` · ${poolLabel(team, groups, { divisions, competitions })}` : ''}
                         </p>
                       )}
                       {team.isArchived && (
@@ -764,7 +765,7 @@ export function TeamsPage() {
                     className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
                   >
                     {divisionsInPhase.map((d) => (
-                      <option key={d.id} value={d.id}>{d.displayName}</option>
+                      <option key={d.id} value={d.id}>{divisionTitle(d)}</option>
                     ))}
                   </select>
                 </div>

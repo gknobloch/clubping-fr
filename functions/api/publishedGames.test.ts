@@ -44,7 +44,8 @@ async function world(federation: 'fftt' | 'agr' = 'fftt', organizationId: string
   const games = () => d1.rows<{ id: string; match_day_id: string; home_team_id: string; date: string | null; game_id: string | null; source: string | null; home_score: number | null; away_score: number | null }>(
     'SELECT id, match_day_id, home_team_id, date, game_id, source, home_score, away_score FROM games ORDER BY id')
   const matchDays = () => d1.rows<{ id: string; number: number; date: string }>('SELECT id, number, date FROM match_days ORDER BY number')
-  return { post, games, matchDays }
+  const forfeits = () => d1.rows<{ id: string; forfeit: string }>('SELECT id, forfeit FROM games WHERE forfeit IS NOT NULL')
+  return { post, games, matchDays, forfeits }
 }
 
 const kembsIllzach = { round: 1, homeTeamId: 't2', awayTeamId: 't3', date: '2026-09-20', sourceGameId: '6490009', score: { home: 9, away: 5 } }
@@ -100,10 +101,19 @@ describe('POST /groups/:id/published-games (#840), on a migrated D1', () => {
     expect(w.games()).toHaveLength(1)
   })
 
-  it('only where the poule’s results are published: the AGR’s Haut-Rhin, not elsewhere (#831)', async () => {
+  it('only where the poule’s results are published: the AGR’s two départements, not elsewhere (#831, #858)', async () => {
     expect((await (await world('agr', 'agr-68')).post('cap-rix', [kembsIllzach])).status).toBe(200)
-    const elsewhere = await world('agr', 'agr-67')
+    expect((await (await world('agr', 'agr-67')).post('cap-rix', [kembsIllzach])).status).toBe(200)
+    const elsewhere = await world('agr', null)
     expect((await elsewhere.post('cap-rix', [kembsIllzach])).status).toBe(403)
     expect(elsewhere.games()).toHaveLength(1)
+  })
+
+  it('keeps a forfeit, and refuses one its score contradicts (#858)', async () => {
+    const w = await world('agr', 'agr-67')
+    const res = await w.post('cap-rix', [{ ...kembsIllzach, score: { home: 14, away: 0, forfeit: 'away' } }])
+    expect(await res.json()).toMatchObject({ games: [{ homeScore: 14, awayScore: 0, forfeit: 'away' }] })
+    expect(w.forfeits()).toEqual([{ id: 'game-md1-t2-t3', forfeit: 'away' }])
+    expect((await w.post('cap-rix', [{ ...kembsIllzach, score: { home: 9, away: 5, forfeit: 'away' } }])).status).toBe(400)
   })
 })

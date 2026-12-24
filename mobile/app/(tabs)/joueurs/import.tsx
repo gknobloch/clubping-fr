@@ -39,7 +39,8 @@ import {
 } from '@shared/lib/ffttPlayers'
 import type { Player } from '@shared/types'
 import { activePhaseOf, clubAffiliations } from '@shared/lib/federations'
-import { fetchAgrDirectoryDirect, fetchAgrPlayers, isHautRhinAffiliation } from '@shared/lib/agrDirectory'
+import { fetchAgrDirectoryDirect, fetchAgrPlayers } from '@shared/lib/agrDirectory'
+import { agrSiteOfAffiliation } from '@shared/lib/agrSites'
 import { isAgrPlayerList, parseAgrPlayerListLines } from '@shared/lib/agrPlayerList'
 import { readPdfLines } from '@/utils/api'
 import { pickPdf as pickPdfFile } from '@/utils/documentPicker'
@@ -105,8 +106,8 @@ export default function ImportPlayersScreen() {
     setClubSeasonLicences, applyPlayerImport, federations = [],
   } = useAppData()
   const router = useRouter()
-  // `?federation=agr`: that federation's own list — read off the AGR's site for
-  // the Haut-Rhin (#857), from its PDF otherwise (#681) — instead of the FFTT's
+  // `?federation=agr`: that federation's own list — read off the AGR's site
+  // (#857), or from its PDF when that does not answer (#681) — instead of the FFTT's
   // listing. The review is the same; what differs is matched on the AGR
   // licence, filed under the AGR phase, and never renames a person (#648).
   const { federation: federationParam } = useLocalSearchParams<{ federation?: string }>()
@@ -121,7 +122,7 @@ export default function ImportPlayersScreen() {
   const affiliation = club && fromPdf
     ? clubAffiliations(club).find((a) => a.federationId === federationParam)
     : undefined
-  const onSite = fromPdf && isHautRhinAffiliation(affiliation)
+  const onSite = fromPdf && agrSiteOfAffiliation(affiliation) !== null
   const mayImport = !!user && !!club && canManageClub(user, club.id)
     && (fromPdf ? !!affiliation : !!club.affiliationNumber)
 
@@ -294,7 +295,7 @@ export default function ImportPlayersScreen() {
     if (!club) return
     setStatus({ kind: 'loading' })
     setOtherNumber('')
-    const result = await fetchAgrPlayers(club, (ref) => fetchAgrDirectoryDirect(ref))
+    const result = await fetchAgrPlayers(club, (ref, site) => fetchAgrDirectoryDirect(ref, site))
     if (!result.ok) {
       return setStatus({ kind: 'pick', message: `${result.message} Réessayez, ou choisissez le PDF de la liste.` })
     }

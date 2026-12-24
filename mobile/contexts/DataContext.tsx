@@ -562,7 +562,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           method: 'POST',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(
-            score ? { homeScore: score.home, awayScore: score.away } : { homeScore: null, awayScore: null },
+            score
+              ? { homeScore: score.home, awayScore: score.away, ...(score.forfeit ? { forfeit: score.forfeit } : {}) }
+              : { homeScore: null, awayScore: null },
           ),
         }).catch(() => {})
       }

@@ -159,13 +159,13 @@ describe('hasStandings (#806, #831)', () => {
     { id: 'd3', competitionId: 'agr-ph', organizationId: 'agr-67' },
     { id: 'd4', competitionId: 'agr-ph' },
   ]
-  it('is an FFTT poule’s, and an AGR one’s in the Haut-Rhin, whose results are published', () => {
+  it('is an FFTT poule’s, and an AGR one’s in either département, whose results are published', () => {
     expect(standingsFederationOf({ divisionId: 'd1' }, { divisions, competitions })).toBe('fftt')
     expect(standingsFederationOf({ divisionId: 'd2' }, { divisions, competitions })).toBe('agr')
     expect(hasStandings({ divisionId: 'd2' }, { divisions, competitions })).toBe(true)
+    expect(standingsFederationOf({ divisionId: 'd3' }, { divisions, competitions })).toBe('agr')
   })
-  it('is no other AGR poule’s: the Bas-Rhin has no results to read, nor a division of no organisation', () => {
-    expect(hasStandings({ divisionId: 'd3' }, { divisions, competitions })).toBe(false)
+  it('is no other AGR poule’s: a division of no organisation has no site to read', () => {
     expect(hasStandings({ divisionId: 'd4' }, { divisions, competitions })).toBe(false)
     expect(hasStandings(undefined, { divisions: [], competitions })).toBe(false)
   })
@@ -249,10 +249,26 @@ describe('poolStandings, AGR rules (#831)', () => {
   })
 })
 
+// #858 — a forfeit is played, all its parties counted, and gives no point.
+describe('a forfeit in the standings (#858)', () => {
+  const games = [
+    { ...game('j1', 'A', 'B', [14, 0]), forfeit: 'away' as const },
+    game('j1', 'C', 'D', [14, 0]),
+  ]
+  const of = (federation: 'fftt' | 'agr') =>
+    poolStandings('g', { groups: [group], matchDays: days, games }, '2026-12-31', federation).rows
+      .map((r) => [r.teamId, r.points, r.played, r.partiesFor, r.partiesAgainst])
+
+  it('is worth nothing to the side at fault, and the best win to the other', () => {
+    expect(of('agr')).toEqual([['A', 5, 1, 14, 0], ['C', 5, 1, 14, 0], ['D', 1, 1, 0, 14], ['B', 0, 1, 0, 14]])
+    expect(of('fftt')).toEqual([['A', 3, 1, 14, 0], ['C', 3, 1, 14, 0], ['D', 1, 1, 0, 14], ['B', 0, 1, 0, 14]])
+  })
+})
+
 describe('teamsWithStandings', () => {
   const data = {
     groups: [{ id: 'gF', divisionId: 'dF' }, { id: 'gA', divisionId: 'dA' }],
-    divisions: [{ id: 'dF' }, { id: 'dA', competitionId: 'agr', organizationId: 'agr-67' }],
+    divisions: [{ id: 'dF' }, { id: 'dA', competitionId: 'agr' }],
     competitions: [{ id: 'agr', federationId: 'agr' }],
   }
   it('keeps the active teams of a poule with standings, by number', () => {

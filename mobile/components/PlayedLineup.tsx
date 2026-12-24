@@ -18,7 +18,7 @@ import type { Game, Team } from '@shared/types'
 
 // ---------------------------------------------------------------------------
 // « Qui a joué » (#807): a played rencontre's sheet — the FFTT's, or the
-// AGR's Haut-Rhin (#848) — read from the phone on demand — each side's players, their points and their singles —
+// AGR's (#848) — read from the phone on demand — each side's players, their points and their singles —
 // and, for the team on screen, the sheet against its line-up. Whoever runs
 // the team can take the sheet as the line-up: the brûlage counts line-ups
 // (#651). Nothing is rewritten without that press. The web draws the same

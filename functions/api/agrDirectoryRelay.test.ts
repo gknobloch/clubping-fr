@@ -1,13 +1,14 @@
 // @vitest-environment node
 //
-// #857 — the AGR Haut-Rhin's directory and calendars, relayed for the web as
+// #857 — the AGR's directory and calendars, relayed for the web as
 // its results are (#831). A named page and nothing else: the forms the AGR
 // answers with are posted back by the API, never one a browser sent.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from './[[path]]'
 import { sessionKey } from './auth'
 import { addMember, migratedD1 } from './migratedD1.testkit'
-import { AGR_68_CLUBS_URL, AGR_68_PLAYERS_URL } from '../../src/lib/agrDirectory'
+import { AGR_PAGES } from '../../src/lib/agrDirectory'
+import { agrSiteUrl } from '../../src/lib/agrSites'
 import { AGR_CLUBS, AGR_PLAYERS, AGR_PLAYERS_STEP } from '../../src/lib/__fixtures__/agrDirectory'
 
 async function relay() {
@@ -36,7 +37,12 @@ describe('POST /agr-directory (#857)', () => {
     const post = await relay()
     expect(await (await post({ page: 'clubs' })).json()).toEqual({ html: AGR_CLUBS })
     expect(await (await post({ page: 'players', club: '680036' })).json()).toEqual({ html: AGR_PLAYERS })
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([AGR_68_CLUBS_URL, AGR_68_PLAYERS_URL, AGR_68_PLAYERS_URL])
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      agrSiteUrl('68', AGR_PAGES.clubs), agrSiteUrl('68', AGR_PAGES.players), agrSiteUrl('68', AGR_PAGES.players),
+    ])
+    // #858: the Bas-Rhin's, when the page says so — a page from before does not.
+    await post({ page: 'clubs', site: '67' })
+    expect(fetchMock.mock.calls[3][0]).toBe(agrSiteUrl('67', AGR_PAGES.clubs))
   })
 
   it('says 502 when the AGR does not answer', async () => {
@@ -48,7 +54,7 @@ describe('POST /agr-directory (#857)', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const post = await relay()
-    for (const body of [{}, null, { page: 'https://example.fr' }, { page: 'players', club: '680036', result_tab_joueurs: 'a:0:{}' }]) {
+    for (const body of [{}, null, { page: 'clubs', site: '69' }, { page: 'clubs', site: 'https://example.fr' }, { page: 'https://example.fr' }, { page: 'players', club: '680036', result_tab_joueurs: 'a:0:{}' }]) {
       expect((await post(body)).status).toBe(400)
     }
     expect((await post({ page: 'clubs' }, 'token-max')).status).toBe(403)

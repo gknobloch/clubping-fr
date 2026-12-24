@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { NEUTRAL_BUTTON_CLASS } from '@/components/Button'
 import { useAppData } from '@/contexts/DataContext'
 import { parseAgrClubs, type AgrDirectoryClub } from '@/lib/agrDirectory'
+import { AGR_SITES, type AgrSite } from '@/lib/agrSites'
 import { isValidAffiliationNumber } from '@/lib/clubAdminRequests'
 import {
   CLUB_SEARCH_LIMIT, clubNameMatches, clubNumberOf, ffttSearchTerm, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs,
@@ -16,7 +17,7 @@ type Found = FoundClub & { detail?: FfttClubDetail }
 
 /**
  * A club by its name or its number (#852): ours, then the FFTT's and the AGR
- * Haut-Rhin's (#857). A form of its own, so Enter searches here and sends there.
+ * two (#857, #858). A form of its own, so Enter searches here and sends there.
  * The FFTT is read by the browser, which it does not block (#613).
  */
 export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: FoundClub, detail?: FfttClubDetail) => void }) {
@@ -26,8 +27,8 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
   const [note, setNote] = useState('')
   const run = useRef(0)
   const { fetchAgrDirectory } = useAppData()
-  /** The AGR's fifty clubs, read once — again if they did not come. */
-  const directory = useRef<AgrDirectoryClub[] | null>(null)
+  /** The AGR's clubs, site by site, read once — again for the site that did not answer. */
+  const directories = useRef(new Map<AgrSite, AgrDirectoryClub[]>())
 
   const search = async (e: FormEvent) => {
     e.preventDefault()
@@ -44,14 +45,17 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
     let fftt: Found[] = []
     let xml: string | null = ''
     // Every number we do not hold may be the AGR's: its own are six digits.
-    if ((term || own.length === 0) && !directory.current) {
+    const askAgr = !!term || own.length === 0
+    const unread = AGR_SITES.filter((s) => !directories.current.has(s))
+    if (askAgr && unread.length > 0) {
       setBusy(true)
-      const page = await fetchAgrDirectory({ page: 'clubs' })
+      const pages = await Promise.all(unread.map((s) => fetchAgrDirectory({ page: 'clubs' }, s)))
       if (mine !== run.current) return
       setBusy(false)
-      directory.current = page === null ? null : parseAgrClubs(page)
+      pages.forEach((page, i) => { if (page !== null) directories.current.set(unread[i], parseAgrClubs(page)) })
     }
-    const agr: Found[] = term || own.length === 0 ? searchAgrClubs(query, directory.current ?? [], clubs) : []
+    const agr: Found[] = askAgr
+      ? AGR_SITES.flatMap((s) => searchAgrClubs(query, directories.current.get(s) ?? [], clubs, s)) : []
     // A number of ours needs no second opinion, and only the FFTT's can be asked for.
     if (term || (own.length === 0 && number && isValidAffiliationNumber(number))) {
       setBusy(true)
@@ -71,7 +75,7 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
     }
     const all = [...mergeFoundClubs(own, fftt, clubs), ...agr]
     setResults(all.slice(0, CLUB_SEARCH_LIMIT))
-    const silent = [...(xml === null ? ['La FFTT'] : []), ...(directory.current || (own.length > 0 && !term) ? [] : ['L’AGR'])]
+    const silent = [...(xml === null ? ['La FFTT'] : []), ...(!askAgr || directories.current.size === AGR_SITES.length ? [] : ['L’AGR'])]
     if (silent.length > 0) {
       setNote(`${silent.join(' et ').replace(' et L', ' et l')} ne ${silent.length > 1 ? 'répondent' : 'répond'} pas : ${
         silent.length > 1 ? 'leurs clubs ne sont pas cherchés.' : 'ses clubs ne sont pas cherchés.'}`)

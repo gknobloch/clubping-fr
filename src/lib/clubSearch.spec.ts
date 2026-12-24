@@ -63,7 +63,10 @@ it('finds a club in the AGR’s directory, less those we hold (#857)', () => {
     { value: 'ENT-680902-680905-', number: '', name: 'ENT. BEAUVAL' },
   ]
   const found = [{ clubName: 'Beauval ASL', ffttNumber: '', agrNumber: '680905', agrName: 'BEAUVAL ASL', organizationId: 'agr-68' }]
-  expect(searchAgrClubs('beauval', directory, clubs)).toEqual(found)
-  expect(searchAgrClubs('680905', directory, clubs)).toEqual(found)
-  expect(searchAgrClubs('680902', directory, clubs)).toEqual([])
+  expect(searchAgrClubs('beauval', directory, clubs, '68')).toEqual(found)
+  expect(searchAgrClubs('680905', directory, clubs, '68')).toEqual(found)
+  expect(searchAgrClubs('680902', directory, clubs, '68')).toEqual([])
+  // #858: a club of the Haut-Rhin is no club of the Bas-Rhin's, whatever its name.
+  expect(searchAgrClubs('beauval', directory, clubs, '67').map((c) => [c.agrNumber, c.organizationId]))
+    .toEqual([['680902', 'agr-67'], ['680905', 'agr-67']])
 })

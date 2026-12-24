@@ -1,4 +1,4 @@
-// The AGR Haut-Rhin's directory and calendars, read off its site (#857): its
+// The AGR's directory and calendars, read off its sites (#857, #858): their
 // clubs — number, hall, correspondent —, a club's teams and players, and each
 // poule's calendar, which until now came in as PDFs (#647, #648). Shared by the
 // web (@/lib/agrDirectory), the app (@shared/lib/agrDirectory) and the API,
@@ -15,28 +15,35 @@
 // A player's own page (`Joueurs-Consultation.php`) also prints a birth date.
 // It is not read: nothing here needs it.
 //
-// Haut-Rhin only (`agr-68`): the Bas-Rhin publishes elsewhere, otherwise.
+// Two sites, one application (agrSites.ts): every page is asked of the club's,
+// or of the one chosen. The Bas-Rhin's divisions repeat from sector to sector.
 
-import type { Address, Club, ClubAffiliation, Division, Game, Group, MatchDay, Phase } from '../types'
+import type { Address, Club, Division, Game, Group, MatchDay, Phase } from '../types'
 import { UNNAMED_HALL } from './address'
 import { agrHiddenFormBody } from './agrGameSheet'
 import { isAgrPlayerList, parseAgrPlayerListLines, type AgrPlayerList } from './agrPlayerList'
 import {
-  AGR_68_ORGANIZATION_ID, FIELD_PATTERNS, FORM_FIELDS, agrTeamName, cellText, cells, decodeEntities,
+  AGR_SITE_ORGANIZATIONS, agrSectorCode, agrSectorName, agrSiteOfAffiliation, agrSiteUrl, matchAgrDivision,
+  type AgrSite,
+} from './agrSites'
+import {
+  FIELD_PATTERNS, FORM_FIELDS, agrTeamName, cellText, cells, decodeEntities,
   type AgrPoolRef, type AgrTeamName,
 } from './agrResults'
 import { parseAgrScheduleLines, poolNumberOfLetter, type AgrScheduleDocument } from './agrScheduleDocument'
-import { divisionNameKey, matchDivisionName } from './divisionNames'
+import { divisionNameKey } from './divisionNames'
 import { AGR_FEDERATION_ID, clubAffiliations } from './federations'
 import { matchFederationClub } from './federationClubMatch'
 import { normalizeFfttName } from './ffttNames'
 import { ffttPhaseIdForName } from './ffttPhases'
 
-const SITE = 'https://agr-tt.fr/agrtt68/AGR'
-export const AGR_68_CLUBS_URL = `${SITE}/ANNUAIRES/Clubs-Consultation.php`
-export const AGR_68_TEAMS_URL = `${SITE}/ANNUAIRES/Equipes-Consultation.php`
-export const AGR_68_PLAYERS_URL = `${SITE}/ANNUAIRES/Clubs-Liste_des_joueurs.php`
-export const AGR_68_CALENDARS_URL = `${SITE}/CALENDRIERS/CHAMP-Consultation.php`
+/** The pages' addresses, on either site. */
+export const AGR_PAGES = {
+  clubs: 'ANNUAIRES/Clubs-Consultation.php',
+  teams: 'ANNUAIRES/Equipes-Consultation.php',
+  players: 'ANNUAIRES/Clubs-Liste_des_joueurs.php',
+  calendars: 'CALENDRIERS/CHAMP-Consultation.php',
+} as const
 
 // ---------------------------------------------------------------------------
 // Which page
@@ -83,19 +90,19 @@ export function isAgrDirectoryRef(value: unknown): value is AgrDirectoryRef {
 
 /** What a page takes: its address, its form, and the hidden form it may answer with. */
 function requestFor(ref: AgrDirectoryRef): {
-  url: string; form?: Record<string, string>; then?: { form: string; field: string }
+  path: string; form?: Record<string, string>; then?: { form: string; field: string }
 } {
   switch (ref.page) {
-    case 'clubs': return { url: AGR_68_CLUBS_URL }
-    case 'club': return { url: AGR_68_CLUBS_URL, form: { club: ref.club } }
-    case 'teams': return { url: AGR_68_TEAMS_URL, form: { numero_club: ref.club } }
-    case 'team': return { url: AGR_68_TEAMS_URL, form: { equipe_details: ref.team, numero_club: ref.club, numero_equipe: '' } }
+    case 'clubs': return { path: AGR_PAGES.clubs }
+    case 'club': return { path: AGR_PAGES.clubs, form: { club: ref.club } }
+    case 'teams': return { path: AGR_PAGES.teams, form: { numero_club: ref.club } }
+    case 'team': return { path: AGR_PAGES.teams, form: { equipe_details: ref.team, numero_club: ref.club, numero_equipe: '' } }
     case 'players': return {
-      url: AGR_68_PLAYERS_URL, form: { club: ref.club }, then: { form: 'form_calcul', field: 'result_tab_joueurs' },
+      path: AGR_PAGES.players, form: { club: ref.club }, then: { form: 'form_calcul', field: 'result_tab_joueurs' },
     }
-    case 'calendars': return { url: AGR_68_CALENDARS_URL }
+    case 'calendars': return { path: AGR_PAGES.calendars }
     case 'calendar': return {
-      url: AGR_68_CALENDARS_URL,
+      path: AGR_PAGES.calendars,
       form: {
         numero_secteur: ref.secteur, phase: ref.phase, championnat: ref.championnat, division: ref.division, poule: ref.poule,
       },
@@ -104,16 +111,18 @@ function requestFor(ref: AgrDirectoryRef): {
   }
 }
 
-/** A page of the site; `''` when the AGR has none for it, null when it did not answer. */
-export type AgrDirectoryFetch = (ref: AgrDirectoryRef) => Promise<string | null>
+/** A page of a site; `''` when the AGR has none for it, null when it did not answer. */
+export type AgrDirectoryFetch = (ref: AgrDirectoryRef, site: AgrSite) => Promise<string | null>
 
 /** Fetch from the site directly — the app's way, and the API's when it relays for the web. */
 export async function fetchAgrDirectoryDirect(
   ref: AgrDirectoryRef,
+  site: AgrSite,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 15000,
 ): Promise<string | null> {
-  const { url, form, then } = requestFor(ref)
+  const { path, form, then } = requestFor(ref)
+  const url = agrSiteUrl(site, path)
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
   const ask = async (body?: string) => {
@@ -158,13 +167,11 @@ export function parseAgrClubs(html: string): AgrDirectoryClub[] {
   })
 }
 
-/** Whether a club's AGR is the Haut-Rhin's: by its organisation, else by its number. */
-export function isHautRhinAffiliation(a: Pick<ClubAffiliation, 'federationId' | 'affiliationNumber' | 'organizationId'> | undefined): boolean {
-  return !!a && a.federationId === AGR_FEDERATION_ID
-    && (a.organizationId ? a.organizationId === AGR_68_ORGANIZATION_ID : !/^67/.test(a.affiliationNumber ?? ''))
-}
-
 type NamedClub = Pick<Club, 'id' | 'displayName' | 'affiliationNumber' | 'affiliations' | 'isArchived'>
+
+/** The site a club of ours is on; the Haut-Rhin's when nothing says. */
+const siteOfClub = (club: NamedClub): AgrSite =>
+  agrSiteOfAffiliation(clubAffiliations(club as Club).find((a) => a.federationId === AGR_FEDERATION_ID)) ?? '68'
 
 /**
  * A club of ours in the directory: by its AGR number, else by its name. A
@@ -278,18 +285,32 @@ export interface AgrDirectoryTeam {
   championnat: string
   division: string
   poule: string
+  /**
+   * The club's own sector, by code: which « Division 1 » a team plays in, in
+   * the Bas-Rhin (#858). Absent in the Haut-Rhin, which has one.
+   */
+  sector?: string
+  /** The entente it is engaged through, which its calendar names instead: « ENT. SOULTZ S/F/BREMMELBACH ». */
+  entente?: string
 }
+
+/** « BREMMELBACH ETOILE 1 ( engagée à travers l'ENTENTE : ENT. … ) » */
+const ENTENTE_RE = /^(.*?)\s*\(\s*engag[ée]e? [^:]*ENTENTE\s*:\s*(.+?)\s*\)$/i
 
 export function parseAgrTeams(html: string): AgrDirectoryTeam[] {
   const out: AgrDirectoryTeam[] = []
+  const sector = agrSectorCode(/\(\s*Secteur\s+([^()]+?)\s*\)/i.exec(cellText(html))?.[1] ?? '')
   for (const m of html.matchAll(/<table\b[\s\S]*?<\/table>/gi)) {
     const team = m[0].match(/Equipe\s*:\s*<\/b>([\s\S]*?)<br/i)?.[1]
     const where = /^Championnat\s+(\S.*?)\s+-\s+(.+?)\s+-\s+([A-Z])$/i
       .exec(cellText(m[0].match(/Comp[ée]tition\s*:\s*<\/b>([\s\S]*?)<\/td>/i)?.[1] ?? ''))
     const id = m[0].match(/name="equipe_details"\s+value="(\d+)"/i)?.[1]
     if (team && where && id) {
+      const name = cellText(team)
+      const [, own, entente] = ENTENTE_RE.exec(name) ?? [null, name, undefined]
       out.push({
-        id, team: agrTeamName(cellText(team)), championnat: where[1].toUpperCase(),
+        ...(agrSectorName(sector) ? { sector } : {}), ...(entente ? { entente } : {}),
+        id, team: agrTeamName(own), championnat: where[1].toUpperCase(),
         division: where[2].toUpperCase(), poule: where[3].toUpperCase(),
       })
     }
@@ -328,10 +349,11 @@ export type AgrPlayersFetch =
 
 /** A club's player list off the site: its entry in the directory, then its list. */
 export async function fetchAgrPlayers(club: NamedClub, fetchPage: AgrDirectoryFetch): Promise<AgrPlayersFetch> {
-  const directory = await fetchPage({ page: 'clubs' })
+  const site = siteOfClub(club)
+  const directory = await fetchPage({ page: 'clubs' }, site)
   const entry = directory === null ? undefined : agrDirectoryClubFor(club, parseAgrClubs(directory))
   if (directory !== null && !entry) return { ok: false, message: 'Le site de l’AGR ne connaît pas ce club.' }
-  const html = entry ? await fetchPage({ page: 'players', club: entry.value }) : null
+  const html = entry ? await fetchPage({ page: 'players', club: entry.value }, site) : null
   if (html === null) return { ok: false, message: 'Le site de l’AGR ne répond pas.' }
   const list = parseAgrPlayersPage(html, entry!)
   if ('error' in list) return { ok: false, message: list.error }
@@ -366,10 +388,15 @@ export function parseAgrCalendarMenu(html: string): AgrCalendarEntry[] {
   return out
 }
 
-/** A team's calendars, a phase each. */
+/**
+ * A team's calendars, a phase each. Where several sectors play that division
+ * (#858), its club's own; a division the whole département plays has one.
+ */
 export function calendarsOfTeam(team: AgrDirectoryTeam, menu: readonly AgrCalendarEntry[]): AgrCalendarEntry[] {
-  return menu.filter(({ ref }) => ref.championnat === team.championnat && ref.poule === team.poule
+  const named = menu.filter(({ ref }) => ref.championnat === team.championnat
     && divisionNameKey(ref.division) === divisionNameKey(team.division))
+  const sectors = new Set(named.map((e) => e.ref.secteur))
+  return named.filter(({ ref }) => ref.poule === team.poule && (sectors.size < 2 || !team.sector || ref.secteur === team.sector))
 }
 
 /** « Promotion Honneur »: a division the site prints in capitals, as people write it. */
@@ -417,6 +444,7 @@ export function isCalendarImported(entry: AgrCalendarEntry, data: {
   phases: readonly Phase[]
   /** The season's id the site is on: the active one. */
   seasonId: string | undefined
+  site: AgrSite
   divisions: readonly Division[]
   groups: ReadonlyArray<Pick<Group, 'id' | 'divisionId' | 'number'>>
   matchDays: ReadonlyArray<Pick<MatchDay, 'id' | 'groupId'>>
@@ -424,8 +452,12 @@ export function isCalendarImported(entry: AgrCalendarEntry, data: {
 }): boolean {
   const phase = data.phases.find((p) => p.federationId === AGR_FEDERATION_ID && p.seasonId === data.seasonId
     && ffttPhaseIdForName(p.name) === String(entry.phaseNumber))
-  const division = phase && matchDivisionName(entry.ref.division,
-    data.divisions.filter((d) => d.phaseId === phase.id && !d.isArchived && (d.organizationId ?? AGR_68_ORGANIZATION_ID) === AGR_68_ORGANIZATION_ID))
+  // A division whose sector is not known is no proof of this one's.
+  const division = phase && matchAgrDivision(entry.ref.division,
+    { organizationId: AGR_SITE_ORGANIZATIONS[data.site], sector: entry.ref.secteur },
+    data.divisions.filter((d) => d.phaseId === phase.id && !d.isArchived)
+      // One filed under no organisation is from before there were two.
+      .map((d) => (d.organizationId ? d : { ...d, organizationId: AGR_SITE_ORGANIZATIONS['68'] })))
   const group = division && data.groups.find((g) => g.divisionId === division.id && g.number === poolNumberOfLetter(entry.ref.poule))
   if (!group) return false
   const rounds = new Set(data.matchDays.filter((d) => d.groupId === group.id).map((d) => d.id))
@@ -437,9 +469,16 @@ export function isCalendarImported(entry: AgrCalendarEntry, data: {
 // ---------------------------------------------------------------------------
 
 /** A team of the club, with what its own page publishes. */
-export interface AgrPublishedTeam { number: number; captain: AgrTeamMember | null; titulaires: AgrTeamMember[] }
+export interface AgrPublishedTeam {
+  number: number
+  captain: AgrTeamMember | null
+  titulaires: AgrTeamMember[]
+  /** The entente the calendar names in the club's place, if any. */
+  entente?: string
+}
 
 export interface AgrCalendarSource {
+  site: AgrSite
   directory: AgrDirectoryClub[]
   menu: AgrCalendarEntry[]
   /** The club as the site knows it, and its teams; absent when it is not there. */
@@ -447,20 +486,22 @@ export interface AgrCalendarSource {
   teams: AgrDirectoryTeam[]
 }
 
-/** The site's calendars and, for a club, its teams; null when the site does not answer. */
-export async function fetchAgrCalendarSource(club: NamedClub | undefined, fetchPage: AgrDirectoryFetch): Promise<AgrCalendarSource | null> {
-  const [clubs, calendars] = await Promise.all([fetchPage({ page: 'clubs' }), fetchPage({ page: 'calendars' })])
+/** A site's calendars and, for a club, its teams; null when the site does not answer. */
+export async function fetchAgrCalendarSource(
+  site: AgrSite, club: NamedClub | undefined, fetchPage: AgrDirectoryFetch,
+): Promise<AgrCalendarSource | null> {
+  const [clubs, calendars] = await Promise.all([fetchPage({ page: 'clubs' }, site), fetchPage({ page: 'calendars' }, site)])
   if (clubs === null || calendars === null) return null
   const directory = parseAgrClubs(clubs)
   const menu = parseAgrCalendarMenu(calendars)
   if (!menu.length) return null
   const mine = club && agrDirectoryClubFor(club, directory)
-  const teams = mine ? await fetchPage({ page: 'teams', club: mine.value }) : ''
-  return { directory, menu, ...(mine ? { club: mine } : {}), teams: parseAgrTeams(teams ?? '') }
+  const teams = mine ? await fetchPage({ page: 'teams', club: mine.value }, site) : ''
+  return { site, directory, menu, ...(mine ? { club: mine } : {}), teams: parseAgrTeams(teams ?? '') }
 }
 
 /** What a chosen calendar brings that its PDF could not say. */
-export interface AgrPublishedCalendar { directory: AgrDirectoryClub[]; teams: AgrPublishedTeam[] }
+export interface AgrPublishedCalendar { site: AgrSite; directory: AgrDirectoryClub[]; teams: AgrPublishedTeam[] }
 
 /** One calendar, and what is published of the club's own teams in it. */
 export async function fetchAgrCalendar(
@@ -468,13 +509,15 @@ export async function fetchAgrCalendar(
 ): Promise<{ ok: true; doc: AgrScheduleDocument; published: AgrPublishedCalendar } | { ok: false; message: string }> {
   const own = source.teams.filter((t) => calendarsOfTeam(t, [entry]).length > 0)
   const [html, ...pages] = await Promise.all([
-    fetchPage({ page: 'calendar', ...entry.ref }),
-    ...own.map((t) => fetchPage({ page: 'team', club: source.club!.value, team: t.id })),
+    fetchPage({ page: 'calendar', ...entry.ref }, source.site),
+    ...own.map((t) => fetchPage({ page: 'team', club: source.club!.value, team: t.id }, source.site)),
   ])
   if (html === null) return { ok: false, message: 'Le site de l’AGR ne répond pas.' }
   const doc = parseAgrCalendarPage(html)
   if ('error' in doc) return { ok: false, message: doc.error }
   // A team's page that did not come only leaves its players to be named by hand.
-  const teams = own.map((t, i) => ({ number: t.team.number ?? 1, ...parseAgrTeamMembers(pages[i] ?? '') }))
-  return { ok: true, doc, published: { directory: source.directory, teams } }
+  const teams = own.map((t, i) => ({
+    number: t.team.number ?? 1, ...(t.entente ? { entente: t.entente } : {}), ...parseAgrTeamMembers(pages[i] ?? ''),
+  }))
+  return { ok: true, doc, published: { site: source.site, directory: source.directory, teams } }
 }

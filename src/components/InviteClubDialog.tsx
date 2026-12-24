@@ -11,7 +11,8 @@ import {
 } from '@/lib/clubInvitations'
 import { parseAgrClub } from '@/lib/agrDirectory'
 import type { FoundClub } from '@/lib/clubSearch'
-import { AGR_68_ORGANIZATION_ID, AGR_FEDERATION_ID, clubAffiliations } from '@/lib/federations'
+import { agrSiteOf } from '@/lib/agrSites'
+import { AGR_FEDERATION_ID, clubAffiliations } from '@/lib/federations'
 import { correspondentName, fetchClubDetailXmlFromBrowser, parseClubDetailXml, type FfttClubDetail } from '@/lib/ffttClub'
 import { normalizePersonName } from '@/lib/ffttPlayers'
 import { createInvitations, type InvitationError } from '@/lib/invitationsApi'
@@ -54,7 +55,7 @@ const recordOfAgr = (html: string): PublishedRecord | null => {
  * is looked up, or typed.
  *
  * Either way its federation's record is read for the correspondent's address —
- * the FFTT's, or the AGR Haut-Rhin's for a club of its alone (#857) —, which is
+ * the FFTT's, or the AGR's for a club of its alone (#857) —, which is
  * only ever a proposal: an address typed here is never replaced.
  */
 export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; onClose: () => void; onCreated?: () => void }) {
@@ -81,20 +82,20 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
   const [links, setLinks] = useState<InvitationLink[] | null>(null)
 
   const readRecord = async (c: { ffttNumber: string; agrNumber: string; organizationId: string }, known?: FfttClubDetail) => {
-    const onAgrSite = !c.ffttNumber && c.organizationId === AGR_68_ORGANIZATION_ID
-    const number = c.ffttNumber || (onAgrSite ? c.agrNumber : '')
+    const agrSite = c.ffttNumber ? null : agrSiteOf(c.organizationId)
+    const number = c.ffttNumber || (agrSite ? c.agrNumber : '')
     wanted.current = number
-    setSource(onAgrSite ? 'AGR' : 'FFTT')
+    setSource(agrSite ? 'AGR' : 'FFTT')
     setRecord(null)
     setForm((f) => (f.emails === filled ? { ...f, emails: '' } : f))
     setFilled('')
     setReading(number && !known ? 'loading' : '')
     if (!number) return
-    const page = known ? null : onAgrSite
-      ? await fetchAgrDirectory({ page: 'club', club: number })
+    const page = known ? null : agrSite
+      ? await fetchAgrDirectory({ page: 'club', club: number }, agrSite)
       : await fetchClubDetailXmlFromBrowser(number)
     if (wanted.current !== number) return
-    const detail = known ? recordOfFftt(known) : page ? (onAgrSite ? recordOfAgr(page) : recordOfFftt(parseClubDetailXml(page))) : null
+    const detail = known ? recordOfFftt(known) : page ? (agrSite ? recordOfAgr(page) : recordOfFftt(parseClubDetailXml(page))) : null
     setReading(detail ? '' : 'failed')
     if (!detail) return
     setRecord(detail)

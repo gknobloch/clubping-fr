@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  AGR_68_CONSULTATION_URL, agrSheetFormBody, agrSheetSelectionBody, fetchAgrSheetDirect, isAgrSheetRef,
+  agrConsultationUrl, agrSheetFormBody, agrSheetSelectionBody, fetchAgrSheetDirect, isAgrSheetRef,
   parseAgrGameSheet, parseAgrSheetMenu, type AgrSheetRef,
 } from './agrGameSheet'
 import { fetchAgrPlayedGame, fetchAgrSheetLineups } from './agrSheetLineups'
@@ -123,14 +123,14 @@ describe('fetchAgrSheetDirect', () => {
 
   it('reads the menu without a form', async () => {
     const fetchImpl = vi.fn(async () => ok(AGR_SHEET_MENU))
-    expect(await fetchAgrSheetDirect(null, fetchImpl as unknown as typeof fetch)).toBe(AGR_SHEET_MENU)
-    expect(fetchImpl).toHaveBeenCalledWith(AGR_68_CONSULTATION_URL, expect.not.objectContaining({ method: 'POST' }))
+    expect(await fetchAgrSheetDirect(null, '68', fetchImpl as unknown as typeof fetch)).toBe(AGR_SHEET_MENU)
+    expect(fetchImpl).toHaveBeenCalledWith(agrConsultationUrl('68'), expect.not.objectContaining({ method: 'POST' }))
   })
 
   it('posts the selection, then exactly the form the AGR answered with', async () => {
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) =>
       ok(String(init?.body).includes('MATCH_A_CONSULTER') ? AGR_SHEET_EXCELLENCE_A_J1 : AGR_SHEET_SELECTION))
-    expect(await fetchAgrSheetDirect(baldersheimLandser, fetchImpl as unknown as typeof fetch)).toBe(AGR_SHEET_EXCELLENCE_A_J1)
+    expect(await fetchAgrSheetDirect(baldersheimLandser, '68', fetchImpl as unknown as typeof fetch)).toBe(AGR_SHEET_EXCELLENCE_A_J1)
     expect(fetchImpl).toHaveBeenCalledTimes(2)
     expect(fetchImpl.mock.calls[0][1]?.body).toBe(agrSheetSelectionBody(baldersheimLandser))
     expect(fetchImpl.mock.calls[1][1]?.body).toBe(agrSheetFormBody(AGR_SHEET_SELECTION))
@@ -138,19 +138,19 @@ describe('fetchAgrSheetDirect', () => {
 
   it('answers « no sheet » apart from « no answer »', async () => {
     const noForm = vi.fn(async () => ok('<html></html>'))
-    expect(await fetchAgrSheetDirect(baldersheimLandser, noForm as unknown as typeof fetch)).toBe('')
+    expect(await fetchAgrSheetDirect(baldersheimLandser, '68', noForm as unknown as typeof fetch)).toBe('')
     expect(noForm).toHaveBeenCalledTimes(1)
     const down = vi.fn(async () => { throw new TypeError('Failed to fetch') })
-    expect(await fetchAgrSheetDirect(baldersheimLandser, down as unknown as typeof fetch)).toBeNull()
+    expect(await fetchAgrSheetDirect(baldersheimLandser, '68', down as unknown as typeof fetch)).toBeNull()
     const refused = vi.fn(async () => ({ ok: false, text: async () => '' }) as Response)
-    expect(await fetchAgrSheetDirect(null, refused as unknown as typeof fetch)).toBeNull()
+    expect(await fetchAgrSheetDirect(null, '68', refused as unknown as typeof fetch)).toBeNull()
   })
 })
 
 // Our Excellence A: Landser 1, ours, and Baldersheim 1.
 const data = {
   groups: [{ id: 'g-exc', number: 1, divisionId: 'd-exc' }],
-  divisions: [{ id: 'd-exc', displayName: 'Excellence', phaseId: 'phase-agr-27-1' }],
+  divisions: [{ id: 'd-exc', displayName: 'Excellence', phaseId: 'phase-agr-27-1', organizationId: 'agr-68' }],
   matchDays: [{ id: 'md1', groupId: 'g-exc', number: 1 }],
   teams: [
     { id: 'landser-1', clubId: 'club-landser', number: 1, groupId: 'g-exc', playerIds: [] },
@@ -191,8 +191,8 @@ describe('fetchAgrSheetLineups', () => {
       gameId: 'game-1', teamId: 'landser-1', playedIds: ['m-muller', 'm-faure', 'm-girard'],
       current: [], unknown: [], status: 'new',
     }])
-    expect(fetch).toHaveBeenCalledWith(null)
-    expect(fetch).toHaveBeenCalledWith(baldersheimLandser)
+    expect(fetch).toHaveBeenCalledWith(null, '68')
+    expect(fetch).toHaveBeenCalledWith(baldersheimLandser, '68')
   })
 
   it('reads nothing for a rencontre no side of which the viewer runs, nor for one not played', async () => {
@@ -222,7 +222,7 @@ describe('fetchAgrPlayedGame (#848)', () => {
     // Stored the other way round: Landser, the AGR's away side, is our home.
     expect(result.played.home.players.map((p) => p.name)).toEqual(['MÜLLER THOMAS', 'FAURE ANTOINE', 'GIRARD JULIEN'])
     expect(result.played.away.score).toBe(8)
-    expect(fetch).toHaveBeenCalledWith(baldersheimLandser)
+    expect(fetch).toHaveBeenCalledWith(baldersheimLandser, '68')
   })
 
   it('says the AGR does not know a game its menu does not list', async () => {

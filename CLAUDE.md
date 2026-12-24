@@ -505,17 +505,17 @@ invisible dans le diff comme dans la revue.
 - **Poules FFTT seulement** (`isFfttResultsGroup`) : une division de l'AGR, ou
   créée à la main, n'a pas d'id que dafunker connaisse.
 
-### Résultats et classement de l'AGR du Haut-Rhin (#831)
-- **L'AGR du Haut-Rhin publie ses résultats** : une page par poule
+### Résultats et classement de l'AGR (#831)
+- **L'AGR publie ses résultats** : une page par poule
   (`agr-tt.fr/agrtt68/…/RESULTATS-Championnat_Classement.php`, un formulaire
   `secteur / phase / championnat / division / poule` en POST, sans cookie),
-  chaque rencontre par journée (« 8 - 6 », « --- » avant), et son propre
-  classement. `src/lib/agrResults.ts` la lit, sans DOM. **Le Haut-Rhin
-  seulement** (`organizationId === 'agr-68'`, `isAgrResultsGroup`) : le
-  Bas-Rhin publie ailleurs, autrement.
+  chaque rencontre par journée (« 8 - 6 », « 14 - F », « --- » avant), et son propre
+  classement. `src/lib/agrResults.ts` la lit, sans DOM. Le Bas-Rhin a
+  la même page à une autre adresse (#858, plus bas) ; une poule de l'AGR sans
+  organisation n'a pas de site, donc pas de résultats (`isAgrResultsGroup`).
 - **On trouve une poule par le menu**, jamais par un formulaire reconstruit : la
   page d'accueil liste chaque poule en `onClick` (`parseAgrResultsMenu`), et
-  `agrPoolRefFor` y cherche la division (`divisionNameKey` : « Prom. HONNEUR »
+  `agrPoolRefsFor` y cherche le secteur (#858), la division (`divisionNameKey` : « Prom. HONNEUR »
   est « PROMOTION HONNEUR »), la lettre de la poule et le numéro de phase
   (`phase-agr-27-1` → 1) ; à défaut, « 999 », les deux phases ensemble.
 - **Une équipe se rapproche par le nom AGR de son club** (`matchFederationClub`,
@@ -542,8 +542,8 @@ invisible dans le diff comme dans la revue.
   **art. 80** : parties gagnées sur toute la poule, puis parties gagnées entre
   les équipes à égalité, puis points entre elles — un sous-ensemble encore à
   égalité recommence entre ses seules équipes. Manches et points de manche ne
-  sont pas dans un score : au-delà, le rang est partagé. Un forfait (5 / 0)
-  ne s'y lit pas non plus.
+  sont pas dans un score : au-delà, le rang est partagé. Un forfait vaut 5
+  et 0, et la rencontre le dit (`games.forfeit`, #858).
 - **Le site de l'AGR départage dans un autre ordre** (« jeu » entre elles avant
   « résultat » entre elles, l'inverse de l'art. 80 b et c) : on suit le
   règlement. Les deux poules de Landser donnent exactement le classement
@@ -620,7 +620,7 @@ invisible dans le diff comme dans la revue.
   geste : le brûlage compte les compositions (#651), donc la feuille est ce
   qui doit y être. Les noms non rapprochés n'y entrent pas — la phrase le dit.
 - Rien avant le jour du match, rien hors d'une poule dont les résultats sont
-  publiés (`resultsGroupOf` : la FFTT, ou l'AGR du Haut-Rhin, ci-dessous). Attention à l'ordre des arguments :
+  publiés (`resultsGroupOf` : la FFTT, ou l'AGR). Attention à l'ordre des arguments :
   `setGameSelection(gameId, teamId, …)` sur le web, `(teamId, gameId, …)` dans
   l'app.
 - **L'import des résultats lit aussi les feuilles** (#844) : une phase
@@ -672,8 +672,9 @@ invisible dans le diff comme dans la revue.
   est enregistré. `poolStandings` (`src/lib/poolStandings.ts`, sans DOM) est
   la seule dérivation, web et app ; les équipes sont la composition de la
   poule (`teamIds`, #422).
-- **Victoire 3, nul 2, défaite 1** (forfait 0, mais un score seul ne le dit
-  pas — la FFTT le publie hors du total, et #804 ne l'écrit jamais).
+- **Victoire 3, nul 2, défaite 1, forfait 0.** Un score seul ne dit pas le
+  forfait : la rencontre le porte (`games.forfeit`, #858). Celui que la FFTT
+  publie hors du total, #804 ne l'écrit toujours pas : il se saisit.
 - **Égalité : l'article I.202.2, « toutes les parties sont jouées »** (#824) —
   nos poules, un score y tenant le total de la division (#801). D'abord le
   quotient des parties **sur toute la poule** (« départage général ») ; puis,
@@ -688,15 +689,14 @@ invisible dans le diff comme dans la revue.
 - **Les rencontres jouées sans score sont comptées et dites** (« 3
   rencontres jouées n'ont pas encore de résultat ») : un classement qui les
   sauterait en silence se lirait comme complet.
-- **Poules FFTT, et celles de l'AGR du Haut-Rhin** (`standingsFederationOf`,
-  #831, ci-dessous) : ailleurs, une poule n'a que les résultats que ses clubs
+- **Poules FFTT, et celles de l'AGR** (`standingsFederationOf`,
+  #831, #858) : ailleurs, une poule n'a que les résultats que ses clubs
   ont saisis, et un classement s'y lirait comme complet.
 - **Les autres rencontres de la poule s'écrivent** (`mayEnterPoolScore`) : un
   classement calculé les demande toutes. Qui dirige une équipe d'une poule
-  FFTT — ou de l'AGR du Haut-Rhin (#831) — peut écrire le score de
+  FFTT — ou de l'AGR (#831, #858) — peut écrire le score de
   n'importe laquelle de ses rencontres : c'est « Résultats FFTT » / « Résultats
-  AGR » qui les importe, sur Journées comme sur le classement. Ailleurs à
-  l'AGR, un résultat reste celui de ses deux clubs. La saisie à la
+  AGR » qui les importe, sur Journées comme sur le classement. La saisie à la
   main (`GameResult`) reste offerte aux deux côtés seuls (`mayEnterScore`).
   L'API lit les équipes de la poule par `teams.group_id` (#577), seulement
   quand les deux côtés n'admettent pas déjà l'appelant ; testé sur un SQLite
@@ -1597,11 +1597,11 @@ invisible dans le diff comme dans la revue.
   troisième Vincent était né à Rixheim, sous la licence du premier.
 
 ### Importer depuis le site de l'AGR (#857)
-- **Le site de l'AGR du Haut-Rhin publie ce que ses PDF contiennent, et plus** :
+- **Le site de l'AGR publie ce que ses PDF contiennent, et plus** :
   l'annuaire des clubs (numéro, salle, correspondant), leurs équipes, leurs
   joueurs, et le calendrier de chaque poule. `src/lib/agrDirectory.ts` lit ces
-  pages, sans DOM, partagé par le web, l'app et l'API. **Le PDF reste** : pour le
-  Bas-Rhin, et quand le site ne répond pas.
+  pages, sans DOM, partagé par le web, l'app et l'API. **Le PDF reste**,
+  quand le site ne répond pas. Le Bas-Rhin a le même site (#858, ci-dessous).
 - **Une page est remise en lignes de PDF** : la liste des joueurs et le
   calendrier passent par les analyseurs de #648 et #647, donc une seule revue et
   un seul import. Ne pas écrire un second chemin.
@@ -1636,6 +1636,47 @@ invisible dans le diff comme dans la revue.
   pas**.
 - **Les fixtures copient le balisage, jamais les gens** : noms, licences et
   adresses y sont inventés.
+
+### L'AGR du Bas-Rhin, et les forfaits (#858)
+- **Le Bas-Rhin est la même application que le Haut-Rhin, à une autre adresse**
+  (`agrtt67`) : mêmes pages, mêmes champs, mêmes analyseurs. `src/lib/agrSites.ts`
+  dit tout ce qui diffère ; un site est `'68'` ou `'67'`, lu sur l'organisation
+  de la division ou de l'affiliation (`agrSiteOf`, `agrSiteOfAffiliation`), et
+  chaque lecture le prend en argument. Les trois relais l'acceptent (`site`) et
+  rien d'autre ; absent, c'est le Haut-Rhin — une page chargée avant #858.
+- **Une division s'y joue par secteur** : quatre « Division 1 » d'un même nom,
+  une par secteur géographique, et les départementales au-dessus.
+  `divisions.sector` (0083) porte le code du site ; `agrSectorOf` le déduit là
+  où il n'y a rien à dire (tout le Haut-Rhin ; les divisions départementales du
+  Bas-Rhin). `divisionTitle` l'écrit à côté du nom — « Division 1 · Strasbourg » —
+  sur Divisions, Groupes, Équipes et dans les sélecteurs de division.
+- **Jamais la division d'un autre secteur, ni d'un autre département**
+  (`matchAgrDivision`). Une division dont on ne connaît pas le secteur n'est
+  proposée que si cette poule peut être la sienne, et prend alors le secteur du
+  calendrier ; l'API, sans choix de la revue, en crée une. Ses résultats se
+  lisent, eux, dans chaque secteur candidat : seules les rencontres de ses
+  équipes s'y posent.
+- **Le format dépend aussi du secteur** (`agrFormatOf`, relevé sur les deux
+  sites) : 3, 4 ou 6 joueurs, et une Promotion Honneur de Haguenau -
+  Wissembourg à 4 joueurs et **18 parties**, d'où `divisions.score_total`, qui
+  l'emporte sur `SCORE_TOTALS` (`scoreTotalFor`). La revue le propose ; l'import
+  ne change pas une division qui existe, et le dit.
+- **Une entente n'est pas un club** : la page de l'équipe nomme les deux
+  (« engagée à travers l'ENTENTE : … »), le calendrier l'entente seule. Elle est
+  rangée sous le club qui importe, son nom n'est jamais retenu comme celui du
+  club, et dans les résultats elle se retrouve par élimination — la seule équipe
+  restante, de même numéro, sinon rien.
+- **Un forfait est un résultat** : `games.forfeit` nomme le côté fautif, le
+  score reste entier (14-0) pour que les vieilles apps le lisent. Au
+  classement, 0 point au fautif, la meilleure victoire à l'autre, toutes les
+  parties comptées. Affiché « 14 – F » (`formatScore`), lu « 14 – 0, par
+  forfait » (`spokenScore`). « F » et « P » (pénalité) de l'AGR sont la même
+  chose ici. Un 14-0 saisi sans forfait **diffère** du forfait publié : montré,
+  remplacé si on le demande.
+- **À la main** : la case « Forfait de … » n'apparaît que quand un côté a 0 et
+  l'autre non (`forfeitSideOf`), et la route refuse un forfait que son score
+  contredit (`forfeitOf`). Partout où un score se retourne, le forfait aussi
+  (`flipScore`, et le `CASE` de l'import d'un calendrier).
 
 ### Phase retour (#649)
 - Une division AGR joue sa phase 2 de deux façons : **les mêmes poules,
@@ -2690,7 +2731,7 @@ invisible dans le diff comme dans la revue.
   qu'il vient de créer (en arrière-plan : le résumé n'attend pas la FFTT), et
   sur `/clubs` pour l'administrateur général, en rattrapage.
   `fillVenuesFromFftt` (`src/lib/clubVenues.ts`) est la seule règle des deux.
-- **Un club de l'AGR du Haut-Rhin seule** n'a pas de fiche FFTT : sa salle se lit
+- **Un club de l'AGR seule** n'a pas de fiche FFTT : sa salle se lit
   dans l'annuaire de l'AGR (#857), par le même chemin et sous les mêmes gardes.
 - **La route ne remplit qu'un blanc** : un club qui a une adresse, quelle
   qu'elle soit, répond 409, et la condition est dans l'`INSERT` lui-même — deux
@@ -2727,8 +2768,8 @@ invisible dans le diff comme dans la revue.
   louis » manque SAINT-LOUIS —, donc on lui demande le mot le plus parlant
   (`ffttSearchTerm`) et `clubNameMatches` lit les autres. L'adresse proposée est
   celle du correspondant publié ; **une adresse tapée n'est jamais remplacée**.
-  L'annuaire de l'AGR du Haut-Rhin est cherché aussi (#857), adresse du
-  correspondant comprise ; un club du Bas-Rhin absent de l'app se saisit.
+  Les deux annuaires de l'AGR sont cherchés aussi (#857, #858), adresse du
+  correspondant comprise.
 - **Le lien ne suffit pas** : il se transfère. Accepter demande un code reçu à
   l'une des adresses invitées. Le jeton est haché en base — un lien n'est donc
   montré qu'**une fois** ; perdu, il se refait, et l'ancien meurt. Usage

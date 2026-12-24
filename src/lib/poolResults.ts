@@ -1,5 +1,5 @@
 // A poule's published results, whoever publishes them (#804, #831): the FFTT
-// (ffttResults.ts, dafunker) or the AGR's Haut-Rhin (agrResults.ts, its
+// (ffttResults.ts, dafunker) or the AGR (agrResults.ts, its sites'
 // results pages). What does not depend on the source lives here: which source
 // a poule has, who may import from it, what an import would do with each
 // result, and the score sheet's « Récupérer depuis… ». Shared by the web, the
@@ -23,7 +23,7 @@ import {
 import { formatRanking } from './ranking'
 import { AGR_FEDERATION_ID } from './federations'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
-import { formatScore, gameScore, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
+import { formatScore, gameScore, sameScore, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
 
 /** Who publishes a poule's results. */
 export type ResultsSource = 'fftt' | 'agr'
@@ -45,7 +45,7 @@ type SourceData = {
   competitions: ReadonlyArray<Pick<Competition, 'id' | 'federationId'>>
 }
 
-/** Where a poule's results can be read, or null: an FFTT poule, or a Haut-Rhin one of the AGR. */
+/** Where a poule's results can be read, or null: an FFTT poule, or one of the AGR's. */
 export function resultsSourceOf(group: Pick<Group, 'divisionId'> | undefined, data: SourceData): ResultsSource | null {
   if (!group) return null
   if (isFfttResultsGroup(group, data)) return 'fftt'
@@ -100,7 +100,7 @@ export interface ResultsFetchers {
 
 export type PoolResultsData = SourceData & {
   groups: Group[]
-  divisions: Pick<Division, 'id' | 'competitionId' | 'organizationId' | 'phaseId' | 'displayName'>[]
+  divisions: Pick<Division, 'id' | 'competitionId' | 'organizationId' | 'sector' | 'phaseId' | 'displayName'>[]
   matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
   games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'gameId'>[]
   teams: Pick<Team, 'id' | 'clubId' | 'number' | 'phaseId' | 'groupId'>[]
@@ -245,11 +245,11 @@ export function playedGameMessage(fetch: PlayedGameFetch, source: ResultsSource)
  * - `differs`: we have another one — kept unless the import is asked to
  *   replace it.
  * - `misfit`: the source's does not add up to the division's total (#801) —
- *   a forfeit, usually; never written, the API would refuse it.
+ *   an FFTT forfeit, usually; never written, the API would refuse it.
  */
 export type PoolResultStatus = 'new' | 'same' | 'differs' | 'misfit'
 
-export interface PoolResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>> {
+export interface PoolResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit'>> {
   game: G
   /** The source's, in the game's order. */
   score: GameScore
@@ -277,17 +277,18 @@ export function missingGameLines(
   data: {
     matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
     groups: Pick<Group, 'id' | 'divisionId'>[]
-    divisions: Pick<Division, 'id' | 'playersPerGame'>[]
+    divisions: Pick<Division, 'id' | 'playersPerGame' | 'scoreTotal'>[]
   },
 ): MissingGameLine[] {
   return missing.map((m) => {
     const group = data.groups.find((g) => g.id === m.groupId)
-    const total = scoreTotalFor(data.divisions.find((d) => d.id === group?.divisionId)?.playersPerGame)
+    const division = data.divisions.find((d) => d.id === group?.divisionId)
+    const total = scoreTotalFor(division?.playersPerGame, division?.scoreTotal)
     return { missing: m, ...placeMissingGame(m, data.matchDays), score: scoreFitsTotal(m.score, total) ? m.score : null }
   })
 }
 
-export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>>(
+export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit'>>(
   results: PoolGameResult[],
   games: G[],
   totalOf: (game: G) => number | null,
@@ -299,7 +300,7 @@ export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayS
     const status: PoolResultStatus = !scoreFitsTotal(r.score, totalOf(game))
       ? 'misfit'
       : !stored ? 'new'
-        : stored.home === r.score.home && stored.away === r.score.away ? 'same' : 'differs'
+        : sameScore(stored, r.score) ? 'same' : 'differs'
     return [{ game, score: r.score, stored, status }]
   })
 }

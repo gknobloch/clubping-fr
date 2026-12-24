@@ -16,7 +16,8 @@ import { groupNameTaken, normalizeGroupName } from '../../src/lib/memberGroups'
 import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEventUid } from '../../src/lib/trainings'
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
-import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
+import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor, forfeitOf, type GameScore } from '../../src/lib/gameScore'
+import { isAgrSite, matchAgrDivision } from '../../src/lib/agrSites'
 import { holdsPublishedGame, placeMissingGame } from '../../src/lib/missingPoolGames'
 import { fetchAgrPageDirect, isAgrPoolRef } from '../../src/lib/agrResults'
 import { fetchAgrSheetDirect, isAgrSheetRef } from '../../src/lib/agrGameSheet'
@@ -29,7 +30,6 @@ import { seasonIdFromName, seasonNumber } from '../../src/lib/season'
 import { addressTakenMessage } from '../../src/lib/addressOwner'
 import { usualHomeSlot } from '../../src/lib/agrScheduleDocument'
 import { pdfTextLines } from '../../src/lib/pdfLines'
-import { divisionNameKey } from '../../src/lib/divisionNames'
 import { teamsLeavingTheirPoule } from '../../src/lib/scheduleTeamMoves'
 import { clubNameFromFederation } from '../../src/lib/ffttNames'
 import { clubMergeKeeper, clubMergeRefusal } from '../../src/lib/clubMerge'
@@ -539,6 +539,8 @@ app.get('/data', async (c) => {
       ...(r.categories !== null ? { categories: jsonParseCategories(r.categories) } : {}),
       ...(r.second_phase === 'return_leg' || r.second_phase === 'new_groups' ? { secondPhase: r.second_phase } : {}),
       ...(r.organization_id ? { organizationId: r.organization_id } : {}),
+      ...(r.sector ? { sector: r.sector } : {}),
+      ...(r.score_total ? { scoreTotal: r.score_total } : {}),
     })),
     // Pre-sorted by sort_order in the query above (#482).
     competitions: competitionsR.results.map(r => ({
@@ -635,7 +637,10 @@ app.get('/data', async (c) => {
       ...(r.source ? { source: r.source } : {}),
       // #793: both or neither, as the route writes them.
       ...(r.home_score != null && r.away_score != null
-        ? { homeScore: r.home_score, awayScore: r.away_score } : {}),
+        ? {
+            homeScore: r.home_score, awayScore: r.away_score,
+            ...(r.forfeit === 'home' || r.forfeit === 'away' ? { forfeit: r.forfeit } : {}),
+          } : {}),
     })),
     // (game_id, player_id) is the primary key since 0033 (#282) — no surrogate id.
     gameAvailabilities: availsR.results.map(r => ({
@@ -3446,8 +3451,12 @@ interface FederationScheduleInput {
   divisionId?: string
   /** The organisation the poule is played in (#692) — the AGR's Haut-Rhin or Bas-Rhin. */
   organizationId?: string
+  /** The sector the calendar names, by the AGR's code (#858). */
+  sector?: string
   poolNumber: number
   playersPerGame: number
+  /** The parties of a match, where the players do not say it (#858). */
+  scoreTotal?: number
   /** What phase 2 of this division is (#649); absent leaves what is stored. */
   secondPhase?: 'return_leg' | 'new_groups'
   notes: string[]
@@ -3491,7 +3500,9 @@ function parseFederationScheduleInput(b: Record<string, unknown>): FederationSch
     division: str(b.division), poolNumber: Number(b.poolNumber),
     ...(str(b.divisionId) ? { divisionId: str(b.divisionId) } : {}),
     ...(str(b.organizationId) ? { organizationId: str(b.organizationId) } : {}),
-    playersPerGame: Number(b.playersPerGame) === 3 ? 3 : 4,
+    ...(/^\d{1,3}$/.test(str(b.sector)) ? { sector: str(b.sector) } : {}),
+    playersPerGame: [3, 6].includes(Number(b.playersPerGame)) ? Number(b.playersPerGame) : 4,
+    ...(isScoreValue(b.scoreTotal) && b.scoreTotal > 0 ? { scoreTotal: b.scoreTotal } : {}),
     ...(b.secondPhase === 'return_leg' || b.secondPhase === 'new_groups' ? { secondPhase: b.secondPhase as 'return_leg' | 'new_groups' } : {}),
     notes: (Array.isArray(b.notes) ? b.notes : []).map(str).filter(Boolean).slice(0, 10),
     clubs: (Array.isArray(b.clubs) ? b.clubs : []).map((c) => {
@@ -3518,6 +3529,17 @@ function parseFederationScheduleInput(b: Record<string, unknown>): FederationSch
     && journees.length > 0 && journees.every((j) => Number.isInteger(j.number) && j.number > 0 && j.complete)
   return valid ? input : null
 }
+
+/** « ENT. SOULTZ S/F/BREMMELBACH » is two clubs' team, and neither's name (#858). */
+const isEntente = (name: string) => /^ENT\b/i.test(name)
+
+type PlacedDivisionRow = { id: string; display_name: string; rank: number; organization_id: string | null; sector: string | null }
+
+/** `matchAgrDivision` over a phase's rows: the same name, organisation and sector. */
+const placedDivision = (name: string, organizationId: string | null, sector: string | null, rows: readonly PlacedDivisionRow[]) =>
+  matchAgrDivision(name, { organizationId, sector }, rows.map((row) => ({
+    row, displayName: row.display_name, organizationId: row.organization_id ?? undefined, sector: row.sector ?? undefined,
+  })))?.row
 
 app.post('/federation-schedules/import', async (c) => {
   const db = c.env.DB
@@ -3591,27 +3613,27 @@ app.post('/federation-schedules/import', async (c) => {
   }
 
   // Division: the one the review chose, else found by name — « Prom. HONNEUR »
-  // is « Promotion Honneur » (`divisionNameKey`) —, else created. Poule by
-  // (division, number).
-  const divisions = await db.prepare('SELECT id, display_name, rank FROM divisions WHERE phase_id = ? AND is_archived = 0')
-    .bind(input.phaseId).all<{ id: string; display_name: string; rank: number }>()
-  let existingDivision: { id: string; display_name: string; rank: number } | undefined
+  // is « Promotion Honneur » —, in the calendar's organisation and sector
+  // (`matchAgrDivision`, #858), else created. Poule by (division, number).
+  const divisions = await db.prepare('SELECT id, display_name, rank, organization_id, sector FROM divisions WHERE phase_id = ? AND is_archived = 0')
+    .bind(input.phaseId).all<PlacedDivisionRow>()
+  let existingDivision: PlacedDivisionRow | undefined
   if (input.divisionId) {
     existingDivision = divisions.results.find((d) => d.id === input.divisionId)
     if (!existingDivision) {
       return c.json({ error: 'unknown_division', message: 'Cette division n’est pas une division de cette phase.' }, 400)
     }
   } else {
-    const wanted = divisionNameKey(input.division)
-    existingDivision = divisions.results.find((d) => divisionNameKey(d.display_name) === wanted)
+    existingDivision = placedDivision(input.division, organizationId, input.sector ?? null, divisions.results)
   }
   const divisionId = existingDivision?.id ?? newId('div')
   const stmts: D1PreparedStatement[] = []
   if (!existingDivision) {
     const rank = Math.max(0, ...divisions.results.map((d) => d.rank)) + 1
     stmts.push(db.prepare(
-      'INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, competition_id, second_phase, organization_id) VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)',
-    ).bind(divisionId, input.phaseId, input.division, rank, input.playersPerGame, input.competitionId, input.secondPhase ?? null, organizationId))
+      'INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, competition_id, second_phase, organization_id, sector, score_total) VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?)',
+    ).bind(divisionId, input.phaseId, input.division, rank, input.playersPerGame, input.competitionId, input.secondPhase ?? null,
+      organizationId, input.sector ?? null, input.scoreTotal ?? null))
   } else {
     if (input.secondPhase) {
       stmts.push(db.prepare('UPDATE divisions SET second_phase = ? WHERE id = ?').bind(input.secondPhase, divisionId))
@@ -3619,6 +3641,10 @@ app.post('/federation-schedules/import', async (c) => {
     // A division with no organisation takes the poule's (#692); one it has stays.
     if (organizationId) {
       stmts.push(db.prepare('UPDATE divisions SET organization_id = ? WHERE id = ? AND organization_id IS NULL').bind(organizationId, divisionId))
+    }
+    // Its sector too, which one imported before #858 does not say.
+    if (input.sector) {
+      stmts.push(db.prepare('UPDATE divisions SET sector = ? WHERE id = ? AND sector IS NULL').bind(input.sector, divisionId))
     }
   }
   const group = existingDivision
@@ -3642,7 +3668,8 @@ app.post('/federation-schedules/import', async (c) => {
          ON CONFLICT(club_id, federation_id) DO UPDATE SET name = COALESCE(club_federations.name, excluded.name),
            affiliation_number = COALESCE(NULLIF(club_federations.affiliation_number, ''), excluded.affiliation_number),
            organization_id = COALESCE(club_federations.organization_id, excluded.organization_id)`,
-      ).bind(cl.clubId, input.federationId, cl.number ?? '', cl.name, organizationId), renameShoutingClub(db, cl.clubId, cl.name))
+      ).bind(cl.clubId, input.federationId, cl.number ?? '', isEntente(cl.name) ? null : cl.name, organizationId),
+      ...(isEntente(cl.name) ? [] : [renameShoutingClub(db, cl.clubId, cl.name)]))
       continue
     }
     // With its number, the id every other creation would give it (#643).
@@ -3847,7 +3874,7 @@ app.post('/federation-schedules/import', async (c) => {
           stmts.push(db.prepare(
             // The result's points follow their teams (#793) — SQLite reads every
             // right-hand side before writing, so this swaps them.
-            `UPDATE games SET date = ?, time = coalesce(?, time), source = 'document'${swap ? ', home_team_id = ?, away_team_id = ?, home_score = away_score, away_score = home_score' : ''} WHERE id = ?`,
+            `UPDATE games SET date = ?, time = coalesce(?, time), source = 'document'${swap ? ', home_team_id = ?, away_team_id = ?, home_score = away_score, away_score = home_score, forfeit = CASE forfeit WHEN \'home\' THEN \'away\' WHEN \'away\' THEN \'home\' END' : ''} WHERE id = ?`,
           ).bind(m.date, m.time || null, ...(swap ? [home, away] : []), existing.id))
         }
         continue
@@ -4036,12 +4063,13 @@ async function mirrorReturnLeg(db: D1Database, groupId: string): Promise<MirrorR
     .bind(groupId).first<{ id: string; division_id: string; number: number; team_ids: string; note: string | null }>()
   if (!group) return { ok: false, error: 'not_found' }
   const division = await db.prepare(
-    `SELECT d.id, d.phase_id, d.display_name, d.rank, d.players_per_game, d.competition_id, d.categories, d.second_phase, d.organization_id, f.is_imported
+    `SELECT d.id, d.phase_id, d.display_name, d.rank, d.players_per_game, d.competition_id, d.categories, d.second_phase, d.organization_id, d.sector, d.score_total, f.is_imported
        FROM divisions d JOIN phases p ON p.id = d.phase_id
        JOIN federations f ON f.id = COALESCE(p.federation_id, 'fftt') WHERE d.id = ?`,
   ).bind(group.division_id).first<{
     id: string; phase_id: string; display_name: string; rank: number; players_per_game: number
-    competition_id: string | null; categories: string | null; second_phase: string | null; organization_id: string | null; is_imported: number
+    competition_id: string | null; categories: string | null; second_phase: string | null; organization_id: string | null
+    sector: string | null; score_total: number | null; is_imported: number
   }>()
   if (!division) return { ok: false, error: 'not_found' }
   if (division.is_imported) return { ok: false, error: 'imported_federation' }
@@ -4050,18 +4078,20 @@ async function mirrorReturnLeg(db: D1Database, groupId: string): Promise<MirrorR
   if (!next) return { ok: false, error: 'no_next_phase' }
 
   const stmts: D1PreparedStatement[] = []
-  // Division by (phase, name) — the name the phase-2 PDF will carry too.
-  const divisions = await db.prepare('SELECT id, display_name, rank FROM divisions WHERE phase_id = ?')
-    .bind(next.id).all<{ id: string; display_name: string; rank: number }>()
-  const existingDivision = divisions.results.find((d) => divisionNameKey(d.display_name) === divisionNameKey(division.display_name))
+  // Division by (phase, name, organisation, sector) — what the phase-2
+  // calendar will say too.
+  const divisions = await db.prepare('SELECT id, display_name, rank, organization_id, sector FROM divisions WHERE phase_id = ?')
+    .bind(next.id).all<PlacedDivisionRow>()
+  const existingDivision = placedDivision(division.display_name, division.organization_id, division.sector, divisions.results)
   const divisionId = existingDivision?.id ?? newId('div')
   if (!existingDivision) {
     const rank = divisions.results.some((d) => d.rank === division.rank)
       ? Math.max(0, ...divisions.results.map((d) => d.rank)) + 1
       : division.rank
     stmts.push(db.prepare(
-      'INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, competition_id, categories, organization_id) VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)',
-    ).bind(divisionId, next.id, division.display_name, rank, division.players_per_game, division.competition_id, division.categories, division.organization_id))
+      'INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, competition_id, categories, organization_id, sector, score_total) VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?)',
+    ).bind(divisionId, next.id, division.display_name, rank, division.players_per_game, division.competition_id, division.categories,
+      division.organization_id, division.sector, division.score_total))
   }
   const existingGroup = existingDivision
     ? await db.prepare('SELECT id, team_ids FROM groups WHERE division_id = ? AND number = ?')
@@ -4355,8 +4385,9 @@ app.post('/divisions', async (c) => {
     ?? await organizationRefusal(c.env.DB, d.phaseId, d.organizationId || null)
   if (refusal) return c.json({ error: 'federation_mismatch', message: refusal }, 400)
   await c.env.DB.prepare(
-    'INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, identifier, competition_id, categories, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).bind(d.id, d.phaseId, d.displayName, d.rank, d.playersPerGame, d.isArchived ? 1 : 0, d.parentId ?? null, d.identifier ?? null, d.competitionId || null, Array.isArray(d.categories) ? categoriesJson(d.categories) : null, d.organizationId || null).run()
+    'INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, parent_id, identifier, competition_id, categories, organization_id, sector, score_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(d.id, d.phaseId, d.displayName, d.rank, d.playersPerGame, d.isArchived ? 1 : 0, d.parentId ?? null, d.identifier ?? null, d.competitionId || null, Array.isArray(d.categories) ? categoriesJson(d.categories) : null, d.organizationId || null,
+    d.sector || null, d.scoreTotal || null).run()
   return c.json({ ok: true })
 })
 
@@ -4399,6 +4430,9 @@ app.patch('/divisions/:id', async (c) => {
   }
   // '' is « no organisation », as for the competition (#692).
   if ('organizationId' in p) { s.push('organization_id = ?'); v.push(p.organizationId || null) }
+  // The AGR's sector and an unusual total (#858); '' and 0 are « not said ».
+  if ('sector' in p) { s.push('sector = ?'); v.push(p.sector || null) }
+  if ('scoreTotal' in p) { s.push('score_total = ?'); v.push(p.scoreTotal || null) }
   // What its phase 2 is (#649); anything else — '' from the form — is « not known ».
   if ('secondPhase' in p) {
     s.push('second_phase = ?')
@@ -7382,23 +7416,26 @@ app.patch('/games/:id', async (c) => {
 
 /**
  * Enter or clear a match's result: `{ homeScore, awayScore }`, or both `null`
- * to clear it. A captain or club admin of either side may (`mayEnterScore`),
+ * to clear it; `forfeit` names the side that did not play it (#858), whose
+ * score is 0. An app that does not send it says a result that was played. A captain or club admin of either side may (`mayEnterScore`),
  * which is not the rule of PATCH /games/:id — moving a fixture is the club's
  * business, but the captain is the one at the table when the score is known.
- * Where a poule's results are published — every FFTT poule, the AGR's in the
- * Haut-Rhin (#831) — so may whoever runs another team of it (#806): its
+ * Where a poule's results are published — every FFTT poule, the AGR's
+ * (#831, #858) — so may whoever runs another team of it (#806): its
  * standings are computed from every fixture's score, imported by a captain of
  * the poule (`mayEnterPoolScore`, `publishesPoolResults`).
  */
 app.post('/games/:id/score', async (c) => {
   const id = c.req.param('id')
-  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown }>().catch(() => null)
+  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown; forfeit?: unknown }>().catch(() => null)
   const clearing = b?.homeScore === null && b?.awayScore === null
   if (!b || (!clearing && !(isScoreValue(b.homeScore) && isScoreValue(b.awayScore)))) {
     return c.json({ error: 'invalid_params' }, 400)
   }
+  const forfeit = clearing ? null : forfeitOf(b.forfeit, { home: b.homeScore as number, away: b.awayScore as number })
+  if (forfeit === undefined) return c.json({ error: 'invalid_params' }, 400)
   const fixture = await c.env.DB.prepare(
-    `SELECT m.group_id AS group_id, d.players_per_game AS players_per_game,
+    `SELECT m.group_id AS group_id, d.players_per_game AS players_per_game, d.score_total AS score_total,
             coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id
        FROM games g
        JOIN match_days m ON m.id = g.match_day_id
@@ -7406,7 +7443,7 @@ app.post('/games/:id/score', async (c) => {
        LEFT JOIN divisions d ON d.id = gr.division_id
        LEFT JOIN competitions co ON co.id = d.competition_id
       WHERE g.id = ?`,
-  ).bind(id).first<{ group_id: string; players_per_game: number | null; federation_id: string; organization_id: string | null }>()
+  ).bind(id).first<{ group_id: string; players_per_game: number | null; score_total: number | null; federation_id: string; organization_id: string | null }>()
   if (!fixture) return c.json(notFound, 404)
   const viewer = authorityViewer(c)
   if (viewer) {
@@ -7428,13 +7465,13 @@ app.post('/games/:id/score', async (c) => {
   // wrong total; this is the net. A division of a format we do not know is
   // checked by nothing, as on the screens.
   if (!clearing) {
-    const total = scoreTotalFor(fixture.players_per_game)
+    const total = scoreTotalFor(fixture.players_per_game, fixture.score_total)
     if (!scoreFitsTotal({ home: b.homeScore as number, away: b.awayScore as number }, total)) {
       return c.json({ error: 'score_total', total }, 400)
     }
   }
-  await c.env.DB.prepare('UPDATE games SET home_score = ?, away_score = ? WHERE id = ?')
-    .bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, id).run()
+  await c.env.DB.prepare('UPDATE games SET home_score = ?, away_score = ?, forfeit = ? WHERE id = ?')
+    .bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, forfeit, id).run()
   return c.json({ ok: true })
 })
 
@@ -7461,7 +7498,7 @@ app.post('/groups/:groupId/published-games', async (c) => {
   const b = await c.req.json<{ games?: unknown }>().catch(() => null)
   type Item = {
     round: number; homeTeamId: string; awayTeamId: string
-    date: string | null; sourceGameId: string | null; score: { home: number; away: number } | null
+    date: string | null; sourceGameId: string | null; score: GameScore | null
   }
   const isItem = (v: unknown): v is Item => {
     if (!v || typeof v !== 'object') return false
@@ -7471,7 +7508,8 @@ app.post('/groups/:groupId/published-games', async (c) => {
       && typeof o.homeTeamId === 'string' && typeof o.awayTeamId === 'string' && o.homeTeamId !== o.awayTeamId
       && (o.date === null || isIsoDate(o.date))
       && (o.sourceGameId === null || (typeof o.sourceGameId === 'string' && /^[\w-]{1,32}$/.test(o.sourceGameId)))
-      && (score === null || (!!score && typeof score === 'object' && isScoreValue(score.home) && isScoreValue(score.away)))
+      && (score === null || (!!score && typeof score === 'object' && isScoreValue(score.home) && isScoreValue(score.away)
+        && forfeitOf(score.forfeit, { home: score.home, away: score.away }) !== undefined))
   }
   const items = Array.isArray(b?.games) && b.games.length > 0 && b.games.length <= 200 && b.games.every(isItem)
     ? b.games as Item[] : null
@@ -7479,13 +7517,13 @@ app.post('/groups/:groupId/published-games', async (c) => {
 
   const db = c.env.DB
   const pool = await db.prepare(
-    `SELECT gr.team_ids AS team_ids, d.players_per_game AS players_per_game,
+    `SELECT gr.team_ids AS team_ids, d.players_per_game AS players_per_game, d.score_total AS score_total,
             coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id
        FROM groups gr
        LEFT JOIN divisions d ON d.id = gr.division_id
        LEFT JOIN competitions co ON co.id = d.competition_id
       WHERE gr.id = ?`,
-  ).bind(groupId).first<{ team_ids: string | null; players_per_game: number | null; federation_id: string; organization_id: string | null }>()
+  ).bind(groupId).first<{ team_ids: string | null; players_per_game: number | null; score_total: number | null; federation_id: string; organization_id: string | null }>()
   if (!pool) return c.json(notFound, 404)
   if (!publishesPoolResults(pool.federation_id, pool.organization_id)) return c.json(notAllowed, 403)
 
@@ -7504,7 +7542,7 @@ app.post('/groups/:groupId/published-games', async (c) => {
     if (!mayEnterScore(viewer, running)) return c.json(notAllowed, 403)
   }
   const poolTeams = new Map(teamRows.map((t) => [t.id, t]))
-  const total = scoreTotalFor(pool.players_per_game)
+  const total = scoreTotalFor(pool.players_per_game, pool.score_total)
   if (items.some((i) => !poolTeams.has(i.homeTeamId) || !poolTeams.has(i.awayTeamId))) {
     return c.json({ error: 'not_in_pool' }, 400)
   }
@@ -7549,10 +7587,10 @@ app.post('/groups/:groupId/published-games', async (c) => {
       ...createdMatchDays.map((m) => db.prepare('INSERT OR IGNORE INTO match_days (id, group_id, number, date) VALUES (?, ?, ?, ?)')
         .bind(m.id, m.groupId, m.number, m.date)),
       ...createdGames.map((g) => db.prepare(
-        `INSERT OR IGNORE INTO games (id, match_day_id, home_team_id, away_team_id, time, date, game_id, source, home_score, away_score)
-         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO games (id, match_day_id, home_team_id, away_team_id, time, date, game_id, source, home_score, away_score, forfeit)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
       ).bind(g.id, g.matchDayId, g.homeTeamId, g.awayTeamId, g.date, g.gameId, g.source,
-        g.score?.home ?? null, g.score?.away ?? null)),
+        g.score?.home ?? null, g.score?.away ?? null, g.score?.forfeit ?? null)),
       ...touched.map((id) => matchDayDateRecomputeStmt(db, id)),
     ])
   }
@@ -7568,31 +7606,34 @@ app.post('/groups/:groupId/published-games', async (c) => {
       id: g.id, matchDayId: g.matchDayId, homeTeamId: g.homeTeamId, awayTeamId: g.awayTeamId,
       ...(g.date ? { date: g.date } : {}), ...(g.gameId ? { gameId: g.gameId } : {}),
       ...(g.source ? { source: g.source } : {}),
-      ...(g.score ? { homeScore: g.score.home, awayScore: g.score.away } : {}),
+      ...(g.score ? { homeScore: g.score.home, awayScore: g.score.away, ...(g.score.forfeit ? { forfeit: g.score.forfeit } : {}) } : {}),
     })),
   })
 })
 
 /**
- * Relay a page of the AGR Haut-Rhin's results (#831): the menu for
+ * Relay a page of the AGR's results (#831): the menu for
  * `{ pool: null }`, a poule's page for its form. The site sends no CORS
  * header, so a browser cannot read it; the app reads it directly. Only that
- * one address, only a form `isAgrPoolRef` admits — digits, capitals, a
+ * address on the AGR's two sites (`site`; the Haut-Rhin's for a page loaded
+ * before #858), only a form `isAgrPoolRef` admits — digits, capitals, a
  * letter: this is not a proxy to anywhere else, nor for anything else. Any
  * session will do, as for reading the FFTT from a browser: the page is
  * public, and nothing is written here — scores go through
  * `POST /games/:id/score` and its rules.
  */
 app.post('/agr-results', async (c) => {
-  const b = await c.req.json<{ pool?: unknown }>().catch(() => null)
+  const b = await c.req.json<{ pool?: unknown; site?: unknown }>().catch(() => null)
   if (!b || !(b.pool === null || isAgrPoolRef(b.pool))) return c.json({ error: 'invalid_params' }, 400)
-  const html = await fetchAgrPageDirect(b.pool)
+  const site = b.site ?? '68'
+  if (!isAgrSite(site)) return c.json({ error: 'invalid_params' }, 400)
+  const html = await fetchAgrPageDirect(b.pool, site)
   if (html === null) return c.json({ error: 'unreachable' }, 502)
   return c.json({ html })
 })
 
 /**
- * Relay the AGR Haut-Rhin's consultation menu (`{ rencontre: null }`) or a
+ * Relay the AGR's consultation menu (`{ rencontre: null }`) or a
  * rencontre's match sheet (#846), for the web — the app reads them directly.
  * Only a selection `isAgrSheetRef` admits leaves here; the sheet's second
  * step posts back the hidden form the AGR's first answer carried, read here
@@ -7602,15 +7643,17 @@ app.post('/agr-results', async (c) => {
  * `/agr-results`.
  */
 app.post('/agr-sheet', async (c) => {
-  const b = await c.req.json<{ rencontre?: unknown }>().catch(() => null)
+  const b = await c.req.json<{ rencontre?: unknown; site?: unknown }>().catch(() => null)
   if (!b || !(b.rencontre === null || isAgrSheetRef(b.rencontre))) return c.json({ error: 'invalid_params' }, 400)
-  const html = await fetchAgrSheetDirect(b.rencontre)
+  const site = b.site ?? '68'
+  if (!isAgrSite(site)) return c.json({ error: 'invalid_params' }, 400)
+  const html = await fetchAgrSheetDirect(b.rencontre, site)
   if (html === null) return c.json({ error: 'unreachable' }, 502)
   return c.json({ html })
 })
 
 /**
- * Relay a page of the AGR Haut-Rhin's directory or calendars (#857), for the
+ * Relay a page of the AGR's directory or calendars (#857), for the
  * web — the app reads them directly. Only what `isAgrDirectoryRef` admits: a
  * page's name, with numbers and short names. The pages that take two posts are
  * run here, the second posting back the AGR's own form (`/agr-sheet`'s rule).
@@ -7619,9 +7662,10 @@ app.post('/agr-sheet', async (c) => {
 app.post('/agr-directory', async (c) => {
   const viewer = managingViewer(c)
   if (viewer.role !== 'general_admin' && viewer.role !== 'club_admin') return c.json(notAllowed, 403)
-  const ref = await c.req.json<unknown>().catch(() => null)
-  if (!isAgrDirectoryRef(ref)) return c.json({ error: 'invalid_params' }, 400)
-  const html = await fetchAgrDirectoryDirect(ref)
+  const body = await c.req.json<unknown>().catch(() => null)
+  const { site = '68', ...ref } = body && typeof body === 'object' ? body as Record<string, unknown> : {}
+  if (!isAgrSite(site) || !isAgrDirectoryRef(ref)) return c.json({ error: 'invalid_params' }, 400)
+  const html = await fetchAgrDirectoryDirect(ref, site)
   if (html === null) return c.json({ error: 'unreachable' }, 502)
   return c.json({ html })
 })

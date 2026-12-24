@@ -1,12 +1,12 @@
 // @vitest-environment node
 //
-// #831 — the AGR Haut-Rhin's results pages send no CORS header, so the API
+// #831 — the AGR's results pages send no CORS header, so the API
 // relays them for the web. One address, one form shape, and a session.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from './[[path]]'
 import { sessionKey } from './auth'
 import { addMember, migratedD1 } from './migratedD1.testkit'
-import { AGR_68_RESULTS_URL } from '../../src/lib/agrResults'
+import { agrResultsUrl } from '../../src/lib/agrResults'
 
 const pool = { secteur: '99', phase: '1', championnat: 'MESSIEURS', division: 'EXCELLENCE', poule: 'A' }
 
@@ -32,7 +32,7 @@ describe('POST /agr-results (#831)', () => {
     const res = await (await relay())({ pool })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ html: '<html>Journée 1</html>' })
-    expect(fetchMock).toHaveBeenCalledWith(AGR_68_RESULTS_URL, expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith(agrResultsUrl('68'), expect.objectContaining({
       method: 'POST', body: 'secteur=99&phase=1&championnat=MESSIEURS&division=EXCELLENCE&poule=A&soumettre=OUI',
     }))
   })
@@ -41,7 +41,10 @@ describe('POST /agr-results (#831)', () => {
     const fetchMock = vi.fn(async () => new Response('<html>menu</html>'))
     vi.stubGlobal('fetch', fetchMock)
     expect((await (await relay())({ pool: null })).status).toBe(200)
-    expect(fetchMock).toHaveBeenCalledWith(AGR_68_RESULTS_URL, expect.not.objectContaining({ method: 'POST' }))
+    expect(fetchMock).toHaveBeenCalledWith(agrResultsUrl('68'), expect.not.objectContaining({ method: 'POST' }))
+    // #858: the other site when the page names it.
+    expect((await (await relay())({ pool: null, site: '67' })).status).toBe(200)
+    expect(fetchMock).toHaveBeenLastCalledWith(agrResultsUrl('67'), expect.anything())
   })
 
   it('says 502 when the AGR does not answer', async () => {
@@ -53,7 +56,7 @@ describe('POST /agr-results (#831)', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const post = await relay()
-    for (const body of [{ pool: { ...pool, url: 'https://example.org' } }, { pool: { ...pool, division: 'x&y=1' } }, {}]) {
+    for (const body of [{ pool: { ...pool, url: 'https://example.org' } }, { pool: { ...pool, division: 'x&y=1' } }, { pool, site: '69' }, {}]) {
       expect((await post(body)).status).toBe(400)
     }
     expect(fetchMock).not.toHaveBeenCalled()

@@ -15,7 +15,7 @@ import type { Game, Team } from '@/types'
 
 /**
  * « Qui a joué » (#807): a played rencontre's sheet, fetched on demand from
- * its poule's source — the FFTT's, or the AGR's Haut-Rhin (#848) —
+ * its poule's source — the FFTT's, or the AGR's (#848) —
  * each side's players, their points and their singles — and, for the team
  * on screen, the sheet against its line-up. Whoever runs the team
  * (`mayManageTeam`) can take the sheet as the line-up: the brûlage counts

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  AGR_68_RESULTS_URL, agrPoolRefFor, agrResultsFormBody, agrTeamName, fetchAgrPageDirect, fetchAgrPublished, fetchAgrResults,
+  agrPoolRefsFor, agrResultsFormBody, agrResultsUrl, agrScore, agrTeamName, fetchAgrPageDirect, fetchAgrPublished, fetchAgrResults,
   isAgrPoolRef, isAgrResultsGroup, matchAgrResults, parseAgrResultsMenu, parseAgrResultsPage,
   type AgrPoolRef,
 } from './agrResults'
+import { AGR_67_RESULTS } from './__fixtures__/agrBasRhin'
 import { EXCELLENCE_A_PHASE_1, PROM_HONNEUR_A_PHASE_1, RESULTS_MENU } from './__fixtures__/agrResultsPages'
 
 // #831 — the AGR Haut-Rhin's results pages, real ones (14 December 2026).
@@ -99,43 +100,43 @@ describe('isAgrPoolRef — what the API relays', () => {
 
 describe('isAgrResultsGroup', () => {
   const competitions = [{ id: 'c', federationId: 'agr' }]
-  it('is an AGR poule of the Haut-Rhin, and no other', () => {
+  it('is an AGR poule of either site, and no other', () => {
     const divisions = [
       { id: 'hr', competitionId: 'c', organizationId: 'agr-68' },
       { id: 'br', competitionId: 'c', organizationId: 'agr-67' },
       { id: 'fftt', organizationId: 'agr-68' },
     ]
     expect(isAgrResultsGroup({ divisionId: 'hr' }, { divisions, competitions })).toBe(true)
-    expect(isAgrResultsGroup({ divisionId: 'br' }, { divisions, competitions })).toBe(false)
+    expect(isAgrResultsGroup({ divisionId: 'br' }, { divisions, competitions })).toBe(true)
     expect(isAgrResultsGroup({ divisionId: 'fftt' }, { divisions, competitions })).toBe(false)
   })
 })
 
-describe('agrPoolRefFor', () => {
+describe('agrPoolRefsFor', () => {
   const menu = parseAgrResultsMenu(RESULTS_MENU)
   it('finds a poule by its division’s name, its letter and its phase', () => {
-    expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 1 }, menu))
-      .toEqual(excellenceA)
-    expect(agrPoolRefFor({ displayName: 'Prom. HONNEUR', phaseId: 'phase-agr-27-1' }, { number: 1 }, menu))
-      .toEqual({ ...excellenceA, division: 'PROMOTION HONNEUR' })
+    expect(agrPoolRefsFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 1 }, menu))
+      .toEqual([excellenceA])
+    expect(agrPoolRefsFor({ displayName: 'Prom. HONNEUR', phaseId: 'phase-agr-27-1' }, { number: 1 }, menu))
+      .toEqual([{ ...excellenceA, division: 'PROMOTION HONNEUR' }])
   })
 
   it('falls back on both phases together when the menu does not list ours alone', () => {
-    const ref = agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-2' }, { number: 1 }, [
+    const refs = agrPoolRefsFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-2' }, { number: 1 }, [
       excellenceA, { ...excellenceA, phase: '999' },
     ])
-    expect(ref?.phase).toBe('999')
+    expect(refs.map((r) => r.phase)).toEqual(['999'])
   })
 
   it('knows phase 2 as « 3 » too, the number the site’s calendars give it (#857)', () => {
     const second = { ...excellenceA, phase: '3' }
-    expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-2' }, { number: 1 }, [excellenceA, { ...excellenceA, phase: '999' }, second]))
-      .toEqual(second)
-    expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 1 }, [second])).toBeNull()
+    expect(agrPoolRefsFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-2' }, { number: 1 }, [excellenceA, { ...excellenceA, phase: '999' }, second]))
+      .toEqual([second])
+    expect(agrPoolRefsFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 1 }, [second])).toEqual([])
   })
 
   it('finds nothing for a poule the menu does not have', () => {
-    expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 26 }, menu)).toBeNull()
+    expect(agrPoolRefsFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 26 }, menu)).toEqual([])
   })
 })
 
@@ -205,8 +206,8 @@ describe('fetchAgrResults', () => {
   it('reads the menu, then each poule’s page', async () => {
     const fetchPage = vi.fn(async (ref: AgrPoolRef | null) => ref === null ? RESULTS_MENU : EXCELLENCE_A_PHASE_1)
     const results = await fetchAgrResults(['g-exc'], ctx, fetchPage)
-    expect(fetchPage).toHaveBeenCalledWith(null)
-    expect(fetchPage).toHaveBeenCalledWith(excellenceA)
+    expect(fetchPage).toHaveBeenCalledWith(null, '68')
+    expect(fetchPage).toHaveBeenCalledWith(excellenceA, '68')
     expect(results).toContainEqual({ gameId: 'game-1', score: { home: 6, away: 8 } })
   })
 
@@ -242,16 +243,71 @@ describe('fetchAgrPublished', () => {
 describe('fetchAgrPageDirect', () => {
   it('posts a poule’s form, and gets the menu', async () => {
     const fetchImpl = vi.fn(async () => new Response('<html>ok</html>'))
-    expect(await fetchAgrPageDirect(excellenceA, fetchImpl as unknown as typeof fetch)).toBe('<html>ok</html>')
-    expect(fetchImpl).toHaveBeenCalledWith(AGR_68_RESULTS_URL, expect.objectContaining({
+    expect(await fetchAgrPageDirect(excellenceA, '68', fetchImpl as unknown as typeof fetch)).toBe('<html>ok</html>')
+    expect(fetchImpl).toHaveBeenCalledWith(agrResultsUrl('68'), expect.objectContaining({
       method: 'POST', body: agrResultsFormBody(excellenceA),
     }))
-    await fetchAgrPageDirect(null, fetchImpl as unknown as typeof fetch)
-    expect(fetchImpl).toHaveBeenLastCalledWith(AGR_68_RESULTS_URL, expect.not.objectContaining({ method: 'POST' }))
+    await fetchAgrPageDirect(null, '68', fetchImpl as unknown as typeof fetch)
+    expect(fetchImpl).toHaveBeenLastCalledWith(agrResultsUrl('68'), expect.not.objectContaining({ method: 'POST' }))
   })
 
   it('is null on an error status or no network', async () => {
-    expect(await fetchAgrPageDirect(excellenceA, (async () => new Response('', { status: 500 })) as unknown as typeof fetch)).toBeNull()
-    expect(await fetchAgrPageDirect(excellenceA, (async () => { throw new TypeError('offline') }) as unknown as typeof fetch)).toBeNull()
+    expect(await fetchAgrPageDirect(excellenceA, '68', (async () => new Response('', { status: 500 })) as unknown as typeof fetch)).toBeNull()
+    expect(await fetchAgrPageDirect(excellenceA, '68', (async () => { throw new TypeError('offline') }) as unknown as typeof fetch)).toBeNull()
+  })
+})
+
+// #858 — the Bas-Rhin: sectors, forfeits, ententes.
+describe('agrScore', () => {
+  it('reads a forfeit or a penalty as the whole match to the other side', () => {
+    expect(agrScore('14 - F')).toEqual({ home: 14, away: 0, forfeit: 'away' })
+    expect(agrScore('P - 18')).toEqual({ home: 0, away: 18, forfeit: 'home' })
+    expect(agrScore('14 - 0')).toEqual({ home: 14, away: 0 })
+    expect([agrScore('---'), agrScore('F - F'), agrScore('0 - F'), agrScore('14 - X')]).toEqual([null, null, null, null])
+  })
+})
+
+describe('a poule of a sector', () => {
+  const ref = (secteur: string, division = 'PROMOTION HONNEUR'): AgrPoolRef => ({ secteur, phase: '1', championnat: 'MESSIEURS', division, poule: 'A' })
+  const menu = [ref('2'), ref('4'), ref('99', 'EXCELLENCE')]
+  const division = { displayName: 'Promotion Honneur', phaseId: 'phase-agr-27-1', organizationId: 'agr-67' }
+
+  it('is read on its sector’s page — on every candidate’s while we do not know it', () => {
+    expect(agrPoolRefsFor({ ...division, sector: '4' }, { number: 1 }, menu)).toEqual([ref('4')])
+    expect(agrPoolRefsFor(division, { number: 1 }, menu)).toEqual([ref('2'), ref('4')])
+    expect(agrPoolRefsFor({ ...division, displayName: 'Excellence' }, { number: 1 }, menu)).toEqual([ref('99', 'EXCELLENCE')])
+    expect(agrPoolRefsFor({ ...division, sector: '1' }, { number: 1 }, menu)).toEqual([])
+  })
+
+  const team = (id: string, clubId: string, number: number) => ({ id, clubId, number, groupId: 'g' })
+  const bas = {
+    groupId: 'g',
+    matchDays: [{ id: 'j1', groupId: 'g', number: 1 }, { id: 'j2', groupId: 'g', number: 2 }],
+    // The calendar import filed the entente under Bremmelbach.
+    teams: [team('ent', 'bremm', 1), team('gund-1', 'gund', 1), team('gund-2', 'gund', 2), team('rohr', 'rohr', 1)],
+    clubs: [['bremm', 'Bremmelbach Etoile'], ['gund', 'Gundershoffen Pongiste 79'], ['rohr', 'Rohrwiller AS']]
+      .map(([id, displayName]) => ({ id, displayName, isArchived: false, affiliations: [] })),
+    games: [
+      { id: 'a', matchDayId: 'j1', homeTeamId: 'ent', awayTeamId: 'gund-1' },
+      { id: 'b', matchDayId: 'j1', homeTeamId: 'rohr', awayTeamId: 'gund-2' },
+      // Held the other way round.
+      { id: 'c', matchDayId: 'j2', homeTeamId: 'ent', awayTeamId: 'gund-2' },
+    ],
+  }
+  const { fixtures } = parseAgrResultsPage(AGR_67_RESULTS)
+
+  it('finds an entente as the one team left over, and turns a forfeit with its fixture', () => {
+    expect(matchAgrResults(fixtures, bas)).toEqual([
+      { gameId: 'a', score: { home: 18, away: 0, forfeit: 'away' } },
+      { gameId: 'b', score: { home: 10, away: 8 } },
+      { gameId: 'c', score: { home: 18, away: 0, forfeit: 'away' } },
+    ])
+  })
+
+  it('guesses nothing when two teams are left over, or the number is not its own', () => {
+    const two = { ...bas, clubs: bas.clubs.filter((c) => c.id !== 'rohr') }
+    expect(matchAgrResults(fixtures, two)).toEqual([])
+    const other = { ...bas, teams: bas.teams.map((t) => (t.id === 'ent' ? { ...t, number: 3 } : t)) }
+    expect(matchAgrResults(fixtures, other).map((r) => r.gameId)).toEqual(['b'])
   })
 })

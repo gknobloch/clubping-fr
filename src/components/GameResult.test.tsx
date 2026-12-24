@@ -68,6 +68,27 @@ describe('GameResult (#793, #801)', () => {
     expect(screen.getAllByRole('img', { name: 'Victoire' }).length).toBeGreaterThan(0)
   })
 
+  it('asks about a forfeit only when one side has nothing, then says it (#858)', () => {
+    renderAs(captain)
+    fireEvent.click(screen.getByRole('button', { name: 'Saisir le résultat' }))
+    const [home, away] = within(dialog()).getAllByRole('textbox')
+    fireEvent.change(home, { target: { value: '4' } })
+    fireEvent.blur(home)
+    expect(within(dialog()).queryByRole('checkbox')).toBeNull()
+    fireEvent.change(away, { target: { value: '14' } })
+    fireEvent.blur(away)
+    fireEvent.click(within(dialog()).getByRole('checkbox', { name: /^Forfait de / }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+    expect(screen.getByText('F – 14')).toBeInTheDocument()
+    expect(screen.getByText('Forfait')).toBeInTheDocument()
+    // Reopened, it is still one; typed over, it no longer is.
+    fireEvent.click(screen.getByRole('button', { name: /0 – 14, par forfait — modifier le résultat/ }))
+    expect(within(dialog()).getByRole('checkbox')).toBeChecked()
+    fireEvent.change(within(dialog()).getAllByRole('textbox')[1], { target: { value: '13' } })
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+    expect(screen.getByText('1 – 13')).toBeInTheDocument()
+  })
+
   it('saves straight from a field by deducing from the side typed last', () => {
     renderAs(clubAdmin, withScore)
     fireEvent.click(screen.getByRole('button', { name: /modifier le résultat/ }))

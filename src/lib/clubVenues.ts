@@ -1,6 +1,7 @@
 import type { Address, Club } from '../types'
 import { UNNAMED_HALL } from './address'
-import { agrDirectoryClubFor, isHautRhinAffiliation, parseAgrClub, parseAgrClubs, type AgrDirectoryFetch } from './agrDirectory'
+import { agrDirectoryClubFor, parseAgrClub, parseAgrClubs, type AgrDirectoryFetch } from './agrDirectory'
+import { agrSiteOfAffiliation, type AgrSite } from './agrSites'
 import { AGR_FEDERATION_ID, clubAffiliations } from './federations'
 import { hasVenueInfo, parseClubDetailXml } from './ffttClub'
 
@@ -12,8 +13,8 @@ import { hasVenueInfo, parseClubDetailXml } from './ffttClub'
  * blocks Cloudflare's egress: the browser reads it and hands it to
  * `POST /clubs/:id/fftt-venue`, which only ever fills a club with no address.
  *
- * A club of the AGR's Haut-Rhin alone has no FFTT record: its hall is on that
- * site's directory (#857), found by its number or its name.
+ * A club of the AGR alone has no FFTT record: its hall is in the directory of
+ * its AGR site (#857, #858), found by its number or its name.
  *
  * The reading and the writing are passed in, so this is the rule alone —
  * which clubs to ask about, what counts as a hall, and what the run tallies.
@@ -44,12 +45,13 @@ export interface VenueFillResult {
 /** How many requests run at once — a courtesy to small servers. */
 const CONCURRENCY = 4
 
-const isAgrOnly = (c: Club) => !c.affiliationNumber
-  && isHautRhinAffiliation(clubAffiliations(c).find((a) => a.federationId === AGR_FEDERATION_ID))
+/** The AGR site a club's hall is read off: none for a club the FFTT knows. */
+const agrSiteFor = (c: Club): AgrSite | null => (c.affiliationNumber ? null
+  : agrSiteOfAffiliation(clubAffiliations(c).find((a) => a.federationId === AGR_FEDERATION_ID)))
 
 /** The clubs worth asking about: one a federation publishes the hall of, and no address yet. */
 export function clubsMissingVenue(clubs: Club[]): Club[] {
-  return clubs.filter((c) => !c.isArchived && (!!c.affiliationNumber || isAgrOnly(c)) && (c.addresses ?? []).length === 0)
+  return clubs.filter((c) => !c.isArchived && (!!c.affiliationNumber || agrSiteFor(c) !== null) && (c.addresses ?? []).length === 0)
 }
 
 /** The hall a club detail describes, or null when it gives no place at all. */
@@ -65,21 +67,22 @@ export async function fillVenuesFromFftt(clubs: Club[], deps: VenueFillDeps): Pr
   let next = 0
   let done = 0
 
-  // One directory for the whole run: it is where each club's page is found.
-  let directory: Promise<string | null> | undefined
+  // One directory per site for the whole run: it is where each club's page is found.
+  const directories = new Map<AgrSite, Promise<string | null>>()
   /** The hall; null when there is none to give, undefined when nobody answered. */
   const read = async (club: Club): Promise<ClubVenue | null | undefined> => {
-    if (!isAgrOnly(club)) {
+    const site = agrSiteFor(club)
+    if (!site) {
       const xml = await deps.fetchXml(club.affiliationNumber)
       return xml === null ? undefined : venueFromClubDetailXml(xml)
     }
     if (!deps.fetchAgr) return null
-    directory ??= deps.fetchAgr({ page: 'clubs' })
-    const list = await directory
+    if (!directories.has(site)) directories.set(site, deps.fetchAgr({ page: 'clubs' }, site))
+    const list = await directories.get(site)!
     if (list === null) return undefined
     const entry = agrDirectoryClubFor(club, parseAgrClubs(list))
     if (!entry) return null
-    const page = await deps.fetchAgr({ page: 'club', club: entry.value })
+    const page = await deps.fetchAgr({ page: 'club', club: entry.value }, site)
     return page === null ? undefined : parseAgrClub(page)?.venue ?? null
   }
 

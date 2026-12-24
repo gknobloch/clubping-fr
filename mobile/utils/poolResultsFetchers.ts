@@ -9,6 +9,6 @@ import type { ResultsFetchers } from '@shared/lib/poolResults'
 
 export const RESULTS_FETCHERS: ResultsFetchers = {
   fftt: fetchTextFromBrowser,
-  agr: (ref) => fetchAgrPageDirect(ref),
-  agrSheet: (ref) => fetchAgrSheetDirect(ref),
+  agr: (ref, site) => fetchAgrPageDirect(ref, site),
+  agrSheet: (ref, site) => fetchAgrSheetDirect(ref, site),
 }

@@ -535,16 +535,16 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(screen.queryByTestId('pool-standings-import')).toBeNull()
   })
 
-  it('shows no standings for an AGR poule outside the Haut-Rhin: nothing publishes its results', () => {
+  it('shows no standings for an AGR poule of no organisation: nothing publishes its results', () => {
     mockData.competitions = [{ id: 'agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 0, isArchived: false }]
-    mockData.divisions = [{ ...mockData.divisions[0], competitionId: 'agr', organizationId: 'agr-67' }]
+    mockData.divisions = [{ ...mockData.divisions[0], competitionId: 'agr' }]
     render(<TeamDetailScreen />)
     expect(screen.queryByTestId('pool-standings')).toBeNull()
     mockData.competitions = []
   })
 
   // #831 — the AGR's Haut-Rhin: its points, and its results read from its site.
-  describe('in an AGR poule of the Haut-Rhin (#831)', () => {
+  describe('in an AGR poule (#831)', () => {
     const menu = '<a onClick="document.form_selection.secteur.value=\'99\';document.form_selection.phase.value=\'999\';' +
       'document.form_selection.championnat.value=\'MESSIEURS\';document.form_selection.division.value=\'EXCELLENCE\';' +
       'document.form_selection.poule.value=\'A\';document.form_selection.submit();">A</a>'

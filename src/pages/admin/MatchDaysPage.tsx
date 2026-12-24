@@ -257,7 +257,7 @@ export function MatchDaysPage() {
   )
 
   /** The phase's poules whose results this viewer may import — the FFTT's
-   *  (#804), the AGR Haut-Rhin's (#831): those with a team they run —
+   *  (#804), the AGR's (#831): those with a team they run —
    *  captain, club admin, general admin (`mayImportPoolResults`). A phase is
    *  one federation's (#645), so they share one source. */
   const resultsGroupIds = useMemo(() => {

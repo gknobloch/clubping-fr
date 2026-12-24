@@ -93,6 +93,7 @@ import {
   type MissingGameLine, type ResultsSource, type PoolGameResult, type PublishedPoolResults, type ResultsFetchers,
 } from '@/lib/poolResults'
 import type { AgrPoolRef } from '@/lib/agrResults'
+import type { AgrSite } from '@/lib/agrSites'
 import type { AgrSheetRef } from '@/lib/agrGameSheet'
 import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
@@ -137,10 +138,10 @@ export interface FfttCurrentSeason {
   status?: SeasonStatus
 }
 
-/** A page of the AGR Haut-Rhin's results, relayed by the API (#831); null when unreachable. */
-async function fetchAgrPageThroughApi(pool: AgrPoolRef | null): Promise<string | null> {
+/** A page of the AGR's results, relayed by the API (#831); null when unreachable. */
+async function fetchAgrPageThroughApi(pool: AgrPoolRef | null, site: AgrSite): Promise<string | null> {
   try {
-    const r = await fetch('/api/agr-results', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ pool }) })
+    const r = await fetch('/api/agr-results', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ pool, site }) })
     if (!r.ok) return null
     const body = (await r.json()) as { html?: unknown }
     return typeof body.html === 'string' ? body.html : null
@@ -154,9 +155,9 @@ async function fetchAgrPageThroughApi(pool: AgrPoolRef | null): Promise<string |
  * (#846) — which runs the sheet's two steps itself. `''` when the AGR has no
  * sheet for it; null when unreachable.
  */
-async function fetchAgrSheetThroughApi(rencontre: AgrSheetRef | null): Promise<string | null> {
+async function fetchAgrSheetThroughApi(rencontre: AgrSheetRef | null, site: AgrSite): Promise<string | null> {
   try {
-    const r = await fetch('/api/agr-sheet', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ rencontre }) })
+    const r = await fetch('/api/agr-sheet', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ rencontre, site }) })
     if (!r.ok) return null
     const body = (await r.json()) as { html?: unknown }
     return typeof body.html === 'string' ? body.html : null
@@ -169,9 +170,9 @@ async function fetchAgrSheetThroughApi(rencontre: AgrSheetRef | null): Promise<s
  * A page of the AGR's directory or calendars, relayed by the API (#857). `''`
  * when the AGR has none for it; null when unreachable.
  */
-async function fetchAgrDirectoryThroughApi(ref: AgrDirectoryRef): Promise<string | null> {
+async function fetchAgrDirectoryThroughApi(ref: AgrDirectoryRef, site: AgrSite): Promise<string | null> {
   try {
-    const r = await fetch('/api/agr-directory', { method: 'POST', headers: authHeaders(), body: JSON.stringify(ref) })
+    const r = await fetch('/api/agr-directory', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ ...ref, site }) })
     if (!r.ok) return null
     const body = (await r.json()) as { html?: unknown }
     return typeof body.html === 'string' ? body.html : null
@@ -477,8 +478,12 @@ export interface FederationScheduleImportInput {
   divisionId?: string
   /** The organisation the poule is played in (#692) — the AGR's Haut-Rhin or Bas-Rhin. */
   organizationId?: string
+  /** The sector the calendar names, by the AGR's code (#858). */
+  sector?: string
   poolNumber: number
   playersPerGame: number
+  /** The parties of a match, where the players do not say it (#858). */
+  scoreTotal?: number
   /** What phase 2 of this division is (#649) — asked when importing phase 1. */
   secondPhase?: 'return_leg' | 'new_groups'
   notes: string[]
@@ -722,7 +727,7 @@ interface DataContextValue extends DataState {
   importFfttGames: (groupIds: string[], teamId?: string, options?: ImportGamesOptions) => Promise<FfttGamesImportResult | null>
   /**
    * The results published for the given poules — by the FFTT (#804) or the
-   * AGR's Haut-Rhin (#831), each poule asked of its own source — laid on our
+   * AGR (#831), each poule asked of its own source — laid on our
    * games, home first in each game's order; null when no source answered.
    * Writes nothing — a result is written by `setGameScore`.
    */
@@ -743,7 +748,7 @@ interface DataContextValue extends DataState {
    * source (`resultsGroupOf`): the FFTT's read from the browser, the AGR's
    * through `/api/agr-sheet`. Writes nothing.
    */
-  /** A page of the AGR Haut-Rhin's directory or calendars (#857); null when unreachable. */
+  /** A page of the directory or calendars of an AGR site (#857, #858); null when unreachable. */
   fetchAgrDirectory: AgrDirectoryFetch
   fetchPlayedGame: (
     game: Pick<Game, 'id' | 'matchDayId'>,
@@ -2897,7 +2902,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     if (persist) {
       api(`/games/${id}/score`, {
         method: 'POST',
-        body: JSON.stringify(score ? { homeScore: score.home, awayScore: score.away } : { homeScore: null, awayScore: null }),
+        body: JSON.stringify(score
+          ? { homeScore: score.home, awayScore: score.away, ...(score.forfeit ? { forfeit: score.forfeit } : {}) }
+          : { homeScore: null, awayScore: null }),
       })
     }
   }, [persist])

@@ -361,6 +361,19 @@ describe("Détail d'un match — le résultat", () => {
     expect(screen.getByTestId('score-home').props.value).toBe('3')
   })
 
+  it('asks about a forfeit once one side has nothing, and saves it (#858)', () => {
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByText('Saisir le résultat'))
+    fireEvent.changeText(screen.getByTestId('score-home'), '10')
+    fireEvent(screen.getByTestId('score-home'), 'endEditing')
+    expect(screen.queryByTestId('score-forfeit')).toBeNull()
+    fireEvent.changeText(screen.getByTestId('score-home'), '14')
+    fireEvent(screen.getByTestId('score-home'), 'endEditing')
+    fireEvent.press(screen.getByTestId('score-forfeit'))
+    fireEvent.press(screen.getByTestId('score-save'))
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 14, away: 0, forfeit: 'away' })
+  })
+
   it('refuses a score the total cannot hold, and says why', () => {
     render(<MatchDetailScreen />)
     fireEvent.press(screen.getByText('Saisir le résultat'))

@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
+import { agr67Page } from '../src/lib/__fixtures__/agrBasRhin'
 import { agrPage } from '../src/lib/__fixtures__/agrDirectory'
 
 // #857 — a club of the AGR's Haut-Rhin imports its players, then a calendar,
@@ -9,39 +10,50 @@ import { agrPage } from '../src/lib/__fixtures__/agrDirectory'
 const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
-async function signIn(page: Page, { site = true } = {}) {
-  const clubId = 'club-agr-680036'
-  const user = { id: 'lea', role: 'club_admin', isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', clubId }
+const HAUT_RHIN = { id: 'club-agr-680036', name: 'Landser ASL', number: '680036', organizationId: 'agr-68', championship: 'Championnat du Haut-Rhin' }
+const BAS_RHIN = { id: 'club-agr-670901', name: 'Bremmelbach Etoile', number: '670901', organizationId: 'agr-67', championship: 'Championnat du Bas-Rhin' }
+
+async function signIn(page: Page, { site = true, club = HAUT_RHIN, divisions = [] as object[], role = 'club_admin' } = {}) {
+  const clubId = club.id
+  const user = { id: 'lea', role, isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', ...(role === 'club_admin' ? { clubId } : {}) }
   const gregory = {
     id: 'greg', firstName: 'Gregory', lastName: 'Dupont', licenseNumber: '', phone: '', status: 'active', clubId,
     licences: [{ federationId: 'agr', number: '351101' }],
   }
   const data = {
     ...Object.fromEntries([
-      'divisions', 'competitionGroups', 'groups', 'teams', 'playerPhasePoints', 'playerSeasonCategories', 'playerSeasonLicences',
+      'competitionGroups', 'groups', 'teams', 'playerPhasePoints', 'playerSeasonCategories', 'playerSeasonLicences',
       'memberGroups', 'trainings', 'trainingSessions', 'trainingAvailabilities', 'matchDays', 'games', 'gameAvailabilities', 'gameSelections',
     ].map((k) => [k, []])),
+    divisions,
     clubs: [{
-      id: clubId, displayName: 'Landser ASL', isArchived: false, channels: [], affiliationNumber: '',
+      id: clubId, displayName: club.name, isArchived: false, channels: [], affiliationNumber: '',
       addresses: [{ id: 'a', label: 'Salle', street: '', postalCode: '', city: 'Landser', isDefault: true }],
-      affiliations: [{ federationId: 'agr', affiliationNumber: '680036', organizationId: 'agr-68' }],
+      affiliations: [{ federationId: 'agr', affiliationNumber: club.number, organizationId: club.organizationId }],
     }],
     users: [user, { ...gregory, role: 'player', isPlayer: true }], players: [gregory],
     federations: [{ id: 'fftt', shortName: 'FFTT', displayName: 'FFTT', isImported: true }, { id: 'agr', shortName: 'AGR', displayName: 'AGR', isImported: false }],
-    organizations: [{ id: 'agr-68', type: 'Committee', identifier: '68', name: 'Haut-Rhin', federationId: 'agr' }],
-    competitions: [{ id: 'c', displayName: 'Championnat du Haut-Rhin', categories: [], federationId: 'agr', sortOrder: 0, isArchived: false }],
+    organizations: [['68', 'Haut-Rhin'], ['67', 'Bas-Rhin']]
+      .map(([identifier, name]) => ({ id: `agr-${identifier}`, type: 'Committee', identifier, name, federationId: 'agr' })),
+    competitions: [{ id: 'c', displayName: club.championship, categories: [], federationId: 'agr', sortOrder: 0, isArchived: false }],
     seasons: [{ id: '27', displayName: '2026/2027', status: 'active' }],
     phases: [{ id: 'phase-agr-27-1', seasonId: '27', name: 'Phase 1', displayName: '2026/2027 Phase 1', status: 'active', federationId: 'agr' }],
   }
-  const sent: { schedule?: Record<string, unknown> } = {}
+  const sent: { schedule?: Record<string, unknown>; division?: Record<string, unknown> } = {}
   await page.route('**/api/**', (r) => json(r, { ok: true }))
   await page.route('**/api/auth/me', (r) => json(r, { user, profiles: [] }))
   await page.route('**/api/data', (r) => json(r, data))
-  await page.route('**/api/agr-directory', (r) =>
-    (site ? json(r, { html: agrPage(r.request().postDataJSON()) }) : json(r, { error: 'unreachable' }, 502)))
+  await page.route('**/api/agr-directory', (r) => {
+    const ref = r.request().postDataJSON() as { page: string; site: string }
+    return site ? json(r, { html: ref.site === '67' ? agr67Page(ref) : agrPage(ref) }) : json(r, { error: 'unreachable' }, 502)
+  })
   await page.route('**/api/federation-schedules/import', (r) => {
     sent.schedule = r.request().postDataJSON()
     return json(r, { ok: true, created: { division: true, group: true, clubs: 3, teams: 4, matchDays: 2, games: 4 }, updatedGames: 0 })
+  })
+  await page.route('**/api/divisions/*', (r) => {
+    sent.division = r.request().postDataJSON()
+    return json(r, { ok: true })
   })
   await page.addInitScript(() => localStorage.setItem('pp-club-session', 'session'))
   return sent
@@ -89,5 +101,48 @@ test.describe('Importer depuis le site de l’AGR (#857)', () => {
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByText(/Le site de l’AGR ne répond pas/)).toBeVisible()
     await expect(dialog.getByText('Ou choisir le PDF du calendrier…')).toBeVisible()
+  })
+})
+
+// #858 — the Bas-Rhin's site: a division per sector, ententes, its own formats.
+test.describe('Le Bas-Rhin (#858)', () => {
+  const promotion = (id: string, over: object) => ({
+    id, phaseId: 'phase-agr-27-1', displayName: 'Promotion Honneur', rank: 1, playersPerGame: 4, isArchived: false,
+    competitionId: 'c', organizationId: 'agr-67', ...over,
+  })
+
+  for (const [name, viewport] of [['ordinateur', { width: 1280, height: 800 }], ['téléphone', { width: 375, height: 700 }]] as const) {
+    test(`le calendrier de l’entente du club, dans la division de son secteur — ${name}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const sent = await signIn(page, {
+        club: BAS_RHIN, divisions: [promotion('strasbourg', { sector: '2' }), promotion('haguenau', { sector: '4', rank: 2, scoreTotal: 18 })],
+      })
+      await page.goto('/equipes')
+      await page.getByRole('button', { name: 'Importer un calendrier' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByRole('button', { name: 'Bremmelbach Etoile 1 — phase 1' }).click()
+      await expect(dialog.getByText('Promotion Honneur · Poule A · Phase 1 · Haguenau - Wissembourg')).toBeVisible()
+      await expect(dialog.getByLabel('Division')).toHaveValue('haguenau')
+      await expect(dialog.getByLabel('Joueurs par rencontre').locator('option:checked')).toHaveText('4 (18 parties)')
+      await expect(dialog.getByLabel('ENT. SOULTZ S/F/BREMMELBACH')).toHaveValue(BAS_RHIN.id)
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await dialog.getByRole('button', { name: 'Importer', exact: true }).click()
+      await expect(dialog.getByRole('button', { name: 'Importer un autre calendrier' })).toBeVisible()
+      expect(sent.schedule).toMatchObject({ divisionId: 'haguenau', organizationId: 'agr-67', sector: '4', scoreTotal: 18 })
+    })
+  }
+
+  test('Divisions dit le secteur, et le corrige', async ({ page }) => {
+    const sent = await signIn(page, { club: BAS_RHIN, role: 'general_admin', divisions: [promotion('strasbourg', { sector: '2' })] })
+    await page.goto('/divisions')
+    await page.getByRole('radio', { name: 'AGR' }).click()
+    await expect(page.getByText('Promotion Honneur · Strasbourg')).toBeVisible()
+    await page.getByRole('button', { name: 'Modifier' }).first().click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Secteur').selectOption('Haguenau - Wissembourg')
+    await dialog.getByLabel('Parties par rencontre').selectOption('18')
+    await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(page.getByText('Promotion Honneur · Haguenau - Wissembourg')).toBeVisible()
+    expect(sent.division).toMatchObject({ sector: '4', scoreTotal: 18 })
   })
 })

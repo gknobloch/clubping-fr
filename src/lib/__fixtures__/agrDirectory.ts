@@ -23,7 +23,7 @@ LANDSER
 
 (Ma-Je-Ve)<hr style="height: 1px;"><BR>	<form method="post" name="form_retour_selection"></form>`
 
-const teamTable = (name: string, id: string, where: string) => `<table BORDER=0 WIDTH=100% CELLSPACING=0 CELLPADDING=0>
+export const teamTable = (name: string, id: string, where: string) => `<table BORDER=0 WIDTH=100% CELLSPACING=0 CELLPADDING=0>
 		<tr>
 			<td ALIGN="left" VALIGN="top" >
 			<B>Equipe : </B>${name}<br><B>Compétition : </B>Championnat ${where}		
@@ -55,9 +55,9 @@ export const AGR_PLAYERS = `<table style="width:100%;" border="1"><tr id='cellul
 <tr id='cellule_donnees'><td>351101</td><td>DUPONT Gregory</td><td>80</td></tr>
 <tr id='cellule_donnees'><td>351102</td><td>BERNARD Jean-Pierre</td><td>NC-D</td></tr></table>`
 
-const calendarLink = (phase: string, championnat: string, division: string, poule: string) =>
+export const calendarLink = (phase: string, championnat: string, division: string, poule: string, secteur = '99') =>
   `<li>
-			<a onClick="document.form_selection.numero_secteur.value='99';document.form_selection.phase.value='${phase}';document.form_selection.championnat.value='${championnat}';document.form_selection.division.value='${division}';document.form_selection.poule.value='${poule}';document.form_selection.submit();">
+			<a onClick="document.form_selection.numero_secteur.value='${secteur}';document.form_selection.phase.value='${phase}';document.form_selection.championnat.value='${championnat}';document.form_selection.division.value='${division}';document.form_selection.poule.value='${poule}';document.form_selection.submit();">
 				${poule}			</a>
 			</li>`
 /** Phase 2 is « 3 » to the site: only the heading says which it is. */
@@ -79,11 +79,11 @@ const row = ([date, time, home, away]: readonly string[]) => `<tr>
 						</tr>`
 
 export const agrCalendarPage = (
-  { championnat = 'MESSIEURS', division = 'PROMOTION HONNEUR', phase = '1&egrave;re', notes = '' },
+  { championnat = 'MESSIEURS', division = 'PROMOTION HONNEUR', phase = '1&egrave;re', notes = '', secteur = 'D&eacute;partemental', poule = 'A' },
   journees: ReadonlyArray<readonly [number, ReadonlyArray<readonly string[]>]>,
 ) => `<table><tr>
 				  <td>
-					CHAMPIONNAT : ${championnat}  -  ${division}  -  poule A <BR>SECTEUR : D&eacute;partemental  -  ${phase} Phase <BR>				  </td>
+					CHAMPIONNAT : ${championnat}  -  ${division}  -  poule ${poule} <BR>SECTEUR : ${secteur}  -  ${phase} Phase <BR>				  </td>
 				</tr></table>${journees.map(([n, rows]) => `<BR>Journée ${n} 				<table border="1">${rows.map(row).join('')}</table>`).join('')}
 	Commentaires : <form><TEXTAREA rows="8" cols="80" name="commentaires" >${notes}</TEXTAREA></form>`
 

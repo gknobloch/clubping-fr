@@ -92,7 +92,7 @@ describe('ImportFederationPlayersModal', () => {
     relay.mockImplementation(agrPage)
     mount()
     expect(await screen.findByText('3 licences')).toBeInTheDocument()
-    expect(relay.mock.calls.map(([ref]) => ref)).toEqual([{ page: 'clubs' }, { page: 'players', club: '680036' }])
+    expect(relay.mock.calls.map(([ref]) => ref)).toEqual([{ page: 'clubs', site: '68' }, { page: 'players', club: '680036', site: '68' }])
     fireEvent.click(screen.getByRole('button', { name: 'Importer la sélection' }))
     expect(await screen.findByText('2 joueurs créés · 1 mis à jour.')).toBeInTheDocument()
   })
@@ -112,9 +112,9 @@ describe('ImportFederationPlayersModal', () => {
     expect(await screen.findByText('3 licences')).toBeInTheDocument()
   })
 
-  it('asks the Haut-Rhin’s site nothing about a club of the Bas-Rhin', async () => {
+  it('asks the Bas-Rhin’s own site about a club of its (#858)', async () => {
     mount([lucas], { ...landser, affiliations: [{ federationId: 'agr', affiliationNumber: '670036', organizationId: 'agr-67' }] })
-    expect(screen.getByText('Choisir le PDF de la liste des joueurs…')).toBeInTheDocument()
-    expect(relay).not.toHaveBeenCalled()
+    expect(await screen.findByText(/Le site de l’AGR ne répond pas/)).toBeInTheDocument()
+    expect(relay.mock.calls.map(([ref]) => ref)).toEqual([{ page: 'clubs', site: '67' }])
   })
 })

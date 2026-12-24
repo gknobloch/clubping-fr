@@ -11,8 +11,8 @@ import { SelectionActions, selection } from '@/components/Selection'
 import { getTeamName } from '@/utils/roles'
 import { todayIso } from '@/utils/weeks'
 import {
-  formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
-  scoreFitsTotal, type GameOutcome, type GameScore,
+  forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  scoreFitsTotal, spokenScore, type GameOutcome, type GameScore,
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
 import {
@@ -65,7 +65,7 @@ export function ScoreLine({ score, side, large = false, onEdit }: {
   onEdit?: () => void
 }) {
   const outcome = outcomeFor(score, side)
-  const label = `${OUTCOME_LABELS[outcome]}, ${formatScore(score)}`
+  const label = `${OUTCOME_LABELS[outcome]}, ${spokenScore(score)}`
   if (!large) {
     return (
       <View style={styles.line} accessible accessibilityLabel={label} testID="game-score">
@@ -79,6 +79,7 @@ export function ScoreLine({ score, side, large = false, onEdit }: {
     <>
       <OutcomeIcon outcome={outcome} size={34} />
       <Text style={styles.scoreLarge}>{formatScore(score)}</Text>
+      {score.forfeit ? <Text style={styles.forfeitTag}>Forfait</Text> : null}
       {onEdit ? <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} style={styles.pencil} /> : null}
     </>
   )
@@ -168,7 +169,9 @@ export function GameResult({ game, teamId, date, large = false }: {
  * Entering a result: one row per club, its points at the end. The total is
  * the division's (#801) — 10, 14 or 20 games for three, four or six players —
  * so leaving one field fills in the other (3 → 11), whichever was typed last;
- * a total that still does not add up is said, and not saved.
+ * a total that still does not add up is said, and not saved. Nothing for one
+ * side may be a forfeit (#858): the sheet then asks, since the standings give
+ * it no point.
  *
  * Where a poule's results are published, « Récupérer depuis la FFTT » (#804)
  * or « … depuis l'AGR » (#831) fills both fields with the published score,
@@ -195,6 +198,7 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     return t ? getTeamName(t, clubs) : '?'
   }
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
+  const [forfeited, setForfeited] = useState(!!score?.forfeit)
   const [refused, setRefused] = useState(false)
   // The field that has just been entered keeps its whole value selected until
   // a key is typed, so a digit replaces the score rather than joining it.
@@ -237,22 +241,22 @@ export function GameScoreSheet({ game, teamId, onClose }: {
       setAway(String(result.score.away))
       setLastEdited(null)
       setSelecting(null)
+      setForfeited(!!result.score.forfeit)
     }
     setFetched(result)
   }
 
   // Pressing « Enregistrer » straight from a field leaves it too, without the
   // field hearing of it: the side typed last decides, as on leaving it.
+  const typed = h !== null && a !== null ? { home: h, away: a } : null
+  const pair = typed && scoreFitsTotal(typed, total) ? typed : lastEdited ? deduced(lastEdited) : null
+  const forfeitSide = forfeitSideOf(pair)
   const save = () => {
-    const typed = h !== null && a !== null ? { home: h, away: a } : null
-    const pair = typed && scoreFitsTotal(typed, total)
-      ? typed
-      : lastEdited ? deduced(lastEdited) : null
     if (!pair) {
       setRefused(true)
       return
     }
-    void setGameScore(game.id, pair)
+    void setGameScore(game.id, forfeited && forfeitSide ? { ...pair, forfeit: forfeitSide } : pair)
     onClose()
   }
 
@@ -290,6 +294,7 @@ export function GameScoreSheet({ game, teamId, onClose }: {
                 onChangeText={(t) => {
                   row.set(t.replace(/\D/g, ''))
                   setLastEdited(row.side)
+                  setForfeited(false)
                   setRefused(false)
                   setSelecting(null)
                 }}
@@ -310,6 +315,24 @@ export function GameScoreSheet({ game, teamId, onClose }: {
           )
         })}
       </View>
+
+      {forfeitSide ? (
+        <TouchableOpacity
+          style={styles.forfeit}
+          onPress={() => setForfeited((v) => !v)}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: forfeited }}
+          testID="score-forfeit"
+        >
+          <Ionicons
+            name={forfeited ? 'checkbox' : 'square-outline'} size={22}
+            color={forfeited ? colors.accent : colors.textSecondary}
+          />
+          <Text style={styles.forfeitTxt}>
+            Forfait de {nameOf(forfeitSide === 'home' ? game.homeTeamId : game.awayTeamId)}
+          </Text>
+        </TouchableOpacity>
+      ) : null}
 
       {published ? (
         <View style={styles.fftt}>
@@ -376,6 +399,9 @@ const styles = StyleSheet.create({
     flex: 1, fontSize: 24, fontFamily: fonts.bold, color: colors.primary,
     fontVariant: ['tabular-nums'],
   },
+  forfeitTag: { fontSize: 13, color: colors.textSecondary },
+  forfeit: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, marginTop: -6, marginBottom: 6 },
+  forfeitTxt: { flex: 1, fontSize: 15, color: colors.textPrimary },
   pencil: { padding: 12 },
   pending: { fontSize: 13, fontStyle: 'italic', color: colors.textSecondary },
   enter: {

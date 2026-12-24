@@ -48,10 +48,10 @@ const mockRead = jest.fn()
 jest.mock('@/utils/api', () => ({ readPdfLines: (...a: unknown[]) => mockRead(...a) }))
 
 // The AGR's site (#857), read by the phone: silent unless a test makes it answer.
-const mockSite = jest.fn<Promise<string | null>, [{ page: string }]>()
+const mockSite = jest.fn<Promise<string | null>, [{ page: string }, string]>()
 jest.mock('@shared/lib/agrDirectory', () => ({
   ...jest.requireActual('@shared/lib/agrDirectory'),
-  fetchAgrDirectoryDirect: (ref: { page: string }) => mockSite(ref),
+  fetchAgrDirectoryDirect: (ref: { page: string }, site: string) => mockSite(ref, site),
 }))
 
 beforeEach(() => {

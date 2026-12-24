@@ -4,6 +4,7 @@ import { DataProvider } from '@/contexts/DataContext'
 import { mockFederations } from '@/mock/data'
 import type { Club, Competition, DataState, Division, Phase, Player, Season } from '@/types'
 import { PROM_HONNEUR_A_PHASE_1, PROM_HONNEUR_A_PHASE_2 } from '@/lib/__fixtures__/agrSchedules'
+import { agr67Page } from '@/lib/__fixtures__/agrBasRhin'
 import { agrPage } from '@/lib/__fixtures__/agrDirectory'
 
 // #647 — the review of an AGR calendar: phase, competition, and which club
@@ -51,7 +52,7 @@ type Placed = Pick<DataState, 'groups' | 'teams' | 'matchDays' | 'games' | 'game
 const NOTHING: Placed = { groups: [], teams: [], matchDays: [], games: [], gameAvailabilities: [] }
 
 /** The API's relay of the AGR's site: silent unless a test makes it answer. */
-const relay = vi.fn<(ref: { page: string; championnat?: string }) => string | null>()
+const relay = vi.fn<(ref: { page: string; championnat?: string; site?: string }) => string | null>()
 beforeEach(() => {
   relay.mockReset().mockReturnValue(null)
   importSchedule.mockReset().mockResolvedValue({
@@ -281,7 +282,7 @@ describe('from the AGR’s site', () => {
 
   it('never files the youth among the seniors, whose numbers they share (#855)', async () => {
     mount(undefined, [], phases)
-    fireEvent.change(await screen.findByLabelText('Poule'), { target: { value: 'JEUNES|1|CADETS|A' } })
+    fireEvent.change(await screen.findByLabelText('Poule'), { target: { value: '99|JEUNES|1|CADETS|A' } })
     expect(await screen.findByText('Cadets · Poule A · Phase 1')).toBeInTheDocument()
     expect(screen.getByLabelText('Compétition')).toHaveValue('')
     expect(screen.getByText(/Aucune compétition jeunes/)).toBeInTheDocument()
@@ -297,5 +298,65 @@ describe('from the AGR’s site', () => {
     relay.mockImplementation(agrPage)
     fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
     expect(await screen.findByText('Vos équipes')).toBeInTheDocument()
+  })
+})
+
+// #858 — the Bas-Rhin's site: its sectors, its formats, its ententes.
+describe('from the AGR’s site, in the Bas-Rhin', () => {
+  const division = (id: string, over: Partial<Division>): Division =>
+    ({ id, phaseId: 'phase-agr-27-1', displayName: 'Promotion Honneur', rank: 1, playersPerGame: 4, isArchived: false, competitionId: 'c-bas', organizationId: 'agr-67', ...over })
+  beforeEach(() => { relay.mockImplementation((ref) => (ref.site === '67' ? agr67Page(ref) : agrPage(ref))) })
+  const choose = async (key: string) => fireEvent.change(await screen.findByLabelText('Poule'), { target: { value: key } })
+
+  it('lets the general admin choose the site, and lists its poules sector by sector', async () => {
+    mount()
+    expect(await screen.findByRole('option', { name: 'Cadets · Poule A' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Organisation'), { target: { value: '67' } })
+    await screen.findAllByRole('option', { name: 'Division I · Poule A' })
+    expect(within(screen.getByLabelText('Poule')).getAllByRole('group').map((g) => g.getAttribute('label'))).toEqual([
+      'Phase 1 · Messieurs', 'Phase 1 · Erstein - Sélestat · Messieurs', 'Phase 1 · Haguenau - Wissembourg · Messieurs',
+    ])
+  })
+
+  it('files the poule in its own sector’s division, with how it is played there', async () => {
+    mount(undefined, [division('stras', { sector: '2' }), division('hag', { sector: '4', rank: 2 })])
+    fireEvent.change(await screen.findByLabelText('Organisation'), { target: { value: '67' } })
+    await choose('4|MESSIEURS|1|PROMOTION HONNEUR|A')
+    expect(await screen.findByText('Promotion Honneur · Poule A · Phase 1 · Haguenau - Wissembourg')).toBeInTheDocument()
+    expect(screen.getByLabelText('Division')).toHaveValue('hag')
+    expect(screen.getByRole('option', { name: 'Promotion Honneur · Haguenau - Wissembourg' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Joueurs par rencontre')).toHaveDisplayValue('4 (18 parties)')
+    fireEvent.click(screen.getByRole('button', { name: 'Importer' }))
+    await screen.findByRole('button', { name: 'Importer un autre calendrier' })
+    expect(importSchedule.mock.calls[0][0]).toMatchObject({
+      divisionId: 'hag', organizationId: 'agr-67', sector: '4', playersPerGame: 4, scoreTotal: 18, competitionId: 'c-bas',
+    })
+  })
+
+  it('proposes a division of no known sector only while this poule may be its own', async () => {
+    mount(undefined, [division('blank', {})])
+    fireEvent.change(await screen.findByLabelText('Organisation'), { target: { value: '67' } })
+    await choose('4|MESSIEURS|1|PROMOTION HONNEUR|A')
+    expect(await screen.findByText(/elle prendra celui du calendrier, Haguenau - Wissembourg/)).toBeInTheDocument()
+    expect(screen.getByText(/enregistrée à 4 joueurs et 14 parties par rencontre.*si c’est 4 joueurs et 18 parties/)).toBeInTheDocument()
+  })
+
+  it('creates one beside a poule A of other clubs', async () => {
+    mount(undefined, [division('blank', {})], phases, { ...NOTHING, groups: [{ id: 'g', divisionId: 'blank', number: 1, teamIds: [], isArchived: false }] })
+    fireEvent.change(await screen.findByLabelText('Organisation'), { target: { value: '67' } })
+    await choose('4|MESSIEURS|1|PROMOTION HONNEUR|A')
+    await screen.findByText('Promotion Honneur · Poule A · Phase 1 · Haguenau - Wissembourg')
+    expect(screen.getByLabelText('Division')).toHaveValue('')
+  })
+
+  it('files the entente of the club’s own team under the club', async () => {
+    const landser = clubs.find((c) => c.id === 'landser')!
+    const was = landser.affiliations
+    landser.affiliations = [{ federationId: 'agr', affiliationNumber: '670901', organizationId: 'agr-67' }]
+    try {
+      mount('landser')
+      fireEvent.click(await screen.findByRole('button', { name: /1 — phase 1/ }))
+      expect(await screen.findByLabelText('ENT. SOULTZ S/F/BREMMELBACH')).toHaveValue('landser')
+    } finally { landser.affiliations = was }
   })
 })

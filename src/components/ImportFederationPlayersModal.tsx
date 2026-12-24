@@ -4,7 +4,8 @@ import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { PlayerImportPreview } from '@/components/PlayerImportPreview'
 import { extractPdfScheduleLines } from '@/lib/pdfScheduleText'
-import { fetchAgrPlayers, isHautRhinAffiliation } from '@/lib/agrDirectory'
+import { fetchAgrPlayers } from '@/lib/agrDirectory'
+import { agrSiteOfAffiliation } from '@/lib/agrSites'
 import { isAgrPlayerList, parseAgrPlayerListLines, type AgrPlayerList } from '@/lib/agrPlayerList'
 import {
   buildImportRows, defaultImportSelection, fieldKey, importCandidates, personCandidates, playerImportWrites, writableFields,
@@ -41,7 +42,7 @@ export function ImportFederationPlayersModal({
   const importFederation: ImportFederation = { id: federationId, shortName: federation?.shortName ?? federationId }
   const affiliation = club ? clubAffiliations(club).find((a) => a.federationId === federationId) : undefined
   const phase = activePhaseOf(phases, federationId)
-  const onSite = isHautRhinAffiliation(affiliation)
+  const onSite = agrSiteOfAffiliation(affiliation) !== null
 
   const [licences, setLicences] = useState<FfttLicence[]>([])
   const [unread, setUnread] = useState<string[]>([])

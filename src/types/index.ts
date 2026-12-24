@@ -168,10 +168,20 @@ export interface Division {
   secondPhase?: 'return_leg' | 'new_groups'
   /**
    * The organisation that runs it (#692) — an FFTT league or committee, the
-   * AGR's Haut-Rhin. A division's and not a competition's: one FFTT
+   * AGR's Haut-Rhin or Bas-Rhin. A division's and not a competition's: one FFTT
    * championship spans a league's divisions and a committee's.
    */
   organizationId?: string
+  /**
+   * The AGR's sector, by its site's code (#858, `agrSectorOf`): the Bas-Rhin
+   * plays a « Division 1 » in each of four. Absent: not known, or none.
+   */
+  sector?: string
+  /**
+   * The parties a match is played in, where `playersPerGame` does not say it
+   * (#858) — `scoreTotalFor`. Absent: what the players give (#801).
+   */
+  scoreTotal?: number
 }
 
 /**
@@ -489,6 +499,11 @@ export interface Game {
    */
   homeScore?: number
   awayScore?: number
+  /**
+   * The side that forfeited, or lost by penalty (#858): its score is 0 and the
+   * other's the whole match, but it takes no standings point. Absent: played.
+   */
+  forfeit?: 'home' | 'away'
 }
 
 /** Per game, per team: which players are selected to play (captain/club admin). */

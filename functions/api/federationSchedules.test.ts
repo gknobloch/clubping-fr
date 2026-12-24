@@ -339,3 +339,65 @@ describe('importing an AGR calendar (#647)', () => {
     expect(await (await landser({ ...body, divisionId: 'd-chosen' })).json()).toMatchObject({ divisionId: 'd-chosen' })
   })
 })
+
+// #858 — the Bas-Rhin plays a « Division 1 » per sector: the same name, four
+// divisions. Its calendar says which; the API never files one in another's.
+describe('a calendar of a sector (#858)', () => {
+  const FEW = { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS }
+  const inSector = (sector: string | undefined, extra: Record<string, unknown> = {}) => ({
+    ...payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', FEW), organizationId: 'agr-67', ...(sector ? { sector } : {}), ...extra,
+  })
+  const divisions = (d1: ReturnType<typeof world>) =>
+    d1.rows<{ id: string; sector: string | null; players_per_game: number; score_total: number | null }>(
+      'SELECT id, sector, players_per_game, score_total FROM divisions ORDER BY rank')
+
+  it('creates the sector’s own division, with how it is played, and finds it again', async () => {
+    const d1 = world()
+    const ga = await as(d1, 'ga')
+    expect((await ga(inSector('4', { scoreTotal: 18 }))).status).toBe(200)
+    expect(divisions(d1)).toMatchObject([{ sector: '4', players_per_game: 4, score_total: 18 }])
+    expect(await (await ga(inSector('4'))).json()).toMatchObject({ created: { division: false, group: false } })
+    expect(divisions(d1)).toHaveLength(1)
+  })
+
+  it('never uses another sector’s, nor another département’s, division of the same name', async () => {
+    const d1 = world()
+    d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id, organization_id, sector) VALUES
+      ('d-strasbourg', 'phase-agr-27-1', 'Promotion Honneur', 1, 4, 0, 'comp-agr', 'agr-67', '2'),
+      ('d-unknown', 'phase-agr-27-1', 'Promotion Honneur', 2, 4, 0, 'comp-agr', 'agr-67', NULL),
+      ('d-haut-rhin', 'phase-agr-27-1', 'Promotion Honneur', 3, 4, 0, 'comp-agr', 'agr-68', NULL)`)
+    const ga = await as(d1, 'ga')
+    expect(await (await ga(inSector('4'))).json()).toMatchObject({ created: { division: true } })
+    expect(divisions(d1)).toHaveLength(4)
+    expect(divisions(d1).find((d) => d.id === 'd-unknown')?.sector).toBeNull()
+  })
+
+  it('gives its sector to the division the review chose, and never changes one', async () => {
+    const d1 = world()
+    d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id, organization_id) VALUES
+      ('d-unknown', 'phase-agr-27-1', 'Promotion Honneur', 1, 4, 0, 'comp-agr', 'agr-67')`)
+    const ga = await as(d1, 'ga')
+    expect((await ga(inSector('1', { divisionId: 'd-unknown' }))).status).toBe(200)
+    expect(divisions(d1)).toMatchObject([{ id: 'd-unknown', sector: '1' }])
+    await ga(inSector('3', { divisionId: 'd-unknown' }))
+    expect(divisions(d1)).toMatchObject([{ id: 'd-unknown', sector: '1' }])
+  })
+
+  it('takes six a side, and no format it does not know', async () => {
+    const d1 = world()
+    const ga = await as(d1, 'ga')
+    await ga(inSector('99', { playersPerGame: 6, scoreTotal: 'x' }))
+    expect(divisions(d1)).toMatchObject([{ players_per_game: 6, score_total: null }])
+  })
+
+  it('does not learn an entente as its club’s name', async () => {
+    const d1 = world()
+    d1.exec("INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('bremm', '', 'Bremmelbach Etoile', 0)")
+    const lines = PROM_HONNEUR_A_PHASE_1.map((l) => l.replaceAll('KEMBS ASL TT', 'ENT. SOULTZ/BREMMELBACH'))
+    const body = payload(doc(lines), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'ENT. SOULTZ/BREMMELBACH': 'bremm' })
+    const ga = await as(d1, 'ga')
+    expect((await ga({ ...body, organizationId: 'agr-67', sector: '4' })).status).toBe(200)
+    expect(d1.count("teams WHERE club_id = 'bremm'")).toBe(1)
+    expect(d1.rows("SELECT name, organization_id FROM club_federations WHERE club_id = 'bremm'")).toEqual([{ name: null, organization_id: 'agr-67' }])
+  })
+})
