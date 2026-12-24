@@ -1,21 +1,26 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Club } from '@/types'
 import { useAppData, type FederationScheduleImportSummary } from '@/contexts/DataContext'
+import { AgrCalendarPicker } from '@/components/AgrCalendarPicker'
 import { CaptainSelect } from '@/components/CaptainSelect'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { extractPdfScheduleLines } from '@/lib/pdfScheduleText'
 import { isAgrScheduleDocument, parseAgrScheduleLines, type AgrScheduleDocument } from '@/lib/agrScheduleDocument'
+import { agrNumberOfName, isHautRhinAffiliation, type AgrPublishedCalendar, type AgrTeamMember } from '@/lib/agrDirectory'
 import { matchFederationClub } from '@/lib/federationClubMatch'
 import { clubNameFromFederation } from '@/lib/ffttNames'
 import { divisionNameKey, matchDivisionName } from '@/lib/divisionNames'
-import { federationOfDivision } from '@/lib/federations'
-import { phasesOfFederation } from '@/lib/federations'
+import {
+  AGR_68_ORGANIZATION_ID, AGR_FEDERATION_ID, clubAffiliations, federationOfDivision, phasesOfFederation,
+} from '@/lib/federations'
+import { licenceOf } from '@/lib/licences'
 import { phaseIdFor, ffttPhaseIdForName } from '@/lib/ffttPhases'
 import { orderPhases } from '@/lib/phases'
 import { poolTitle } from '@/lib/poolLabel'
 import { teamsLeavingTheirPoule } from '@/lib/scheduleTeamMoves'
 import { pickByCompetition, teamCompetitionId } from '@/lib/teamCompetition'
+import { useTeamRecruits } from '@/lib/useTeamRecruits'
 
 const SELECT_CLASS =
   'mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20'
@@ -24,10 +29,14 @@ const key = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCas
 
 /**
  * Import a poule calendar of a federation without an API (#647) — the AGR's
- * « Calendrier de 1ère Phase » PDF. Read in the browser, reviewed here, written
- * by `POST /federation-schedules/import`.
+ * « Calendrier de 1ère Phase », off its site in the Haut-Rhin (#857) or as a
+ * PDF. Read in the browser, reviewed here, written by
+ * `POST /federation-schedules/import`.
  *
- * The review asks what the PDF cannot say: the phase and the competition it
+ * The site also says what the PDF cannot: each club's number, and the captain
+ * and players it has for the club's own teams — proposed, never imposed.
+ *
+ * The review asks what a calendar cannot say: the phase and the competition it
  * belongs to, how many play a match (three in Division 2, four elsewhere), and
  * which club each name is — found by name where the app already knows it, to
  * create bare otherwise. A club admin's own club must be among them: the poule
@@ -43,7 +52,7 @@ export function ImportFederationCalendarModal({
 }) {
   const {
     clubs, phases, seasons, competitions, divisions, federations = [], organizations = [], importFederationSchedule,
-    teams, groups, matchDays, games, gameAvailabilities, gameSelections,
+    teams, groups, matchDays, games, gameAvailabilities, gameSelections, players,
   } = useAppData()
   const federation = federations.find((f) => f.id === federationId)
   const [doc, setDoc] = useState<AgrScheduleDocument | null>(null)
@@ -60,6 +69,11 @@ export function ImportFederationCalendarModal({
   const [clubIds, setClubIds] = useState<Record<string, string>>({})
   /** Captains named here, by « club|number » as the calendar prints them (#852). */
   const [captains, setCaptains] = useState<Record<string, string>>({})
+  /** What the AGR's site says beside the calendar (#857); null for a PDF. */
+  const [published, setPublished] = useState<AgrPublishedCalendar | null>(null)
+  const [takeRosters, setTakeRosters] = useState(true)
+  /** The last thing read wins: a page still on its way never replaces a file. */
+  const reads = useRef(0)
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState<FederationScheduleImportSummary | null>(null)
 
@@ -85,17 +99,33 @@ export function ImportFederationCalendarModal({
     () => organizations.filter((o) => o.federationId === federationId),
     [organizations, federationId],
   )
-  const viewerOrganizationId = clubs.find((c) => c.id === viewerClubId)?.affiliations
-    ?.find((a) => a.federationId === federationId)?.organizationId
+  const viewerClub = clubs.find((c) => c.id === viewerClubId)
+  const viewerAffiliation = viewerClub && clubAffiliations(viewerClub).find((a) => a.federationId === federationId)
+  const viewerOrganizationId = viewerAffiliation?.organizationId
+  const onSite = federationId === AGR_FEDERATION_ID && (!viewerClub || isHautRhinAffiliation(viewerAffiliation))
   // The championship of that organisation — « Championnat du Haut-Rhin ».
   const competitionFor = (orgId: string, championship: string) => {
     const orgName = key(fedOrganizations.find((o) => o.id === orgId)?.name ?? '')
-    return (orgName ? fedCompetitions.find((c) => key(c.displayName).includes(orgName)) : undefined)
-      ?? fedCompetitions.find((c) => championship && key(c.displayName).includes(championship))
-      ?? fedCompetitions[0]
+    const inOrg = (list: typeof fedCompetitions) =>
+      (orgName ? list.find((c) => key(c.displayName).includes(orgName)) : undefined)
+    // The youth's is never the seniors': a club numbers its teams in each
+    // (#855), and « Kembs 1 » would be taken for the senior one.
+    const youth = (name: string) => key(name).includes('jeune')
+    if (youth(championship)) {
+      const list = fedCompetitions.filter((c) => youth(c.displayName))
+      return inOrg(list) ?? list[0]
+    }
+    const list = fedCompetitions.filter((c) => !youth(c.displayName))
+    return inOrg(list) ?? list.find((c) => championship && key(c.displayName).includes(championship)) ?? list[0]
   }
-  const matchClubs = (names: readonly string[], orgId: string) =>
-    Object.fromEntries(names.map((name) => [name, matchFederationClub(name, clubs, federationId, orgId || undefined)?.id ?? '']))
+  // By its number first, where the site gave one; by its name otherwise.
+  const matchClubs = (names: readonly string[], orgId: string, site = published) =>
+    Object.fromEntries(names.map((name) => {
+      const number = site ? agrNumberOfName(name, site.directory) : ''
+      const holder = number && clubs.find((c) => !c.isArchived
+        && clubAffiliations(c).some((a) => a.federationId === federationId && a.affiliationNumber === number))
+      return [name, (holder || matchFederationClub(name, clubs, federationId, orgId || undefined))?.id ?? '']
+    }))
   const changeOrganization = (orgId: string) => {
     setOrganizationId(orgId)
     if (doc) {
@@ -115,11 +145,49 @@ export function ImportFederationCalendarModal({
     return { fedClubs: live.filter(inFed), otherClubs: live.filter((c) => !inFed(c)) }
   }, [clubs, federationId])
 
+  /** Opens the review on a calendar, with what its source says beside it. */
+  function review(parsed: AgrScheduleDocument, site: AgrPublishedCalendar | null) {
+    setDoc(parsed)
+    setPublished(site)
+    setCaptains({})
+    setTakeRosters(true)
+    // The phase its header names — that season, that number — and no other:
+    // a phase-2 calendar filed under phase 1 would number its journées on
+    // top of phase 1's. Not there yet, nothing is chosen, and the dialog says so.
+    const seasonId = String(parsed.seasonEndYear - 2000)
+    const named = fedPhases.find((p) => p.id === phaseIdFor(federationId, seasonId, parsed.phaseNumber))
+      ?? fedPhases.find((p) => p.seasonId === seasonId && ffttPhaseIdForName(p.name) === String(parsed.phaseNumber))
+    setPhaseId(named?.id ?? '')
+    setDivisionId(named ? matchedDivisionId(named.id, parsed.division) : '')
+    const championship = key(parsed.championship.replace(/^championnat\s*/i, ''))
+    const orgId = site && fedOrganizations.some((o) => o.id === AGR_68_ORGANIZATION_ID)
+      ? AGR_68_ORGANIZATION_ID
+      : viewerOrganizationId ?? (fedOrganizations.length === 1 ? fedOrganizations[0].id : '')
+    setOrganizationId(orgId)
+    setCompetitionId(competitionFor(orgId, championship)?.id ?? '')
+    setPlayersPerGame(/division\s*2\b/i.test(parsed.division) || championship.includes('jeune') ? 3 : 4)
+    // What phase 2 is (#649): what the division already says, else what the
+    // calendar's notes say — the AGR writes « phase retour » when it is one.
+    const known = named ? matchDivisionName(parsed.division, divisionsOf(named.id))?.secondPhase : undefined
+    setSecondPhase(known ?? (parsed.notes.some((n) => /\bretour\b/i.test(n)) ? 'return_leg' : ''))
+    setClubIds(matchClubs(parsed.clubs, orgId, site))
+  }
+
+  /** Back to the choice, for the club's next team. */
+  function another() {
+    setDone(null)
+    setDoc(null)
+    setPublished(null)
+    setError(null)
+  }
+
   async function read(file: File) {
+    const mine = ++reads.current
     setReading(true)
     setError(null)
     try {
       const lines = await extractPdfScheduleLines(file)
+      if (mine !== reads.current) return
       if (!isAgrScheduleDocument(lines)) {
         setError(lines.length
           ? 'Ce fichier n’est pas un calendrier de poule de l’AGR.'
@@ -128,25 +196,7 @@ export function ImportFederationCalendarModal({
       }
       const parsed = parseAgrScheduleLines(lines)
       if ('error' in parsed) { setError(parsed.error); return }
-      setDoc(parsed)
-      // The phase its header names — that season, that number — and no other:
-      // a phase-2 calendar filed under phase 1 would number its journées on
-      // top of phase 1's. Not there yet, nothing is chosen, and the dialog says so.
-      const seasonId = String(parsed.seasonEndYear - 2000)
-      const named = fedPhases.find((p) => p.id === phaseIdFor(federationId, seasonId, parsed.phaseNumber))
-        ?? fedPhases.find((p) => p.seasonId === seasonId && ffttPhaseIdForName(p.name) === String(parsed.phaseNumber))
-      setPhaseId(named?.id ?? '')
-      setDivisionId(named ? matchedDivisionId(named.id, parsed.division) : '')
-      const championship = key(parsed.championship.replace(/^championnat\s*/i, ''))
-      const orgId = viewerOrganizationId ?? (fedOrganizations.length === 1 ? fedOrganizations[0].id : '')
-      setOrganizationId(orgId)
-      setCompetitionId(competitionFor(orgId, championship)?.id ?? '')
-      setPlayersPerGame(/division\s*2\b/i.test(parsed.division) ? 3 : 4)
-      // What phase 2 is (#649): what the division already says, else what the
-      // calendar's notes say — the AGR writes « phase retour » when it is one.
-      const known = named ? matchDivisionName(parsed.division, divisionsOf(named.id))?.secondPhase : undefined
-      setSecondPhase(known ?? (parsed.notes.some((n) => /\bretour\b/i.test(n)) ? 'return_leg' : ''))
-      setClubIds(matchClubs(parsed.clubs, orgId))
+      review(parsed, null)
     } catch {
       setError('Impossible de lire ce fichier.')
     } finally {
@@ -197,20 +247,48 @@ export function ImportFederationCalendarModal({
   }, [doc, phaseId, divisionId, divisions, competitions, groups, clubIds, teams, matchDays, games, gameAvailabilities, gameSelections, clubs])
   // The club's own teams in this calendar that have no captain yet: this is
   // where they are created, so this is where one is named (#852).
-  const ownTeams = useMemo(() => {
+  const ownSides = useMemo(() => {
     if (!doc || !viewerClubId) return []
     const sides = new Map(doc.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away]))
       .filter((sd) => clubIds[sd.club] === viewerClubId).map((sd) => [`${sd.club}|${sd.number}`, sd]))
-    return [...sides].sort(([, a], [, b]) => a.number - b.number).filter(([, sd]) => {
+    return [...sides].sort(([, a], [, b]) => a.number - b.number).map(([id, sd]) => {
       const here = pickByCompetition(
         teams.filter((t) => t.clubId === viewerClubId && t.phaseId === phaseId && t.number === sd.number)
           .map((t) => ({ ...t, competitionId: teamCompetitionId(t, divisions) })),
         competitionId,
       )
-      return !here?.captainId
-    }).map(([id, sd]) => ({ id, ...sd }))
+      return { id, ...sd, captainId: here?.captainId ?? '', roster: here?.playerIds ?? [] }
+    })
   }, [doc, viewerClubId, clubIds, teams, phaseId, divisions, competitionId])
-  const ownClubName = clubs.find((c) => c.id === viewerClubId)?.displayName ?? ''
+  const ownTeams = ownSides.filter((t) => !t.captainId)
+  const recruits = useTeamRecruits({ clubId: viewerClubId ?? '', phaseId, divisionId, competitionId })
+  /** The member of the club a team's page names, by their AGR licence. */
+  const memberOf = (m: AgrTeamMember) =>
+    players.find((p) => p.clubId === viewerClubId && p.status === 'active' && licenceOf(p, federationId) === m.licence)
+  const publishedOf = (number: number) => published?.teams.find((t) => t.number === number)
+  // Each team's captain: the one chosen here, else the one the AGR has — when
+  // the list would offer them, and no other team already has them.
+  const captainOf: Record<string, string> = {}
+  for (const t of ownTeams) {
+    const named = publishedOf(t.number)?.captain
+    const id = captains[t.id] ?? (named ? memberOf(named)?.id : undefined) ?? ''
+    captainOf[t.id] = id === '' || captains[t.id] !== undefined
+      || (recruits.some((p) => p.id === id) && !Object.values(captainOf).includes(id) && !Object.values(captains).includes(id)) ? id : ''
+  }
+  // The published players of a team whose roster nobody has made: empty, or
+  // its captain alone (#857). Who cannot be taken is named, with the reason.
+  const rosters = ownSides.filter((t) => t.roster.every((id) => id === t.captainId)).flatMap((t) => {
+    const listed = publishedOf(t.number)?.titulaires ?? []
+    if (!listed.length) return []
+    const members = listed.map((m) => ({ m, player: memberOf(m) }))
+    const free = members.flatMap(({ player }) => (player && (recruits.some((p) => p.id === player.id) || player.id === t.captainId) ? [player] : []))
+    return [{
+      ...t, players: free,
+      unknown: members.filter(({ player }) => !player).map(({ m }) => m.name),
+      engaged: members.flatMap(({ player }) => (player && !free.includes(player) ? [player] : [])),
+    }]
+  })
+  const ownClubName = viewerClub?.displayName ?? ''
   const ownClubMissing = !!doc && !!viewerClubId && !Object.values(clubIds).includes(viewerClubId)
   const canImport = !!doc && !!phaseId && !!competitionId && !ownClubMissing && !saving
 
@@ -224,9 +302,16 @@ export function ImportFederationCalendarModal({
       ...(organizationId ? { organizationId } : {}),
       playersPerGame, notes: doc.notes,
       ...(doc.phaseNumber === 1 && secondPhase ? { secondPhase } : {}),
-      clubs: doc.clubs.map((name) => ({ name, clubId: clubIds[name] || null })),
+      clubs: doc.clubs.map((name) => {
+        const number = published ? agrNumberOfName(name, published.directory) : ''
+        return { name, clubId: clubIds[name] || null, ...(number ? { number } : {}) }
+      }),
       ...(moving ? { moveTeams: true } : {}),
-      captains: ownTeams.filter((t) => captains[t.id]).map((t) => ({ club: t.club, number: t.number, playerId: captains[t.id] })),
+      captains: ownTeams.filter((t) => captainOf[t.id]).map((t) => ({ club: t.club, number: t.number, playerId: captainOf[t.id] })),
+      ...(takeRosters ? {
+        rosters: rosters.filter((r) => r.players.length > 0)
+          .map((r) => ({ club: r.club, number: r.number, playerIds: r.players.map((p) => p.id) })),
+      } : {}),
       journees: doc.journees,
     })
     setSaving(false)
@@ -265,18 +350,24 @@ export function ImportFederationCalendarModal({
             ) : secondPhase === 'return_leg' && doc?.phaseNumber === 1 ? (
               <p className="text-slate-500">La phase retour sera préparée dès que la phase 2 sera créée.</p>
             ) : null}
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              {onSite && (
+                <button type="button" onClick={another} className={NEUTRAL_BUTTON_CLASS}>Importer un autre calendrier</button>
+              )}
               <button type="button" onClick={onClose} className={PRIMARY_BUTTON_CLASS}>Fermer</button>
             </div>
           </div>
         ) : !doc ? (
           <div className="mt-4 space-y-3">
             <p className="text-sm text-slate-500">
-              Le PDF d’une poule tel que l’AGR l’envoie (« Calendrier de 1ère Phase »). Vous vérifierez la
-              phase, la compétition et les clubs avant d’importer.
+              {onSite
+                ? 'Les calendriers publiés par l’AGR du Haut-Rhin. '
+                : 'Le PDF d’une poule tel que l’AGR l’envoie (« Calendrier de 1ère Phase »). '}
+              Vous vérifierez la phase, la compétition et les clubs avant d’importer.
             </p>
+            {onSite && <AgrCalendarPicker club={viewerClub} onPick={(d, site) => { reads.current++; setReading(false); setError(null); review(d, site) }} />}
             <label className="flex min-h-[88px] cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 px-4 py-6 text-sm text-slate-500 hover:border-accent-400 hover:text-accent-600">
-              <span>{reading ? 'Lecture…' : 'Choisir le PDF du calendrier…'}</span>
+              <span>{reading ? 'Lecture…' : onSite ? 'Ou choisir le PDF du calendrier…' : 'Choisir le PDF du calendrier…'}</span>
               <input
                 type="file"
                 accept="application/pdf"
@@ -331,7 +422,9 @@ export function ImportFederationCalendarModal({
               <div>
                 <label htmlFor="fed-cal-competition" className="block text-sm font-medium text-slate-700">Compétition</label>
                 <select id="fed-cal-competition" value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} className={SELECT_CLASS}>
-                  {fedCompetitions.length === 0 && <option value="">Aucune compétition</option>}
+                  {fedCompetitions.length === 0
+                    ? <option value="">Aucune compétition</option>
+                    : !competitionId && <option value="">Choisir une compétition…</option>}
                   {fedCompetitions.map((c) => <option key={c.id} value={c.id}>{c.displayName}</option>)}
                 </select>
               </div>
@@ -343,6 +436,12 @@ export function ImportFederationCalendarModal({
                 </select>
               </div>
             </div>
+            {fedCompetitions.length > 0 && !competitionId && (
+              <p role="alert" className="text-sm text-amber-800">
+                Aucune compétition jeunes de cette fédération : l’administrateur général la crée d’abord (Compétitions).
+                Dans le championnat des adultes, ces équipes seraient prises pour les vôtres du même numéro.
+              </p>
+            )}
             {(() => {
               // The phase the calendar is: missing, or another one chosen by hand.
               const chosen = fedPhases.find((p) => p.id === phaseId)
@@ -458,12 +557,35 @@ export function ImportFederationCalendarModal({
                         clubId={viewerClubId}
                         phaseId={phaseId}
                         divisionId={divisionId}
-                        value={captains[t.id] ?? ''}
-                        taken={ownTeams.filter((o) => o.id !== t.id).flatMap((o) => captains[o.id] || [])}
+                        competitionId={competitionId}
+                        value={captainOf[t.id]}
+                        taken={ownTeams.filter((o) => o.id !== t.id).flatMap((o) => captainOf[o.id] || [])}
                         onChange={(playerId) => setCaptains((c) => ({ ...c, [t.id]: playerId }))}
                         label={`Capitaine — ${ownClubName} ${t.number}`}
                         className="min-h-[44px] md:min-h-0 w-full sm:w-64 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-900"
                       />
+                    </li>
+                  ))}
+                </ul>
+              </fieldset>
+            )}
+
+            {rosters.length > 0 && (
+              <fieldset className="text-sm">
+                <legend className="font-medium text-slate-700">Effectif</legend>
+                {rosters.some((r) => r.players.length > 0) && (
+                  <label className="mt-1 flex min-h-11 items-center gap-2 text-slate-700 md:min-h-0">
+                    <input type="checkbox" checked={takeRosters} onChange={(e) => setTakeRosters(e.target.checked)} className="h-4 w-4" />
+                    Reprendre les titulaires publiés par l’AGR
+                  </label>
+                )}
+                <ul className="mt-1 space-y-1 text-slate-600">
+                  {rosters.map((r) => (
+                    <li key={r.id}>
+                      {ownClubName} {r.number} : {r.players.map((p) => `${p.firstName} ${p.lastName}`).join(', ') || 'personne à reprendre'}.
+                      {r.unknown.length > 0 && ` Pas encore dans le club : ${r.unknown.join(', ')} — importez d’abord la liste des joueurs.`}
+                      {r.engaged.length > 0
+                        && ` Déjà dans une autre équipe, ou hors de cette compétition : ${r.engaged.map((p) => `${p.firstName} ${p.lastName}`).join(', ')}.`}
                     </li>
                   ))}
                 </ul>

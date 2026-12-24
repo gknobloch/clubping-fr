@@ -1057,8 +1057,8 @@ invisible dans le diff comme dans la revue.
   pas d'« Importer depuis la FFTT » pour un club sans numéro FFTT, ni d'import
   de calendrier FFTT pour une poule d'une autre fédération (`importableGroupIds`,
   « Importer les matchs » d'une équipe, « Importer les groupes FFTT »). Sur
-  `/clubs` filtré sur une autre fédération, ni l'import ni « Compléter depuis
-  la FFTT » ; la fiche d'un club de cette seule fédération n'offre pas de
+  `/clubs` filtré sur une autre fédération, ni l'import ni le rattrapage des
+  salles ; la fiche d'un club de cette seule fédération n'offre pas de
   synchronisation FFTT — il ne lui manque aucun numéro (#698).
 
 ### Une licence par fédération (#644)
@@ -1394,7 +1394,7 @@ invisible dans le diff comme dans la revue.
 
 ### Calendrier d'une fédération sans API (#647)
 - **L'AGR n'a pas d'API** : le calendrier d'une poule est un PDF à couche
-  texte propre. `src/lib/agrScheduleDocument.ts` le lit (en-tête, « Journée
+  texte propre (ou une page de son site, #857). `src/lib/agrScheduleDocument.ts` le lit (en-tête, « Journée
   N », une ligne par rencontre, notes de pied) à côté de l'analyseur FFTT,
   sans rien en partager : pas de tableau d'effectif ni de numéro
   d'affiliation, un club est son **nom AGR** suivi du numéro d'équipe.
@@ -1515,7 +1515,7 @@ invisible dans le diff comme dans la revue.
   AGR active ; et **le nom d'une personne existante n'est jamais proposé** —
   la FFTT et l'AGR l'écrivent différemment (#655). Un homonyme reste une
   question, jamais une fusion.
-- **« NC » et « 80-D » sont des classements** (#765), gardés tels qu'imprimés :
+- **« NC », « NC-D » et « 80-D » sont des classements** (#765, #857), gardés tels qu'imprimés :
   non classé, et classement dames. `compareRanking` les lit — un classement
   dames vaut le classement messieurs + 15 (`AGR_WOMEN_OFFSET` : 60-D joue
   comme un 75, donc un 70 est mieux classé), et NC passe après tout
@@ -1595,6 +1595,47 @@ invisible dans le diff comme dans la revue.
 - **« Ajouter à un autre club » refuse une licence déjà prise dans ce club**
   (409 `licence_taken`, avec l'id du profil qui la porte) : c'est ainsi qu'un
   troisième Vincent était né à Rixheim, sous la licence du premier.
+
+### Importer depuis le site de l'AGR (#857)
+- **Le site de l'AGR du Haut-Rhin publie ce que ses PDF contiennent, et plus** :
+  l'annuaire des clubs (numéro, salle, correspondant), leurs équipes, leurs
+  joueurs, et le calendrier de chaque poule. `src/lib/agrDirectory.ts` lit ces
+  pages, sans DOM, partagé par le web, l'app et l'API. **Le PDF reste** : pour le
+  Bas-Rhin, et quand le site ne répond pas.
+- **Une page est remise en lignes de PDF** : la liste des joueurs et le
+  calendrier passent par les analyseurs de #648 et #647, donc une seule revue et
+  un seul import. Ne pas écrire un second chemin.
+- **Deux pages répondent par un formulaire caché** à renvoyer (`form_calcul`,
+  `form_renvoi`) ; le premier porte du PHP sérialisé. Les deux temps se font dans
+  `fetchAgrDirectoryDirect`, jamais depuis le navigateur (la règle de #846).
+- **Le web passe par `POST /api/agr-directory`** (pas de CORS), réservé aux
+  administrateurs : un nom de page et des champs qu'`isAgrDirectoryRef` admet,
+  rien d'autre. L'app lit le site directement.
+- **La phase se lit sur l'intitulé du menu, pas sur sa valeur** : la phase 2 y
+  vaut « 3 ». `agrPoolRefFor` admet « 2 » et « 3 » pour les résultats, dont la
+  phase 2 n'est pas encore publiée.
+- **La liste des joueurs se lit à l'ouverture** du dialogue (et de l'écran de
+  l'app). Un club se trouve par son numéro, sinon par son nom quand un seul
+  correspond ; si le numéro de l'AGR n'est pas le nôtre, on le dit.
+- **« Importer un calendrier » s'ouvre sur les équipes du club**, un bouton par
+  phase publiée, coché si elle est déjà importée ; puis toutes les autres poules ;
+  puis le PDF. « Importer un autre calendrier » enchaîne.
+- **Le capitaine et les titulaires publiés sont proposés**, par licence AGR,
+  pour les équipes du club de l'administrateur seulement. `rosters` ne remplit
+  qu'un effectif que personne n'a fait (vide, ou son capitaine seul), avec des
+  membres du club qui ne jouent pas déjà dans une autre équipe du championnat —
+  l'API le vérifie. Qui ne peut pas être repris est nommé.
+- **Un calendrier jeunes ne va jamais dans le championnat des adultes** : les
+  numéros s'y recoupent (#855). Sans compétition « jeunes », rien n'est choisi et
+  la revue le dit.
+- **Chaque club du calendrier arrive avec son numéro AGR** : un blanc se
+  remplit, un numéro déjà écrit ne bouge pas, un club créé prend l'id de #643, et
+  un numéro que quelqu'un porte déjà désigne ce club, plutôt qu'un second.
+- Un exempt (« RELACHE ») n'est pas une ligne non lue ; une rencontre sans date
+  en est une. La fiche d'un joueur donne sa date de naissance : **on ne la lit
+  pas**.
+- **Les fixtures copient le balisage, jamais les gens** : noms, licences et
+  adresses y sont inventés.
 
 ### Phase retour (#649)
 - Une division AGR joue sa phase 2 de deux façons : **les mêmes poules,
@@ -2649,6 +2690,8 @@ invisible dans le diff comme dans la revue.
   qu'il vient de créer (en arrière-plan : le résumé n'attend pas la FFTT), et
   sur `/clubs` pour l'administrateur général, en rattrapage.
   `fillVenuesFromFftt` (`src/lib/clubVenues.ts`) est la seule règle des deux.
+- **Un club de l'AGR du Haut-Rhin seule** n'a pas de fiche FFTT : sa salle se lit
+  dans l'annuaire de l'AGR (#857), par le même chemin et sous les mêmes gardes.
 - **La route ne remplit qu'un blanc** : un club qui a une adresse, quelle
   qu'elle soit, répond 409, et la condition est dans l'`INSERT` lui-même — deux
   exécutions concurrentes ne peuvent pas atterrir toutes les deux. Rejouer
@@ -2684,8 +2727,8 @@ invisible dans le diff comme dans la revue.
   louis » manque SAINT-LOUIS —, donc on lui demande le mot le plus parlant
   (`ffttSearchTerm`) et `clubNameMatches` lit les autres. L'adresse proposée est
   celle du correspondant publié ; **une adresse tapée n'est jamais remplacée**.
-  L'AGR n'a pas d'annuaire : un club à elle seule se trouve s'il est déjà dans
-  l'app, sinon il se saisit.
+  L'annuaire de l'AGR du Haut-Rhin est cherché aussi (#857), adresse du
+  correspondant comprise ; un club du Bas-Rhin absent de l'app se saisit.
 - **Le lien ne suffit pas** : il se transfère. Accepter demande un code reçu à
   l'une des adresses invitées. Le jeton est haché en base — un lien n'est donc
   montré qu'**une fois** ; perdu, il se refait, et l'ancien meurt. Usage

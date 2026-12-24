@@ -38,13 +38,13 @@ export function firstStepTitles(federationIds: readonly string[]): Record<FirstS
     club: { title: 'Vérifier la fiche du club', detail: 'Son nom, sa salle et son logo.' },
     members: {
       title: 'Importer les licenciés',
-      detail: `${by('FFTT : la liste se lit toute seule', 'AGR : depuis le PDF « Liste des joueurs »')}.`,
+      detail: `${by('FFTT : la liste se lit toute seule', 'AGR : la liste du club, lue sur son site ou depuis son PDF')}.`,
     },
     teams: {
       title: fftt ? 'Importer les équipes' : 'Importer les équipes et le calendrier',
       detail: `${by(
         'FFTT : chaque équipe, avec sa salle, son jour et son capitaine',
-        'AGR : le PDF du calendrier de chaque poule, avec le capitaine de chaque équipe',
+        'AGR : le calendrier de chaque poule, lu sur son site ou depuis son PDF, avec le capitaine de chaque équipe',
       )}.`,
     },
     calendar: {

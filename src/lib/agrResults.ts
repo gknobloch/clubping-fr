@@ -133,11 +133,13 @@ export function agrPoolRefFor(
 ): AgrPoolRef | null {
   const key = divisionNameKey(division.displayName)
   const letter = poolLetterOf(group.number)
+  // The site's calendars number phase 2 « 3 » (#857); its results will too, or not.
   const phase = phaseNumberOf(division.phaseId)
+  const phaseValues = phase === null ? [] : phase === 2 ? ['2', '3'] : [String(phase)]
   const candidates = menu
     .filter((r) => r.poule === letter && divisionNameKey(r.division) === key)
     .sort((a, b) => Number(b.championnat === 'MESSIEURS') - Number(a.championnat === 'MESSIEURS'))
-  return candidates.find((r) => phase !== null && r.phase === String(phase))
+  return candidates.find((r) => phaseValues.includes(r.phase))
     ?? candidates.find((r) => r.phase === '999')
     ?? null
 }
@@ -184,16 +186,20 @@ export interface AgrResultsPage {
 
 const NAMED_ENTITIES: Record<string, string> = {
   nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
-  eacute: 'é', egrave: 'è', ecirc: 'ê', agrave: 'à', ccedil: 'ç',
+  eacute: 'é', egrave: 'è', ecirc: 'ê', euml: 'ë', agrave: 'à', acirc: 'â', auml: 'ä', ccedil: 'ç',
+  icirc: 'î', iuml: 'ï', ocirc: 'ô', ouml: 'ö', ugrave: 'ù', ucirc: 'û', uuml: 'ü',
+  rsquo: '’', deg: '°', laquo: '«', raquo: '»',
 }
 
-function decodeEntities(s: string): string {
+/** HTML entities as text; a named one in a capital (« &Eacute; ») is the capital. */
+export function decodeEntities(s: string): string {
   return s.replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (whole, e: string) => {
     if (e[0] === '#') {
       const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))
       return Number.isFinite(code) ? String.fromCodePoint(code) : whole
     }
-    return NAMED_ENTITIES[e.toLowerCase()] ?? whole
+    const named = NAMED_ENTITIES[e.toLowerCase()]
+    return named === undefined ? whole : /^[A-Z][a-z]/.test(e) ? named.toUpperCase() : named
   })
 }
 

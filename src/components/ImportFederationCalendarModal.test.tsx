@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { DataProvider } from '@/contexts/DataContext'
 import { mockFederations } from '@/mock/data'
 import type { Club, Competition, DataState, Division, Phase, Player, Season } from '@/types'
 import { PROM_HONNEUR_A_PHASE_1, PROM_HONNEUR_A_PHASE_2 } from '@/lib/__fixtures__/agrSchedules'
+import { agrPage } from '@/lib/__fixtures__/agrDirectory'
 
 // #647 — the review of an AGR calendar: phase, competition, and which club
 // each name is, before anything is written.
@@ -11,6 +12,13 @@ import { PROM_HONNEUR_A_PHASE_1, PROM_HONNEUR_A_PHASE_2 } from '@/lib/__fixtures
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null, token: null }) }))
 const extract = vi.hoisted(() => ({ lines: [] as string[] }))
 vi.mock('@/lib/pdfScheduleText', () => ({ extractPdfScheduleLines: async () => extract.lines }))
+
+/** What the dialog sent to be written: the provider has no server here. */
+const importSchedule = vi.hoisted(() => vi.fn())
+vi.mock('@/contexts/DataContext', async (original) => {
+  const actual = await original<typeof import('@/contexts/DataContext')>()
+  return { ...actual, useAppData: () => ({ ...actual.useAppData(), importFederationSchedule: importSchedule }) }
+})
 
 const { ImportFederationCalendarModal } = await import('./ImportFederationCalendarModal')
 
@@ -38,12 +46,35 @@ const organizations = [
   { id: 'agr-67', type: 'Committee', identifier: '67', name: 'Bas-Rhin', federationId: 'agr' },
 ]
 
+type Placed = Pick<DataState, 'groups' | 'teams' | 'matchDays' | 'games' | 'gameAvailabilities'> & Partial<Pick<DataState, 'players' | 'competitions'>>
+
+const NOTHING: Placed = { groups: [], teams: [], matchDays: [], games: [], gameAvailabilities: [] }
+
+/** The API's relay of the AGR's site: silent unless a test makes it answer. */
+const relay = vi.fn<(ref: { page: string; championnat?: string }) => string | null>()
+beforeEach(() => {
+  relay.mockReset().mockReturnValue(null)
+  importSchedule.mockReset().mockResolvedValue({
+    ok: true, summary: { created: { division: true, group: true, clubs: 1, teams: 4, matchDays: 2, games: 4 }, updatedGames: 0 },
+  })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const html = url === '/api/agr-directory' ? relay(JSON.parse(init!.body as string)) : null
+    return html === null ? new Response(null, { status: 502 }) : Response.json({ html })
+  }))
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
 function open(
   viewerClubId?: string, divisions: Division[] = [], lines = PROM_HONNEUR_A_PHASE_1, phaseList = phases,
-  placed: Pick<DataState, 'groups' | 'teams' | 'matchDays' | 'games' | 'gameAvailabilities'> & Partial<Pick<DataState, 'players'>> =
-    { groups: [], teams: [], matchDays: [], games: [], gameAvailabilities: [] },
+  placed: Placed = NOTHING,
 ) {
   extract.lines = lines
+  mount(viewerClubId, divisions, phaseList, placed)
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement
+  fireEvent.change(input, { target: { files: [new File(['%PDF'], 'Eq2-P1.pdf', { type: 'application/pdf' })] } })
+}
+
+function mount(viewerClubId?: string, divisions: Division[] = [], phaseList = phases, placed: Placed = NOTHING) {
   render(
     <DataProvider
       initialData={{
@@ -56,8 +87,6 @@ function open(
       <ImportFederationCalendarModal federationId="agr" viewerClubId={viewerClubId} onClose={() => {}} />
     </DataProvider>,
   )
-  const input = document.querySelector('input[type="file"]') as HTMLInputElement
-  fireEvent.change(input, { target: { files: [new File(['%PDF'], 'Eq2-P1.pdf', { type: 'application/pdf' })] } })
 }
 
 const clubSelect = (name: string) =>
@@ -174,5 +203,99 @@ describe('ImportFederationCalendarModal', () => {
     // Chosen by hand anyway, the mismatch is said.
     fireEvent.change(screen.getByLabelText('Phase'), { target: { value: 'phase-agr-27-1' } })
     expect(screen.getByText('Ce calendrier est celui de la phase 2, pas de 2026/2027 Phase 1.')).toBeInTheDocument()
+  })
+})
+
+// #857 — the same review, opened on a calendar of the AGR's own site.
+describe('from the AGR’s site', () => {
+  const member = (id: string, firstName: string, lastName: string, licence?: string): Player => ({
+    id, firstName, lastName, licenseNumber: '', phone: '', status: 'active', clubId: 'landser',
+    ...(licence ? { licences: [{ federationId: 'agr', number: licence }] } : {}),
+  })
+  const players = [member('greg', 'Gregory', 'Dupont', '351101'), member('lucas', 'Lucas', 'Martin', '1251100'), member('lou', 'Lou', 'Dubois')]
+  const withPlayers: Placed = { ...NOTHING, players }
+  const pickPhase1 = async () => fireEvent.click(await screen.findByRole('button', { name: 'Landser ASL 2 — phase 1' }))
+  beforeEach(() => { relay.mockImplementation(agrPage) })
+
+  it('offers the club’s own teams first, then every poule, and says which are imported', async () => {
+    mount('landser', [{ id: 'd', phaseId: 'phase-agr-27-1', displayName: 'Excellence', rank: 1, playersPerGame: 4, isArchived: false, competitionId: 'c-haut' }], phases, {
+      ...NOTHING, groups: [{ id: 'g', divisionId: 'd', number: 1, teamIds: [], isArchived: false }],
+      matchDays: [{ id: 'md', groupId: 'g', number: 1, date: '2026-09-25' }],
+      games: [{ id: 'x', matchDayId: 'md', homeTeamId: 'a', awayTeamId: 'b', date: '2026-09-25' }],
+    })
+    expect(await screen.findByRole('button', { name: 'Landser ASL 1 — phase 1, déjà importée' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Landser ASL 2 — phase 1' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Landser ASL 2 — phase 2' })).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Une autre poule')).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Choisir une poule…', 'Excellence · Poule A — importée', 'Promotion Honneur · Poule A', 'Cadets · Poule A', 'Promotion Honneur · Poule A',
+    ])
+  })
+
+  it('proposes the published captain and players, and sends each club’s number', async () => {
+    mount('landser', [], phases, withPlayers)
+    await pickPhase1()
+    expect(await screen.findByText('Promotion Honneur · Poule A · Phase 1')).toBeInTheDocument()
+    expect(screen.getByLabelText('Organisation')).toHaveValue('agr-68')
+    expect(screen.getByLabelText('Capitaine — Landser ASL 2')).toHaveValue('greg')
+    expect(screen.getByLabelText('Reprendre les titulaires publiés par l’AGR')).toBeChecked()
+    // Somebody the club does not hold is named, not dropped.
+    expect(screen.getByText(/Landser ASL 2 : Lucas Martin\..*Pas encore dans le club : BERNARD Jean pierre/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Importer' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Importer un autre calendrier' }))
+    expect(importSchedule.mock.calls[0][0]).toMatchObject({
+      competitionId: 'c-haut', organizationId: 'agr-68', division: 'Promotion Honneur', poolNumber: 1, playersPerGame: 4,
+      captains: [{ club: 'LANDSER ASL', number: 2, playerId: 'greg' }],
+      rosters: [{ club: 'LANDSER ASL', number: 2, playerIds: ['lucas'] }],
+      clubs: expect.arrayContaining([
+        { name: 'LANDSER ASL', clubId: 'landser', number: '680036' }, { name: 'KEMBS ASL TT', clubId: 'kembs', number: '680032' },
+        { name: 'SPECHBACH MJC', clubId: null, number: '680063' },
+      ]),
+    })
+    expect(await screen.findByText('Vos équipes')).toBeInTheDocument()
+  })
+
+  it('imposes nothing: another captain, none, or no roster', async () => {
+    mount('landser', [], phases, withPlayers)
+    await pickPhase1()
+    fireEvent.change(await screen.findByLabelText('Capitaine — Landser ASL 2'), { target: { value: '' } })
+    expect(screen.getByLabelText('Capitaine — Landser ASL 2')).toHaveValue('')
+    fireEvent.click(screen.getByLabelText('Reprendre les titulaires publiés par l’AGR'))
+    fireEvent.click(screen.getByRole('button', { name: 'Importer' }))
+    await screen.findByRole('button', { name: 'Fermer' })
+    expect(importSchedule.mock.calls[0][0]).toMatchObject({ captains: [] })
+    expect(importSchedule.mock.calls[0][0]).not.toHaveProperty('rosters')
+  })
+
+  it('leaves alone a player already in another team, and a roster already made', async () => {
+    const team = (id: string, number: number, playerIds: string[]) => ({
+      id, clubId: 'landser', phaseId: 'phase-agr-27-1', number, divisionId: '', groupId: '', gameLocationId: '', defaultDay: '',
+      defaultTime: '', captainId: '', playerIds, isArchived: false,
+    })
+    mount('landser', [], phases, { ...withPlayers, teams: [team('t1', 1, ['lucas', 'greg'])] })
+    await pickPhase1()
+    expect(await screen.findByText(/Déjà dans une autre équipe, ou hors de cette compétition : Lucas Martin/)).toBeInTheDocument()
+    // Nobody left to take, so nothing to tick — and a captain the list does not offer is not chosen in silence.
+    expect(screen.queryByLabelText('Reprendre les titulaires publiés par l’AGR')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Capitaine — Landser ASL 2')).toHaveValue('')
+  })
+
+  it('never files the youth among the seniors, whose numbers they share (#855)', async () => {
+    mount(undefined, [], phases)
+    fireEvent.change(await screen.findByLabelText('Poule'), { target: { value: 'JEUNES|1|CADETS|A' } })
+    expect(await screen.findByText('Cadets · Poule A · Phase 1')).toBeInTheDocument()
+    expect(screen.getByLabelText('Compétition')).toHaveValue('')
+    expect(screen.getByText(/Aucune compétition jeunes/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Joueurs par rencontre')).toHaveValue('3')
+    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
+  })
+
+  it('leaves the PDF when the site does not answer, and tries again', async () => {
+    relay.mockReturnValue(null)
+    mount('landser')
+    expect(await screen.findByText(/Le site de l’AGR ne répond pas/)).toBeInTheDocument()
+    expect(screen.getByText('Ou choisir le PDF du calendrier…')).toBeInTheDocument()
+    relay.mockImplementation(agrPage)
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findByText('Vos équipes')).toBeInTheDocument()
   })
 })

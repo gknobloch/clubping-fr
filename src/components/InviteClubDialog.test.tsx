@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { agrPage } from '@/lib/__fixtures__/agrDirectory'
 import type { Club } from '@/types'
 import { InviteClubDialog } from './InviteClubDialog'
 
@@ -11,8 +12,8 @@ const landser: Club = {
 const valmont: Club = {
   id: 'club-fftt-06680902', affiliationNumber: '06680902', displayName: 'Valmont TT', isArchived: false, addresses: [], channels: [],
 }
-const api = vi.hoisted(() => ({ createInvitations: vi.fn(), sendInvitation: vi.fn(), search: vi.fn(), detail: vi.fn() }))
-vi.mock('@/contexts/DataContext', () => ({ useAppData: () => ({ clubs: [landser, valmont] }) }))
+const api = vi.hoisted(() => ({ createInvitations: vi.fn(), sendInvitation: vi.fn(), search: vi.fn(), detail: vi.fn(), agr: vi.fn() }))
+vi.mock('@/contexts/DataContext', () => ({ useAppData: () => ({ clubs: [landser, valmont], fetchAgrDirectory: api.agr }) }))
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({
   token: null, user: { firstName: 'Jade', lastName: 'Morel' },
   profiles: [
@@ -37,6 +38,7 @@ beforeEach(() => {
   localStorage.clear()
   api.sendInvitation.mockReset().mockResolvedValue({ ok: true, sent: 1, failed: 0 })
   api.createInvitations.mockReset().mockResolvedValue({ results: [{ ok: true, id: 'i', token: 'a'.repeat(64) }] })
+  api.agr.mockReset().mockResolvedValue('')
   api.search.mockReset().mockResolvedValue('<liste/>')
   api.detail.mockReset().mockResolvedValue(record('lea@example.fr'))
 })
@@ -54,6 +56,31 @@ describe('InviteClubDialog', () => {
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
       clubId: 'club-agr-680901', agrNumber: '680901', organizationId: 'agr-68', emails: ['a@example.fr'],
     })
+  })
+
+  it('finds a club in the AGR’s directory, and proposes its correspondent’s addresses (#857)', async () => {
+    api.agr.mockImplementation(async (ref: { page: string }) => agrPage(ref))
+    const user = userEvent.setup()
+    render(<InviteClubDialog onClose={() => {}} />)
+    await user.type(screen.getByLabelText('Rechercher un club'), 'landser{Enter}')
+    await user.click(await screen.findByRole('button', { name: /Landser ASL.*AGR 680036/ }))
+    expect(await screen.findByText('Adresse publiée par l’AGR : Léa Dubois.')).toBeInTheDocument()
+    expect(address()).toHaveValue('lea.dubois@example.fr, club@example.fr')
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
+      clubName: 'Landser ASL', agrNumber: '680036', agrName: 'LANDSER ASL', organizationId: 'agr-68', ffttNumber: '',
+      venue: { label: 'Salle Communale', street: 'Rue du Stade', postalCode: '', city: 'Landser' },
+    })
+  })
+
+  it('says when the AGR does not answer, and still lists the FFTT’s', async () => {
+    api.agr.mockResolvedValue(null)
+    api.search.mockResolvedValue('<liste><club><numero>06680903</numero><nom>VALMONT PPC</nom></club></liste>')
+    const user = userEvent.setup()
+    render(<InviteClubDialog onClose={() => {}} />)
+    await user.type(screen.getByLabelText('Rechercher un club'), 'valmont{Enter}')
+    expect(await screen.findByRole('button', { name: /Valmont PPC/ })).toBeInTheDocument()
+    expect(screen.getByText('L’AGR ne répond pas : ses clubs ne sont pas cherchés.')).toBeInTheDocument()
   })
 
   it('opened on a club, proposes its correspondent’s address', async () => {

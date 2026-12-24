@@ -69,6 +69,7 @@ import {
   mockTrainingAvailabilities,
 } from '@/mock/data'
 import { clearCache, readCache, writeCache } from '@/lib/offlineCache'
+import type { AgrDirectoryFetch, AgrDirectoryRef } from '@/lib/agrDirectory'
 import { fillVenuesFromFftt, type ClubVenue, type VenueFillResult } from '@/lib/clubVenues'
 import { fetchClubDetailXmlFromBrowser } from '@/lib/ffttClub'
 import type { FirstStepMark } from '@/lib/firstSteps'
@@ -156,6 +157,21 @@ async function fetchAgrPageThroughApi(pool: AgrPoolRef | null): Promise<string |
 async function fetchAgrSheetThroughApi(rencontre: AgrSheetRef | null): Promise<string | null> {
   try {
     const r = await fetch('/api/agr-sheet', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ rencontre }) })
+    if (!r.ok) return null
+    const body = (await r.json()) as { html?: unknown }
+    return typeof body.html === 'string' ? body.html : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A page of the AGR's directory or calendars, relayed by the API (#857). `''`
+ * when the AGR has none for it; null when unreachable.
+ */
+async function fetchAgrDirectoryThroughApi(ref: AgrDirectoryRef): Promise<string | null> {
+  try {
+    const r = await fetch('/api/agr-directory', { method: 'POST', headers: authHeaders(), body: JSON.stringify(ref) })
     if (!r.ok) return null
     const body = (await r.json()) as { html?: unknown }
     return typeof body.html === 'string' ? body.html : null
@@ -467,11 +483,13 @@ export interface FederationScheduleImportInput {
   secondPhase?: 'return_leg' | 'new_groups'
   notes: string[]
   /** Each name of the calendar: an existing club, or null to create it bare. */
-  clubs: Array<{ name: string; clubId: string | null }>
+  clubs: Array<{ name: string; clubId: string | null; number?: string }>
   /** The review named the teams this calendar takes out of another poule (#763); without it, the API refuses to move them. */
   moveTeams?: boolean
   /** The captains of the caller's own teams, named in the review (#852). */
   captains?: Array<{ club: string; number: number; playerId: string }>
+  /** The players the federation publishes for those teams (#857): fills a roster nobody has made. */
+  rosters?: Array<{ club: string; number: number; playerIds: string[] }>
   journees: AgrScheduleJournee[]
 }
 
@@ -485,6 +503,8 @@ export interface FederationScheduleImportSummary {
   moved?: { teams: number; games: number }
   /** The return leg built into phase 2 alongside (#649), when phase 2 exists. */
   returnLeg?: ReturnLegCreated
+  /** The calendar's clubs with no address, to be filled from what their federation publishes (#857). */
+  clubsWithoutHall?: Club[]
 }
 
 /** What preparing a return leg created (#649). */
@@ -723,6 +743,8 @@ interface DataContextValue extends DataState {
    * source (`resultsGroupOf`): the FFTT's read from the browser, the AGR's
    * through `/api/agr-sheet`. Writes nothing.
    */
+  /** A page of the AGR Haut-Rhin's directory or calendars (#857); null when unreachable. */
+  fetchAgrDirectory: AgrDirectoryFetch
   fetchPlayedGame: (
     game: Pick<Game, 'id' | 'matchDayId'>,
     where: { groupId: string; source: ResultsSource },
@@ -1508,7 +1530,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   const fillMissingClubVenues = useCallback(
     (targets: Club[], onProgress?: (done: number, total: number) => void) =>
-      fillVenuesFromFftt(targets, { fetchXml: fetchClubDetailXmlFromBrowser, write: fillClubVenue, onProgress }),
+      fillVenuesFromFftt(targets, {
+        fetchXml: fetchClubDetailXmlFromBrowser, fetchAgr: fetchAgrDirectoryThroughApi, write: fillClubVenue, onProgress,
+      }),
     [fillClubVenue],
   )
 
@@ -1671,12 +1695,18 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         const body = (await r.json().catch(() => null)) as (FederationScheduleImportSummary & { message?: string }) | null
         if (!r.ok || !body) return { ok: false, message: body?.message ?? "L'import a échoué." }
         setRetryNonce((n) => n + 1)
+        // In the background, as after an FFTT import (#613): the summary does
+        // not wait on the federation. Read again once they are in — the fetch
+        // just asked for may be answered before them.
+        if (body.clubsWithoutHall?.length) {
+          void fillMissingClubVenues(body.clubsWithoutHall).then((halls) => { if (halls.filled) setRetryNonce((n) => n + 1) })
+        }
         return { ok: true, summary: body }
       } catch {
         return { ok: false, message: 'Connexion indisponible. Réessayez plus tard.' }
       }
     },
-    [persist],
+    [persist, fillMissingClubVenues],
   )
 
   // Awaited for the same reason: a whole poule's return leg at once (#649).
@@ -3039,6 +3069,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchPoolResults,
       fetchPublishedPoolResults,
       fetchPoolSheetLineups,
+      fetchAgrDirectory: fetchAgrDirectoryThroughApi,
       fetchPlayedGame,
       createPublishedGames,
       importFfttGames,

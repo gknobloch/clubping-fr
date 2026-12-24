@@ -1,11 +1,13 @@
 // Finding a club to invite by its name or its number (#852).
 //
-// Two sources: the clubs the app holds, and the FFTT's own directory. The AGR
-// has none, so a club of the AGR alone is found only once we hold it.
+// Three sources: the clubs the app holds, the FFTT's own directory, and the
+// AGR Haut-Rhin's (#857). The Bas-Rhin has none here, so a club of its alone is
+// found only once we hold it.
 import type { Club } from '../types'
+import { agrDirectoryClubFor, searchAgrDirectory, type AgrDirectoryClub } from './agrDirectory'
 import { isValidAffiliationNumber } from './clubAdminRequests'
-import { AGR_FEDERATION_ID, clubAffiliations } from './federations'
-import { normalizeFfttName } from './ffttNames'
+import { AGR_68_ORGANIZATION_ID, AGR_FEDERATION_ID, clubAffiliations } from './federations'
+import { clubNameFromFederation, normalizeFfttName } from './ffttNames'
 import { parseFlatXmlRecords } from './ffttPlayers'
 
 export interface FoundClub {
@@ -80,6 +82,21 @@ export function searchOwnClubs(query: string, clubs: readonly Club[]): FoundClub
       agrNumber: agr?.affiliationNumber ?? '', agrName: agr?.name ?? '', organizationId: agr?.organizationId ?? '',
     }] : []
   })
+}
+
+/**
+ * The AGR Haut-Rhin's clubs, by name or number (#857) — less those we hold: by
+ * their number, or by the name that can only be theirs.
+ */
+export function searchAgrClubs(query: string, directory: readonly AgrDirectoryClub[], clubs: readonly Club[]): FoundClub[] {
+  const held = new Set(clubs.flatMap((c) =>
+    (clubAffiliations(c).some((a) => a.federationId === AGR_FEDERATION_ID) ? agrDirectoryClubFor(c, directory)?.number ?? [] : [])))
+  return searchAgrDirectory(directory, clubNumberOf(query), (name) => clubNameMatches(name, query))
+    .filter((d) => !held.has(d.number))
+    .map((d) => ({
+      clubName: clubNameFromFederation(d.name), ffttNumber: '', agrNumber: d.number, agrName: d.name,
+      organizationId: AGR_68_ORGANIZATION_ID,
+    }))
 }
 
 /** Ours first; the FFTT's record of a club we hold would only be its double. */

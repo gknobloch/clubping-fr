@@ -36,7 +36,7 @@
 // src/lib/playerCategories.ts.
 
 import type { Player, PlayerPhasePoints, PlayerSeasonCategory, User } from '../types'
-import { normalizeFfttName } from './ffttClub'
+import { normalizeFfttName } from './ffttNames'
 import { categoryFor } from './seasonCategories'
 import { FFTT_FEDERATION_ID } from './federations'
 import { licenceOf } from './licences'

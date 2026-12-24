@@ -26,11 +26,12 @@ describe('parseAgrPlayerListLines', () => {
 
   it('reads « NC » and a women’s classement, kept as printed (#765)', () => {
     const lines = [...AGR_PLAYER_LIST]
-    lines.splice(3, 0, '1525697 CUCUAT Lucas NC', '1487657 DA COSTA OLIVEIRA Juliette 80-D')
+    lines.splice(3, 0, '1525697 CUCUAT Lucas NC', '1525698 MOREL Jade NC-D', '1487657 DA COSTA OLIVEIRA Juliette 80-D')
     const { licences, unread } = parse(lines)
     expect(unread).toEqual([])
-    expect(licences.slice(0, 2)).toMatchObject([
+    expect(licences.slice(0, 3)).toMatchObject([
       { licence: '1525697', lastName: 'Cucuat', firstName: 'Lucas', points: 'NC' },
+      { licence: '1525698', lastName: 'Morel', firstName: 'Jade', points: 'NC-D' },
       { licence: '1487657', lastName: 'Da Costa Oliveira', firstName: 'Juliette', points: '80-D' },
     ])
   })

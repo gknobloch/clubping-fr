@@ -39,6 +39,7 @@ import {
 } from '@shared/lib/ffttPlayers'
 import type { Player } from '@shared/types'
 import { activePhaseOf, clubAffiliations } from '@shared/lib/federations'
+import { fetchAgrDirectoryDirect, fetchAgrPlayers, isHautRhinAffiliation } from '@shared/lib/agrDirectory'
 import { isAgrPlayerList, parseAgrPlayerListLines } from '@shared/lib/agrPlayerList'
 import { readPdfLines } from '@/utils/api'
 import { pickPdf as pickPdfFile } from '@/utils/documentPicker'
@@ -66,7 +67,7 @@ import type { ImportFederation } from '@shared/lib/ffttPlayers'
 // ---------------------------------------------------------------------------
 
 type Status =
-  /** A federation without an API (#681): waiting for its PDF. */
+  /** A federation without an API (#681): waiting for its PDF, or its site did not give the list (#857). */
   | { kind: 'pick'; message?: string }
   | { kind: 'loading' }
   /** FFTT unreachable — offline, or their proxy down. */
@@ -104,8 +105,8 @@ export default function ImportPlayersScreen() {
     setClubSeasonLicences, applyPlayerImport, federations = [],
   } = useAppData()
   const router = useRouter()
-  // `?federation=agr`: the club's list from that federation's PDF (#681) — the
-  // AGR has no API, so the deck comes from a file instead of the FFTT's
+  // `?federation=agr`: that federation's own list — read off the AGR's site for
+  // the Haut-Rhin (#857), from its PDF otherwise (#681) — instead of the FFTT's
   // listing. The review is the same; what differs is matched on the AGR
   // licence, filed under the AGR phase, and never renames a person (#648).
   const { federation: federationParam } = useLocalSearchParams<{ federation?: string }>()
@@ -120,6 +121,7 @@ export default function ImportPlayersScreen() {
   const affiliation = club && fromPdf
     ? clubAffiliations(club).find((a) => a.federationId === federationParam)
     : undefined
+  const onSite = fromPdf && isHautRhinAffiliation(affiliation)
   const mayImport = !!user && !!club && canManageClub(user, club.id)
     && (fromPdf ? !!affiliation : !!club.affiliationNumber)
 
@@ -134,7 +136,7 @@ export default function ImportPlayersScreen() {
     return activePhaseOf(phases) ?? ordered[ordered.length - 1]
   }, [phases, seasons, fromPdf, federationParam])
 
-  const [status, setStatus] = useState<Status>(fromPdf ? { kind: 'pick' } : { kind: 'loading' })
+  const [status, setStatus] = useState<Status>(fromPdf && !onSite ? { kind: 'pick' } : { kind: 'loading' })
   /** The licensees with something to write — the deck being reviewed. */
   const [deck, setDeck] = useState<PlayerImportRow[]>([])
   const [index, setIndex] = useState(0)
@@ -147,6 +149,8 @@ export default function ImportPlayersScreen() {
   const [scope, setScope] = useState<Scope>('club')
   const [licenceInput, setLicenceInput] = useState('')
   const [search, setSearch] = useState<Search>({ kind: 'idle' })
+  /** The AGR knows the club under another number than ours (#857). */
+  const [otherNumber, setOtherNumber] = useState('')
   /** Name matches the member has confirmed: licence number → member id (#566). */
   const [confirmed, setConfirmed] = useState<Map<string, string>>(new Map())
 
@@ -285,7 +289,25 @@ export default function ImportPlayersScreen() {
     showRows(list.licences, 'club')
   }, [affiliation?.affiliationNumber, club?.displayName, importFederation?.shortName, showRows])
 
+  /** The list off the AGR's site, read by the phone itself: no CORS binds an app (#857). */
+  const loadSite = useCallback(async () => {
+    if (!club) return
+    setStatus({ kind: 'loading' })
+    setOtherNumber('')
+    const result = await fetchAgrPlayers(club, (ref) => fetchAgrDirectoryDirect(ref))
+    if (!result.ok) {
+      return setStatus({ kind: 'pick', message: `${result.message} Réessayez, ou choisissez le PDF de la liste.` })
+    }
+    if (result.list.licences.length === 0) return setStatus({ kind: 'empty' })
+    setOtherNumber(result.otherNumber ?? '')
+    setMissing([])
+    showRows(result.list.licences, 'club')
+    // Read once, against the data of that moment — see `showRows`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [club?.id, showRows])
+
   const load = useCallback(async () => {
+    if (onSite) return phase ? loadSite() : setStatus({ kind: 'pick' })
     if (fromPdf || !club?.affiliationNumber) return
     setStatus({ kind: 'loading' })
     setSearch({ kind: 'idle' })
@@ -310,7 +332,7 @@ export default function ImportPlayersScreen() {
     }
     // `players` and the rest are read at call time — see `showRows`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [club?.id, club?.affiliationNumber, phase?.id, phase?.seasonId, showRows, fromPdf])
+  }, [club?.id, club?.affiliationNumber, phase?.id, phase?.seasonId, showRows, fromPdf, onSite, loadSite])
 
   /**
    * One licence, by number (#557) — the half of #384 the app did not carry.
@@ -472,9 +494,16 @@ export default function ImportPlayersScreen() {
               Aucune phase active pour cette fédération : l’administrateur général la crée d’abord.
             </Text>
           ) : (
-            <TouchableOpacity testID="import-pick-pdf" style={s.primary} onPress={() => void pickPdf()}>
-              <Text style={s.primaryTxt}>Choisir le PDF de la liste {importFederation?.shortName}</Text>
-            </TouchableOpacity>
+            <>
+              {onSite && (
+                <TouchableOpacity testID="import-read-site" style={s.primary} onPress={() => void loadSite()}>
+                  <Text style={s.primaryTxt}>Réessayer le site de l’AGR</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity testID="import-pick-pdf" style={s.primary} onPress={() => void pickPdf()}>
+                <Text style={s.primaryTxt}>Choisir le PDF de la liste {importFederation?.shortName}</Text>
+              </TouchableOpacity>
+            </>
           )}
           {status.message ? (
             <Text testID="import-pick-message" style={s.searchWarn} accessibilityRole="alert">{status.message}</Text>
@@ -536,6 +565,12 @@ export default function ImportPlayersScreen() {
         <Text style={s.lede}>
           {club?.displayName} · n° {fromPdf ? affiliation?.affiliationNumber : club?.affiliationNumber}
         </Text>
+
+        {otherNumber ? (
+          <Text testID="import-other-number" style={s.searchNote}>
+            L’AGR connaît ce club sous le n° {otherNumber}, et non {affiliation?.affiliationNumber} : corrigez-le sur la fiche du club.
+          </Text>
+        ) : null}
 
         {/* One licence by number is an FFTT look-up (#557): a PDF list has no
             such thing to ask. */}

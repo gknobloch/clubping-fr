@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Club } from '@/types'
-import { clubNameMatches, clubNumberOf, ffttSearchTerm, mergeFoundClubs, parseClubListXml, searchOwnClubs } from './clubSearch'
+import { clubNameMatches, clubNumberOf, ffttSearchTerm, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs } from './clubSearch'
 
 const club = (id: string, displayName: string, affiliationNumber = '', agr?: { number: string; name?: string }): Club => ({
   id, displayName, affiliationNumber, isArchived: false, addresses: [], channels: [],
@@ -55,4 +55,15 @@ it('lists a club of ours once, whatever the name the FFTT gives it', () => {
   expect(mergeFoundClubs(searchOwnClubs('valmont', clubs), fftt, clubs).map((c) => [c.clubName, c.clubId]))
     .toEqual([['Valmont TT', 'club-fftt-06680901'], ['Valmont PPC', undefined]])
   expect(parseClubListXml('<?xml version="1.0"?><liste/>')).toEqual([])
+})
+
+it('finds a club in the AGR’s directory, less those we hold (#857)', () => {
+  const directory = [
+    { value: '680902', number: '680902', name: 'BEAUVAL TT' }, { value: '680905', number: '680905', name: 'BEAUVAL ASL' },
+    { value: 'ENT-680902-680905-', number: '', name: 'ENT. BEAUVAL' },
+  ]
+  const found = [{ clubName: 'Beauval ASL', ffttNumber: '', agrNumber: '680905', agrName: 'BEAUVAL ASL', organizationId: 'agr-68' }]
+  expect(searchAgrClubs('beauval', directory, clubs)).toEqual(found)
+  expect(searchAgrClubs('680905', directory, clubs)).toEqual(found)
+  expect(searchAgrClubs('680902', directory, clubs)).toEqual([])
 })

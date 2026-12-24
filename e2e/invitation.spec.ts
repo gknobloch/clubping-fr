@@ -74,7 +74,7 @@ async function acceptInvitation(page: Page) {
 
 const CASES = [
   { name: 'un club de la FFTT', federations: [FFTT], numbers: 'FFTT n° 06680901', says: /^FFTT : la liste/, silent: 'AGR' },
-  { name: 'un club de l’AGR seule', federations: [AGR], numbers: 'AGR n° 680901', says: /^AGR : depuis le PDF/, silent: 'FFTT' },
+  { name: 'un club de l’AGR seule', federations: [AGR], numbers: 'AGR n° 680901', says: /^AGR : la liste du club/, silent: 'FFTT' },
   { name: 'un club des deux', federations: [FFTT, AGR], numbers: 'FFTT n° 06680901 · AGR n° 680901', says: /^FFTT : .* ; AGR : /, silent: null },
 ]
 

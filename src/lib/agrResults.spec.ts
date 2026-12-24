@@ -127,6 +127,13 @@ describe('agrPoolRefFor', () => {
     expect(ref?.phase).toBe('999')
   })
 
+  it('knows phase 2 as « 3 » too, the number the site’s calendars give it (#857)', () => {
+    const second = { ...excellenceA, phase: '3' }
+    expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-2' }, { number: 1 }, [excellenceA, { ...excellenceA, phase: '999' }, second]))
+      .toEqual(second)
+    expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 1 }, [second])).toBeNull()
+  })
+
   it('finds nothing for a poule the menu does not have', () => {
     expect(agrPoolRefFor({ displayName: 'Excellence', phaseId: 'phase-agr-27-1' }, { number: 26 }, menu)).toBeNull()
   })

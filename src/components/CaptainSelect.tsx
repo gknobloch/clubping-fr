@@ -1,22 +1,19 @@
-import { useMemo } from 'react'
-import { useAppData } from '@/contexts/DataContext'
-import { competitionGroupOf, competitionOfDivision, eligiblePlayers } from '@/lib/competitionEligibility'
-import { activeSeasonId } from '@/lib/season'
-import { withSeasonCategory } from '@/lib/seasonCategories'
-import { sortByName } from '@/lib/sortByName'
+import { useTeamRecruits } from '@/lib/useTeamRecruits'
 
 /**
  * The captain of a team an import is about to create (#852).
  *
  * The captain is on the roster, so this offers whom the team's form would let
- * be added to it: the club's players in no other team of the phase, admitted by
- * the competition — and not already named captain of another row.
+ * be added to it (`useTeamRecruits`) — and not already named captain of another
+ * row.
  */
-export function CaptainSelect({ clubId, phaseId, divisionId, value, taken, onChange, label, disabled, className }: {
+export function CaptainSelect({ clubId, phaseId, divisionId, competitionId, value, taken, onChange, label, disabled, className }: {
   clubId: string
   /** The team's phase and division, when they exist here already. */
   phaseId?: string
   divisionId?: string
+  /** The competition of a division still to create. */
+  competitionId?: string
   value: string
   /** Captains named on the import's other teams. */
   taken: readonly string[]
@@ -25,22 +22,7 @@ export function CaptainSelect({ clubId, phaseId, divisionId, value, taken, onCha
   disabled?: boolean
   className: string
 }) {
-  const {
-    players, teams, divisions, competitions, competitionGroups, memberGroups, seasons, playerSeasonCategories,
-  } = useAppData()
-  const choices = useMemo(() => {
-    const engaged = new Set(teams
-      .filter((t) => t.phaseId === phaseId && !t.isArchived).flatMap((t) => t.playerIds ?? []))
-    const competition = competitionOfDivision(divisionId ?? '', divisions, competitions)
-    return sortByName(eligiblePlayers(
-      withSeasonCategory(
-        players.filter((p) => p.clubId === clubId && p.status === 'active' && !engaged.has(p.id)),
-        playerSeasonCategories, activeSeasonId(seasons),
-      ),
-      competition,
-      competition && competitionGroupOf(clubId, competition.id, competitionGroups, memberGroups),
-    ))
-  }, [players, teams, phaseId, divisionId, divisions, competitions, competitionGroups, memberGroups, seasons, playerSeasonCategories, clubId])
+  const choices = useTeamRecruits({ clubId, phaseId, divisionId, competitionId })
 
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} disabled={disabled} className={className}>

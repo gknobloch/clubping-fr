@@ -26,7 +26,7 @@
 // what an import does with the sheets is in agrSheetLineups.ts, beside the
 // FFTT's code it shares (which does).
 
-import { FIELD_PATTERNS, FORM_FIELDS, agrTeamName, cellText, cells, type AgrPoolRef, type AgrTeamName } from './agrResults'
+import { FIELD_PATTERNS, FORM_FIELDS, agrTeamName, cellText, cells, decodeEntities, type AgrPoolRef, type AgrTeamName } from './agrResults'
 import type { FfttGameSheet, SheetGame, SheetPlayer } from './gameSheetTypes'
 
 export const AGR_68_CONSULTATION_URL = 'https://agr-tt.fr/agrtt68/AGR/RESULTATS/RESULTATS-Championnat_consultation.php'
@@ -85,16 +85,17 @@ export function agrSheetSelectionBody(ref: AgrSheetRef): string {
 const attr = (tag: string, name: string) =>
   tag.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, 'i'))?.[1] ?? tag.match(new RegExp(`\\b${name}\\s*=\\s*'([^']*)'`, 'i'))?.[1]
 
-const decodeAttr = (value: string) => value
-  .replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+/** An attribute as a browser reads it — a non-breaking space stays one: the AGR counts its bytes. */
+const decodeAttr = (value: string) => decodeEntities(value.replace(/&nbsp;/g, '\u00a0'))
 
 /**
- * The hidden form step 2 answers with, as the body step 3 posts: its fields
- * as the AGR wrote them. Null when the answer carries none — no such
- * rencontre.
+ * A page's hidden form, as the body the page posts at once: its fields as the
+ * AGR wrote them. The site answers a selection with one, and only the second
+ * post gets the page itself (#846, #857). Null without that form, or without
+ * the field that makes it one.
  */
-export function agrSheetFormBody(html: string): string | null {
-  const form = html.match(/<form\b[^>]*name="a_afficher"[^>]*>([\s\S]*?)<\/form>/i)
+export function agrHiddenFormBody(html: string, formName: string, requiredField: string): string | null {
+  const form = html.match(new RegExp(`<form\\b[^>]*name="${formName}"[^>]*>([\\s\\S]*?)</form>`, 'i'))
   if (!form) return null
   const body = new URLSearchParams()
   for (const m of form[1].matchAll(/<input\b[^>]*>/gi)) {
@@ -102,8 +103,12 @@ export function agrSheetFormBody(html: string): string | null {
     const value = attr(m[0], 'value')
     if (name && value !== undefined) body.set(name, decodeAttr(value))
   }
-  return body.has('tableau_infos_du_match') ? body.toString() : null
+  return body.has(requiredField) ? body.toString() : null
 }
+
+/** The form a rencontre's selection is answered with; null when there is no such rencontre. */
+export const agrSheetFormBody = (html: string): string | null =>
+  agrHiddenFormBody(html, 'a_afficher', 'tableau_infos_du_match')
 
 // ---------------------------------------------------------------------------
 // The sheet

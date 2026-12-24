@@ -1,8 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { NEUTRAL_BUTTON_CLASS } from '@/components/Button'
+import { useAppData } from '@/contexts/DataContext'
+import { parseAgrClubs, type AgrDirectoryClub } from '@/lib/agrDirectory'
 import { isValidAffiliationNumber } from '@/lib/clubAdminRequests'
 import {
-  CLUB_SEARCH_LIMIT, clubNameMatches, clubNumberOf, ffttSearchTerm, mergeFoundClubs, parseClubListXml, searchOwnClubs,
+  CLUB_SEARCH_LIMIT, clubNameMatches, clubNumberOf, ffttSearchTerm, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs,
   type FoundClub,
 } from '@/lib/clubSearch'
 import {
@@ -13,9 +15,9 @@ import type { Club } from '@/types'
 type Found = FoundClub & { detail?: FfttClubDetail }
 
 /**
- * A club by its name or its number (#852): ours, then the FFTT's. A form of its
- * own, so Enter searches here and sends there. The FFTT is read by the browser,
- * which it does not block (#613).
+ * A club by its name or its number (#852): ours, then the FFTT's and the AGR
+ * Haut-Rhin's (#857). A form of its own, so Enter searches here and sends there.
+ * The FFTT is read by the browser, which it does not block (#613).
  */
 export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: FoundClub, detail?: FfttClubDetail) => void }) {
   const [query, setQuery] = useState('')
@@ -23,6 +25,9 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
   const [results, setResults] = useState<Found[] | null>(null)
   const [note, setNote] = useState('')
   const run = useRef(0)
+  const { fetchAgrDirectory } = useAppData()
+  /** The AGR's fifty clubs, read once — again if they did not come. */
+  const directory = useRef<AgrDirectoryClub[] | null>(null)
 
   const search = async (e: FormEvent) => {
     e.preventDefault()
@@ -38,6 +43,15 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
     const own: Found[] = searchOwnClubs(query, clubs)
     let fftt: Found[] = []
     let xml: string | null = ''
+    // Every number we do not hold may be the AGR's: its own are six digits.
+    if ((term || own.length === 0) && !directory.current) {
+      setBusy(true)
+      const page = await fetchAgrDirectory({ page: 'clubs' })
+      if (mine !== run.current) return
+      setBusy(false)
+      directory.current = page === null ? null : parseAgrClubs(page)
+    }
+    const agr: Found[] = term || own.length === 0 ? searchAgrClubs(query, directory.current ?? [], clubs) : []
     // A number of ours needs no second opinion, and only the FFTT's can be asked for.
     if (term || (own.length === 0 && number && isValidAffiliationNumber(number))) {
       setBusy(true)
@@ -55,11 +69,14 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
         }
       }
     }
-    const all = mergeFoundClubs(own, fftt, clubs)
+    const all = [...mergeFoundClubs(own, fftt, clubs), ...agr]
     setResults(all.slice(0, CLUB_SEARCH_LIMIT))
-    if (xml === null) setNote('La FFTT ne répond pas : seuls les clubs déjà dans l’application sont cherchés.')
-    else if (all.length === 0) {
-      setNote('Aucun club trouvé. L’AGR n’a pas d’annuaire : un club qui n’est pas à la FFTT se saisit ci-dessous.')
+    const silent = [...(xml === null ? ['La FFTT'] : []), ...(directory.current || (own.length > 0 && !term) ? [] : ['L’AGR'])]
+    if (silent.length > 0) {
+      setNote(`${silent.join(' et ').replace(' et L', ' et l')} ne ${silent.length > 1 ? 'répondent' : 'répond'} pas : ${
+        silent.length > 1 ? 'leurs clubs ne sont pas cherchés.' : 'ses clubs ne sont pas cherchés.'}`)
+    } else if (all.length === 0) {
+      setNote('Aucun club trouvé : saisissez sa fiche ci-dessous.')
     } else if (all.length > CLUB_SEARCH_LIMIT) {
       setNote(`${all.length} clubs trouvés, les ${CLUB_SEARCH_LIMIT} premiers sont affichés : précisez le nom.`)
     }
@@ -89,7 +106,7 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
       {results && results.length > 0 && (
         <ul aria-label="Clubs trouvés" className="mt-2 max-h-60 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
           {results.map((c) => (
-            <li key={c.clubId ?? c.ffttNumber}>
+            <li key={c.clubId ?? (c.ffttNumber || c.agrNumber)}>
               <button type="button" onClick={() => pick(c)} className="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-slate-50">
                 <span className="block font-medium text-slate-800">{c.clubName}</span>
                 <span className="block text-xs text-slate-500">

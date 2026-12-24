@@ -45,7 +45,7 @@ describe('the first steps of an invited club (#852)', () => {
   it('speaks of the club’s own federations', () => {
     expect(firstStepTitles(['fftt']).members.detail).not.toContain('AGR')
     expect(firstStepTitles(['agr']).teams.title).toBe('Importer les équipes et le calendrier')
-    expect(firstStepTitles(['agr']).teams.detail).toMatch(/^AGR : le PDF du calendrier/)
+    expect(firstStepTitles(['agr']).teams.detail).toMatch(/^AGR : le calendrier de chaque poule/)
     expect(firstStepTitles(['fftt', 'agr']).members.detail).toMatch(/FFTT.*AGR/)
   })
 })

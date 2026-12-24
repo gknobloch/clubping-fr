@@ -53,6 +53,8 @@ describe('compareRanking', () => {
   it('puts « NC » after every classement at the AGR, and before no value at all (#765)', () => {
     expect(sorted('agr', ['NC', undefined, '85', '80-D'])).toEqual(['85', '80-D', 'NC', undefined])
     expect(compareRanking('agr', 'NC', 'NC')).toBe(0)
+    expect(sorted('agr', ['NC-D', '80-D'])).toEqual(['80-D', 'NC-D'])
+    expect(compareRanking('agr', 'NC', 'NC-D')).toBe(0)
   })
 })
 

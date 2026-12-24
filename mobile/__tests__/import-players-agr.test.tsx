@@ -4,6 +4,7 @@ import { render } from '@/__tests__/support/render'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
 import type { Club, Federation, Phase, Player, Season, User } from '@shared/types'
 import { AGR_PLAYER_LIST } from '@shared/lib/__fixtures__/agrPlayerList'
+import { agrPage } from '@shared/lib/__fixtures__/agrDirectory'
 import ImportPlayersScreen from '@/app/(tabs)/joueurs/import'
 
 // ---------------------------------------------------------------------------
@@ -46,14 +47,44 @@ jest.mock('expo-document-picker', () => ({
 const mockRead = jest.fn()
 jest.mock('@/utils/api', () => ({ readPdfLines: (...a: unknown[]) => mockRead(...a) }))
 
-beforeEach(() => { jest.clearAllMocks(); jest.spyOn(Alert, 'alert').mockImplementation(() => {}) })
+// The AGR's site (#857), read by the phone: silent unless a test makes it answer.
+const mockSite = jest.fn<Promise<string | null>, [{ page: string }]>()
+jest.mock('@shared/lib/agrDirectory', () => ({
+  ...jest.requireActual('@shared/lib/agrDirectory'),
+  fetchAgrDirectoryDirect: (ref: { page: string }) => mockSite(ref),
+}))
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  mockSite.mockResolvedValue(null)
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+})
+
+describe('The AGR’s site (#857)', () => {
+  it('opens on the club’s list, without a file', async () => {
+    mockSite.mockImplementation(async (ref) => agrPage(ref))
+    render(<ImportPlayersScreen />)
+    expect(await screen.findByText(/licenciés à revoir/)).toBeTruthy()
+    expect(mockSite.mock.calls.map(([ref]) => ref)).toEqual([{ page: 'clubs' }, { page: 'players', club: '680036' }])
+    expect(screen.queryByTestId('import-pick-pdf')).toBeNull()
+  })
+
+  it('leaves the PDF and another try when it does not answer', async () => {
+    render(<ImportPlayersScreen />)
+    expect(await screen.findByTestId('import-pick-message')).toHaveTextContent(/Le site de l’AGR ne répond pas/)
+    expect(screen.getByTestId('import-pick-pdf')).toBeTruthy()
+    mockSite.mockImplementation(async (ref) => agrPage(ref))
+    fireEvent.press(screen.getByTestId('import-read-site'))
+    expect(await screen.findByText(/licenciés à revoir/)).toBeTruthy()
+  })
+})
 
 describe('Import of an AGR list (#681)', () => {
   it('reads the picked PDF through the API and reviews it with the federation', async () => {
     mockRead.mockResolvedValue({ ok: true, lines: AGR_PLAYER_LIST })
     render(<ImportPlayersScreen />)
-    expect(screen.getByText(/Classement sur 2026\/2027 Phase 1/)).toBeTruthy()
-    fireEvent.press(screen.getByTestId('import-pick-pdf'))
+    expect(await screen.findByText(/Classement sur 2026\/2027 Phase 1/)).toBeTruthy()
+    fireEvent.press(await screen.findByTestId('import-pick-pdf'))
     await waitFor(() => expect(mockRead).toHaveBeenCalledWith(expect.objectContaining({ uri: 'file:///liste.pdf' })))
     // No FFTT look-up by licence on a PDF list.
     expect(await screen.findByText(/Landser ASL · n° 680036/)).toBeTruthy()
@@ -75,15 +106,15 @@ describe('Import of an AGR list (#681)', () => {
   it('refuses another club’s list, and says so under the button', async () => {
     mockRead.mockResolvedValue({ ok: true, lines: AGR_PLAYER_LIST.map((l) => (l === '( 680036 )' ? '( 680021 )' : l)) })
     render(<ImportPlayersScreen />)
-    fireEvent.press(screen.getByTestId('import-pick-pdf'))
-    expect(await screen.findByTestId('import-pick-message')).toHaveTextContent(/Cette liste est celle de LANDSER ASL \(n° 680021\)/)
+    fireEvent.press(await screen.findByTestId('import-pick-pdf'))
+    await waitFor(() => expect(screen.getByTestId('import-pick-message')).toHaveTextContent(/Cette liste est celle de LANDSER ASL \(n° 680021\)/))
   })
 
   it('shows what the API could not read', async () => {
     mockRead.mockResolvedValue({ ok: false, message: 'Impossible de lire ce fichier.' })
     render(<ImportPlayersScreen />)
-    fireEvent.press(screen.getByTestId('import-pick-pdf'))
-    expect(await screen.findByTestId('import-pick-message')).toHaveTextContent('Impossible de lire ce fichier.')
+    fireEvent.press(await screen.findByTestId('import-pick-pdf'))
+    await waitFor(() => expect(screen.getByTestId('import-pick-message')).toHaveTextContent('Impossible de lire ce fichier.'))
   })
 })
 
@@ -105,7 +136,7 @@ describe('A licensee of another club (#731)', () => {
   it('asks, and writes a profile on the person once confirmed', async () => {
     mockRead.mockResolvedValue({ ok: true, lines: AGR_PLAYER_LIST })
     render(<ImportPlayersScreen />)
-    fireEvent.press(screen.getByTestId('import-pick-pdf'))
+    fireEvent.press(await screen.findByTestId('import-pick-pdf'))
     expect(await screen.findByText(/Nicolas Bernard joue déjà à Rixheim PPA/)).toBeTruthy()
     fireEvent.press(screen.getByTestId('import-link-351100'))
     expect(screen.getByText(/Profil ajouté à Nicolas Bernard, qui joue aussi à Rixheim PPA/)).toBeTruthy()
@@ -141,14 +172,14 @@ describe('The club’s namesakes, all at once (#771)', () => {
   it('says « sans licence AGR », not « sans numéro de licence »', async () => {
     mockRead.mockResolvedValue({ ok: true, lines: AGR_PLAYER_LIST })
     render(<ImportPlayersScreen />)
-    fireEvent.press(screen.getByTestId('import-pick-pdf'))
+    fireEvent.press(await screen.findByTestId('import-pick-pdf'))
     expect(await screen.findByText(/Nicolas Bernard figure déjà dans le club sans licence AGR\./)).toBeTruthy()
   })
 
   it('links every namesake in one press, and each can still be undone', async () => {
     mockRead.mockResolvedValue({ ok: true, lines: AGR_PLAYER_LIST })
     render(<ImportPlayersScreen />)
-    fireEvent.press(screen.getByTestId('import-pick-pdf'))
+    fireEvent.press(await screen.findByTestId('import-pick-pdf'))
     expect(await screen.findByTestId('import-namesakes')).toHaveTextContent(/2 licenciés de cette liste portent le nom d’un membre du club/)
 
     fireEvent.press(screen.getByTestId('import-link-all'))
@@ -180,7 +211,7 @@ describe('The club’s namesakes, all at once (#771)', () => {
     mockData.users = [...saved.users, joris]
     mockRead.mockResolvedValue({ ok: true, lines: AGR_PLAYER_LIST })
     render(<ImportPlayersScreen />)
-    fireEvent.press(screen.getByTestId('import-pick-pdf'))
+    fireEvent.press(await screen.findByTestId('import-pick-pdf'))
     expect(await screen.findByTestId('import-deck-count')).toBeTruthy()
     expect(screen.queryByTestId('import-namesakes')).toBeNull()
   })

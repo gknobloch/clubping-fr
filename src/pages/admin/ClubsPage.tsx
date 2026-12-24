@@ -318,8 +318,8 @@ export function ClubsPage() {
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`
 
 /**
- * Fills the clubs the imports created bare with the hall FFTT publishes for
- * each (#613). The imports do it themselves for what they create from now
+ * Fills the clubs the imports created bare with the hall their federation
+ * publishes (#613) — the FFTT, or the AGR's Haut-Rhin (#857). The imports do it themselves for what they create from now
  * on; this is for the clubs created before, and for any FFTT did not answer
  * the first time. It only ever fills a blank, so running it twice is harmless.
  *
@@ -346,18 +346,18 @@ function VenueBackfill() {
     <div role="status" className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
       <p>
         {progress
-          ? `Lecture de la FFTT… ${progress.done} / ${progress.total}`
+          ? `Lecture des salles… ${progress.done} / ${progress.total}`
           : result
             ? [
                 plural(result.filled, 'adresse ajoutée', 'adresses ajoutées'),
-                result.noInfo ? plural(result.noInfo, 'club sans salle à la FFTT', 'clubs sans salle à la FFTT') : '',
+                result.noInfo ? plural(result.noInfo, 'club sans salle publiée', 'clubs sans salle publiée') : '',
                 result.failed ? plural(result.failed, 'échec', 'échecs') : '',
               ].filter(Boolean).join(' · ')
-            : `${plural(missing.length, 'club n\'a', 'clubs n\'ont')} aucune adresse — la FFTT publie la salle de chacun.`}
+            : `${plural(missing.length, 'club n\'a', 'clubs n\'ont')} aucune adresse — leur fédération publie leur salle.`}
       </p>
       {!progress && missing.length > 0 && (
         <button type="button" onClick={run} className={`${NEUTRAL_BUTTON_CLASS} shrink-0`}>
-          Compléter depuis la FFTT
+          Compléter
         </button>
       )}
     </div>
