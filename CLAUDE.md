@@ -2770,6 +2770,12 @@ invisible dans le diff comme dans la revue.
   celle du correspondant publié ; **une adresse tapée n'est jamais remplacée**.
   Les deux annuaires de l'AGR sont cherchés aussi (#857, #858), adresse du
   correspondant comprise.
+- **Une ville trouve aussi les clubs de l'AGR**, dont l'annuaire ne donne que
+  des noms : « STBG » se lit Strasbourg, « WILLER/THUR » se trouve par « Willer
+  sur Thur », et les trois clubs dont le nom ne dit pas la ville la portent dans
+  `AGR_TOWNS`. La liste garde douze clubs **de chaque source**
+  (`limitFoundClubs`) : coupée d'un bloc, les onze clubs FFTT de Strasbourg en
+  chassaient ceux de l'AGR.
 - **Le lien ne suffit pas** : il se transfère. Accepter demande un code reçu à
   l'une des adresses invitées. Le jeton est haché en base — un lien n'est donc
   montré qu'**une fois** ; perdu, il se refait, et l'ancien meurt. Usage

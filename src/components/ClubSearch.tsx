@@ -5,7 +5,7 @@ import { parseAgrClubs, type AgrDirectoryClub } from '@/lib/agrDirectory'
 import { AGR_SITES, type AgrSite } from '@/lib/agrSites'
 import { isValidAffiliationNumber } from '@/lib/clubAdminRequests'
 import {
-  CLUB_SEARCH_LIMIT, clubNameMatches, clubNumberOf, ffttSearchTerm, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs,
+  clubNameMatches, clubNumberOf, ffttSearchTerm, limitFoundClubs, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs,
   type FoundClub,
 } from '@/lib/clubSearch'
 import {
@@ -16,7 +16,7 @@ import type { Club } from '@/types'
 type Found = FoundClub & { detail?: FfttClubDetail }
 
 /**
- * A club by its name or its number (#852): ours, then the FFTT's and the AGR
+ * A club by its name, its town or its number (#852): ours, then the FFTT's and the AGR
  * two (#857, #858). A form of its own, so Enter searches here and sends there.
  * The FFTT is read by the browser, which it does not block (#613).
  */
@@ -38,7 +38,7 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
     setNote('')
     if (!number && !term) {
       setResults(null)
-      setNote('Tapez au moins trois lettres du nom, ou un numéro.')
+      setNote('Tapez au moins trois lettres du nom ou de la ville, ou un numéro.')
       return
     }
     const own: Found[] = searchOwnClubs(query, clubs)
@@ -73,16 +73,17 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
         }
       }
     }
-    const all = [...mergeFoundClubs(own, fftt, clubs), ...agr]
-    setResults(all.slice(0, CLUB_SEARCH_LIMIT))
+    const all = mergeFoundClubs(own, [...fftt, ...agr], clubs)
+    const shown = limitFoundClubs(all)
+    setResults(shown)
     const silent = [...(xml === null ? ['La FFTT'] : []), ...(!askAgr || directories.current.size === AGR_SITES.length ? [] : ['L’AGR'])]
     if (silent.length > 0) {
       setNote(`${silent.join(' et ').replace(' et L', ' et l')} ne ${silent.length > 1 ? 'répondent' : 'répond'} pas : ${
         silent.length > 1 ? 'leurs clubs ne sont pas cherchés.' : 'ses clubs ne sont pas cherchés.'}`)
     } else if (all.length === 0) {
       setNote('Aucun club trouvé : saisissez sa fiche ci-dessous.')
-    } else if (all.length > CLUB_SEARCH_LIMIT) {
-      setNote(`${all.length} clubs trouvés, les ${CLUB_SEARCH_LIMIT} premiers sont affichés : précisez le nom.`)
+    } else if (all.length > shown.length) {
+      setNote(`${all.length} clubs trouvés, ${shown.length} affichés : précisez le nom.`)
     }
   }
 
@@ -99,7 +100,7 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
         <div className="mt-1 flex gap-2">
           <input
             id="club-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)}
-            placeholder="Nom ou numéro" autoComplete="off"
+            placeholder="Nom, ville ou numéro" autoComplete="off"
             className="min-h-11 w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 md:min-h-0"
           />
           <button type="submit" disabled={busy} className={`${NEUTRAL_BUTTON_CLASS} shrink-0 disabled:opacity-50`}>

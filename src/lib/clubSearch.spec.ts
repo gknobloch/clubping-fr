@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Club } from '@/types'
-import { clubNameMatches, clubNumberOf, ffttSearchTerm, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs } from './clubSearch'
+import { clubNameMatches, clubNumberOf, ffttSearchTerm, limitFoundClubs, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs } from './clubSearch'
 
 const club = (id: string, displayName: string, affiliationNumber = '', agr?: { number: string; name?: string }): Club => ({
   id, displayName, affiliationNumber, isArchived: false, addresses: [], channels: [],
@@ -17,6 +17,12 @@ describe('clubNameMatches', () => {
     expect(clubNameMatches('ST LOUIS TT', 'Saint-Louis')).toBe(true)
     expect(clubNameMatches('RIXHEIM PPA', 'ppa rix')).toBe(true)
     expect(clubNameMatches('ETIVAL T.T.', 'étival tt')).toBe(true)
+  })
+  it('reads the AGR’s short forms of a town', () => {
+    expect(clubNameMatches('STBG CTS', 'strasbourg')).toBe(true)
+    expect(clubNameMatches('STBG ST JEAN', 'Strasbourg saint jean')).toBe(true)
+    expect(clubNameMatches('WILLER/THUR TT', 'Willer sur Thur')).toBe(true)
+    expect(clubNameMatches('WILLER/THUR TT', 'sur')).toBe(false)
   })
   it('wants every word, from its start', () => {
     expect(clubNameMatches('PPC APPAMEEN', 'ppa')).toBe(false)
@@ -69,4 +75,22 @@ it('finds a club in the AGR’s directory, less those we hold (#857)', () => {
   // #858: a club of the Haut-Rhin is no club of the Bas-Rhin's, whatever its name.
   expect(searchAgrClubs('beauval', directory, clubs, '67').map((c) => [c.agrNumber, c.organizationId]))
     .toEqual([['680902', 'agr-67'], ['680905', 'agr-67']])
+})
+
+it('finds an AGR club by its town, even one its name does not say', () => {
+  const directory = ([['670109', 'STBG CTS'], ['670065', 'VALLEE DE LA HASEL TT'], ['670171', 'TT-SOUFFEL']])
+    .map(([number, name]) => ({ value: number, number, name }))
+  const names = (query: string) => searchAgrClubs(query, directory, [], '67').map((c) => [c.clubName, c.agrName])
+  expect(names('strasbourg')).toEqual([['Strasbourg CTS', 'STBG CTS']])
+  expect(names('oberhaslach').map((n) => n[1])).toEqual(['VALLEE DE LA HASEL TT'])
+  expect(names('souffelweyersheim').map((n) => n[1])).toEqual(['TT-SOUFFEL'])
+})
+
+it('keeps room for each source', () => {
+  const some = (n: number, prefix: string, key: 'ffttNumber' | 'agrNumber') => Array.from({ length: n }, (_, i) => ({
+    clubName: `${prefix} ${i}`, ffttNumber: '', agrNumber: '', agrName: '', organizationId: '', [key]: `${i + 1}`,
+  }))
+  const shown = limitFoundClubs([...some(30, 'A', 'ffttNumber'), ...some(6, 'B', 'agrNumber')])
+  expect(shown.filter((c) => c.ffttNumber)).toHaveLength(12)
+  expect(shown.filter((c) => c.agrNumber)).toHaveLength(6)
 })

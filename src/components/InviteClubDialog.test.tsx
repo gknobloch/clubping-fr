@@ -87,6 +87,17 @@ describe('InviteClubDialog', () => {
     })
   })
 
+  it('a town lists the AGR’s clubs beside the FFTT’s, however many those are', async () => {
+    api.agr.mockImplementation(async (_: unknown, site: string) => (site === '67' ? '<option value="670109">STBG CTS</option>' : ''))
+    api.search.mockResolvedValue(`<liste>${Array.from({ length: 15 }, (_, i) =>
+      `<club><numero>066709${10 + i}</numero><nom>STRASBOURG ${i}</nom></club>`).join('')}</liste>`)
+    const user = userEvent.setup()
+    render(<InviteClubDialog onClose={() => {}} />)
+    await user.type(screen.getByLabelText('Rechercher un club'), 'strasbourg{Enter}')
+    expect(await screen.findByRole('button', { name: /Strasbourg CTS.*AGR 670109/ })).toBeInTheDocument()
+    expect(screen.getByText(/16 clubs trouvés, 13 affichés/)).toBeInTheDocument()
+  })
+
   it('says when the AGR does not answer, and still lists the FFTT’s', async () => {
     api.agr.mockResolvedValue(null)
     api.search.mockResolvedValue('<liste><club><numero>06680903</numero><nom>VALMONT PPC</nom></club></liste>')

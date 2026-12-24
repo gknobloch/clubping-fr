@@ -266,12 +266,12 @@ export function agrVenue(text: string): AgrClubRecord['venue'] {
 }
 
 /**
- * The directory's clubs a search is after, by name or number (#857). An entente
+ * The directory's clubs a search is after, by number or by what `matches` reads (#857). An entente
  * is no club to find.
  */
 export const searchAgrDirectory = (
-  directory: readonly AgrDirectoryClub[], number: string | null, matches: (name: string) => boolean,
-): AgrDirectoryClub[] => directory.filter((d) => d.number && (number ? d.number === number : matches(d.name)))
+  directory: readonly AgrDirectoryClub[], number: string | null, matches: (club: AgrDirectoryClub) => boolean,
+): AgrDirectoryClub[] => directory.filter((d) => d.number && (number ? d.number === number : matches(d)))
 
 // ---------------------------------------------------------------------------
 // Teams
