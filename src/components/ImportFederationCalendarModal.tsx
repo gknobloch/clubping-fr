@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { scoreTotalFor } from '@/lib/gameScore'
-import type { Club } from '@/types'
+import type { Club, Competition } from '@/types'
 import { useAppData, type FederationScheduleImportSummary } from '@/contexts/DataContext'
 import { AgrCalendarPicker } from '@/components/AgrCalendarPicker'
 import { CaptainSelect } from '@/components/CaptainSelect'
@@ -12,11 +12,15 @@ import {
   AGR_SITE_ORGANIZATIONS, agrFormatOf, agrSectorCode, agrSectorName, agrSectorOf, agrSiteOf, agrSiteOfAffiliation, divisionTitle,
   matchAgrDivision, type MatchFormat,
 } from '@/lib/agrSites'
+import {
+  championshipNameFor, competitionsForCalendar, divisionAdmits, isYouthChampionship, knownAgrOrganization, misfiledDivision, misfiledMessage,
+  organizationOfCompetition,
+} from '@/lib/calendarChampionship'
 import { agrNumberOfName, type AgrPublishedCalendar, type AgrTeamMember } from '@/lib/agrDirectory'
 import { matchFederationClub } from '@/lib/federationClubMatch'
 import { clubNameFromFederation } from '@/lib/ffttNames'
 import {
-  AGR_FEDERATION_ID, clubAffiliations, federationOfDivision, phasesOfFederation,
+  AGR_FEDERATION_ID, affiliationNumberIn, clubAffiliations, federationOfDivision, phasesOfFederation,
 } from '@/lib/federations'
 import { licenceOf } from '@/lib/licences'
 import { phaseIdFor, ffttPhaseIdForName } from '@/lib/ffttPhases'
@@ -27,7 +31,7 @@ import { pickByCompetition, teamCompetitionId } from '@/lib/teamCompetition'
 import { useTeamRecruits } from '@/lib/useTeamRecruits'
 
 const SELECT_CLASS =
-  'mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20'
+  'mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 disabled:bg-slate-50 disabled:text-slate-600'
 
 const key = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
@@ -54,6 +58,11 @@ const formatKey = (f: MatchFormat) => `${f.playersPerGame}${f.scoreTotal ? `/${f
  * which club each name is — found by name where the app already knows it, to
  * create bare otherwise. A club admin's own club must be among them: the poule
  * is theirs to build only because they play in it.
+ *
+ * What the calendar does say is not a club admin's to change (#852): its
+ * organisation, phase, championship, division and the clubs its numbers name
+ * are shown, not asked. And nobody files it in another organisation's
+ * championship (`calendarChampionship`): with none of its own, it waits.
  */
 export function ImportFederationCalendarModal({
   federationId, viewerClubId, onClose,
@@ -95,50 +104,52 @@ export function ImportFederationCalendarModal({
     () => competitions.filter((c) => c.federationId === federationId && !c.isArchived),
     [competitions, federationId],
   )
-  // The phase's divisions of this federation — what the poule may go in.
-  const divisionsOf = (pid: string) => divisions
+  // The federation's organisations (#692).
+  const fedOrganizations = useMemo(
+    () => organizations.filter((o) => o.federationId === federationId),
+    [organizations, federationId],
+  )
+  const placeOf = (parsed: AgrScheduleDocument, orgId: string) => ({ organizationId: orgId, championship: parsed.championship })
+  // The phase's divisions the poule may go in: of this championship, its
+  // organisation and its sector — never one of another.
+  const phaseDivisions = (pid: string) => divisions
     .filter((d) => d.phaseId === pid && !d.isArchived && federationOfDivision(d, competitions) === federationId)
     .sort((a, b) => a.rank - b.rank)
+  const divisionsOf = (pid: string, parsed: AgrScheduleDocument, orgId: string, compId: string) => phaseDivisions(pid)
+    .filter((d) => divisionAdmits(d, { competitionId: compId, organizationId: orgId, sector: agrSectorCode(parsed.sector) }))
   // « Prom. HONNEUR » is our « Promotion Honneur » (#647): proposed, never forced.
   // In its organisation and its sector (#858): the Bas-Rhin has four « Division
   // 1 ». One whose sector nobody knows is proposed if this poule could be its
   // own — it has no poule of that number, or one with clubs of the calendar.
   const matchedDivision = (
-    pid: string, parsed: AgrScheduleDocument, orgId: string, ids: Record<string, string>,
-  ) => matchAgrDivision(parsed.division, { organizationId: orgId, sector: agrSectorCode(parsed.sector) }, divisionsOf(pid), (d) => {
+    pid: string, parsed: AgrScheduleDocument, orgId: string, compId: string, ids: Record<string, string>,
+  ) => matchAgrDivision(parsed.division, { organizationId: orgId, sector: agrSectorCode(parsed.sector) }, divisionsOf(pid, parsed, orgId, compId), (d) => {
     const poule = groups.find((g) => g.divisionId === d.id && g.number === parsed.poolNumber)
     const named = new Set(Object.values(ids).filter(Boolean))
     return !poule || teams.some((t) => t.groupId === poule.id && named.has(t.clubId))
   })
   const changePhase = (pid: string) => {
     setPhaseId(pid)
-    if (doc) setDivisionId(matchedDivision(pid, doc, organizationId, clubIds)?.id ?? '')
+    if (doc) setDivisionId(matchedDivision(pid, doc, organizationId, competitionId, clubIds)?.id ?? '')
   }
 
-  // The federation's organisations (#692), and the one this calendar is
-  // presumably from: the viewer's club's, else the only one there is.
-  const fedOrganizations = useMemo(
-    () => organizations.filter((o) => o.federationId === federationId),
-    [organizations, federationId],
-  )
+  // The organisation this calendar is presumably from: the viewer's club's.
   const viewerClub = clubs.find((c) => c.id === viewerClubId)
   const viewerAffiliation = viewerClub && clubAffiliations(viewerClub).find((a) => a.federationId === federationId)
-  const viewerOrganizationId = viewerAffiliation?.organizationId
+  const viewerOrganizationId = knownAgrOrganization(viewerAffiliation) ?? undefined
   const onSite = federationId === AGR_FEDERATION_ID && (!viewerClub || agrSiteOfAffiliation(viewerAffiliation) !== null)
-  // The championship of that organisation — « Championnat du Haut-Rhin ».
-  const competitionFor = (orgId: string, championship: string) => {
-    const orgName = key(fedOrganizations.find((o) => o.id === orgId)?.name ?? '')
-    const inOrg = (list: typeof fedCompetitions) =>
-      (orgName ? list.find((c) => key(c.displayName).includes(orgName)) : undefined)
-    // The youth's is never the seniors': a club numbers its teams in each
-    // (#855), and « Kembs 1 » would be taken for the senior one.
-    const youth = (name: string) => key(name).includes('jeune')
-    if (youth(championship)) {
-      const list = fedCompetitions.filter((c) => youth(c.displayName))
-      return inOrg(list) ?? list[0]
-    }
-    const list = fedCompetitions.filter((c) => !youth(c.displayName))
-    return inOrg(list) ?? list.find((c) => championship && key(c.displayName).includes(championship)) ?? list[0]
+  // The championship of that organisation — « Championnat du Haut-Rhin » —,
+  // the youth's never the seniors' (#855). None: nothing is chosen, where the
+  // first of the list used to be, and was another organisation's (#852).
+  const competitionsOf = (parsed: AgrScheduleDocument, orgId: string) =>
+    competitionsForCalendar(placeOf(parsed, orgId), fedCompetitions, fedOrganizations, divisions)
+  const isOwnChampionship = (c: Competition, orgId: string) =>
+    !!orgId && organizationOfCompetition(c, fedOrganizations, divisions) === orgId
+  const competitionFor = (parsed: AgrScheduleDocument, orgId: string) => {
+    const list = competitionsOf(parsed, orgId)
+    const championship = key(parsed.championship.replace(/^championnat\s*/i, ''))
+    return list.find((c) => isOwnChampionship(c, orgId))
+      ?? list.find((c) => championship && key(c.displayName).includes(championship)) ?? list[0]
   }
   // By its number first, where the site gave one; by its name otherwise.
   const matchClubs = (names: readonly string[], orgId: string, site = published) =>
@@ -158,9 +169,14 @@ export function ImportFederationCalendarModal({
       const ids = matchClubs(doc.clubs, orgId)
       setClubIds(ids)
       setFormat(formatFor(orgId, doc))
-      setDivisionId(matchedDivision(phaseId, doc, orgId, ids)?.id ?? '')
-      setCompetitionId(competitionFor(orgId, key(doc.championship.replace(/^championnat\s*/i, '')))?.id ?? '')
+      const compId = competitionFor(doc, orgId)?.id ?? ''
+      setCompetitionId(compId)
+      setDivisionId(matchedDivision(phaseId, doc, orgId, compId, ids)?.id ?? '')
     }
+  }
+  const changeCompetition = (compId: string) => {
+    setCompetitionId(compId)
+    if (doc) setDivisionId(matchedDivision(phaseId, doc, organizationId, compId, clubIds)?.id ?? '')
   }
 
   // The clubs a name may be attached to: those of the federation first, then
@@ -187,17 +203,17 @@ export function ImportFederationCalendarModal({
     const named = fedPhases.find((p) => p.id === phaseIdFor(federationId, seasonId, parsed.phaseNumber))
       ?? fedPhases.find((p) => p.seasonId === seasonId && ffttPhaseIdForName(p.name) === String(parsed.phaseNumber))
     setPhaseId(named?.id ?? '')
-    const championship = key(parsed.championship.replace(/^championnat\s*/i, ''))
     const siteOrganizationId = site && AGR_SITE_ORGANIZATIONS[site.site]
     const orgId = siteOrganizationId && fedOrganizations.some((o) => o.id === siteOrganizationId)
       ? siteOrganizationId
       : viewerOrganizationId ?? (fedOrganizations.length === 1 ? fedOrganizations[0].id : '')
     setOrganizationId(orgId)
-    setCompetitionId(competitionFor(orgId, championship)?.id ?? '')
+    const compId = competitionFor(parsed, orgId)?.id ?? ''
+    setCompetitionId(compId)
     setFormat(formatFor(orgId, parsed))
     const ids = matchClubs(parsed.clubs, orgId, site)
     setClubIds(ids)
-    const division = named && matchedDivision(named.id, parsed, orgId, ids)
+    const division = named && matchedDivision(named.id, parsed, orgId, compId, ids)
     setDivisionId(division?.id ?? '')
     // What phase 2 is (#649): what the division already says, else what the
     // calendar's notes say — the AGR writes « phase retour » when it is one.
@@ -236,6 +252,25 @@ export function ImportFederationCalendarModal({
   }
 
   const chosenDivision = divisions.find((d) => d.id === divisionId)
+  const place = { competitionId, organizationId, sector: agrSectorCode(doc?.sector ?? '') }
+  // Its division exists, but under another organisation's championship: a
+  // second one beside it would double its teams.
+  const misfiled = doc && phaseId && competitionId && !divisionId
+    ? misfiledDivision(doc.division, place, phaseDivisions(phaseId), competitions, fedOrganizations) : undefined
+  // What the calendar settles is not a club admin's to change; what the site
+  // itself settles — which of the two it is —, nobody's.
+  const isClubAdmin = !!viewerClubId
+  const knownOrganizationId = published ? AGR_SITE_ORGANIZATIONS[published.site] : isClubAdmin ? viewerOrganizationId : undefined
+  const eligible = doc ? competitionsOf(doc, organizationId) : []
+  const chosenCompetition = eligible.find((c) => c.id === competitionId)
+  const lockCompetition = isClubAdmin && !!chosenCompetition && isOwnChampionship(chosenCompetition, organizationId)
+  const lockDivision = isClubAdmin && !!doc && !!divisionId
+    && matchedDivision(phaseId, doc, organizationId, competitionId, clubIds)?.id === divisionId
+  /** The club a name's number is, where the site gave one and we hold it. */
+  const holderOf = (name: string) => {
+    const number = published ? agrNumberOfName(name, published.directory) : ''
+    return number ? clubs.find((c) => !c.isArchived && affiliationNumberIn(c, federationId) === number) : undefined
+  }
   const matchCount = doc?.journees.reduce((n, j) => n + j.matches.length, 0) ?? 0
 
   // The teams this calendar takes out of another poule of the phase (#763):
@@ -246,14 +281,19 @@ export function ImportFederationCalendarModal({
     if (!doc || !phaseId) return null
     const targetDivisionId = divisionId
       || matchAgrDivision(doc.division, { organizationId, sector: agrSectorCode(doc.sector) },
-        divisions.filter((d) => d.phaseId === phaseId && !d.isArchived))?.id
+        divisions.filter((d) => d.phaseId === phaseId && !d.isArchived
+          && divisionAdmits(d, { competitionId, organizationId, sector: agrSectorCode(doc.sector) })))?.id
     const target = targetDivisionId
       ? groups.find((g) => g.divisionId === targetDivisionId && g.number === doc.poolNumber)?.id ?? null
       : null
     const sides = doc.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away]))
       .filter((sd) => clubIds[sd.club])
       .map((sd) => ({ clubId: clubIds[sd.club], number: sd.number }))
-    const leaving = teamsLeavingTheirPoule(sides, teams.filter((t) => t.phaseId === phaseId), target)
+    // Of this championship only: the club's youth 1 is not its senior 1 (#855).
+    const inPhase = teams.filter((t) => t.phaseId === phaseId).map((t) => ({ ...t, competitionId: teamCompetitionId(t, divisions) }))
+    const meant = new Set(sides.map((sd) => pickByCompetition(
+      inPhase.filter((t) => t.clubId === sd.clubId && t.number === sd.number), competitionId)?.id))
+    const leaving = teamsLeavingTheirPoule(sides, inPhase.filter((t) => meant.has(t.id)), target)
     if (!leaving.length) return null
     const leavingIds = new Set(leaving.map((t) => t.id))
     const outside = new Set(matchDays.filter((md) => md.groupId !== target).map((md) => md.id))
@@ -276,7 +316,7 @@ export function ImportFederationCalendarModal({
       games: gameIds.size,
       answered,
     }
-  }, [doc, phaseId, divisionId, organizationId, divisions, competitions, groups, clubIds, teams, matchDays, games, gameAvailabilities, gameSelections, clubs])
+  }, [doc, phaseId, divisionId, competitionId, organizationId, divisions, competitions, groups, clubIds, teams, matchDays, games, gameAvailabilities, gameSelections, clubs])
   // The club's own teams in this calendar that have no captain yet: this is
   // where they are created, so this is where one is named (#852).
   const ownSides = useMemo(() => {
@@ -322,7 +362,8 @@ export function ImportFederationCalendarModal({
   })
   const ownClubName = viewerClub?.displayName ?? ''
   const ownClubMissing = !!doc && !!viewerClubId && !Object.values(clubIds).includes(viewerClubId)
-  const canImport = !!doc && !!phaseId && !!competitionId && !ownClubMissing && !saving
+  const canImport = !!doc && !!phaseId && !!competitionId && !misfiled && !ownClubMissing && !saving
+    && (!!organizationId || fedOrganizations.length === 0)
 
   async function submit() {
     if (!doc || !canImport) return
@@ -332,6 +373,7 @@ export function ImportFederationCalendarModal({
       federationId, phaseId, competitionId, division: doc.division, poolNumber: doc.poolNumber,
       ...(divisionId ? { divisionId } : {}),
       ...(organizationId ? { organizationId } : {}),
+      championship: doc.championship, seasonId: String(doc.seasonEndYear - 2000), phaseNumber: doc.phaseNumber,
       ...(agrSectorCode(doc.sector) ? { sector: agrSectorCode(doc.sector) } : {}),
       ...format, notes: doc.notes,
       ...(doc.phaseNumber === 1 && secondPhase ? { secondPhase } : {}),
@@ -437,10 +479,11 @@ export function ImportFederationCalendarModal({
                 <select
                   id="fed-cal-organization"
                   value={organizationId}
+                  disabled={!!knownOrganizationId && knownOrganizationId === organizationId}
                   onChange={(e) => changeOrganization(e.target.value)}
                   className={SELECT_CLASS}
                 >
-                  <option value="">Non précisée</option>
+                  {!organizationId && <option value="">Choisir une organisation…</option>}
                   {fedOrganizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                 </select>
               </div>
@@ -448,18 +491,18 @@ export function ImportFederationCalendarModal({
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="fed-cal-phase" className="block text-sm font-medium text-slate-700">Phase</label>
-                <select id="fed-cal-phase" value={phaseId} onChange={(e) => changePhase(e.target.value)} className={SELECT_CLASS}>
+                <select id="fed-cal-phase" value={phaseId} disabled={isClubAdmin} onChange={(e) => changePhase(e.target.value)} className={SELECT_CLASS}>
                   {!phaseId && <option value="">{fedPhases.length === 0 ? 'Aucune phase' : 'Choisir une phase…'}</option>}
                   {fedPhases.map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
                 </select>
               </div>
               <div>
                 <label htmlFor="fed-cal-competition" className="block text-sm font-medium text-slate-700">Compétition</label>
-                <select id="fed-cal-competition" value={competitionId} onChange={(e) => setCompetitionId(e.target.value)} className={SELECT_CLASS}>
-                  {fedCompetitions.length === 0
+                <select id="fed-cal-competition" value={competitionId} disabled={lockCompetition} onChange={(e) => changeCompetition(e.target.value)} className={SELECT_CLASS}>
+                  {eligible.length === 0
                     ? <option value="">Aucune compétition</option>
                     : !competitionId && <option value="">Choisir une compétition…</option>}
-                  {fedCompetitions.map((c) => <option key={c.id} value={c.id}>{c.displayName}</option>)}
+                  {eligible.map((c) => <option key={c.id} value={c.id}>{c.displayName}</option>)}
                 </select>
               </div>
               <div>
@@ -471,10 +514,22 @@ export function ImportFederationCalendarModal({
                 </select>
               </div>
             </div>
-            {fedCompetitions.length > 0 && !competitionId && (
+            {fedOrganizations.length > 0 && !organizationId && (
               <p role="alert" className="text-sm text-amber-800">
-                Aucune compétition jeunes de cette fédération : l’administrateur général la crée d’abord (Compétitions).
-                Dans le championnat des adultes, ces équipes seraient prises pour les vôtres du même numéro.
+                Dites d’abord de quelle organisation est ce calendrier : son championnat et sa division en dépendent.
+              </p>
+            )}
+            {fedCompetitions.length > 0 && eligible.length === 0 && (
+              <p role="alert" className="text-sm text-amber-800">
+                « {championshipNameFor(placeOf(doc, organizationId), fedOrganizations)} » n’existe pas encore :
+                l’administrateur général le crée d’abord (Compétitions). Ce calendrier ne va dans aucun autre championnat
+                {isYouthChampionship(doc.championship)
+                  ? ' : dans celui des adultes, ces équipes seraient prises pour les vôtres du même numéro.' : '.'}
+              </p>
+            )}
+            {misfiled && (
+              <p role="alert" className="text-sm text-amber-800">
+                {misfiledMessage(divisionTitle(misfiled), competitions.find((c) => c.id === misfiled.competitionId)?.displayName ?? '')}
               </p>
             )}
             {(() => {
@@ -485,7 +540,7 @@ export function ImportFederationCalendarModal({
                 return (
                   <p role="alert" className="text-sm text-amber-800">
                     La phase {doc.phaseNumber} {season} de l’{federation?.shortName ?? 'AGR'} n’existe pas encore :
-                    l’administrateur général la crée d’abord (Phases), ou choisissez-en une autre.
+                    l’administrateur général la crée d’abord (Phases){isClubAdmin ? '' : ', ou choisissez-en une autre'}.
                   </p>
                 )
               }
@@ -501,11 +556,12 @@ export function ImportFederationCalendarModal({
                 <select
                   id="fed-cal-division"
                   value={divisionId}
+                  disabled={lockDivision}
                   onChange={(e) => setDivisionId(e.target.value)}
                   className={SELECT_CLASS}
                 >
                   <option value="">Créer « {doc.division} »</option>
-                  {divisionsOf(phaseId).map((d) => <option key={d.id} value={d.id}>{divisionTitle(d)}</option>)}
+                  {divisionsOf(phaseId, doc, organizationId, competitionId).map((d) => <option key={d.id} value={d.id}>{divisionTitle(d)}</option>)}
                 </select>
                 {divisionId && (
                   <p className="mt-1 text-xs text-slate-500">
@@ -561,6 +617,7 @@ export function ImportFederationCalendarModal({
                     <select
                       id={`fed-cal-club-${i}`}
                       value={clubIds[name] ?? ''}
+                      disabled={isClubAdmin && !!clubIds[name] && holderOf(name)?.id === clubIds[name]}
                       onChange={(e) => setClubIds((m) => ({ ...m, [name]: e.target.value }))}
                       className="min-h-[44px] md:min-h-0 w-full sm:w-64 rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-900"
                     >

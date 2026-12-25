@@ -478,6 +478,10 @@ export interface FederationScheduleImportInput {
   divisionId?: string
   /** The organisation the poule is played in (#692) — the AGR's Haut-Rhin or Bas-Rhin. */
   organizationId?: string
+  /** What the calendar's header says (#852), which the API holds the choices above to. */
+  championship?: string
+  seasonId?: string
+  phaseNumber?: number
   /** The sector the calendar names, by the AGR's code (#858). */
   sector?: string
   poolNumber: number

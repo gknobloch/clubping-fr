@@ -132,6 +132,20 @@ test.describe('Le Bas-Rhin (#858)', () => {
     })
   }
 
+  test('sans championnat du Bas-Rhin, rien ne va dans celui du Haut-Rhin (#852)', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 700 })
+    const sent = await signIn(page, { club: { ...BAS_RHIN, championship: 'Championnat du Haut-Rhin' } })
+    await page.goto('/equipes')
+    await page.getByRole('button', { name: 'Importer un calendrier' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'Bremmelbach Etoile 1 — phase 1' }).click()
+    await expect(dialog.getByText(/« Championnat du Bas-Rhin » n’existe pas encore/)).toBeVisible()
+    await expect(dialog.getByLabel('Organisation')).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Importer', exact: true })).toBeDisabled()
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(sent.schedule).toBeUndefined()
+  })
+
   test('Divisions dit le secteur, et le corrige', async ({ page }) => {
     const sent = await signIn(page, { club: BAS_RHIN, role: 'general_admin', divisions: [promotion('strasbourg', { sector: '2' })] })
     await page.goto('/divisions')

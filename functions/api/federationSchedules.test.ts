@@ -401,3 +401,78 @@ describe('a calendar of a sector (#858)', () => {
     expect(d1.rows("SELECT name, organization_id FROM club_federations WHERE club_id = 'bremm'")).toEqual([{ name: null, organization_id: 'agr-67' }])
   })
 })
+
+// #852 — the structure is every club's: an invited club's admin, or anybody,
+// never files a calendar in another organisation's championship.
+describe('a calendar stays in its own championship (#852)', () => {
+  const FEW = { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS }
+  const body = (extra: Record<string, unknown> = {}) => ({
+    ...payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', FEW), organizationId: 'agr-68', competitionId: 'c-haut', championship: 'Championnat Messieurs', ...extra,
+  })
+  function regions() {
+    const d1 = world()
+    d1.exec("DELETE FROM competitions WHERE id = 'comp-agr'")
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-haut', 'Championnat du Haut-Rhin', 'agr')")
+    return d1
+  }
+  const refused = async (res: Response, error: string, status = 400) => {
+    expect(res.status).toBe(status)
+    const said = await res.json() as { error: string; message: string }
+    expect(said.error).toBe(error)
+    return said.message
+  }
+
+  it('refuses the Haut-Rhin’s championship to a Bas-Rhin calendar, whoever sends it', async () => {
+    const d1 = regions()
+    expect(await refused(await (await as(d1, 'ga'))(body({ organizationId: 'agr-67', sector: '4' })), 'wrong_championship'))
+      .toBe('Ce calendrier ne va pas dans « Championnat du Haut-Rhin » : il lui faut « Championnat du Bas-Rhin ».')
+    expect(d1.count('divisions') + d1.count('teams') + d1.count('groups')).toBe(0)
+  })
+
+  it('refuses the adults’ championship to the youth’s calendar', async () => {
+    const d1 = regions()
+    expect(await refused(await (await as(d1, 'ga'))(body({ championship: 'Championnat Jeunes' })), 'wrong_championship'))
+      .toContain('« Championnat Jeunes du Haut-Rhin »')
+  })
+
+  it('leaves the club’s senior team in its poule when its youth team of the same number comes in', async () => {
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-jeunes', 'Championnat Jeunes du Haut-Rhin', 'agr')")
+    const landser = await as(d1, 'landser-admin')
+    expect((await landser(body())).status).toBe(200)
+    const [seniors] = d1.rows<{ id: string }>('SELECT id FROM groups')
+    // The same sides, in the youth's: with or without the confirmation to move.
+    const res = await landser(body({ competitionId: 'c-jeunes', championship: 'Championnat Jeunes', division: 'CADETS', moveTeams: true }))
+    expect(await res.json()).toMatchObject({ created: { division: true, teams: 8 }, moved: { teams: 0, games: 0 } })
+    expect(d1.count(`teams WHERE group_id = '${seniors.id}'`)).toBe(8)
+  })
+
+  it('refuses to double a division filed in the wrong championship, and takes it once put right', async () => {
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-bas', 'Championnat du Bas-Rhin', 'agr')")
+    d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id, organization_id, sector) VALUES
+      ('d-misfiled', 'phase-agr-27-1', 'Promotion Honneur', 1, 4, 0, 'c-haut', 'agr-67', '4')`)
+    const ga = await as(d1, 'ga')
+    const sent = body({ organizationId: 'agr-67', sector: '4', competitionId: 'c-bas' })
+    expect(await refused(await ga(sent), 'misfiled_division', 409)).toContain('« Championnat du Haut-Rhin »')
+    await refused(await ga({ ...sent, divisionId: 'd-misfiled' }), 'wrong_division')
+    d1.exec("UPDATE divisions SET competition_id = 'c-bas' WHERE id = 'd-misfiled'")
+    expect(await (await ga(sent)).json()).toMatchObject({ divisionId: 'd-misfiled' })
+  })
+
+  it('holds a club admin to what the calendar says: its phase, their organisation, the clubs its numbers are', async () => {
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-bas', 'Championnat du Bas-Rhin', 'agr')")
+    const landser = await as(d1, 'landser-admin')
+    await refused(await landser(body({ seasonId: '27', phaseNumber: 2 })), 'wrong_phase')
+    await refused(await landser(body({ seasonId: '26', phaseNumber: 1 })), 'wrong_phase')
+    await refused(await landser(body({ organizationId: 'agr-67', competitionId: 'c-bas' })), 'wrong_organization')
+    const swapped = body()
+    // Kembs's number, attached to Rixheim.
+    await refused(await landser({
+      ...swapped, clubs: swapped.clubs.map((cl) => (cl.name === 'KEMBS ASL TT' ? { ...cl, clubId: RIXHEIM, number: '680021' } : cl)),
+    }), 'wrong_club')
+    expect(d1.count('divisions')).toBe(0)
+    expect((await landser(body({ seasonId: '27', phaseNumber: 1 }))).status).toBe(200)
+  })
+})

@@ -1440,6 +1440,24 @@ invisible dans le diff comme dans la revue.
   prise, ou « Créer ». L'API prend celle choisie (refusée si elle n'est pas
   de la phase) et, sans choix, cherche avec la même clé. Le miroir de la
   phase retour (#649) aussi.
+- **Un calendrier ne va que dans le championnat de son organisation** (#852,
+  `src/lib/calendarChampionship.ts`, revue et API) : faute de « Championnat du
+  Bas-Rhin », la revue prenait la première compétition de la liste, et un club
+  du Bas-Rhin construisait sa division dans celui du Haut-Rhin. Une compétition
+  est d'une organisation par son nom, sinon par ses divisions ; celle d'une
+  autre n'est jamais proposée ni acceptée, ni les jeunes chez les adultes.
+  Aucune qui convienne : rien ne s'importe, et la revue nomme celle que
+  l'administrateur général doit créer. Il y en a **quatre** à l'AGR : adultes et
+  jeunes, dans chaque département.
+- **Une division déjà rangée dans le championnat d'une autre organisation** se
+  corrige d'abord sur Divisions (409 `misfiled_division`) : en créer une seconde
+  doublerait ses équipes.
+- **Ce que le calendrier dit n'est pas au choix d'un administrateur de club** :
+  organisation, phase, championnat, division reconnue et clubs désignés par leur
+  numéro sont affichés, pas demandés. L'API tient la phase, l'organisation de
+  son club et les numéros.
+- **Une équipe ne quitte sa poule que pour un calendrier de son championnat** :
+  les jeunes 1 d'un club emmenaient son équipe senior 1, par le numéro.
 - **La phase est celle que le calendrier nomme**, saison et numéro, et
   aucune autre : un calendrier de phase 2 rangé en phase 1 empilerait ses
   journées 8 à 14 sur celles de la phase 1. Absente, rien n'est choisi et la

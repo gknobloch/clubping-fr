@@ -165,8 +165,8 @@ describe('ImportFederationCalendarModal', () => {
 
   it('proposes the phase’s division the calendar means — « Prom. HONNEUR » is « Promotion Honneur » (#647)', async () => {
     open('landser', [
-      { id: 'd-exc', phaseId: 'phase-agr-27-1', displayName: 'Excellence', rank: 1, playersPerGame: 4, isArchived: false, competitionId: 'c-agr' },
-      { id: 'd-ph', phaseId: 'phase-agr-27-1', displayName: 'Promotion Honneur', rank: 4, playersPerGame: 4, isArchived: false, competitionId: 'c-agr' },
+      { id: 'd-exc', phaseId: 'phase-agr-27-1', displayName: 'Excellence', rank: 1, playersPerGame: 4, isArchived: false, competitionId: 'c-haut' },
+      { id: 'd-ph', phaseId: 'phase-agr-27-1', displayName: 'Promotion Honneur', rank: 4, playersPerGame: 4, isArchived: false, competitionId: 'c-haut' },
     ])
     const division = await screen.findByLabelText('Division') as HTMLSelectElement
     expect(division.value).toBe('d-ph')
@@ -181,8 +181,8 @@ describe('ImportFederationCalendarModal', () => {
       defaultTime: '', captainId: '', playerIds: [], isArchived: false,
     })
     open('landser', [
-      { id: 'd-pe', phaseId: 'phase-agr-27-1', displayName: 'Promotion Excellence', rank: 2, playersPerGame: 4, isArchived: false, competitionId: 'c-agr' },
-      { id: 'd-ph', phaseId: 'phase-agr-27-1', displayName: 'Promotion Honneur', rank: 4, playersPerGame: 4, isArchived: false, competitionId: 'c-agr' },
+      { id: 'd-pe', phaseId: 'phase-agr-27-1', displayName: 'Promotion Excellence', rank: 2, playersPerGame: 4, isArchived: false, competitionId: 'c-haut' },
+      { id: 'd-ph', phaseId: 'phase-agr-27-1', displayName: 'Promotion Honneur', rank: 4, playersPerGame: 4, isArchived: false, competitionId: 'c-haut' },
     ], PROM_HONNEUR_A_PHASE_1, phases, {
       groups: [{ id: 'g-wrong', divisionId: 'd-pe', number: 2, teamIds: ['t-landser-2', 't-kembs-4'], isArchived: false }],
       teams: [team('t-landser-2', 'landser', 2), team('t-kembs-4', 'kembs', 4)],
@@ -197,9 +197,9 @@ describe('ImportFederationCalendarModal', () => {
   })
 
   it('chooses no phase for a phase-2 calendar when the AGR has no phase 2, and says so', async () => {
-    open('landser', [], PROM_HONNEUR_A_PHASE_2, phases.slice(0, 1))
+    open(undefined, [], PROM_HONNEUR_A_PHASE_2, phases.slice(0, 1))
     expect(await screen.findByText(/La phase 2 2026\/2027 de l’AGR n’existe pas encore/)).toBeInTheDocument()
-    expect((screen.getByLabelText('Phase') as HTMLSelectElement).value).toBe('')
+    expect(screen.getByLabelText('Phase')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
     // Chosen by hand anyway, the mismatch is said.
     fireEvent.change(screen.getByLabelText('Phase'), { target: { value: 'phase-agr-27-1' } })
@@ -285,7 +285,7 @@ describe('from the AGR’s site', () => {
     fireEvent.change(await screen.findByLabelText('Poule'), { target: { value: '99|JEUNES|1|CADETS|A' } })
     expect(await screen.findByText('Cadets · Poule A · Phase 1')).toBeInTheDocument()
     expect(screen.getByLabelText('Compétition')).toHaveValue('')
-    expect(screen.getByText(/Aucune compétition jeunes/)).toBeInTheDocument()
+    expect(screen.getByText(/« Championnat Jeunes du Haut-Rhin » n’existe pas encore/)).toBeInTheDocument()
     expect(screen.getByLabelText('Joueurs par rencontre')).toHaveValue('3')
     expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
   })
@@ -358,5 +358,64 @@ describe('from the AGR’s site, in the Bas-Rhin', () => {
       fireEvent.click(await screen.findByRole('button', { name: /1 — phase 1/ }))
       expect(await screen.findByLabelText('ENT. SOULTZ S/F/BREMMELBACH')).toHaveValue('landser')
     } finally { landser.affiliations = was }
+  })
+})
+
+// #852 — an invited club fills its own corner of data every club shares: with
+// no championship of its own, a Bas-Rhin calendar used to fall in the Haut-Rhin's.
+describe('never another organisation’s championship', () => {
+  const only = (...ids: string[]): Placed => ({ ...NOTHING, competitions: competitions.filter((c) => ids.includes(c.id)) })
+  const division = (over: Partial<Division>): Division =>
+    ({ id: 'd', phaseId: 'phase-agr-27-1', displayName: 'Promotion Honneur', rank: 1, playersPerGame: 4, isArchived: false, competitionId: 'c-haut', organizationId: 'agr-68', ...over })
+
+  async function asBasRhinClub(divisions: Division[], placed: Placed) {
+    relay.mockImplementation((ref) => (ref.site === '67' ? agr67Page(ref) : agrPage(ref)))
+    const landser = clubs.find((c) => c.id === 'landser')!
+    const was = landser.affiliations
+    landser.affiliations = [{ federationId: 'agr', affiliationNumber: '670901' }]
+    try {
+      mount('landser', divisions, phases, placed)
+      fireEvent.click(await screen.findByRole('button', { name: /1 — phase 1/ }))
+      await screen.findByText('Promotion Honneur · Poule A · Phase 1 · Haguenau - Wissembourg')
+    } finally { landser.affiliations = was }
+  }
+
+  it('waits for the Bas-Rhin’s when only the Haut-Rhin’s exists', async () => {
+    await asBasRhinClub([division({})], only('c-haut'))
+    expect(screen.getByLabelText('Compétition')).toHaveValue('')
+    expect(within(screen.getByLabelText('Compétition')).queryByText('Championnat du Haut-Rhin')).toBeNull()
+    expect(screen.getByText(/« Championnat du Bas-Rhin » n’existe pas encore/)).toBeInTheDocument()
+    // The Haut-Rhin's division of the same name is not offered either.
+    expect(within(screen.getByLabelText('Division')).getAllByRole('option')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
+  })
+
+  it('knows a neutral name by the divisions already in it', async () => {
+    await asBasRhinClub([division({ competitionId: 'c-agr' })], only('c-agr'))
+    expect(screen.getByLabelText('Compétition')).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
+  })
+
+  it('does not double a division left in the wrong championship: it is put right first', async () => {
+    await asBasRhinClub([division({ organizationId: 'agr-67', sector: '4' })], only('c-haut', 'c-bas'))
+    expect(screen.getByLabelText('Compétition')).toHaveValue('c-bas')
+    expect(screen.getByText(/est rangée dans « Championnat du Haut-Rhin », le championnat d’une autre organisation/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
+  })
+
+  it('shows a club admin what the calendar settles, without letting them change it', async () => {
+    open('landser', [division({})])
+    expect(await screen.findByLabelText('Division')).toHaveValue('d')
+    for (const label of ['Organisation', 'Phase', 'Compétition', 'Division']) expect(screen.getByLabelText(label)).toBeDisabled()
+    expect(screen.getByLabelText('Joueurs par rencontre')).toBeEnabled()
+  })
+
+  it('asks the general admin which organisation a PDF is from', async () => {
+    open(undefined, [])
+    expect(await screen.findByText(/Dites d’abord de quelle organisation/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Organisation'), { target: { value: 'agr-67' } })
+    expect(screen.getByLabelText('Compétition')).toHaveValue('c-bas')
+    expect(screen.getByRole('button', { name: 'Importer' })).toBeEnabled()
   })
 })

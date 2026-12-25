@@ -43,6 +43,9 @@ import {
 import { clubIdFromAffiliation, freeTeamId, gameIdFor, homeGameDate } from '../../src/lib/entityIds'
 import { clubIdForAffiliation } from '../../src/lib/federations'
 import { pickByCompetition } from '../../src/lib/teamCompetition'
+import {
+  championshipNameFor, competitionsForCalendar, divisionAdmits, knownAgrOrganization, misfiledDivision, misfiledMessage,
+} from '../../src/lib/calendarChampionship'
 import { newTeamColor, type ColoredTeam } from '../../src/lib/teamColors'
 import { FFTT_PHASES, ffttPhaseIdForName, localPhaseId, phaseIdFor, phaseOrderKey } from '../../src/lib/ffttPhases'
 import { type FfttClubTeam } from '../../src/lib/ffttTeams'
@@ -3453,6 +3456,10 @@ interface FederationScheduleInput {
   organizationId?: string
   /** The sector the calendar names, by the AGR's code (#858). */
   sector?: string
+  /** What the calendar's header says (#852). */
+  championship?: string
+  seasonId: string
+  phaseNumber: number | null
   poolNumber: number
   playersPerGame: number
   /** The parties of a match, where the players do not say it (#858). */
@@ -3501,6 +3508,9 @@ function parseFederationScheduleInput(b: Record<string, unknown>): FederationSch
     ...(str(b.divisionId) ? { divisionId: str(b.divisionId) } : {}),
     ...(str(b.organizationId) ? { organizationId: str(b.organizationId) } : {}),
     ...(/^\d{1,3}$/.test(str(b.sector)) ? { sector: str(b.sector) } : {}),
+    // What the calendar's header says (#852); a page loaded before that does not send it.
+    ...(typeof b.championship === 'string' ? { championship: b.championship } : {}),
+    seasonId: str(b.seasonId), phaseNumber: Number(b.phaseNumber) || null,
     playersPerGame: [3, 6].includes(Number(b.playersPerGame)) ? Number(b.playersPerGame) : 4,
     ...(isScoreValue(b.scoreTotal) && b.scoreTotal > 0 ? { scoreTotal: b.scoreTotal } : {}),
     ...(b.secondPhase === 'return_leg' || b.secondPhase === 'new_groups' ? { secondPhase: b.secondPhase as 'return_leg' | 'new_groups' } : {}),
@@ -3533,13 +3543,16 @@ function parseFederationScheduleInput(b: Record<string, unknown>): FederationSch
 /** « ENT. SOULTZ S/F/BREMMELBACH » is two clubs' team, and neither's name (#858). */
 const isEntente = (name: string) => /^ENT\b/i.test(name)
 
-type PlacedDivisionRow = { id: string; display_name: string; rank: number; organization_id: string | null; sector: string | null }
+type PlacedDivisionRow = { id: string; display_name: string; rank: number; organization_id: string | null; sector: string | null; competition_id: string | null }
 
 /** `matchAgrDivision` over a phase's rows: the same name, organisation and sector. */
 const placedDivision = (name: string, organizationId: string | null, sector: string | null, rows: readonly PlacedDivisionRow[]) =>
-  matchAgrDivision(name, { organizationId, sector }, rows.map((row) => ({
-    row, displayName: row.display_name, organizationId: row.organization_id ?? undefined, sector: row.sector ?? undefined,
-  })))?.row
+  matchAgrDivision(name, { organizationId, sector }, rows.map(placedRow))?.row
+
+const placedRow = (row: PlacedDivisionRow) => ({
+  row, displayName: row.display_name, organizationId: row.organization_id ?? undefined, sector: row.sector ?? undefined,
+  competitionId: row.competition_id ?? undefined,
+})
 
 app.post('/federation-schedules/import', async (c) => {
   const db = c.env.DB
@@ -3553,8 +3566,8 @@ app.post('/federation-schedules/import', async (c) => {
     return c.json({ error: 'imported_federation', message: 'Cette fédération s’importe depuis son API.' }, 400)
   }
   const phase = await db.prepare(
-    "SELECT p.id FROM phases p WHERE p.id = ? AND COALESCE(p.federation_id, 'fftt') = ?",
-  ).bind(input.phaseId, input.federationId).first()
+    "SELECT p.id, p.season_id, p.name FROM phases p WHERE p.id = ? AND COALESCE(p.federation_id, 'fftt') = ?",
+  ).bind(input.phaseId, input.federationId).first<{ id: string; season_id: string; name: string }>()
   if (!phase) return c.json({ error: 'unknown_phase', message: 'Cette phase n’est pas une phase de la fédération.' }, 400)
   const competition = await db.prepare('SELECT id FROM competitions WHERE id = ? AND federation_id = ?')
     .bind(input.competitionId, input.federationId).first()
@@ -3565,6 +3578,24 @@ app.post('/federation-schedules/import', async (c) => {
     if (!organization) return c.json({ error: 'unknown_organization', message: 'Cette organisation n’est pas de la fédération.' }, 400)
   }
   const organizationId = input.organizationId ?? null
+
+  // The championship is the calendar's own organisation's, adults' or youth's
+  // (#852): filed in another one, its division and its teams would be mixed
+  // with that one's. The review holds to the same rule.
+  const fedCompetitions = (await db.prepare('SELECT id, display_name AS displayName FROM competitions WHERE federation_id = ?')
+    .bind(input.federationId).all<{ id: string; displayName: string }>()).results
+  const fedOrganizations = (await db.prepare('SELECT id, name FROM organizations WHERE federation_id = ?')
+    .bind(input.federationId).all<{ id: string; name: string }>()).results
+  const filed = (await db.prepare(
+    'SELECT DISTINCT competition_id AS competitionId, organization_id AS organizationId FROM divisions WHERE competition_id IS NOT NULL AND organization_id IS NOT NULL',
+  ).all<{ competitionId: string; organizationId: string }>()).results
+  const calendar = { organizationId, championship: input.championship }
+  if (!competitionsForCalendar(calendar, fedCompetitions, fedOrganizations, filed).some((x) => x.id === input.competitionId)) {
+    return c.json({
+      error: 'wrong_championship',
+      message: `Ce calendrier ne va pas dans « ${fedCompetitions.find((x) => x.id === input.competitionId)?.displayName ?? ''} » : il lui faut « ${championshipNameFor(calendar, fedOrganizations)} ».`,
+    }, 400)
+  }
 
   // A number says which club a name is better than the name does (#857): one
   // somebody already holds is that club, never a second one created beside it.
@@ -3577,11 +3608,12 @@ app.post('/federation-schedules/import', async (c) => {
     ).bind(input.federationId, ...numbers).all<{ club_id: string; affiliation_number: string }>()
     for (const r of rows.results) holders.set(r.affiliation_number, r.club_id)
   }
+  let misattached: string | null = null
   for (const cl of input.clubs) {
     const holder = cl.number ? holders.get(cl.number) : undefined
     if (!cl.clubId && holder) cl.clubId = holder
     // Attached by hand to another club: whose number it is stays as it was.
-    if (holder && holder !== cl.clubId) delete cl.number
+    if (holder && holder !== cl.clubId) { delete cl.number; misattached = cl.name }
   }
 
   // Every name the matches use must be in the club list, resolved or to create.
@@ -3604,27 +3636,55 @@ app.post('/federation-schedules/import', async (c) => {
   if (!isGeneralAdmin(c)) {
     const ownClub = viewer.clubId
     const affiliated = ownClub
-      ? await db.prepare('SELECT 1 FROM club_federations WHERE club_id = ? AND federation_id = ?')
-        .bind(ownClub, input.federationId).first()
+      ? await db.prepare('SELECT affiliation_number, organization_id FROM club_federations WHERE club_id = ? AND federation_id = ?')
+        .bind(ownClub, input.federationId).first<{ affiliation_number: string | null; organization_id: string | null }>()
       : null
     if (viewer.role !== 'club_admin' || !ownClub || !affiliated || !resolvedIds.includes(ownClub)) {
       return c.json(notAllowed, 403)
+    }
+    // What the calendar settles is not a club admin's to say otherwise (#852):
+    // its phase, their club's organisation, the club a number is.
+    if ((input.seasonId && input.seasonId !== phase.season_id)
+      || (input.phaseNumber && ffttPhaseIdForName(phase.name) !== String(input.phaseNumber))) {
+      return c.json({ error: 'wrong_phase', message: 'Ce calendrier est celui d’une autre phase.' }, 400)
+    }
+    const ownOrganizationId = knownAgrOrganization({
+      federationId: input.federationId, affiliationNumber: affiliated.affiliation_number ?? '', organizationId: affiliated.organization_id ?? undefined,
+    })
+    if (organizationId && ownOrganizationId && organizationId !== ownOrganizationId) {
+      return c.json({ error: 'wrong_organization', message: 'Ce calendrier n’est pas de l’organisation de votre club.' }, 400)
+    }
+    if (misattached) {
+      return c.json({ error: 'wrong_club', message: `« ${misattached} » est déjà un autre club de l’application, d’après son numéro.` }, 400)
     }
   }
 
   // Division: the one the review chose, else found by name — « Prom. HONNEUR »
   // is « Promotion Honneur » —, in the calendar's organisation and sector
   // (`matchAgrDivision`, #858), else created. Poule by (division, number).
-  const divisions = await db.prepare('SELECT id, display_name, rank, organization_id, sector FROM divisions WHERE phase_id = ? AND is_archived = 0')
+  const divisions = await db.prepare('SELECT id, display_name, rank, organization_id, sector, competition_id FROM divisions WHERE phase_id = ? AND is_archived = 0')
     .bind(input.phaseId).all<PlacedDivisionRow>()
+  const place = { competitionId: input.competitionId, organizationId, sector: input.sector ?? null }
   let existingDivision: PlacedDivisionRow | undefined
   if (input.divisionId) {
     existingDivision = divisions.results.find((d) => d.id === input.divisionId)
     if (!existingDivision) {
       return c.json({ error: 'unknown_division', message: 'Cette division n’est pas une division de cette phase.' }, 400)
     }
+    if (!divisionAdmits(placedRow(existingDivision), place)) {
+      return c.json({ error: 'wrong_division', message: 'Cette division est d’un autre championnat, d’une autre organisation ou d’un autre secteur que ce calendrier.' }, 400)
+    }
   } else {
-    existingDivision = placedDivision(input.division, organizationId, input.sector ?? null, divisions.results)
+    existingDivision = placedDivision(input.division, organizationId, input.sector ?? null,
+      divisions.results.filter((d) => divisionAdmits(placedRow(d), place)))
+    const misfiled = existingDivision ? undefined
+      : misfiledDivision(input.division, place, divisions.results.map(placedRow), fedCompetitions, fedOrganizations)
+    if (misfiled) {
+      return c.json({
+        error: 'misfiled_division',
+        message: misfiledMessage(misfiled.displayName, fedCompetitions.find((x) => x.id === misfiled.competitionId)?.displayName ?? ''),
+      }, 409)
+    }
   }
   const divisionId = existingDivision?.id ?? newId('div')
   const stmts: D1PreparedStatement[] = []
@@ -3796,9 +3856,12 @@ app.post('/federation-schedules/import', async (c) => {
   // and answers with it —, so the review says it and confirms. And a club on
   // the app moves its own teams: #613's rule for who writes on a club the
   // import did not create.
+  // The rows this calendar means, and no other: the youth's Landser 1 used to
+  // take the seniors' Landser 1 out of its poule, by its number (#855).
+  const meant = new Set(teamIdOf.values())
   const leaving = teamsLeavingTheirPoule(
     [...sides.values()],
-    existingTeams.results.map((t) => ({ id: t.id, clubId: t.club_id, number: t.number, groupId: t.group_id })),
+    existingTeams.results.filter((t) => meant.has(t.id)).map((t) => ({ id: t.id, clubId: t.club_id, number: t.number, groupId: t.group_id })),
     group?.id ?? null,
   )
   if (leaving.length) {

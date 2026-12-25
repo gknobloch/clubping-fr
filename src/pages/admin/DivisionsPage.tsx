@@ -16,6 +16,7 @@ import { groupOrganizationsByType } from '@/lib/ffttOrganizations'
 import { divisionIdsOfOrganization, filtersLocally, localOrganizationOptions } from '@/lib/organizationFilter'
 import { useConfirm } from '@/components/useConfirm'
 import { categoriesSummary, orderedCategories, orderedCategoryPicks, type PlayerCategory } from '@/lib/playerCategories'
+import { competitionsForCalendar } from '@/lib/calendarChampionship'
 import { AGR_67_ORGANIZATION_ID, FFTT_FEDERATION_ID, federationOfCompetition, federationOfPhase } from '@/lib/federations'
 import { phaseScope } from '@/lib/phaseScope'
 import { FederationSwitch } from '@/components/FederationSwitch'
@@ -206,6 +207,8 @@ export function DivisionsPage() {
     setEditing(null)
     setCreating(true)
     const phaseId = filterPhase?.id || orderedPhases[0]?.id || ''
+    // The organisation being filtered on, else the federation's only one.
+    const presetOrganizationId = organizationId || (localOptions.length === 1 ? localOptions[0].id : '')
     setForm({
       phaseId,
       displayName: '',
@@ -214,16 +217,20 @@ export function DivisionsPage() {
       // Outside the FFTT a division needs its competition — none would file
       // it under the FFTT (#643) —, so the federation's first is preset.
       competitionId: federationOfPhaseId(phaseId) === FFTT_FEDERATION_ID
-        ? '' : competitionsFor(phaseId, '')[0]?.id ?? '',
+        ? '' : competitionsForCalendar({ organizationId: presetOrganizationId }, competitionsFor(phaseId, ''), localOptions, allDivisions)[0]?.id ?? '',
       restrictCategories: false,
       categories: [],
       secondPhase: '',
-      // The organisation being filtered on, else the federation's only one.
-      organizationId: organizationId || (localOptions.length === 1 ? localOptions[0].id : ''),
+      organizationId: presetOrganizationId,
       sector: '',
       scoreTotal: 0,
     })
   }
+
+  // « Championnat du Haut-Rhin » on a division of the Bas-Rhin (#852).
+  const misplaced = !isFftt && !!form.organizationId && !!form.competitionId && !competitionsForCalendar(
+    { organizationId: form.organizationId }, competitions.filter((c) => c.id === form.competitionId), localOptions, [],
+  ).length
 
   // Creating: any division of the phase, the new one going right after it.
   // Editing: only those ranked above (#694) — a parent never ranks below its
@@ -620,6 +627,11 @@ export function DivisionsPage() {
                     <option value="">Non précisée</option>
                     {localOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                   </select>
+                  {misplaced && (
+                    <p role="alert" className="mt-1 text-xs text-amber-800">
+                      « {competitionName(form.competitionId)} » est le championnat d’une autre organisation : changez l’une ou l’autre.
+                    </p>
+                  )}
                 </div>
               )}
               {form.organizationId === AGR_67_ORGANIZATION_ID && !isFftt && (
