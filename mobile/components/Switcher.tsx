@@ -20,14 +20,16 @@ export interface SwitcherTitleAction {
 }
 
 export function Switcher({
-  title, subtitle, onPrev, onNext, large, titleAction,
+  title, subtitle, onPrev, onNext, large, titleAction, prevLabel, nextLabel,
 }: {
   title: string; subtitle?: string; onPrev?: () => void; onNext?: () => void; large?: boolean
   titleAction?: SwitcherTitleAction
+  /** What the chevrons do, for VoiceOver: « Journée précédente ». */
+  prevLabel?: string; nextLabel?: string
 }) {
   return (
     <View style={[sw.row, large && sw.rowLarge]}>
-      <TouchableOpacity onPress={onPrev} disabled={!onPrev} style={sw.btn} hitSlop={8}>
+      <TouchableOpacity onPress={onPrev} disabled={!onPrev} style={sw.btn} hitSlop={8} accessibilityRole="button" accessibilityLabel={prevLabel}>
         <Ionicons name="chevron-back" size={large ? 22 : 18} color={onPrev ? colors.textSecondary : colors.border} />
       </TouchableOpacity>
       {titleAction ? (
@@ -54,7 +56,7 @@ export function Switcher({
           {subtitle ? <Text style={sw.subtitle}>{subtitle}</Text> : null}
         </View>
       )}
-      <TouchableOpacity onPress={onNext} disabled={!onNext} style={sw.btn} hitSlop={8}>
+      <TouchableOpacity onPress={onNext} disabled={!onNext} style={sw.btn} hitSlop={8} accessibilityRole="button" accessibilityLabel={nextLabel}>
         <Ionicons name="chevron-forward" size={large ? 22 : 18} color={onNext ? colors.textSecondary : colors.border} />
       </TouchableOpacity>
     </View>

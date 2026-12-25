@@ -360,6 +360,39 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     mockData.groups = []
   })
 
+  it('leafs through the poule’s rencontres, and opens one of two other clubs on its sheet (#865)', async () => {
+    global.fetch = jest.fn(async (url: string) => {
+      const body = url.includes('xml_chp_renc.php')
+        ? '<liste><resultat><equa>KEMBS TT 1</equa><equb>MULHOUSE TT 6</equb><resa>8</resa><resb>6</resb></resultat>' +
+          '<joueur><xja>UN Alain</xja><xca>M 1200pts</xca><xjb>DEUX Bruno</xjb><xcb>M 1300pts</xcb></joueur>' +
+          '<partie><ja>UN Alain</ja><scorea>1</scorea><jb>DEUX Bruno</jb><scoreb>-</scoreb></partie></liste>'
+        : url.includes('xml_equipe.php')
+          ? '<liste><equipe><libdivision>GE 5 Poule 1</libdivision>' +
+            '<liendivision><![CDATA[cx_poule=4242&D1=198609]]></liendivision></equipe></liste>'
+          : url.includes('cx_poule=4242')
+            ? '<liste><tour><libelle>Poule 1 - tour n°2 du 04/10/2025</libelle><scorea>6</scorea><scoreb>8</scoreb>' +
+              '<lien><![CDATA[renc_id=6490002&is_retour=0&phase=1&equip_1=MULHOUSE+TT+6&equip_2=KEMBS+TT+1' +
+              '&equip_id1=9002&equip_id2=9003&clubnum_1=06680456&clubnum_2=06680789]]></lien></tour></liste>'
+            : '<liste/>'
+      return { ok: true, text: async () => body }
+    }) as never
+    render(<TeamDetailScreen />)
+    const card = within(screen.getByTestId('pool-rounds'))
+    // Every journée is past: it opens on the last.
+    expect(card.getByText('Journée 2')).toBeTruthy()
+    expect(card.getByText('Résultat à venir')).toBeTruthy()
+    fireEvent.press(screen.getByTestId('pool-game-gm2'))
+    await waitFor(() => expect(screen.getByTestId('pool-sheet-home')).toBeTruthy())
+    // The sheet prints Kembs first; Mulhouse receives.
+    expect(within(screen.getByTestId('pool-sheet-home')).getByText('DEUX Bruno')).toBeTruthy()
+    expect(within(screen.getByTestId('pool-sheet-away')).getByText('UN Alain')).toBeTruthy()
+    expect(screen.getByLabelText('DEUX Bruno contre UN Alain, gagné par UN Alain')).toBeTruthy()
+    fireEvent.press(card.getByLabelText('Journée précédente'))
+    expect(card.getByText('Journée 1')).toBeTruthy()
+    expect(screen.getByTestId('pool-game-gm1').props.accessibilityLabel).toBe('Rixheim PPA 3 10, Mulhouse TT 6 4')
+    expect(screen.queryByTestId('pool-sheet-home')).toBeNull()
+  })
+
   it('ranks the poule, and says what it does not count yet', () => {
     render(<TeamDetailScreen />)
     expect(screen.getByLabelText(/^1er, Rixheim PPA 3, 3 points, 1 joué, 1 victoire, 0 nul, 0 défaite$/)).toBeTruthy()

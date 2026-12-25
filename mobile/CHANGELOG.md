@@ -30,6 +30,10 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 - **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
   administrateur de club change le créneau d'un match à domicile, sans passer
   par le site.
+- **Toutes les rencontres de la poule.** Sur la fiche d'une équipe, sous le
+  classement, les matchs des autres équipes aussi, journée par journée.
+  Touchez une rencontre jouée pour voir sa feuille : qui a joué, et le
+  vainqueur de chaque partie. À la FFTT comme à l'AGR du Haut-Rhin.
 
 ## 1.12.0 — 16 décembre 2026
 

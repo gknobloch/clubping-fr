@@ -127,7 +127,8 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   )
 }
 
-function SheetSideList({ side, label, matches }: {
+/** One side of a match sheet. Also the poule's rencontres' (#865, PoolRounds). */
+export function SheetSideList({ side, label, matches }: {
   side: PlayedSide
   label: string
   /** For the team on screen: each player as a club member, or a question. */

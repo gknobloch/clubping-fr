@@ -733,6 +733,22 @@ invisible dans le diff comme dans la revue.
   et Parties, l'ordre du web : un téléphone couché, la fiche d'une tablette
   à côté de la liste des équipes.
 
+### Rencontres de la poule (#865)
+- **Toutes les rencontres d'une poule, une journée à la fois**, celles des
+  autres clubs comprises, sous le classement de la fiche équipe (`PoolRounds`,
+  web et app). `poolRounds` (`src/lib/poolRounds.ts`, sans DOM) est la seule
+  dérivation ; la section s'ouvre sur la journée active, comme Journées.
+- **Une rencontre jouée se déplie sur sa feuille**, lue à la demande à la
+  source de la poule (`fetchPlayedGameFrom`, #807, #848) : les joueurs, puis
+  chaque partie et son vainqueur (`PlayedGame.parties`, dans notre ordre,
+  recevant d'abord). Sans source — l'AGR du Bas-Rhin —, la liste seule.
+- **Lecture seule, pour tout membre** : une composition se reprend d'après sa
+  feuille sur l'écran du match, jamais ici.
+- **C'est le calendrier en base** : importé pour une seule équipe (#287), il
+  n'a pas les autres rencontres. La journée dit combien il en manque (la
+  moitié des équipes de la poule, moins celles qu'on a) plutôt que de se lire
+  comme complète ; l'import des résultats ajoute celles qui sont jouées (#840).
+
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci
   lit toute la phase pour une seule.** Demande d'un capitaine : le planning

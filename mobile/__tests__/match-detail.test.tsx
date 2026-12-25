@@ -1,5 +1,5 @@
 import { Alert, Linking } from 'react-native'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react-native'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native'
 import { render } from '@/__tests__/support/render'
 import type { Club, Division, Game, Group, MatchDay, Phase, Player, Team, User } from '@shared/types'
 import MatchDetailScreen from '@/app/(tabs)/(detail)/match/[id]'
@@ -701,20 +701,21 @@ describe("Détail d'un match — modifier le match", () => {
     fireEvent.press(screen.getByTestId('game-slot-date'))
     fireEvent.press(screen.getByTestId('game-slot-date-calendar-2025-09-19'))
     fireEvent.press(screen.getByTestId('game-slot-time-plus'))
-    fireEvent.press(screen.getByTestId('game-slot-save'))
+    // The sheet closes once the save has answered: inside act, or the update
+    // lands whenever the scheduler gets to it.
+    await act(async () => { fireEvent.press(screen.getByTestId('game-slot-save')) })
 
     expect(mockData.moveGame).toHaveBeenCalledWith('g1', { date: '2025-09-19', time: '20h30' })
-    // A count, not the element: printing a fibre on failure outlasts the wait.
-    await waitFor(() => expect(screen.queryAllByTestId('game-slot-save')).toHaveLength(0))
+    expect(screen.queryAllByTestId('game-slot-save')).toHaveLength(0)
   })
 
   it('stays open and says why when the server refuses', async () => {
     mockData.moveGame.mockResolvedValue('Connexion indisponible. Réessayez plus tard.')
     open()
     fireEvent.press(screen.getByTestId('game-slot-time-plus'))
-    fireEvent.press(screen.getByTestId('game-slot-save'))
+    await act(async () => { fireEvent.press(screen.getByTestId('game-slot-save')) })
 
-    await waitFor(() => expect(screen.getByTestId('game-slot-error')).toBeTruthy())
+    expect(screen.getByTestId('game-slot-error')).toBeTruthy()
     expect(screen.getByTestId('game-slot-save')).toBeTruthy()
   })
 
