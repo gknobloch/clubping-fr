@@ -390,6 +390,19 @@ describe('the teams import, across championships', () => {
     expect(body.teams[0]).toMatchObject({ numberTaken: true, importable: false })
   })
 
+  it("dates a match in the poule's season when the FFTT prints another year", async () => {
+    const w = await rixheim()
+    const side = (teamId: string, clubIdentifier: string, clubName: string) => ({
+      teamId, teamName: `${clubName} 1`, teamNumber: 1, clubIdentifier, clubName,
+    })
+    const pools = [{ divisionId: '234595', pools: [{ id: '1502291', poolNumber: 3, matches: [
+      { id: '700003', round: 6, date: '2026-05-22', home: side('5458', '06680011', 'RIXHEIM PPA'), away: side('60002', '06880098', 'ANOULD') },
+    ] }] }]
+    expect((await w.call('POST', '/games/import', { groupIds: ['g-elite-3'], pools })).status).toBe(200)
+    expect(w.d1.rows('SELECT date FROM games')).toEqual([{ date: '2027-05-22' }])
+    expect(w.d1.rows('SELECT date FROM match_days')).toEqual([{ date: '2027-05-22' }])
+  })
+
   it('files each calendar on its own team 1', async () => {
     const w = await rixheim()
     const imported = await importYouth(w)

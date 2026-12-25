@@ -72,6 +72,13 @@ describe('POST /groups/:id/published-games (#840), on a migrated D1', () => {
     expect(w.games().filter((g) => g.match_day_id === 'md-g1-r2')).toHaveLength(1)
   })
 
+  it("reads a date printed in the wrong year in the poule's season", async () => {
+    const w = await world()
+    expect((await w.post('cap-rix', [{ ...kembsIllzach, round: 2, date: '2026-05-22' }])).status).toBe(200)
+    // 22 May 2027 is a Saturday; Kembs 1 hosts on Fridays.
+    expect(w.matchDays()).toContainEqual({ id: 'md-g1-r2', number: 2, date: '2027-05-21' })
+  })
+
   it('leaves a rencontre we hold alone, either way round', async () => {
     const w = await world()
     const res = await w.post('cap-rix', [{ ...kembsIllzach, homeTeamId: 't2', awayTeamId: 't1' }])
