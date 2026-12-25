@@ -1389,7 +1389,7 @@ export function MatchDaysPage() {
                                       game, md, teams.find((t) => t.id === game.homeTeamId),
                                     )
                                     const short = (iso: string) =>
-                                      new Date(iso + 'Z').toLocaleDateString('fr-FR', {
+                                      new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', {
                                         weekday: 'short', day: 'numeric', month: 'short',
                                       })
                                     return sched.date ? (
@@ -1808,7 +1808,7 @@ export function MatchDaysPage() {
                       >
                         J{md.number}
                         <span className="block text-xs font-normal text-slate-500">
-                          {new Date(md.date + 'Z').toLocaleDateString('fr-FR', {
+                          {new Date(md.date + 'T12:00:00').toLocaleDateString('fr-FR', {
                             weekday: 'short',
                             day: 'numeric',
                             month: 'short',

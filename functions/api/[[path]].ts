@@ -47,6 +47,7 @@ import {
   championshipNameFor, competitionsForCalendar, divisionAdmits, knownAgrOrganization, misfiledDivision, misfiledMessage,
 } from '../../src/lib/calendarChampionship'
 import { newTeamColor, type ColoredTeam } from '../../src/lib/teamColors'
+import { dateInSeason } from '../../src/lib/seasonDates'
 import { FFTT_PHASES, ffttPhaseIdForName, localPhaseId, phaseIdFor, phaseOrderKey } from '../../src/lib/ffttPhases'
 import { type FfttClubTeam } from '../../src/lib/ffttTeams'
 import { selectPoolForGroup, type FfttMatch, type FfttMatchTeam, type FfttPool } from '../../src/lib/ffttGames'
@@ -2133,7 +2134,10 @@ async function gamesImportContext(
 ): Promise<GamesGroupContext[]> {
   const groupRows = await db.prepare('SELECT id, division_id, number, team_ids FROM groups').all()
   const groupById = new Map(groupRows.results.map((g) => [g.id as string, g]))
-  const divisionRows = await db.prepare('SELECT id, display_name, phase_id, competition_id FROM divisions').all()
+  const divisionRows = await db.prepare(
+    `SELECT d.id, d.display_name, d.phase_id, d.competition_id, p.season_id
+       FROM divisions d LEFT JOIN phases p ON p.id = d.phase_id`,
+  ).all()
   const divisionById = new Map(divisionRows.results.map((d) => [d.id as string, d]))
   const poolsByDivision = parsePoolsPayload(poolsRaw)
 
@@ -2188,9 +2192,11 @@ async function gamesImportContext(
       const published = pools.some((p) => p.matches.length > 0)
       return { ...identity, error: published ? 'pool_not_found' : 'calendar_not_published' }
     }
-    const matches = onlyTeam
+    // A date's year is the season's, whatever the source printed.
+    const matches = (onlyTeam
       ? pool.matches.filter((m) => playedByOnlyTeam(m.home) || playedByOnlyTeam(m.away))
       : pool.matches
+    ).map((m) => ({ ...m, date: dateInSeason(m.date, division.season_id as string | null) }))
     return { ...identity, matches }
   })
 }
@@ -7581,12 +7587,14 @@ app.post('/groups/:groupId/published-games', async (c) => {
   const db = c.env.DB
   const pool = await db.prepare(
     `SELECT gr.team_ids AS team_ids, d.players_per_game AS players_per_game, d.score_total AS score_total,
-            coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id
+            coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id,
+            p.season_id AS season_id
        FROM groups gr
        LEFT JOIN divisions d ON d.id = gr.division_id
+       LEFT JOIN phases p ON p.id = d.phase_id
        LEFT JOIN competitions co ON co.id = d.competition_id
       WHERE gr.id = ?`,
-  ).bind(groupId).first<{ team_ids: string | null; players_per_game: number | null; score_total: number | null; federation_id: string; organization_id: string | null }>()
+  ).bind(groupId).first<{ team_ids: string | null; players_per_game: number | null; score_total: number | null; federation_id: string; organization_id: string | null; season_id: string | null }>()
   if (!pool) return c.json(notFound, 404)
   if (!publishesPoolResults(pool.federation_id, pool.organization_id)) return c.json(notAllowed, 403)
 
@@ -7630,8 +7638,8 @@ app.post('/groups/:groupId/published-games', async (c) => {
     if (holdsPublishedGame(missing, { matchDays, games })) continue
     const place = placeMissingGame(missing, matchDays)
     // A played rencontre's date, moved back to its home team's day as every
-    // FFTT import does (#287).
-    const date = item.date ? homeGameDate(item.date, poolTeams.get(item.homeTeamId)?.default_day ?? undefined) : null
+    // FFTT import does (#287), in the year of the season.
+    const date = item.date ? homeGameDate(dateInSeason(item.date, pool.season_id), poolTeams.get(item.homeTeamId)?.default_day ?? undefined) : null
     if (place.createsMatchDay) {
       if (!date) return c.json({ error: 'invalid_params' }, 400)
       const md = { id: place.matchDayId, groupId, number: item.round, date }
