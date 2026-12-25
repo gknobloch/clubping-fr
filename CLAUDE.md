@@ -309,6 +309,17 @@ invisible dans le diff comme dans la revue.
   vérifie, c'est ce que l'écran *fait* d'un balayage, pas comment RN le
   détecte.
 
+### Modifier le match depuis l'app (#861)
+- **La date et l'heure seulement**, sur l'écran du match (`GameSlotSheet`) ;
+  l'adversaire, qui reçoit et la création restent sur le web.
+- `mayMoveGame` (`src/lib/teamAuthority.ts`) est la règle, web et app :
+  administrateur général, ou administrateur du club **recevant**. À
+  l'extérieur, un administrateur de club lit pourquoi (`AWAY_SLOT_NOTE`).
+- **Le calendrier ne sort pas de la saison** (`seasonBounds`), et un match
+  enregistré hors de la sienne s'ouvre sur la bonne année, en le disant (#859).
+- **Attendu, pas optimiste** (`moveGame`), et refusé hors connexion. Une date
+  sans heure n'est pas acceptée là où elle resterait « à confirmer » (#287).
+
 ### Partager un match (#747)
 - **Le lien est `/match/<id>?equipe=<équipe>`**, pas `/journees/<id>` : l'ouvrir
   pose la question « sous quel profil ? », et passer d'un match à l'autre dans

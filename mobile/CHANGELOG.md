@@ -27,6 +27,10 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
+- **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
+  administrateur de club change le créneau d'un match à domicile, sans passer
+  par le site.
+
 ## 1.12.0 — 16 décembre 2026
 
 Des résultats complets, et qui a joué, à la FFTT comme à l'AGR.

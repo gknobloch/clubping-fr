@@ -377,3 +377,49 @@ describe('DataProvider — setAvailability', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })
+
+// #861 — awaited: nothing is claimed moved that the server did not take.
+describe('DataProvider — moveGame', () => {
+  const body = payload({
+    matchDays: [{ id: 'md1', groupId: 'g', number: 6, date: '2026-05-22' }],
+    games: [
+      { id: 'g1', matchDayId: 'md1', homeTeamId: 't1', awayTeamId: 't2', date: '2026-05-22' },
+      { id: 'g2', matchDayId: 'md1', homeTeamId: 't3', awayTeamId: 't4', date: '2027-05-23' },
+    ],
+  })
+
+  async function ready() {
+    mockFetch.mockResolvedValue(okResponse(body))
+    const { result } = render()
+    await waitFor(() => expect(result.current.games).toHaveLength(2))
+    return result
+  }
+
+  it('writes the slot, then the journée follows its matches', async () => {
+    const result = await ready()
+    let refusal: string | null = 'unset'
+    await act(async () => {
+      refusal = await result.current.moveGame('g1', { date: '2027-05-22', time: '20h00' })
+    })
+
+    expect(refusal).toBeNull()
+    const [url, init] = mockFetch.mock.calls.at(-1)!
+    expect(url).toMatch(/\/games\/g1$/)
+    expect(init.method).toBe('PATCH')
+    expect(JSON.parse(init.body)).toEqual({ date: '2027-05-22', time: '20h00' })
+    expect(result.current.games[0]).toMatchObject({ date: '2027-05-22', time: '20h00', source: 'manual' })
+    expect(result.current.matchDays[0].date).toBe('2027-05-22')
+  })
+
+  it.each([
+    ['the server refuses', () => mockFetch.mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })],
+    ['there is no network', () => mockFetch.mockRejectedValue(new TypeError('Network request failed'))],
+  ])('changes nothing when %s', async (_, fail) => {
+    const result = await ready()
+    fail()
+    let refusal: string | null = null
+    await act(async () => { refusal = await result.current.moveGame('g1', { date: '2027-05-22' }) })
+    expect(refusal).toBeTruthy()
+    expect(result.current.games[0].date).toBe('2026-05-22')
+  })
+})

@@ -1,7 +1,7 @@
 import { Alert, Linking } from 'react-native'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react-native'
 import { render } from '@/__tests__/support/render'
-import type { Club, Division, Game, Group, MatchDay, Player, Team, User } from '@shared/types'
+import type { Club, Division, Game, Group, MatchDay, Phase, Player, Team, User } from '@shared/types'
 import MatchDetailScreen from '@/app/(tabs)/(detail)/match/[id]'
 
 // ---------------------------------------------------------------------------
@@ -26,7 +26,7 @@ const mockData = {
   players: [] as Player[],
   matchDays: [] as MatchDay[],
   games: [] as Game[],
-  phases: [],
+  phases: [] as Phase[],
   divisions: [] as Division[],
   groups: [] as Group[],
   gameAvailabilities: [],
@@ -43,6 +43,7 @@ const mockData = {
   clearAvailability: jest.fn(),
   setGameSelection: jest.fn(),
   setGameScore: jest.fn(),
+  moveGame: jest.fn(),
 }
 
 jest.mock('@/contexts/AuthContext', () => ({ useAuth: () => mockAuth }))
@@ -676,5 +677,89 @@ describe("Détail d'un match — deux colonnes sur une tablette", () => {
     expect(within(left).getByText('Disponibilités')).toBeTruthy()
     expect(within(right).getByTestId('match-sheet-open')).toBeTruthy()
     expect(within(left).queryByTestId('match-sheet-open')).toBeNull()
+  })
+})
+
+// #861 — the match's date and time, changed from the app.
+describe("Détail d'un match — modifier le match", () => {
+  const admin: User = { ...player, id: 'adm', role: 'club_admin', isPlayer: false }
+
+  beforeEach(() => {
+    mockAuth.user = admin
+    mockData.phases = [{ id: 'ph1', seasonId: '26', name: 'Phase 1', displayName: 'Phase 1', status: 'active' }]
+    mockData.moveGame.mockReset().mockResolvedValue(null)
+  })
+
+  const open = () => {
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('match-edit-slot'))
+  }
+
+  it('moves a home match, stored the way every time is', async () => {
+    open()
+    expect(screen.getByTestId('game-slot-save').props.accessibilityState).toMatchObject({ disabled: true })
+    fireEvent.press(screen.getByTestId('game-slot-date'))
+    fireEvent.press(screen.getByTestId('game-slot-date-calendar-2025-09-19'))
+    fireEvent.press(screen.getByTestId('game-slot-time-plus'))
+    fireEvent.press(screen.getByTestId('game-slot-save'))
+
+    expect(mockData.moveGame).toHaveBeenCalledWith('g1', { date: '2025-09-19', time: '20h30' })
+    // A count, not the element: printing a fibre on failure outlasts the wait.
+    await waitFor(() => expect(screen.queryAllByTestId('game-slot-save')).toHaveLength(0))
+  })
+
+  it('stays open and says why when the server refuses', async () => {
+    mockData.moveGame.mockResolvedValue('Connexion indisponible. Réessayez plus tard.')
+    open()
+    fireEvent.press(screen.getByTestId('game-slot-time-plus'))
+    fireEvent.press(screen.getByTestId('game-slot-save'))
+
+    await waitFor(() => expect(screen.getByTestId('game-slot-error')).toBeTruthy())
+    expect(screen.getByTestId('game-slot-save')).toBeTruthy()
+  })
+
+  it('offers the right year for a match stored outside its season (#859)', () => {
+    mockData.games = [{ ...game, date: '2025-05-22' }]
+    open()
+    expect(screen.getByTestId('game-slot-misdated')).toBeTruthy()
+    fireEvent.press(screen.getByTestId('game-slot-save'))
+    expect(mockData.moveGame).toHaveBeenCalledWith('g1', { date: '2026-05-22', time: '19h30' })
+  })
+
+  it('never leaves the season', () => {
+    mockData.games = [{ ...game, date: '2026-06-20' }]
+    open()
+    fireEvent.press(screen.getByTestId('game-slot-date'))
+    fireEvent.press(screen.getByTestId('game-slot-date-calendar-next'))
+    expect(screen.getByText('Juin 2026')).toBeTruthy()
+  })
+
+  it('asks for the hour where the date alone would stay unconfirmed', () => {
+    mockAuth.user = { ...admin, role: 'general_admin' }
+    mockData.teams = [team, { ...opponent, defaultDay: '', defaultTime: '' }]
+    mockData.games = [{ ...game, time: undefined, homeTeamId: 't2', awayTeamId: 't1' }]
+    open()
+    fireEvent.press(screen.getByTestId('game-slot-date'))
+    fireEvent.press(screen.getByTestId('game-slot-date-calendar-2025-09-19'))
+    fireEvent.press(screen.getByTestId('game-slot-save'))
+    expect(mockData.moveGame).not.toHaveBeenCalled()
+
+    fireEvent.press(screen.getByTestId('game-slot-time-set'))
+    fireEvent.press(screen.getByTestId('game-slot-save'))
+    expect(mockData.moveGame).toHaveBeenCalledWith('g1', { date: '2025-09-19', time: '20h00' })
+  })
+
+  it('tells a club admin why an away match is not theirs to move', () => {
+    mockData.games = [{ ...game, homeTeamId: 't2', awayTeamId: 't1' }]
+    render(<MatchDetailScreen />)
+    expect(screen.queryByTestId('match-edit-slot')).toBeNull()
+    expect(screen.getByTestId('match-away-slot')).toBeTruthy()
+  })
+
+  it('offers nothing to the captain, nor the note', () => {
+    mockAuth.user = { ...player, role: 'player', isPlayer: true }
+    render(<MatchDetailScreen />)
+    expect(screen.queryByTestId('match-edit-slot')).toBeNull()
+    expect(screen.queryByTestId('match-away-slot')).toBeNull()
   })
 })

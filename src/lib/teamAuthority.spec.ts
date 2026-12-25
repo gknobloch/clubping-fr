@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  answerOverride, fixtureOverride, mayAnswerFor, mayAnswerOnFixture, mayManageTeam,
+  answerOverride, fixtureOverride, mayAnswerFor, mayAnswerOnFixture, mayManageTeam, mayMoveGame,
   type AuthorityPlayer, type AuthorityTeam, type AuthorityViewer,
 } from './teamAuthority'
 
@@ -154,5 +154,24 @@ describe('a fixture, where the team is not named', () => {
   it('prefers captain over club_admin when both sides would answer', () => {
     const playingAdmin = viewer({ id: 'cap', role: 'club_admin' })
     expect(fixtureOverride(playingAdmin, fixture, player())).toBe('captain')
+  })
+})
+
+// #294, #861 — an away fixture's slot is the receiving club's to set.
+describe('mayMoveGame', () => {
+  it('admits the receiving club’s administrator and a general admin', () => {
+    expect(mayMoveGame(clubAdmin, team())).toBe(true)
+    expect(mayMoveGame(generalAdmin, team({ clubId: OTHER }))).toBe(true)
+  })
+
+  it('refuses the visitors’ administrator, and a captain', () => {
+    expect(mayMoveGame(clubAdmin, team({ clubId: OTHER }))).toBe(false)
+    expect(mayMoveGame(captain, team())).toBe(false)
+  })
+
+  it('reads an unknown home team as nobody’s', () => {
+    expect(mayMoveGame(clubAdmin, undefined)).toBe(false)
+    expect(mayMoveGame(viewer({ id: 'x', role: 'club_admin', clubId: undefined }), undefined)).toBe(false)
+    expect(mayMoveGame(generalAdmin, undefined)).toBe(true)
   })
 })
