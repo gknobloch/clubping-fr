@@ -2663,6 +2663,13 @@ invisible dans le diff comme dans la revue.
   one section per "… Poule N" header (`splitScheduleDocumentSections`) and each
   section becomes its own import row with its own division/group mapping.
   Parsing a whole file as one poule stacks four calendars into the first one.
+- **A date's year is its season's, not the source's** (#859). A GE Elite
+  phase 2 round was stored on 22 May 2026 in season 2026/2027: listed before
+  J1, on the wrong weekday, already "played". `dateInSeason`
+  (`src/lib/seasonDates.ts`, July to June) corrects every FFTT date coming in —
+  file, calendar, rencontres added with the results. The file import says so in
+  its warnings, and corrects nothing when most of its dates disagree with the
+  header: the header is then the likelier misread.
 - pdf.js comes from `pdfjs-dist/legacy/build/`, and not for old browsers: the
   default build calls `Map.prototype.getOrInsertComputed`, which Chrome 141 does
   not have, so rendering a page throws there. Only the legacy build polyfills it.

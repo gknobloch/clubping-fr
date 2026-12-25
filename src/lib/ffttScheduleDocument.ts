@@ -9,6 +9,8 @@
 // known template, fed by either pdfScheduleText.ts (text-layer PDFs) or
 // ocrScheduleText.ts (photographed/scanned images).
 
+import { dateInSeason } from './seasonDates'
+
 /** FFTT club affiliation numbers are 8 digits (league + department + club number). */
 export const AFFILIATION_NUMBER_RE = /^\d{8}$/
 
@@ -162,6 +164,9 @@ function parseFrenchDate(day: number, monthLabel: string, year: number): string 
   if (month === null || day < 1 || day > 31) return null
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
+
+/** "2026-05-22" → "22/05/2026". */
+const frenchDate = (iso: string): string => iso.split('-').reverse().join('/')
 
 const DAY_INDEX: Record<string, number> = {
   Dimanche: 0, Lundi: 1, Mardi: 2, Mercredi: 3, Jeudi: 4, Vendredi: 5, Samedi: 6,
@@ -368,6 +373,28 @@ export function parseScheduleDocumentLines(rawLines: string[]): ParsedScheduleDo
     }
   } else {
     warnings.push('Aucune journée détectée dans le document.')
+  }
+
+  // A journée printed with a year outside the document's own season gets the
+  // season's year, and says so — before the matches' days are resolved, which
+  // read the weekday off the full date. Only while most journées do fit: when
+  // they don't, the header's season is the likelier misread, and moving every
+  // date to it would spread the error.
+  const dated = journees.filter((j) => j.date)
+  const misdated = dated.filter((j) => dateInSeason(j.date!, seasonId) !== j.date
+    || (j.rangeEndDate && dateInSeason(j.rangeEndDate, seasonId) !== j.rangeEndDate))
+  if (misdated.length * 2 < dated.length) {
+    for (const j of misdated) {
+      const printed = j.date!
+      j.date = dateInSeason(printed, seasonId)
+      if (j.rangeEndDate) j.rangeEndDate = dateInSeason(j.rangeEndDate, seasonId)
+      warnings.push(
+        `Journée ${j.number} : le document indique ${frenchDate(printed)}, hors de la saison ${seasonLabel}. ` +
+        `Date lue comme ${frenchDate(j.date)}.`,
+      )
+    }
+  } else if (misdated.length > 0) {
+    warnings.push(`Les dates du document ne correspondent pas à la saison ${seasonLabel} de son en-tête : à vérifier.`)
   }
 
   // Every match ends up with its own resolved date (#271). For a fixed-date
