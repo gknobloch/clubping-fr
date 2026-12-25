@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { SideList } from '@/components/PlayedLineup'
+import { PartiesList, SideList } from '@/components/PlayedLineup'
 import { Switcher } from '@/components/Switcher'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
@@ -155,27 +155,7 @@ function MatchSheetLines({ played }: { played: PlayedGame }) {
     <>
       <SideList side={played.home} label="Recevant" testID="pool-sheet-home" />
       <SideList side={played.away} label="Visiteur" testID="pool-sheet-away" />
-      {played.parties.length > 0 ? (
-        <View testID="pool-sheet-parties">
-          <Text style={styles.partiesTitle}>Parties</Text>
-          {played.parties.map((p, i) => {
-            const home = p.home.join(' / ') || '—'
-            const away = p.away.join(' / ') || '—'
-            const winner = p.winner === 'home' ? home : p.winner === 'away' ? away : null
-            return (
-              <View
-                key={i}
-                style={styles.partie}
-                accessible
-                accessibilityLabel={`${home} contre ${away}${winner ? `, gagné par ${winner}` : ''}`}
-              >
-                <Text style={[styles.partieName, p.winner === 'home' && styles.partieWon]}>{home}</Text>
-                <Text style={[styles.partieName, styles.partieAway, p.winner === 'away' && styles.partieWon]}>{away}</Text>
-              </View>
-            )
-          })}
-        </View>
-      ) : null}
+      <PartiesList parties={played.parties} testID="pool-sheet-parties" />
     </>
   )
 }
@@ -204,9 +184,4 @@ const styles = StyleSheet.create({
   sheet: { paddingHorizontal: 16, paddingBottom: 14, gap: 8 },
   note: { fontSize: 14, color: colors.textSecondary },
   foot: { fontSize: 12, color: colors.textSecondary, paddingHorizontal: 16, paddingTop: 10 },
-  partiesTitle: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.textSecondary, marginBottom: 2 },
-  partie: { flexDirection: 'row', gap: 12, paddingVertical: 4 },
-  partieName: { flex: 1, minWidth: 0, fontSize: 12, color: colors.textSecondary },
-  partieAway: { textAlign: 'right' },
-  partieWon: { fontFamily: fonts.semiBold, color: colors.textPrimary },
 })

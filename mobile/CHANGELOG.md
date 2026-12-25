@@ -34,6 +34,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   classement, les matchs des autres équipes aussi, journée par journée.
   Touchez une rencontre jouée pour voir sa feuille : qui a joué, et le
   vainqueur de chaque partie. À la FFTT comme à l'AGR du Haut-Rhin.
+- **Qui a battu qui.** Sur l'écran d'un match joué, la feuille détaille aussi
+  chaque partie et son vainqueur.
 
 ## 1.12.0 — 16 décembre 2026
 

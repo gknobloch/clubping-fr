@@ -742,6 +742,9 @@ invisible dans le diff comme dans la revue.
   source de la poule (`fetchPlayedGameFrom`, #807, #848) : les joueurs, puis
   chaque partie et son vainqueur (`PlayedGame.parties`, dans notre ordre,
   recevant d'abord). Sans source — l'AGR du Bas-Rhin —, la liste seule.
+- **Qui a battu qui** : `PartiesList` (`PlayedLineup.tsx`, web et app) est la
+  même liste ici et dans « Qui a joué » du match ; le vainqueur est coché en
+  plus d'être en gras, le gras seul passant inaperçu.
 - **Lecture seule, pour tout membre** : une composition se reprend d'après sa
   feuille sur l'écran du match, jamais ici.
 - **C'est le calendrier en base** : importé pour une seule équipe (#287), il

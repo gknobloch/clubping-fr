@@ -7,7 +7,7 @@ import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 import { todayIso } from '@/utils/weeks'
 import {
-  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
+  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedPartie, type PlayedSide, type SheetPlayerMatch,
 } from '@shared/lib/ffttGameSheet'
 import {
   fetchPlayedGameFrom, playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking,
@@ -122,6 +122,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
           <Text style={styles.updateTxt}>Mettre la composition à jour</Text>
         </TouchableOpacity>
       ) : null}
+      <PartiesList parties={fetch.played.parties} testID="played-parties" />
     </View>
   )
 }
@@ -155,7 +156,51 @@ export function SideList({ side, label, matches, testID }: {
   )
 }
 
+/**
+ * Who won against whom: each game of the sheet, home side first, the winner
+ * ticked as well as bold — weight alone is easy to miss. Also the poule's
+ * rencontres' (#865, PoolRounds). Nothing when the sheet prints no game.
+ */
+export function PartiesList({ parties, testID }: { parties: PlayedPartie[]; testID: string }) {
+  if (parties.length === 0) return null
+  return (
+    <View testID={testID}>
+      <Text style={styles.partiesTitle}>Parties</Text>
+      {parties.map((p, i) => {
+        const home = p.home.join(' / ') || '—'
+        const away = p.away.join(' / ') || '—'
+        const winner = p.winner === 'home' ? home : p.winner === 'away' ? away : null
+        const tick = <Ionicons name="checkmark" size={13} color={colors.successText} />
+        return (
+          <View
+            key={i}
+            style={styles.partie}
+            accessible
+            accessibilityLabel={`${home} contre ${away}${winner ? `, gagné par ${winner}` : ''}`}
+          >
+            <View style={styles.partieSide}>
+              <Text style={[styles.partieName, p.winner === 'home' && styles.partieWon]}>{home}</Text>
+              {p.winner === 'home' ? tick : null}
+            </View>
+            <View style={[styles.partieSide, styles.partieAway]}>
+              {p.winner === 'away' ? tick : null}
+              <Text style={[styles.partieName, styles.partieAwayName, p.winner === 'away' && styles.partieWon]}>{away}</Text>
+            </View>
+          </View>
+        )
+      })}
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
+  partiesTitle: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.textSecondary, marginBottom: 2 },
+  partie: { flexDirection: 'row', gap: 12, paddingVertical: 4 },
+  partieSide: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  partieAway: { justifyContent: 'flex-end' },
+  partieName: { flexShrink: 1, fontSize: 12, color: colors.textSecondary },
+  partieAwayName: { textAlign: 'right' },
+  partieWon: { fontFamily: fonts.semiBold, color: colors.textPrimary },
   card: {
     backgroundColor: colors.card, borderRadius: 12,
     borderWidth: 1, borderColor: colors.border, padding: 14, gap: 8,

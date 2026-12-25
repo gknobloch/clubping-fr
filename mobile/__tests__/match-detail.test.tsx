@@ -536,6 +536,9 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     expect(status.getByText('A joué sans être dans la composition : Enzo Lotz.')).toBeTruthy()
     expect(status.getByText('Dans la composition sans avoir joué : Bo Martin.')).toBeTruthy()
     expect(status.getByText(/Personne au club sous ce nom : INCONNU Paul/)).toBeTruthy()
+    // Who won against whom, in our order though the sheet prints the visitor first.
+    expect(within(screen.getByTestId('played-parties'))
+      .getByLabelText('COLLE Ana contre DUPONT Luc, gagné par COLLE Ana')).toBeTruthy()
   })
 
   it('lets the captain take the sheet as the line-up', async () => {

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { PhaseSwitchButton } from '@/components/icons'
-import { SheetSideList } from '@/components/PlayedLineup'
+import { PartiesList, SheetSideList } from '@/components/PlayedLineup'
 import type { PlayedGame, PlayedGameFetch } from '@/lib/ffttGameSheet'
 import { formatMatchDayRange } from '@/lib/matchdays'
 import { mayImportPoolResults, playedGameMessage, resultsSourceOf } from '@/lib/poolResults'
@@ -139,26 +139,7 @@ function Sheet({ played }: { played: PlayedGame }) {
         <SheetSideList side={played.home} label="Recevant" />
         <SheetSideList side={played.away} label="Visiteur" />
       </div>
-      {played.parties.length > 0 && (
-        <>
-          <h3 className="mt-3 text-xs font-semibold text-slate-500">Parties</h3>
-          <ol aria-label="Parties" className="mt-1 max-w-xl divide-y divide-slate-100 text-xs">
-            {played.parties.map((p, i) => (
-              <li key={i} className="grid grid-cols-2 gap-3 py-1.5">
-                {(['home', 'away'] as const).map((side) => (
-                  <span
-                    key={side}
-                    className={`min-w-0 break-words ${side === 'away' ? 'text-right' : ''} ${p.winner === side ? 'font-semibold text-slate-900' : 'text-slate-500'}`}
-                  >
-                    {p[side].join(' / ') || '—'}
-                    {p.winner === side && <span className="sr-only"> (gagné)</span>}
-                  </span>
-                ))}
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
+      <PartiesList parties={played.parties} />
     </>
   )
 }

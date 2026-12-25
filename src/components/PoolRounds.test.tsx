@@ -95,7 +95,7 @@ describe('PoolRounds (#865)', () => {
     fireEvent.click(within(section()).getByRole('button', { name: OTHERS }))
     const parties = await within(section()).findByRole('list', { name: 'Parties' })
     // The sheet prints the visitor first; the receiving club's player leads here.
-    expect(within(parties).getByRole('listitem')).toHaveTextContent(/^DEUX BrunoUN Alain \(gagné\)$/)
+    expect(within(parties).getByRole('listitem')).toHaveTextContent(/^DEUX BrunoUN Alain \(gagné\)✓$/)
     const calls = fetchMock.mock.calls.length
     fireEvent.click(within(section()).getByRole('button', { name: OTHERS }))
     expect(within(section()).queryByRole('list', { name: 'Parties' })).toBeNull()
