@@ -745,6 +745,12 @@ invisible dans le diff comme dans la revue.
 - **Qui a battu qui** : `PartiesList` (`PlayedLineup.tsx`, web et app) est la
   même liste ici et dans « Qui a joué » du match ; le vainqueur est coché en
   plus d'être en gras, le gras seul passant inaperçu.
+- **Chaque rencontre porte sa date**, jouée ou non (`poolGameNote`) : l'en-tête
+  de la journée n'en donne que l'étendue, chaque club recevant à son jour. Un
+  jour inconnu se dit « semaine du … », jamais comme une date (#287).
+- **Plus de liste « Matchs » au bas de la fiche équipe du web** : une journée
+  du planning ouvre le match, et la poule les date. L'app garde « Tous les
+  matchs », un écran à lui.
 - **Lecture seule, pour tout membre** : une composition se reprend d'après sa
   feuille sur l'écran du match, jamais ici.
 - **C'est le calendrier en base** : importé pour une seule équipe (#287), il
@@ -1444,8 +1450,8 @@ invisible dans le diff comme dans la revue.
   d'équipe** (#718), sous le titre de la poule, entre « Calendrier » et
   « Tous les matchs de cette équipe » : sur l'écran de chaque match, elle
   disait la même chose d'un match à l'autre, entre l'en-tête et les
-  disponibilités. Sur le web, sur la fiche d'équipe aussi, avant « Matchs » :
-  celle de la poule de la phase affichée.
+  disponibilités. Sur le web, sur la fiche d'équipe aussi, avant le
+  classement : celle de la poule de la phase affichée.
 - **La revue décide, l'API vérifie** (`POST /federation-schedules/import`) :
   phase et compétition de la fédération, joueurs par rencontre (3 en
   Division 2), et chaque nom rattaché à un club existant ou créé nu

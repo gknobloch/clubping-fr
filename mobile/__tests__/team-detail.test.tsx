@@ -380,7 +380,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     const card = within(screen.getByTestId('pool-rounds'))
     // Every journée is past: it opens on the last.
     expect(card.getByText('Journée 2')).toBeTruthy()
-    expect(card.getByText('Résultat à venir')).toBeTruthy()
+    expect(card.getByText(/ · résultat à venir$/)).toBeTruthy()
     fireEvent.press(screen.getByTestId('pool-game-gm2'))
     await waitFor(() => expect(screen.getByTestId('pool-sheet-home')).toBeTruthy())
     // The sheet prints Kembs first; Mulhouse receives.
@@ -389,7 +389,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(screen.getByLabelText('DEUX Bruno contre UN Alain, gagné par UN Alain')).toBeTruthy()
     fireEvent.press(card.getByLabelText('Journée précédente'))
     expect(card.getByText('Journée 1')).toBeTruthy()
-    expect(screen.getByTestId('pool-game-gm1').props.accessibilityLabel).toBe('Rixheim PPA 3 10, Mulhouse TT 6 4')
+    expect(screen.getByTestId('pool-game-gm1').props.accessibilityLabel).toMatch(/^Rixheim PPA 3 10, Mulhouse TT 6 4, .*sept\./)
     expect(screen.queryByTestId('pool-sheet-home')).toBeNull()
   })
 

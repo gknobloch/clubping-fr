@@ -6,7 +6,7 @@ import { PartiesList, SheetSideList } from '@/components/PlayedLineup'
 import type { PlayedGame, PlayedGameFetch } from '@/lib/ffttGameSheet'
 import { formatMatchDayRange } from '@/lib/matchdays'
 import { mayImportPoolResults, playedGameMessage, resultsSourceOf } from '@/lib/poolResults'
-import { missingRoundGames, poolGameWhen, poolRounds, type PoolRoundGame } from '@/lib/poolRounds'
+import { missingRoundGames, poolGameNote, poolRounds, type PoolRoundGame } from '@/lib/poolRounds'
 import { getTeamName } from '@/lib/teamName'
 import type { Game } from '@/types'
 
@@ -56,25 +56,29 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
     setOpen(null)
   }
 
-  const fixture = ({ game, score }: PoolRoundGame) => (
-    <span className="min-w-0 flex-1 space-y-0.5">
-      {([[game.homeTeamId, score?.home, score?.away], [game.awayTeamId, score?.away, score?.home]] as const)
-        .map(([id, own, other]) => {
-          const team = teamOf(id)
-          const won = own !== undefined && other !== undefined && own > other
-          return (
-            <span key={id} className="flex items-baseline justify-between gap-3">
-              <span className={`min-w-0 truncate ${won ? 'font-semibold' : ''} ${clubId && team?.clubId === clubId ? 'text-accent-600' : won ? 'text-slate-900' : 'text-slate-700'}`}>
-                {team ? getTeamName(team, clubs) : '?'}
+  const fixture = (entry: PoolRoundGame) => {
+    const { game, score } = entry
+    return (
+      <span className="min-w-0 flex-1 space-y-0.5">
+        {([[game.homeTeamId, score?.home, score?.away], [game.awayTeamId, score?.away, score?.home]] as const)
+          .map(([id, own, other]) => {
+            const team = teamOf(id)
+            const won = own !== undefined && other !== undefined && own > other
+            return (
+              <span key={id} className="flex items-baseline justify-between gap-3">
+                <span className={`min-w-0 truncate ${won ? 'font-semibold' : ''} ${clubId && team?.clubId === clubId ? 'text-accent-600' : won ? 'text-slate-900' : 'text-slate-700'}`}>
+                  {team ? getTeamName(team, clubs) : '?'}
+                </span>
+                {own !== undefined && (
+                  <span className={`shrink-0 tabular-nums ${won ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>{own}</span>
+                )}
               </span>
-              {own !== undefined && (
-                <span className={`shrink-0 tabular-nums ${won ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>{own}</span>
-              )}
-            </span>
-          )
-        })}
-    </span>
-  )
+            )
+          })}
+        <span className="block text-xs text-slate-500">{poolGameNote(entry)}</span>
+      </span>
+    )
+  }
 
   return (
     <section aria-label="Rencontres de la poule" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -89,12 +93,10 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
       </div>
       <ul className="divide-y divide-slate-100 border-t border-slate-100 text-sm">
         {round.games.map((entry) => {
-          const { game, score, schedule, played } = entry
-          const when = score ? null : played ? 'Résultat à venir' : poolGameWhen(schedule)
-          const whenNode = when && <span className="shrink-0 text-xs text-slate-500">{when}</span>
+          const { game, played } = entry
           if (!source || !played) {
             return (
-              <li key={game.id} className="flex items-center gap-3 px-5 py-2.5">{fixture(entry)}{whenNode}</li>
+              <li key={game.id} className="flex items-center gap-3 px-5 py-2.5">{fixture(entry)}</li>
             )
           }
           const expanded = open === game.id
@@ -108,7 +110,6 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
                 className="flex w-full items-center gap-3 px-5 py-2.5 text-left hover:bg-slate-50"
               >
                 {fixture(entry)}
-                {whenNode}
                 <span aria-hidden="true" className={`shrink-0 text-slate-400 transition-transform ${expanded ? 'rotate-90' : ''}`}>›</span>
               </button>
               {expanded && fetched && (

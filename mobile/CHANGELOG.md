@@ -31,7 +31,7 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   administrateur de club change le créneau d'un match à domicile, sans passer
   par le site.
 - **Toutes les rencontres de la poule.** Sur la fiche d'une équipe, sous le
-  classement, les matchs des autres équipes aussi, journée par journée.
+  classement, les matchs des autres équipes aussi, journée par journée, avec leur date.
   Touchez une rencontre jouée pour voir sa feuille : qui a joué, et le
   vainqueur de chaque partie. À la FFTT comme à l'AGR du Haut-Rhin.
 - **Qui a battu qui.** Sur l'écran d'un match joué, la feuille détaille aussi

@@ -12,7 +12,7 @@ import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import { getTeamName } from '@/utils/roles'
 import type { PlayedGame, PlayedGameFetch } from '@shared/lib/ffttGameSheet'
 import { fetchPlayedGameFrom, mayImportPoolResults, playedGameMessage, resultsSourceOf } from '@shared/lib/poolResults'
-import { missingRoundGames, poolGameWhen, poolRounds, type PoolRoundGame } from '@shared/lib/poolRounds'
+import { missingRoundGames, poolGameNote, poolRounds, type PoolRoundGame } from '@shared/lib/poolRounds'
 import type { Game } from '@shared/types'
 
 /**
@@ -62,36 +62,31 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
     setOpen(null)
   }
 
-  const whenOf = ({ score, schedule, played }: PoolRoundGame) =>
-    score ? null : played ? 'Résultat à venir' : poolGameWhen(schedule)
-
   const line = (entry: PoolRoundGame) => {
     const { game, score } = entry
-    const when = whenOf(entry)
     return (
-      <>
-        <View style={styles.teams}>
-          {([[game.homeTeamId, score?.home, score?.away], [game.awayTeamId, score?.away, score?.home]] as const)
-            .map(([id, own, other]) => {
-              const won = own !== undefined && other !== undefined && own > other
-              const ours = !!clubId && teamOf(id)?.clubId === clubId
-              return (
-                <View key={id} style={styles.teamRow}>
-                  <Text style={[styles.team, won && styles.won, ours && styles.ours]} numberOfLines={1}>{nameOf(id)}</Text>
-                  {own !== undefined ? <Text style={[styles.score, won && styles.won]}>{own}</Text> : null}
-                </View>
-              )
-            })}
-        </View>
-        {when ? <Text style={styles.when}>{when}</Text> : null}
-      </>
+      <View style={styles.teams}>
+        {([[game.homeTeamId, score?.home, score?.away], [game.awayTeamId, score?.away, score?.home]] as const)
+          .map(([id, own, other]) => {
+            const won = own !== undefined && other !== undefined && own > other
+            const ours = !!clubId && teamOf(id)?.clubId === clubId
+            return (
+              <View key={id} style={styles.teamRow}>
+                <Text style={[styles.team, won && styles.won, ours && styles.ours]} numberOfLines={1}>{nameOf(id)}</Text>
+                {own !== undefined ? <Text style={[styles.score, won && styles.won]}>{own}</Text> : null}
+              </View>
+            )
+          })}
+        <Text style={styles.when}>{poolGameNote(entry)}</Text>
+      </View>
     )
   }
   const spoken = (entry: PoolRoundGame) => {
     const { game, score } = entry
-    return score
+    const teamsLine = score
       ? `${nameOf(game.homeTeamId)} ${score.home}, ${nameOf(game.awayTeamId)} ${score.away}`
-      : `${nameOf(game.homeTeamId)}, ${nameOf(game.awayTeamId)}, ${whenOf(entry)}`
+      : `${nameOf(game.homeTeamId)}, ${nameOf(game.awayTeamId)}`
+    return `${teamsLine}, ${poolGameNote(entry)}`
   }
 
   return (
