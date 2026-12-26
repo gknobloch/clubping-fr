@@ -6,11 +6,13 @@ import {
   invitationAcceptedEmail, invitationCodeEmail, invitationDeclinedEmail, invitationEmail, welcomeEmail,
 } from './invitationEmails'
 import { UNNAMED_HALL } from '../../src/lib/address'
-import { canAddClubAdmin } from '../../src/lib/clubAdmins'
-import { isPlausibleEmail, isPlausibleLicenceNumber } from '../../src/lib/clubAdminRequests'
+import { canAddClubAdmin, isClubAdminOf, MAX_CLUB_ADMINS } from '../../src/lib/clubAdmins'
+import { fetchAgrDirectoryDirect, isAgrDirectoryRef, parseAgrPlayersPage } from '../../src/lib/agrDirectory'
+import { agrSiteOf } from '../../src/lib/agrSites'
+import { isPlausibleLicenceNumber } from '../../src/lib/clubAdminRequests'
 import {
-  DECLINE_REASON_MAX, draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, INVITATION_TTL_MS,
-  invitationStatus, invitationUrl, invitedFederations, invitedLicenceFederation, isOpenInvitation, parseEmails,
+  agrOrganizationId, DECLINE_REASON_MAX, draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, INVITATION_TTL_MS,
+  invitationStatus, invitationUrl, invitedFederations, invitedLicenceFederation, inviteeStatus, isOpenInvitation,
   planInvitedPerson, sameInvitedClub,
   type ClubInvitation, type InvitationRefusal, type InvitationStoredStatus, type InvitationVenue, type InvitedClub,
 } from '../../src/lib/clubInvitations'
@@ -18,6 +20,8 @@ import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID } from '../../src/lib/federations
 import { clubNameFromFederation, isShouting } from '../../src/lib/ffttNames'
 import { firstStepOrder, firstStepTitles } from '../../src/lib/firstSteps'
 import { INVITATION_MESSAGE_MAX } from '../../src/lib/invitationMessage'
+import { maskEmail, mergeLicences, reachablePeople, type InvitedPerson, type ListedLicence } from '../../src/lib/invitedPeople'
+import { personNameKey } from '../../src/lib/namesakes'
 import type { Club, PlayerStatus, Role } from '../../src/types'
 
 /**
@@ -25,8 +29,12 @@ import type { Club, PlayerStatus, Role } from '../../src/types'
  *
  * Two doors. `/club-invitations` is the general admin's: create, list, send,
  * renew, revoke. `/invitations` is whoever holds a link: no session, the token in the
- * body, and nothing reachable but that one invitation. The rules both share —
+ * body, and nothing reachable but that one person's invitation. The rules both share —
  * which club it is, who the person is — are src/lib/clubInvitations.ts.
+ *
+ * A link is one person's: it carries no address, and the code goes to theirs
+ * whoever opened it. Two people of a club answer apart, and each becomes an
+ * administrator.
  */
 
 const CODE_TTL_MS = 10 * 60 * 1000
@@ -34,29 +42,37 @@ const CODE_TTL_MS = 10 * 60 * 1000
 const PROVED_TTL_MS = 30 * 60 * 1000
 const CODE_MAX_ATTEMPTS = 5
 const MAX_CODES = 10
-const MAX_WRONG_ADDRESSES = 10
 const MAX_PER_REQUEST = 200
 
 interface InvitationRow {
   id: string
-  token_hash: string
   club_id: string | null
   club_name: string
   fftt_number: string
   agr_number: string
   agr_name: string
   organization_id: string
-  emails: string
   venue: string
   status: InvitationStoredStatus
   created_at: number
   expires_at: number
-  emailed_at: number | null
   opened_at: number | null
   decided_at: number | null
   declined_email: string | null
   decline_reason: string | null
-  address_attempts: number
+}
+
+interface InviteeRow {
+  id: string
+  invitation_id: string
+  position: number
+  email: string
+  first_name: string
+  last_name: string
+  token_hash: string
+  emailed_at: number | null
+  accepted_at: number | null
+  user_id: string | null
   codes_sent: number
   code_hash: string | null
   code_expires_at: number | null
@@ -64,7 +80,7 @@ interface InvitationRow {
 }
 
 const REFUSAL_STATUS: Partial<Record<InvitationRefusal, 400 | 401 | 403 | 404 | 410 | 429 | 502>> = {
-  invalid_token: 404, expired: 410, revoked: 410, not_invited: 403, invalid_code: 401,
+  invalid_token: 404, expired: 410, revoked: 410, invalid_code: 401,
   locked: 429, email_failed: 502, send_failed: 502, missing_name: 400, invalid_licence: 400,
 }
 const refuse = (c: Context<Env>, reason: InvitationRefusal) =>
@@ -73,15 +89,6 @@ const refuse = (c: Context<Env>, reason: InvitationRefusal) =>
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const json = async (c: Context<Env>) =>
   ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>
-
-function emailsOf(row: InvitationRow): string[] {
-  try {
-    const v: unknown = JSON.parse(row.emails)
-    return Array.isArray(v) ? v.filter((e): e is string => typeof e === 'string') : []
-  } catch {
-    return []
-  }
-}
 
 const venueOf = (v: unknown): InvitationVenue => {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
@@ -133,11 +140,16 @@ clubInvitationsApp.use('*', async (c, next) => {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
-const invitationFromRow = (r: InvitationRow, now: number): ClubInvitation => ({
-  id: r.id, ...invitedClubOf(r), emails: emailsOf(r),
+const invitationFromRow = (r: InvitationRow, people: readonly InviteeRow[], now: number): ClubInvitation => ({
+  id: r.id, ...invitedClubOf(r),
+  // A refusal leaves the rows without an address: there is nobody to show.
+  people: people.filter((p) => p.invitation_id === r.id && p.email).map((p) => ({
+    email: p.email, firstName: p.first_name, lastName: p.last_name,
+    ...(p.emailed_at ? { emailedAt: iso(p.emailed_at) } : {}),
+    ...(p.accepted_at ? { acceptedAt: iso(p.accepted_at) } : {}),
+  })),
   status: invitationStatus(r.status, r.expires_at, now),
   createdAt: iso(r.created_at), expiresAt: iso(r.expires_at),
-  ...(r.emailed_at ? { emailedAt: iso(r.emailed_at) } : {}),
   ...(r.opened_at ? { openedAt: iso(r.opened_at) } : {}),
   ...(r.decided_at ? { decidedAt: iso(r.decided_at) } : {}),
   ...(r.declined_email ? { declinedEmail: r.declined_email } : {}),
@@ -149,8 +161,18 @@ const allInvitations = async (db: D1Database) =>
 
 clubInvitationsApp.get('/', async (c) => {
   const now = Date.now()
-  return c.json({ invitations: (await allInvitations(c.env.DB)).map((r) => invitationFromRow(r, now)) })
+  const [rows, people] = await Promise.all([
+    allInvitations(c.env.DB),
+    c.env.DB.prepare('SELECT * FROM club_invitees ORDER BY invitation_id, position').all<InviteeRow>(),
+  ])
+  return c.json({ invitations: rows.map((r) => invitationFromRow(r, people.results, now)) })
 })
+
+/** The people of a line, as far as they can be written to. */
+const peopleOf = (v: unknown): InvitedPerson[] =>
+  reachablePeople((Array.isArray(v) ? v : []).slice(0, MAX_CLUB_ADMINS).map((p: Record<string, unknown> | null) => ({
+    email: text(p?.email, 160), firstName: text(p?.firstName, 80), lastName: text(p?.lastName, 80),
+  })))
 
 /**
  * Create a batch, and hand back each link — the only time they exist: the
@@ -169,7 +191,7 @@ clubInvitationsApp.post('/', async (c) => {
     ...invitedClubOf(r), status: invitationStatus(r.status, r.expires_at, now),
   }))
   const inserts: D1PreparedStatement[] = []
-  const results: Array<{ ok: true; id: string; token: string } | { ok: false; reason: InvitationRefusal; message: string }> = []
+  const results: Array<{ ok: true; id: string; links: Array<{ email: string; token: string }> } | { ok: false; reason: InvitationRefusal; message: string }> = []
 
   for (const line of lines) {
     const no = (reason: InvitationRefusal) =>
@@ -180,8 +202,8 @@ clubInvitationsApp.post('/', async (c) => {
       agrName: text(d.agrName, 120), organizationId: text(d.organizationId, 40),
       ...(typeof d.clubId === 'string' && clubs.some((k) => k.id === d.clubId) ? { clubId: d.clubId } : {}),
     }
-    const emails = parseEmails(Array.isArray(d.emails) ? d.emails.join(' ') : '').slice(0, 10)
-    const invalid = draftRefusal({ ...invited, emails })
+    const people = peopleOf(d.people)
+    const invalid = draftRefusal({ ...invited, people })
     if (invalid) { no(invalid); continue }
     const match = findInvitedClub(invited, clubs)
     if (match.kind === 'duplicates') { no('duplicate_clubs'); continue }
@@ -192,76 +214,102 @@ clubInvitationsApp.post('/', async (c) => {
     if (same.some((e) => e.status === 'declined') && d.override !== true) { no('do_not_contact'); continue }
 
     const id = `inv-${crypto.randomUUID()}`
-    const token = randomToken()
     inserts.push(db.prepare(
-      `INSERT INTO club_invitations (id, token_hash, club_id, club_name, fftt_number, agr_number, agr_name,
-         organization_id, emails, venue, status, created_at, created_by, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?)`,
+      `INSERT INTO club_invitations (id, club_id, club_name, fftt_number, agr_number, agr_name,
+         organization_id, venue, status, created_at, created_by, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?)`,
     ).bind(
-      id, await sha256Hex(token), invited.clubId ?? null, invited.clubName, invited.ffttNumber, invited.agrNumber,
-      invited.agrName, invited.organizationId, JSON.stringify(emails), JSON.stringify(venueOf(d.venue)),
+      id, invited.clubId ?? null, invited.clubName, invited.ffttNumber, invited.agrNumber,
+      invited.agrName, invited.organizationId, JSON.stringify(venueOf(d.venue)),
       now, c.get('user')?.id ?? null, now + INVITATION_TTL_MS,
     ))
+    const links: Array<{ email: string; token: string }> = []
+    for (const [i, p] of people.entries()) {
+      const token = randomToken()
+      inserts.push(db.prepare(
+        `INSERT INTO club_invitees (id, invitation_id, position, email, first_name, last_name, token_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(`${id}-${i + 1}`, id, i, p.email, p.firstName, p.lastName, await sha256Hex(token)))
+      links.push({ email: p.email, token })
+    }
     // Two lines for one club in the same file: the second finds the first.
     earlier.push({ ...invited, status: 'sent' })
-    results.push({ ok: true, id, token })
+    results.push({ ok: true, id, links })
   }
   if (inserts.length > 0) await db.batch(inserts)
   return c.json({ results })
 })
 
 /**
- * E-mail an invitation to the addresses it names, and to no other. The browser
- * hands the link back — the table only has its digest — inside the message the
- * admin has just read, and the message must hold that very link. One club per
- * call: what one mail server refuses costs no other club its invitation.
+ * E-mail one person their link, at the address it was made for and no other.
+ * The browser hands the link back — the table only has its digest — inside the
+ * message the admin has just read, and the message must hold that very link.
+ * One person per call: what one mail server refuses costs nobody else theirs.
  */
 clubInvitationsApp.post('/:id/send', async (c) => {
   const db = c.env.DB
   const b = await json(c)
-  const row = await openInvitation(db, b.token)
-  if (typeof row === 'string') return refuse(c, row)
+  const found = await openInvitation(db, b.token)
+  if (typeof found === 'string') return refuse(c, found)
+  const { row, person } = found
   const message = typeof b.message === 'string' ? b.message.trim() : ''
   if (row.id !== c.req.param('id') || message.length > INVITATION_MESSAGE_MAX
     || !message.includes(invitationUrl('', b.token as string))) {
-    return c.json({ error: 'invalid_params', message: 'Le message ne contient pas le lien du club.' }, 400)
+    return c.json({ error: 'invalid_params', message: 'Le message ne contient pas le lien de cette personne.' }, 400)
   }
   const viewer = c.get('user')
   const replyTo = viewer
     ? (await db.prepare('SELECT email FROM profiles WHERE id = ?').bind(viewer.id).first<{ email: string | null }>())?.email
     : null
-  const emails = emailsOf(row)
-  const delivered = await sendEmails(c.env, emails.map((to) => invitationEmail(to, {
+  const delivered = await sendEmails(c.env, [invitationEmail(person.email, {
     clubName: clubNameFromFederation(row.club_name), message, ...(replyTo ? { replyTo } : {}),
-  })))
+  })])
   if (delivered.length === 0) return refuse(c, 'send_failed')
-  await db.prepare('UPDATE club_invitations SET emailed_at = ? WHERE id = ?').bind(Date.now(), row.id).run()
-  return c.json({ ok: true, sent: delivered.length, failed: emails.length - delivered.length })
+  await db.prepare('UPDATE club_invitees SET emailed_at = ? WHERE id = ?').bind(Date.now(), person.id).run()
+  return c.json({ ok: true })
 })
 
 /**
- * A new link for the same invitation, sixty more days, and its counters back
- * to zero. The previous link stops working: the table holds one digest.
+ * New links for whoever has not answered, sixty more days, and their counters
+ * back to zero. The previous ones stop working: a row holds one digest. Those
+ * who accepted keep what they have, and the club stays accepted.
  */
 clubInvitationsApp.post('/:id/renew', async (c) => {
-  const row = await c.env.DB.prepare('SELECT * FROM club_invitations WHERE id = ?').bind(c.req.param('id')).first<InvitationRow>()
+  const db = c.env.DB
+  const row = await db.prepare('SELECT * FROM club_invitations WHERE id = ?').bind(c.req.param('id')).first<InvitationRow>()
   if (!row) return c.json({ error: 'not_found' }, 404)
   // A refusal is answered by a new invitation, which asks to be confirmed.
-  if (row.status === 'accepted' || row.status === 'declined') return refuse(c, row.status)
-  const token = randomToken()
-  const now = Date.now()
-  await c.env.DB.prepare(
-    `UPDATE club_invitations SET token_hash = ?, status = 'sent', expires_at = ?, opened_at = NULL, decided_at = NULL, emailed_at = NULL,
-       address_attempts = 0, codes_sent = 0, code_hash = NULL, code_expires_at = NULL, code_attempts = 0
-     WHERE id = ? AND status NOT IN ('accepted', 'declined')`,
-  ).bind(await sha256Hex(token), now + INVITATION_TTL_MS, row.id).run()
-  return c.json({ ok: true, token })
+  if (row.status === 'declined') return refuse(c, 'declined')
+  const people = (await db.prepare(
+    'SELECT * FROM club_invitees WHERE invitation_id = ? AND accepted_at IS NULL ORDER BY position',
+  ).bind(row.id).all<InviteeRow>()).results
+  if (people.length === 0) return refuse(c, 'accepted')
+  const links = people.map((p) => ({ id: p.id, email: p.email, token: randomToken() }))
+  await db.batch([
+    db.prepare(
+      `UPDATE club_invitations SET expires_at = ?,
+         opened_at = CASE WHEN status = 'accepted' THEN opened_at END,
+         decided_at = CASE WHEN status = 'accepted' THEN decided_at END,
+         status = CASE WHEN status = 'accepted' THEN status ELSE 'sent' END
+       WHERE id = ? AND status != 'declined'`,
+    ).bind(Date.now() + INVITATION_TTL_MS, row.id),
+    ...(await Promise.all(links.map(async (l) => db.prepare(
+      `UPDATE club_invitees SET token_hash = ?, emailed_at = NULL, codes_sent = 0, code_hash = NULL, code_expires_at = NULL, code_attempts = 0
+       WHERE id = ? AND accepted_at IS NULL`,
+    ).bind(await sha256Hex(l.token), l.id)))),
+  ])
+  return c.json({ ok: true, links: links.map(({ email, token }) => ({ email, token })) })
 })
 
+/** Withdraw what is left of it: a club that accepted stays so, and only its other links close. */
 clubInvitationsApp.post('/:id/revoke', async (c) => {
-  await c.env.DB.prepare(
-    "UPDATE club_invitations SET status = 'revoked', decided_at = ?, code_hash = NULL WHERE id = ? AND status IN ('sent', 'opened')",
-  ).bind(Date.now(), c.req.param('id')).run()
+  const now = Date.now()
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE club_invitations SET expires_at = MIN(expires_at, ?) WHERE id = ? AND status = \'accepted\'')
+      .bind(now, c.req.param('id')),
+    c.env.DB.prepare("UPDATE club_invitations SET status = 'revoked', decided_at = ? WHERE id = ? AND status IN ('sent', 'opened')")
+      .bind(now, c.req.param('id')),
+  ])
   return c.json({ ok: true })
 })
 
@@ -271,25 +319,37 @@ clubInvitationsApp.post('/:id/revoke', async (c) => {
 
 export const invitationsApp = new Hono<Env>()
 
-async function rowByToken(db: D1Database, token: unknown): Promise<InvitationRow | null> {
+interface Found { row: InvitationRow; person: InviteeRow }
+
+async function findByToken(db: D1Database, token: unknown): Promise<Found | null> {
   if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null
-  return db.prepare('SELECT * FROM club_invitations WHERE token_hash = ?').bind(await sha256Hex(token)).first<InvitationRow>()
+  const person = await db.prepare('SELECT * FROM club_invitees WHERE token_hash = ?').bind(await sha256Hex(token)).first<InviteeRow>()
+  const row = person
+    ? await db.prepare('SELECT * FROM club_invitations WHERE id = ?').bind(person.invitation_id).first<InvitationRow>()
+    : null
+  return person && row ? { row, person } : null
 }
 
-/** The invitation behind a token if it can still be answered, or why not. */
-async function openInvitation(db: D1Database, token: unknown): Promise<InvitationRow | InvitationRefusal> {
-  const row = await rowByToken(db, token)
-  if (!row) return 'invalid_token'
-  const status = invitationStatus(row.status, row.expires_at, Date.now())
-  return status === 'sent' || status === 'opened' ? row : status
+const statusOf = ({ row, person }: Found) => inviteeStatus(row.status, !!person.accepted_at, row.expires_at, Date.now())
+
+/** The invitation behind a token if that person can still answer it, or why not. */
+async function openInvitation(db: D1Database, token: unknown): Promise<Found | InvitationRefusal> {
+  const found = await findByToken(db, token)
+  if (!found) return 'invalid_token'
+  const status = statusOf(found)
+  return status === 'sent' || status === 'opened' ? found : status
 }
 
-/** The page's first question: what is this link, and can it be answered? */
+/**
+ * The page's first question: what is this link, and can it be answered? The
+ * address comes masked and no name does: a link can be forwarded.
+ */
 invitationsApp.post('/open', async (c) => {
   const db = c.env.DB
-  const row = await rowByToken(db, (await json(c)).token)
-  if (!row) return refuse(c, 'invalid_token')
-  const status = invitationStatus(row.status, row.expires_at, Date.now())
+  const found = await findByToken(db, (await json(c)).token)
+  if (!found) return refuse(c, 'invalid_token')
+  const { row, person } = found
+  const status = statusOf(found)
   if (status === 'sent') {
     await db.prepare("UPDATE club_invitations SET status = 'opened', opened_at = ? WHERE id = ? AND status = 'sent'")
       .bind(Date.now(), row.id).run()
@@ -308,31 +368,24 @@ invitationsApp.post('/open', async (c) => {
       id, number: id === FFTT_FEDERATION_ID ? row.fftt_number : row.agr_number,
     })),
     hasAdmin: !!admin,
+    email: maskEmail(person.email),
     ...(match.kind === 'duplicates' ? { blocked: 'duplicate_clubs' } : match.kind === 'conflict' ? { blocked: 'number_conflict' } : {}),
   })
 })
 
-const isInvited = (row: InvitationRow, email: string) =>
-  emailsOf(row).some((e) => e.trim().toLowerCase() === email.toLowerCase())
-
-/** Send a code to an invited address, and to no other. */
+/** Send a code to the person the link is for, whoever opened it. */
 invitationsApp.post('/code', async (c) => {
   const db = c.env.DB
-  const b = await json(c)
-  const row = await openInvitation(db, b.token)
-  if (typeof row === 'string') return refuse(c, row)
-  if (row.address_attempts >= MAX_WRONG_ADDRESSES || row.codes_sent >= MAX_CODES) return refuse(c, 'locked')
-  const email = text(b.email, 160)
-  if (!isInvited(row, email)) {
-    await db.prepare('UPDATE club_invitations SET address_attempts = address_attempts + 1 WHERE id = ?').bind(row.id).run()
-    return refuse(c, 'not_invited')
-  }
+  const found = await openInvitation(db, (await json(c)).token)
+  if (typeof found === 'string') return refuse(c, found)
+  const { row, person } = found
+  if (person.codes_sent >= MAX_CODES) return refuse(c, 'locked')
   const code = genOtp()
   await db.prepare(
-    'UPDATE club_invitations SET code_hash = ?, code_expires_at = ?, code_attempts = 0, codes_sent = codes_sent + 1 WHERE id = ?',
-  ).bind(await hashOtp(email, code), Date.now() + CODE_TTL_MS, row.id).run()
+    'UPDATE club_invitees SET code_hash = ?, code_expires_at = ?, code_attempts = 0, codes_sent = codes_sent + 1 WHERE id = ?',
+  ).bind(await hashOtp(person.email, code), Date.now() + CODE_TTL_MS, person.id).run()
   try {
-    await sendEmail(c.env, invitationCodeEmail(email, clubNameFromFederation(row.club_name), code))
+    await sendEmail(c.env, invitationCodeEmail(person.email, clubNameFromFederation(row.club_name), code))
   } catch {
     return refuse(c, 'email_failed')
   }
@@ -340,12 +393,11 @@ invitationsApp.post('/code', async (c) => {
   return c.json(c.env.RESEND_API_KEY ? { ok: true } : { ok: true, devCode: code })
 })
 
-/** Whether `code` is the one last sent to `email` for this invitation. */
-async function codeProves(db: D1Database, row: InvitationRow, email: string, code: string): Promise<boolean> {
-  if (!row.code_hash || (row.code_expires_at ?? 0) <= Date.now() || row.code_attempts >= CODE_MAX_ATTEMPTS) return false
-  // `hashOtp` binds the code to the address it went to.
-  if (isInvited(row, email) && (await hashOtp(email, code)) === row.code_hash) return true
-  await db.prepare('UPDATE club_invitations SET code_attempts = code_attempts + 1 WHERE id = ?').bind(row.id).run()
+/** Whether `code` is the one last sent to this person. */
+async function codeProves(db: D1Database, person: InviteeRow, code: string): Promise<boolean> {
+  if (!person.code_hash || (person.code_expires_at ?? 0) <= Date.now() || person.code_attempts >= CODE_MAX_ATTEMPTS) return false
+  if ((await hashOtp(person.email, code)) === person.code_hash) return true
+  await db.prepare('UPDATE club_invitees SET code_attempts = code_attempts + 1 WHERE id = ?').bind(person.id).run()
   return false
 }
 
@@ -353,18 +405,67 @@ const personByEmail = (db: D1Database, email: string) =>
   db.prepare('SELECT id, first_name, last_name FROM people WHERE lower(trim(email)) = lower(?)')
     .bind(email).first<{ id: string; first_name: string | null; last_name: string | null }>()
 
-/** The code is right: who the address already is, so the name comes filled in. */
+/**
+ * The code is right: who they are, so nothing we know is asked again. The name
+ * on record for that address wins over the invitation's: it is the one
+ * accepting is checked against (`planInvitedPerson`).
+ */
 invitationsApp.post('/verify', async (c) => {
   const db = c.env.DB
   const b = await json(c)
-  const row = await openInvitation(db, b.token)
-  if (typeof row === 'string') return refuse(c, row)
-  const email = text(b.email, 160)
-  if (!(await codeProves(db, row, email, text(b.code, 10)))) return refuse(c, 'invalid_code')
-  await db.prepare('UPDATE club_invitations SET code_expires_at = ? WHERE id = ?').bind(Date.now() + PROVED_TTL_MS, row.id).run()
-  const person = await personByEmail(db, email)
-  return c.json({ ok: true, firstName: person?.first_name ?? '', lastName: person?.last_name ?? '' })
+  const found = await openInvitation(db, b.token)
+  if (typeof found === 'string') return refuse(c, found)
+  const { person } = found
+  if (!(await codeProves(db, person, text(b.code, 10)))) return refuse(c, 'invalid_code')
+  await db.prepare('UPDATE club_invitees SET code_expires_at = ? WHERE id = ?').bind(Date.now() + PROVED_TTL_MS, person.id).run()
+  const held = await personByEmail(db, person.email)
+  const known = !!(held?.first_name || held?.last_name)
+  return c.json({
+    ok: true, known,
+    firstName: (known ? held?.first_name : person.first_name) ?? '',
+    lastName: (known ? held?.last_name : person.last_name) ?? '',
+  })
 })
+
+/**
+ * The club's licensees, for the page to find theirs among them: our own
+ * records, then the AGR's list for a club of its alone. The FFTT's is read by
+ * the page, since the FFTT blocks Cloudflare (#613). Behind the code: nobody
+ * reads a club's members with a link alone.
+ */
+invitationsApp.post('/licences', async (c) => {
+  const db = c.env.DB
+  const b = await json(c)
+  const found = await openInvitation(db, b.token)
+  if (typeof found === 'string') return refuse(c, found)
+  const { row, person } = found
+  if (!(await codeProves(db, person, text(b.code, 10)))) return refuse(c, 'invalid_code')
+  const invited = invitedClubOf(row)
+  const federation = invitedLicenceFederation(invited)
+  const match = findInvitedClub(invited, await knownClubs(db))
+  const own = match.kind === 'found'
+    ? (await db.prepare(
+      federation === FFTT_FEDERATION_ID
+        ? "SELECT license_number AS number, first_name, last_name FROM profiles WHERE club_id = ? AND COALESCE(license_number, '') != ''"
+        : `SELECT f.number AS number, p.first_name, p.last_name FROM profiles p
+             JOIN federation_licences f ON f.user_id = p.id AND f.federation_id = '${AGR_FEDERATION_ID}' WHERE p.club_id = ?`,
+    ).bind(match.clubId).all<{ number: string; first_name: string | null; last_name: string | null }>()).results
+      .map((r): ListedLicence => ({ number: r.number, firstName: r.first_name ?? '', lastName: r.last_name ?? '' }))
+    : []
+  const published = federation === AGR_FEDERATION_ID ? await agrLicences(row) : []
+  return c.json({ licences: mergeLicences(own, published ?? []), ...(published ? {} : { unread: true }) })
+})
+
+/** The AGR's own list of the club's players (#857); null when it does not answer. */
+async function agrLicences(row: InvitationRow): Promise<ListedLicence[] | null> {
+  const site = agrSiteOf(row.organization_id || agrOrganizationId('', row.agr_number))
+  const ref = { page: 'players', club: row.agr_number }
+  if (!site || !isAgrDirectoryRef(ref)) return []
+  const html = await fetchAgrDirectoryDirect(ref, site)
+  if (html === null) return null
+  const list = parseAgrPlayersPage(html, { value: row.agr_number, number: row.agr_number, name: row.agr_name || row.club_name })
+  return 'error' in list ? [] : list.licences.map((l) => ({ number: l.licence, firstName: l.firstName, lastName: l.lastName }))
+}
 
 interface MemberRow {
   id: string
@@ -384,15 +485,16 @@ interface MemberRow {
 invitationsApp.post('/accept', async (c) => {
   const db = c.env.DB
   const b = await json(c)
-  const row = await openInvitation(db, b.token)
-  if (typeof row === 'string') return refuse(c, row)
-  const email = text(b.email, 160)
+  const found = await openInvitation(db, b.token)
+  if (typeof found === 'string') return refuse(c, found)
+  const { row, person: invitee } = found
+  const email = invitee.email
   const firstName = text(b.firstName, 80)
   const lastName = text(b.lastName, 80)
   const licence = text(b.licence, 20)
   if (!firstName || !lastName) return refuse(c, 'missing_name')
   if (!isPlausibleLicenceNumber(licence)) return refuse(c, 'invalid_licence')
-  if (!(await codeProves(db, row, email, text(b.code, 10)))) return refuse(c, 'invalid_code')
+  if (!(await codeProves(db, invitee, text(b.code, 10)))) return refuse(c, 'invalid_code')
 
   const invited = invitedClubOf(row)
   const clubs = await knownClubs(db)
@@ -435,9 +537,17 @@ invitationsApp.post('/accept', async (c) => {
     } : null,
   })
   if (plan.kind === 'refused') return refuse(c, plan.reason)
+  if (plan.kind === 'new_person') {
+    // One correspondent, two addresses published: they answered the other already.
+    const answered = (await db.prepare('SELECT user_id FROM club_invitees WHERE invitation_id = ? AND user_id IS NOT NULL')
+      .bind(row.id).all<{ user_id: string }>()).results.map((r) => r.user_id)
+    const name = personNameKey(firstName, lastName)
+    if (here.some((m) => answered.includes(m.id) && isClubAdminOf({ id: m.id, role: m.role, clubId }, clubId)
+      && personNameKey(m.first_name ?? '', m.last_name ?? '') === name)) return refuse(c, 'already_yours')
+  }
 
-  // Fixed by the invitation: a request replayed writes the same row or none.
-  const userId = plan.kind === 'promote' ? plan.userId : `user-${row.id}`
+  // Fixed by the link: a request replayed writes the same row or none.
+  const userId = plan.kind === 'promote' ? plan.userId : `user-${invitee.id}`
   const members = here.map((m) => ({ id: m.id, role: m.role, clubId, status: m.status }))
   const decision = canAddClubAdmin(
     members, clubId, members.find((m) => m.id === userId) ?? { id: userId, role: 'player', status: 'active' },
@@ -450,13 +560,20 @@ invitationsApp.post('/accept', async (c) => {
   const clubName = club && !isShouting(club.displayName) ? club.displayName : clubNameFromFederation(row.club_name)
   const venue = venueOf(JSON.parse(row.venue || '{}'))
   const stmts: D1PreparedStatement[] = [
-    // NULL into a NOT NULL column when it is no longer open: the batch aborts.
+    // NULL into a NOT NULL column when it can no longer be answered, by anyone
+    // or by this person: the batch aborts.
     db.prepare(
       `UPDATE club_invitations SET
-         status = CASE WHEN status IN ('sent', 'opened') AND token_hash = ? THEN 'accepted' END,
-         decided_at = ?, club_id = ?, accepted_user_id = ?, code_hash = NULL
+         status = CASE WHEN status IN ('sent', 'opened', 'accepted') AND expires_at > ? THEN 'accepted' END,
+         decided_at = COALESCE(decided_at, ?), club_id = ?
        WHERE id = ?`,
-    ).bind(row.token_hash, now, clubId, userId, row.id),
+    ).bind(now, now, clubId, row.id),
+    db.prepare(
+      `UPDATE club_invitees SET
+         code_attempts = CASE WHEN accepted_at IS NULL AND token_hash = ? THEN 0 END,
+         accepted_at = ?, user_id = ?, code_hash = NULL
+       WHERE id = ?`,
+    ).bind(invitee.token_hash, now, userId, invitee.id),
     club
       // Blanks only — and back from the archives, where nobody could enter it.
       ? db.prepare(
@@ -464,7 +581,8 @@ invitationsApp.post('/accept', async (c) => {
            affiliation_number = CASE WHEN COALESCE(affiliation_number, '') = '' THEN ? ELSE affiliation_number END
          WHERE id = ?`,
       ).bind(clubName, invited.ffttNumber, clubId)
-      : db.prepare('INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES (?, ?, ?, 0)')
+      // Two people of the club accepting at the same moment both create it.
+      : db.prepare('INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES (?, ?, ?, 0) ON CONFLICT(id) DO NOTHING')
         .bind(clubId, invited.ffttNumber, clubName),
   ]
   if (invited.agrNumber) {
@@ -545,26 +663,37 @@ invitationsApp.post('/accept', async (c) => {
 
 /**
  * « Ne plus me contacter ». No code: a refusal opens nothing. The club, the
- * date and the reason stay; the addresses it was sent to do not.
+ * date, the reason and the address that answered stay, so nobody writes to them
+ * again; the names and the other addresses do not. Where the club has accepted
+ * by somebody else, only this person goes.
  */
 invitationsApp.post('/decline', async (c) => {
   const db = c.env.DB
   const b = await json(c)
-  const row = await rowByToken(db, b.token)
-  if (!row) return refuse(c, 'invalid_token')
+  const found = await findByToken(db, b.token)
+  if (!found) return refuse(c, 'invalid_token')
+  const { row, person } = found
   if (row.status === 'declined') return c.json({ ok: true })
   // Past its date a no is still a no; accepted or withdrawn, it has no object.
-  if (row.status === 'accepted' || row.status === 'revoked') return refuse(c, row.status)
-  const typed = text(b.email, 160)
-  const email = isPlausibleEmail(typed) ? typed : ''
+  if (person.accepted_at) return refuse(c, 'accepted')
+  if (row.status === 'revoked') return refuse(c, 'revoked')
+  if (row.status === 'accepted') {
+    await db.prepare('DELETE FROM club_invitees WHERE id = ? AND accepted_at IS NULL').bind(person.id).run()
+    return c.json({ ok: true })
+  }
   const reason = text(b.reason, DECLINE_REASON_MAX)
-  await db.prepare(
-    `UPDATE club_invitations SET status = 'declined', decided_at = ?, declined_email = ?, decline_reason = ?,
-       emails = '[]', code_hash = NULL
-     WHERE id = ? AND status IN ('sent', 'opened')`,
-  ).bind(Date.now(), email || null, reason || null, row.id).run()
+  await db.batch([
+    db.prepare(
+      `UPDATE club_invitations SET status = 'declined', decided_at = ?, declined_email = ?, decline_reason = ?
+       WHERE id = ? AND status IN ('sent', 'opened')`,
+    ).bind(Date.now(), person.email, reason || null, row.id),
+    db.prepare(
+      `UPDATE club_invitees SET email = '', first_name = '', last_name = '', code_hash = NULL
+       WHERE invitation_id = ? AND (SELECT status FROM club_invitations WHERE id = ?) = 'declined'`,
+    ).bind(row.id, row.id),
+  ])
   const listUrl = `${new URL(c.req.url).origin}/demandes`
   await sendEmails(c.env, (await generalAdminEmails(db)).map((to) =>
-    invitationDeclinedEmail(to, { clubName: clubNameFromFederation(row.club_name), email, reason, listUrl })))
+    invitationDeclinedEmail(to, { clubName: clubNameFromFederation(row.club_name), email: person.email, reason, listUrl })))
   return c.json({ ok: true })
 })

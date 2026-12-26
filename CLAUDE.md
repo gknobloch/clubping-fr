@@ -2819,13 +2819,33 @@ invisible dans le diff comme dans la revue.
 - **Créer un lien n'envoie rien ; l'envoyer est un second geste** (`POST
   /club-invitations/:id/send`), le message sous les yeux et modifiable
   (`src/lib/invitationMessage.ts`, `{prénom}`, `{club}`, `{lien}`). Un e-mail
-  par adresse invitée, signé de l'administrateur, les réponses à **son**
-  adresse. L'API n'a que l'empreinte du lien : le navigateur le lui rend, et le
-  message doit le contenir. `emailed_at` (0082) dit quand ; un lien refait
-  l'efface. Le lien, le message ou un CSV peuvent toujours partir d'ailleurs,
+  par personne, signé de l'administrateur, les réponses à **son** adresse.
+  L'API n'a que l'empreinte du lien : le navigateur le lui rend, et le message
+  doit le contenir. `emailed_at` dit quand ; un lien refait l'efface. Le lien, le message ou un CSV peuvent toujours partir d'ailleurs,
   d'où « Pas encore ouverte » et non « Envoyée ».
+- **Un lien par personne** (`club_invitees`, 0084), une invitation par club :
+  chacune des personnes invitées accepte de son côté et devient administratrice.
+  La première fait passer l'invitation à « Acceptée » ; le lien des autres
+  s'ouvre encore jusqu'à sa date (`inviteeStatus`, `awaitsSomeone`), se refait
+  ou se ferme seul. Un seul lien pour deux adresses fermait la porte à la
+  seconde, et obligeait la page à demander à chacun qui il était.
+- **Le lien sait à qui il est, donc la page ne le redemande pas** : ni l'adresse
+  (le code part à celle du lien, montrée masquée), ni le nom. Rien de tout cela
+  n'est dit avant le code : un lien se transfère. Le nom enregistré pour cette
+  adresse l'emporte sur celui de l'invitation.
+- **D'où viennent les noms** (`peopleFor`, `src/lib/invitedPeople.ts`) : une
+  fédération publie un correspondant et parfois deux adresses. Le nom va à
+  l'adresse qui l'épelle, l'autre peut épeler le sien (`lea.dubois@`), sinon il
+  reste vide — jamais deviné. L'administrateur général le voit et le corrige
+  avant que le lien n'existe, la personne avant de confirmer.
+- **La licence se cherche dans la liste du club** (`licencesOfName`) : un
+  licencié du même nom la remplit, un même nom de famille est une question.
+  Nos fiches et la liste de l'AGR viennent de `/invitations/licences`, derrière
+  le code ; celle de la FFTT est lue par la page (#613).
+- Une même personne derrière deux adresses n'est pas deux administrateurs
+  (`already_yours`).
 - `src/lib/clubInvitations.ts` est la règle, web et API ; `invitationRoutes.ts`
-  les routes. Celles du club (`/invitations/open|code|verify|accept|decline`)
+  les routes. Celles du club (`/invitations/open|code|verify|licences|accept|decline`)
   sont **publiques, en POST, le jeton dans le corps** ; aucune autre n'est
   ouverte par `PUBLIC_INVITATION_PATH`.
 - **« Rechercher un club »** (`ClubSearch`, `src/lib/clubSearch.ts`) remplit la
@@ -2844,13 +2864,15 @@ invisible dans le diff comme dans la revue.
   (`limitFoundClubs`) : coupée d'un bloc, les onze clubs FFTT de Strasbourg en
   chassaient ceux de l'AGR.
 - **Le lien ne suffit pas** : il se transfère. Accepter demande un code reçu à
-  l'une des adresses invitées. Le jeton est haché en base — un lien n'est donc
-  montré qu'**une fois** ; perdu, il se refait, et l'ancien meurt. Usage
-  unique, 60 jours ; par lien, cinq essais par code, dix codes, dix adresses
-  fausses, puis il faut le refaire.
+  l'adresse pour laquelle il a été fait. Le jeton est haché en base — un lien
+  n'est donc montré qu'**une fois** ; perdu, il se refait, et l'ancien meurt.
+  Usage unique, 60 jours ; par lien, cinq essais par code et dix codes, puis il
+  faut le refaire.
 - **Deux clics ne font qu'un administrateur** : l'acceptation est un seul batch
-  dont la première écriture met `status` à NULL quand l'invitation n'est plus
-  ouverte ; la colonne est `NOT NULL`, donc tout le batch échoue.
+  dont les premières écritures mettent `status` ou `code_attempts` à NULL quand
+  l'invitation n'est plus ouverte, ou que cette personne a déjà accepté ; les
+  colonnes sont `NOT NULL`, donc tout le batch échoue. Deux personnes au même
+  instant passent toutes les deux.
 - **Le club se reconnaît à un numéro, ou à son nom AGR exact**
   (`findInvitedClub`) ; un nom qui ressemble (`possibleClub`) est une question
   de la revue, jamais une réponse. Deux fiches pour un club, ou un numéro qui
@@ -2862,10 +2884,12 @@ invisible dans le diff comme dans la revue.
   d'autre refuse et n'écrit rien. Un club déjà administré gagne un second
   administrateur, et la page le dit avant.
 - **Un refus se retient, pas les adresses.** « Ne plus me contacter » ne
-  demande pas de code ; il garde le club, la date, le motif et l'adresse si on
-  la donne, et efface celles de l'invitation (RGPD, dit sur `/confidentialite`).
-  Réinviter un club qui a refusé se fait à la main (« Inviter quand même »,
-  ou la case du CSV, décochée d'office) — l'API le refuse sinon.
+  demande pas de code ; il garde le club, la date, le motif et l'adresse qui a
+  refusé, et efface les noms et les autres adresses de l'invitation (RGPD, dit
+  sur la page et sur `/confidentialite`). Une fois le club accepté par
+  quelqu'un, un refus n'enlève que cette personne. Réinviter un club qui a
+  refusé se fait à la main (« Inviter quand même », ou la case du CSV, décochée
+  d'office) — l'API le refuse sinon.
 - **Les listes de correspondants sont des données personnelles** : jamais dans
   le dépôt ni dans une fixture. L'anonymisation de la base dev supprime les
   invitations.

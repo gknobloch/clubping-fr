@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Club, ClubAffiliation } from '../types'
 import {
-  agrOrganizationId, draftRefusal, EMPTY_DRAFT, findInvitedClub, invitationLinksCsv, invitationStatus,
-  parseCsv, parseEmails, parseInvitationCsv, planInvitedPerson, possibleClub, sameInvitedClub,
+  agrOrganizationId, awaitsSomeone, draftRefusal, EMPTY_DRAFT, findInvitedClub, invitationLinksCsv, invitationStatus,
+  inviteeStatus, linksOf,
+  parseCsv, parseInvitationCsv, planInvitedPerson, possibleClub, sameInvitedClub,
   type InvitedClub, type InvitedPersonFacts,
 } from './clubInvitations'
 
@@ -103,12 +104,12 @@ describe('who the invited person is (#852)', () => {
 describe('the CSV of clubs to invite (#852)', () => {
   it('reads a spreadsheet export: BOM, semicolons, several addresses', () => {
     const csv = '\uFEFFClub;Fédération(s);N° FFTT;N° AGR;Correspondant;Emails;Remarque\r\n'
-      + 'VALMONT TT;FFTT + AGR;06680901;680901;Léa Dubois;"lea@example.fr, club@example.fr";\r\n'
+      + 'VALMONT TT;FFTT + AGR;06680901;680901;Léa Dubois;"lea.dubois@example.fr, club@example.fr";\r\n'
       + 'BEAUVAL;AGR;;670902;;beauval@example.fr;"une ""note"""\r\n'
     const parsed = parseInvitationCsv(csv)
     expect(parsed).toMatchObject({ ok: true, drafts: [
-      { clubName: 'VALMONT TT', ffttNumber: '06680901', agrNumber: '680901', organizationId: 'agr-68', emails: ['lea@example.fr', 'club@example.fr'], correspondent: 'Léa Dubois' },
-      { clubName: 'BEAUVAL', ffttNumber: '', agrNumber: '670902', organizationId: 'agr-67', emails: ['beauval@example.fr'] },
+      { clubName: 'VALMONT TT', ffttNumber: '06680901', agrNumber: '680901', organizationId: 'agr-68', people: [{ email: 'lea.dubois@example.fr', firstName: 'Léa', lastName: 'Dubois' }, { email: 'club@example.fr', firstName: '', lastName: '' }] },
+      { clubName: 'BEAUVAL', ffttNumber: '', agrNumber: '670902', organizationId: 'agr-67', people: [{ email: 'beauval@example.fr' }] },
     ] })
   })
   it('gives back the zero a spreadsheet dropped', () => {
@@ -121,25 +122,41 @@ describe('the CSV of clubs to invite (#852)', () => {
   it('keeps a line break inside quotes', () => {
     expect(parseCsv('a;b\n"x\ny";z')).toEqual([['a', 'b'], ['x\ny', 'z']])
   })
-  it('reads addresses once each, and organisations loosely', () => {
-    expect(parseEmails('A@example.fr; a@example.fr / pas-une-adresse')).toEqual(['A@example.fr'])
+  it('reads organisations loosely', () => {
     expect(agrOrganizationId('Bas-Rhin', '680901')).toBe('agr-67')
     expect(agrOrganizationId('', '680901')).toBe('agr-68')
   })
   it('refuses what could not be found or reached', () => {
-    const ok = { clubName: 'A', ffttNumber: '06680901', agrNumber: '', emails: ['a@example.fr'] }
+    const ok = { clubName: 'A', ffttNumber: '06680901', agrNumber: '', people: [{ email: 'a@example.fr', firstName: '', lastName: '' }] }
     expect(draftRefusal(ok)).toBeNull()
     expect(draftRefusal({ ...ok, clubName: ' ' })).toBe('missing_name')
     expect(draftRefusal({ ...ok, ffttNumber: '' })).toBe('missing_number')
     expect(draftRefusal({ ...ok, ffttNumber: '668' })).toBe('invalid_number')
-    expect(draftRefusal({ ...ok, emails: [] })).toBe('missing_email')
+    expect(draftRefusal({ ...ok, people: [] })).toBe('missing_email')
   })
-  it('writes one link per club, and flags one that had refused', () => {
-    const draft = { ...EMPTY_DRAFT, clubName: 'A;B', ffttNumber: '06680901', emails: ['a@example.fr', 'b@example.fr'] }
-    const [header, line] = invitationLinksCsv([{ id: 'i', token: 't', draft, url: 'https://x.fr/invitation/t', overridden: true }]).split('\r\n')
-    expect(header).toBe('\uFEFFclub;n_fftt;n_agr;correspondant;emails;lien;remarque')
-    expect(line).toBe('"A;B";06680901;;;a@example.fr, b@example.fr;https://x.fr/invitation/t;A demandé à ne plus être contacté')
+  it('writes one line per person, and flags a club that had refused', () => {
+    const people = [{ email: 'a@example.fr', firstName: 'Léa', lastName: 'Dubois' }, { email: 'b@example.fr', firstName: '', lastName: '' }]
+    const draft = { ...EMPTY_DRAFT, clubName: 'A;B', ffttNumber: '06680901', people }
+    const links = linksOf('https://x.fr', 'i', draft, [{ email: 'a@example.fr', token: 't' }, { email: 'b@example.fr', token: 'u' }], true)
+    const [header, ...lines] = invitationLinksCsv(links).trimEnd().split('\r\n')
+    expect(header).toBe('\uFEFFclub;n_fftt;n_agr;prenom;nom;email;lien;remarque')
+    expect(lines).toEqual([
+      '"A;B";06680901;;Léa;Dubois;a@example.fr;https://x.fr/invitation/t;A demandé à ne plus être contacté',
+      '"A;B";06680901;;;;b@example.fr;https://x.fr/invitation/u;A demandé à ne plus être contacté',
+    ])
   })
+})
+
+it('a club that accepted leaves the others’ links open, until their date', () => {
+  expect(inviteeStatus('accepted', true, 1, 10)).toBe('accepted')
+  expect(inviteeStatus('accepted', false, 11, 10)).toBe('opened')
+  expect(inviteeStatus('accepted', false, 10, 10)).toBe('expired')
+  expect(inviteeStatus('revoked', false, 11, 10)).toBe('revoked')
+  const p = { email: 'a@example.fr', firstName: '', lastName: '' }
+  const i = { status: 'accepted' as const, expiresAt: '2027-02-01T00:00:00Z', people: [{ ...p, acceptedAt: '2026-12-02T00:00:00Z' }, p] }
+  expect(awaitsSomeone(i, Date.parse('2027-01-01'))).toBe(true)
+  expect(awaitsSomeone(i, Date.parse('2027-03-01'))).toBe(false)
+  expect(awaitsSomeone({ ...i, people: [i.people[0]] }, Date.parse('2027-01-01'))).toBe(false)
 })
 
 it('an unanswered invitation expires; an answered one does not', () => {

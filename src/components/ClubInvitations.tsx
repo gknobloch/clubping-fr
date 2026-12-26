@@ -8,9 +8,10 @@ import { RowActions } from '@/components/RowActions'
 import { useConfirm } from '@/components/useConfirm'
 import { useAuth } from '@/contexts/AuthContext'
 import {
-  EMPTY_DRAFT, INVITATION_STATUS_LABELS, invitationUrl, isOpenInvitation,
+  awaitsSomeone, EMPTY_DRAFT, INVITATION_STATUS_LABELS, linksOf,
   type ClubInvitation, type InvitationLink, type InvitationStatus,
 } from '@/lib/clubInvitations'
+import { personLabel } from '@/lib/invitedPeople'
 import { fetchInvitations, renewInvitation, revokeInvitation } from '@/lib/invitationsApi'
 
 const BADGE: Record<InvitationStatus, string> = {
@@ -26,6 +27,9 @@ const ORDER: InvitationStatus[] = ['opened', 'sent', 'declined', 'accepted', 'ex
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
 
+const renewLabel = (i: ClubInvitation) =>
+  (i.people.filter((p) => !p.acceptedAt).length > 1 ? 'Refaire les liens' : 'Refaire le lien')
+
 /** Where each invited club stands (#852), on `/demandes`: the general admin's. */
 export function ClubInvitations() {
   const { token } = useAuth()
@@ -38,7 +42,7 @@ export function ClubInvitations() {
   const [error, setError] = useState('')
   const [filter, setFilter] = useState<InvitationStatus | ''>('')
   const [dialog, setDialog] = useState<'one' | 'file' | null>(null)
-  const [renewed, setRenewed] = useState<InvitationLink | null>(null)
+  const [renewed, setRenewed] = useState<InvitationLink[] | null>(null)
   const [confirm, confirmDialog] = useConfirm()
 
   const load = useCallback(async () => {
@@ -53,14 +57,17 @@ export function ClubInvitations() {
   useEffect(() => { void load() }, [load])
 
   const renew = async (i: ClubInvitation) => {
-    if (isOpenInvitation(i.status) && !(await confirm({
-      title: `Refaire le lien de ${i.clubName} ?`,
-      message: 'Le lien déjà donné ne fonctionnera plus. Le nouveau est valable 60 jours.',
-      confirmLabel: 'Refaire le lien',
+    const several = i.people.filter((p) => !p.acceptedAt).length > 1
+    if (awaitsSomeone(i, Date.now()) && !(await confirm({
+      title: `${renewLabel(i)} de ${i.clubName} ?`,
+      message: several
+        ? 'Les liens déjà donnés ne fonctionneront plus. Les nouveaux sont valables 60 jours.'
+        : 'Le lien déjà donné ne fonctionnera plus. Le nouveau est valable 60 jours.',
+      confirmLabel: renewLabel(i),
     }))) return
     try {
-      const { token: link } = await renewInvitation(i.id, headers)
-      setRenewed({ id: i.id, token: link, draft: { ...EMPTY_DRAFT, ...i }, url: invitationUrl(window.location.origin, link), overridden: false })
+      const { links } = await renewInvitation(i.id, headers)
+      setRenewed(linksOf(window.location.origin, i.id, { ...EMPTY_DRAFT, ...i }, links))
     } catch (e) {
       setError((e as Error).message)
       return
@@ -70,7 +77,9 @@ export function ClubInvitations() {
   const revoke = async (i: ClubInvitation) => {
     if (!(await confirm({
       title: `Révoquer l’invitation de ${i.clubName} ?`,
-      message: 'Le lien déjà donné ne fonctionnera plus.',
+      message: i.status === 'accepted'
+        ? 'Ce qui a été accepté le reste. Les liens sans réponse ne fonctionneront plus.'
+        : i.people.length > 1 ? 'Les liens déjà donnés ne fonctionneront plus.' : 'Le lien déjà donné ne fonctionnera plus.',
       confirmLabel: 'Révoquer',
     }))) return
     try {
@@ -95,8 +104,8 @@ export function ClubInvitations() {
         Invitations{all.length > 0 ? ` (${all.length})` : ''}
       </h2>
       <p className="text-sm text-slate-600">
-        Un lien par club, envoyé par e-mail depuis ici ou joint à votre propre message. Le club confirme son adresse, et son correspondant
-        en devient l’administrateur ; le club est créé s’il n’existe pas encore.
+        Un lien par personne, envoyé par e-mail depuis ici ou joint à votre propre message. Chacune confirme son adresse et
+        devient administratrice du club ; le club est créé s’il n’existe pas encore.
       </p>
       <div className="flex flex-wrap gap-2">
         <SecondaryButton onClick={() => setDialog('one')}>Inviter un club</SecondaryButton>
@@ -138,22 +147,30 @@ export function ClubInvitations() {
                     {i.declineReason && ` : « ${i.declineReason} »`}
                   </p>
                 ) : (
-                  <p className="break-words text-slate-500">
-                    {i.emails.join(', ')} ·{' '}
-                    {i.emailedAt && isOpenInvitation(i.status) && `envoyée par e-mail le ${day(i.emailedAt)} · `}
-                    {i.status === 'accepted' ? `acceptée le ${day(i.decidedAt ?? i.createdAt)}`
-                      : isOpenInvitation(i.status) ? `jusqu’au ${day(i.expiresAt)}`
-                      : `créée le ${day(i.createdAt)}`}
-                  </p>
+                  <>
+                    <ul className="text-slate-500">
+                      {i.people.map((p) => (
+                        <li key={p.email} className="break-words">
+                          {[
+                            personLabel(p), p.email,
+                            p.acceptedAt ? `acceptée le ${day(p.acceptedAt)}`
+                              : p.emailedAt && awaitsSomeone(i, Date.now()) && `envoyée par e-mail le ${day(p.emailedAt)}`,
+                          ].filter(Boolean).join(' · ')}
+                        </li>
+                      ))}
+                    </ul>
+                    {awaitsSomeone(i, Date.now()) ? <p className="text-slate-500">Jusqu’au {day(i.expiresAt)}</p>
+                      : i.status !== 'accepted' && <p className="text-slate-500">Créée le {day(i.createdAt)}</p>}
+                  </>
                 )}
               </div>
-              {i.status !== 'accepted' && i.status !== 'declined' && (
+              {i.status !== 'declined' && i.people.some((p) => !p.acceptedAt) && (
                 <RowActions
                   menuOnly
                   label={`Actions — ${i.clubName}`}
                   actions={[
-                    { label: 'Refaire le lien', onClick: () => void renew(i) },
-                    isOpenInvitation(i.status) && { label: 'Révoquer', tone: 'danger', onClick: () => void revoke(i) },
+                    { label: renewLabel(i), onClick: () => void renew(i) },
+                    awaitsSomeone(i, Date.now()) && { label: 'Révoquer', tone: 'danger', onClick: () => void revoke(i) },
                   ]}
                 />
               )}
@@ -167,8 +184,8 @@ export function ClubInvitations() {
       {renewed && (
         <ModalShell onClose={() => setRenewed(null)} labelledBy="renewed-title">
           <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-lg">
-            <h2 id="renewed-title" className="mb-3 font-display text-lg font-semibold text-slate-800">Nouveau lien</h2>
-            <InvitationLinks links={[renewed]} onSent={() => void load()} onClose={() => setRenewed(null)} />
+            <h2 id="renewed-title" className="mb-3 font-display text-lg font-semibold text-slate-800">{renewed.length > 1 ? 'Nouveaux liens' : 'Nouveau lien'}</h2>
+            <InvitationLinks links={renewed} onSent={() => void load()} onClose={() => setRenewed(null)} />
           </div>
         </ModalShell>
       )}

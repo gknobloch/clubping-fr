@@ -5,10 +5,11 @@ import { ModalShell } from '@/components/ModalShell'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import {
-  draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, invitationUrl, isOpenInvitation, parseInvitationCsv,
+  draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, isOpenInvitation, linksOf, parseInvitationCsv,
   possibleClub, sameInvitedClub,
   type ClubInvitation, type InvitationDraft, type InvitationLink,
 } from '@/lib/clubInvitations'
+import { personLabel } from '@/lib/invitedPeople'
 import { createInvitations } from '@/lib/invitationsApi'
 import type { Club } from '@/types'
 
@@ -101,7 +102,7 @@ export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
       const refused: Array<{ clubName: string; message: string }> = []
       results.forEach((r, n) => {
         const { draft, declined } = sent[n]
-        if (r.ok) links.push({ id: r.id, token: r.token, draft, url: invitationUrl(window.location.origin, r.token), overridden: declined })
+        if (r.ok) links.push(...linksOf(window.location.origin, r.id, draft, r.links, declined))
         else refused.push({ clubName: draft.clubName, message: r.message })
       })
       setDone({ links, refused })
@@ -113,7 +114,7 @@ export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
     }
   }
 
-  const count = rows.filter((r, i) => chosen.has(i) && !r.refused).length
+  const count = rows.reduce((n, r, i) => n + (chosen.has(i) && !r.refused ? r.draft.people.length : 0), 0)
 
   return (
     <ModalShell onClose={onClose} labelledBy="import-invitations-title">
@@ -122,7 +123,7 @@ export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
         {done ? <div className="mt-3"><InvitationLinks {...done} onSent={onCreated} onClose={onClose} /></div> : (
           <>
             <p className="mt-2 text-sm text-slate-600">
-              Un fichier CSV, une ligne par club, avec les colonnes <strong>Club</strong>, <strong>N° FFTT</strong> et/ou{' '}
+              Un fichier CSV, une ligne par club et un lien par adresse, avec les colonnes <strong>Club</strong>, <strong>N° FFTT</strong> et/ou{' '}
               <strong>N° AGR</strong>, <strong>Emails</strong>. Facultatives : Correspondant, Organisation, Nom AGR, Salle,
               Adresse, Code postal, Ville.
             </p>
@@ -145,7 +146,9 @@ export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
                         <span className="text-slate-500">
                           {[r.draft.ffttNumber && `FFTT ${r.draft.ffttNumber}`, r.draft.agrNumber && `AGR ${r.draft.agrNumber}`].filter(Boolean).join(' · ')}
                         </span>
-                        <span className="block break-words text-slate-500">{r.draft.emails.join(', ') || 'Aucune adresse'}</span>
+                        <span className="block break-words text-slate-500">
+                          {r.draft.people.map((p) => [personLabel(p), p.email].filter(Boolean).join(' · ')).join(', ') || 'Aucune adresse'}
+                        </span>
                         {r.refused ? <span className="block text-red-700">{r.refused}</span>
                           : r.declined ? <span className="block text-amber-700">{INVITATION_REFUSAL_MESSAGES.do_not_contact} Cochez pour l’inviter quand même.</span>
                           : r.club ? <span className="block text-slate-500">Déjà dans l’application : {r.club.displayName}</span>

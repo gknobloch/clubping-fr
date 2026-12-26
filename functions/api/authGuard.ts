@@ -32,7 +32,7 @@ const PUBLIC_CONFIRM_PATH = /^\/api\/onboarding\/confirm$/
 // yet — getting one is the point. Each of these reads its token from the BODY,
 // never the URL, and reaches that one invitation.
 // Creating and listing them is /club-invitations, a general admin's, guarded.
-const PUBLIC_INVITATION_PATH = /^\/api\/invitations\/(open|code|verify|accept|decline)$/
+const PUBLIC_INVITATION_PATH = /^\/api\/invitations\/(open|code|verify|licences|accept|decline)$/
 
 // The daily push sweep (#495). Pages Functions have no cron trigger, so it is
 // driven from outside — .github/workflows/notify.yml — and there is nobody at

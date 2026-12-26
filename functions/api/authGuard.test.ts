@@ -14,7 +14,7 @@ import { sessionKey } from './auth'
 
 describe('needsSession — a club invitation (#852)', () => {
   it('lets whoever holds a link answer it', () => {
-    for (const step of ['open', 'code', 'verify', 'accept', 'decline']) {
+    for (const step of ['open', 'code', 'verify', 'licences', 'accept', 'decline']) {
       expect(needsSession('POST', `/api/invitations/${step}`)).toBe(false)
     }
   })

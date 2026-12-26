@@ -33,12 +33,15 @@ vi.mock('@/lib/ffttClub', async (original) => ({
 
 const record = (mail: string) => `<liste><club><numero>06680902</numero><nom>VALMONT TT</nom>
   <nomcor>DUBOIS</nomcor><prenomcor>Léa</prenomcor><mailcor>${mail}</mailcor></club></liste>`
-const address = () => screen.getByLabelText('Adresse e-mail du correspondant')
+const address = () => screen.getByLabelText('Adresse e-mail')
+const people = () => api.createInvitations.mock.calls[0][0][0].people
 
 beforeEach(() => {
   localStorage.clear()
-  api.sendInvitation.mockReset().mockResolvedValue({ ok: true, sent: 1, failed: 0 })
-  api.createInvitations.mockReset().mockResolvedValue({ results: [{ ok: true, id: 'i', token: 'a'.repeat(64) }] })
+  api.sendInvitation.mockReset().mockResolvedValue({ ok: true })
+  api.createInvitations.mockReset().mockImplementation(async (drafts: Array<{ people: Array<{ email: string }> }>) => ({
+    results: [{ ok: true, id: 'i', links: drafts[0].people.map((p, n) => ({ email: p.email, token: 'ab'[n].repeat(64) })) }],
+  }))
   api.agr.mockReset().mockResolvedValue('')
   api.search.mockReset().mockResolvedValue('<liste/>')
   api.detail.mockReset().mockResolvedValue(record('lea@example.fr'))
@@ -55,7 +58,7 @@ describe('InviteClubDialog', () => {
     await user.type(address(), 'a@example.fr')
     await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
-      clubId: 'club-agr-680901', agrNumber: '680901', organizationId: 'agr-68', emails: ['a@example.fr'],
+      clubId: 'club-agr-680901', agrNumber: '680901', organizationId: 'agr-68', people: [{ email: 'a@example.fr', firstName: '', lastName: '' }],
     })
   })
 
@@ -65,9 +68,16 @@ describe('InviteClubDialog', () => {
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'landser{Enter}')
     await user.click(await screen.findByRole('button', { name: /Landser ASL.*AGR 680036/ }))
-    expect(await screen.findByText('Adresse publiée par l’AGR : Léa Dubois.')).toBeInTheDocument()
-    expect(address()).toHaveValue('lea.dubois@example.fr, club@example.fr')
-    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    expect(await screen.findByText('Adresses publiées par l’AGR. Correspondant : Léa Dubois.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Adresse e-mail 1')).toHaveValue('lea.dubois@example.fr')
+    expect(screen.getByLabelText('Prénom 1')).toHaveValue('Léa')
+    // Not hers, and it names nobody: left to be typed.
+    expect(screen.getByLabelText('Adresse e-mail 2')).toHaveValue('club@example.fr')
+    expect(screen.getByLabelText('Nom 2')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
+    expect(people()).toEqual([
+      { email: 'lea.dubois@example.fr', firstName: 'Léa', lastName: 'Dubois' }, { email: 'club@example.fr', firstName: '', lastName: '' },
+    ])
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
       clubName: 'Landser ASL', agrNumber: '680036', agrName: 'LANDSER ASL', organizationId: 'agr-68', ffttNumber: '',
       venue: { label: 'Salle Communale', street: 'Rue du Stade', postalCode: '', city: 'Landser' },
@@ -80,10 +90,10 @@ describe('InviteClubDialog', () => {
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'rohrwiller{Enter}')
     await user.click(await screen.findByRole('button', { name: /Rohrwiller AS.*AGR 670904/ }))
-    expect(await screen.findByText('Adresse publiée par l’AGR : Léo Morel.')).toBeInTheDocument()
+    expect(await screen.findByText('Adresse publiée par l’AGR. Correspondant : Léo Morel.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
-      agrNumber: '670904', organizationId: 'agr-67', emails: ['leo.morel@example.fr'], venue: { city: 'Rohrwiller' },
+      agrNumber: '670904', organizationId: 'agr-67', people: [{ email: 'leo.morel@example.fr', firstName: 'Léo', lastName: 'Morel' }], venue: { city: 'Rohrwiller' },
     })
   })
 
@@ -110,7 +120,7 @@ describe('InviteClubDialog', () => {
 
   it('opened on a club, proposes its correspondent’s address', async () => {
     render(<InviteClubDialog club={valmont} onClose={() => {}} />)
-    expect(await screen.findByText('Adresse publiée par la FFTT : Léa Dubois.')).toBeInTheDocument()
+    expect(await screen.findByText('Adresse publiée par la FFTT. Correspondant : Léa Dubois.')).toBeInTheDocument()
     expect(address()).toHaveValue('lea@example.fr')
     expect(screen.queryByLabelText('Rechercher un club')).not.toBeInTheDocument()
   })
@@ -124,6 +134,29 @@ describe('InviteClubDialog', () => {
     answer(record('lea@example.fr'))
     await waitFor(() => expect(screen.queryByText('Lecture de la fiche FFTT…')).not.toBeInTheDocument())
     expect(address()).toHaveValue('moi@example.fr')
+  })
+
+  it('several addresses in one field become as many people, each named by their own', async () => {
+    api.detail.mockResolvedValue(null)
+    const user = userEvent.setup()
+    render(<InviteClubDialog club={valmont} onClose={() => {}} />)
+    await user.type(address(), 'lea.dubois@example.fr, paul.simon@example.fr')
+    await user.tab()
+    expect(screen.getByLabelText('Prénom 2')).toHaveValue('Paul')
+    await user.clear(screen.getByLabelText('Prénom 1'))
+    await user.type(screen.getByLabelText('Prénom 1'), 'Léa')
+    await user.click(screen.getByRole('button', { name: 'Ajouter une personne' }))
+    await user.type(screen.getByLabelText('Adresse e-mail 3'), 'pas une adresse')
+    await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('« pas une adresse » n’est pas une adresse e-mail.')
+    await user.click(screen.getByRole('button', { name: 'Retirer pas une adresse' }))
+    await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
+
+    // Each their own link, and their own greeting.
+    await user.click(await screen.findByRole('button', { name: 'Envoyer les 2 invitations' }))
+    expect(await screen.findByText('Envoyée à paul.simon@example.fr')).toBeInTheDocument()
+    expect(api.sendInvitation.mock.calls.map(([, token, text]) => [token[0], text.split('\n')[0], text.includes(`/invitation/${token}`)]))
+      .toEqual([['a', 'Bonjour Léa,', true], ['b', 'Bonjour Paul,', true]])
   })
 
   it('a number corrected after the pick is another club', async () => {

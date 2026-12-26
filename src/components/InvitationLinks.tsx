@@ -8,6 +8,7 @@ import { clubNameFromFederation } from '@/lib/ffttNames'
 import {
   defaultInvitationMessage, fillInvitationMessage, INVITATION_MESSAGE_MAX, invitationMessageProblem,
 } from '@/lib/invitationMessage'
+import { personLabel } from '@/lib/invitedPeople'
 import { sendInvitation } from '@/lib/invitationsApi'
 import { profileSections } from '@/lib/profiles'
 
@@ -26,7 +27,7 @@ const save = (text: string | null) => {
 }
 
 /**
- * The links just made (#852), and the message that carries them. This is the
+ * The links just made (#852), one per person, and the message that carries them. This is the
  * only time a link is shown: the table keeps its digest, so what is neither
  * sent, copied nor saved here has to be renewed. The dialog says so and does
  * not close on a stray click.
@@ -57,7 +58,7 @@ export function InvitationLinks({ links, refused = [], onSent, onClose }: {
     save(text)
   }
   const messageFor = (l: InvitationLink) => fillInvitationMessage(template, {
-    clubName: clubNameFromFederation(l.draft.clubName), firstName: l.firstName ?? l.draft.correspondent, url: l.url,
+    clubName: clubNameFromFederation(l.draft.clubName), firstName: l.person.firstName, url: l.url,
   })
 
   const [copied, setCopied] = useState('')
@@ -73,19 +74,16 @@ export function InvitationLinks({ links, refused = [], onSent, onClose }: {
 
   const [states, setStates] = useState<Record<string, { sent: boolean; note: string }>>({})
   const [sending, setSending] = useState(false)
-  const left = links.filter((l) => !states[l.id]?.sent)
+  const left = links.filter((l) => !states[l.token]?.sent)
   const send = async () => {
     setSending(true)
     for (const [i, l] of left.entries()) {
       if (i > 0) await new Promise((r) => setTimeout(r, PAUSE_MS))
       try {
-        const r = await sendInvitation(l.id, l.token, messageFor(l), token ? { Authorization: `Bearer ${token}` } : {})
-        setStates((s) => ({ ...s, [l.id]: {
-          sent: true,
-          note: `Envoyée à ${l.draft.emails.join(', ')}${r.failed ? ` (${r.failed} adresse${r.failed > 1 ? 's' : ''} en échec)` : ''}`,
-        } }))
+        await sendInvitation(l.id, l.token, messageFor(l), token ? { Authorization: `Bearer ${token}` } : {})
+        setStates((s) => ({ ...s, [l.token]: { sent: true, note: `Envoyée à ${l.person.email}` } }))
       } catch (e) {
-        setStates((s) => ({ ...s, [l.id]: { sent: false, note: (e as Error).message } }))
+        setStates((s) => ({ ...s, [l.token]: { sent: false, note: (e as Error).message } }))
       }
     }
     setSending(false)
@@ -108,16 +106,19 @@ export function InvitationLinks({ links, refused = [], onSent, onClose }: {
               <li key={l.url} className="flex items-center gap-3 px-3 py-2">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-slate-800">{l.draft.clubName}</span>
+                  <span className="block break-words text-xs text-slate-600">
+                    {[personLabel(l.person), l.person.email].filter(Boolean).join(' · ')}
+                  </span>
                   <span className="block truncate text-xs text-slate-500">{l.url}</span>
-                  {states[l.id] && (
-                    <span role="status" className={`block break-words text-xs ${states[l.id].sent ? 'text-green-800' : 'text-red-700'}`}>
-                      {states[l.id].note}
+                  {states[l.token] && (
+                    <span role="status" className={`block break-words text-xs ${states[l.token].sent ? 'text-green-800' : 'text-red-700'}`}>
+                      {states[l.token].note}
                     </span>
                   )}
                 </span>
                 <button
                   type="button" onClick={() => void copy(l.url)}
-                  aria-label={`Copier le lien — ${l.draft.clubName}`}
+                  aria-label={`Copier le lien — ${l.draft.clubName}, ${l.person.email}`}
                   className={`shrink-0 text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}
                 >
                   {copied === l.url ? 'Copié' : 'Copier'}
@@ -133,7 +134,7 @@ export function InvitationLinks({ links, refused = [], onSent, onClose }: {
             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
           />
           <p id="invitation-message-hint" className="text-xs text-slate-500">
-            {'{prénom}, {club} et {lien} sont remplacés pour chaque club. Les réponses arrivent à votre adresse.'}
+            {'{prénom}, {club} et {lien} sont remplacés pour chaque personne : son lien n’est qu’à elle. Les réponses arrivent à votre adresse.'}
             {edited !== null && (
               <>
                 {' '}

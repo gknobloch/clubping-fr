@@ -8,10 +8,15 @@
 // round — the general admin writes to the address a federation publishes — so
 // the trust is given before the message leaves. What is left to prove is that
 // whoever opens the link holds that address, which is what the code is for.
+//
+// An invitation is for one club and one person or more (invitedPeople.ts), each
+// with a link of their own: the link says who it is for, and each of them
+// becomes an administrator of the club.
 import type { Club, ClubAffiliation } from '../types'
-import { isPlausibleEmail, isValidAffiliationNumber } from './clubAdminRequests'
+import { isValidAffiliationNumber } from './clubAdminRequests'
 import { matchFederationClub } from './federationClubMatch'
 import { AGR_FEDERATION_ID, clubAffiliations, clubIdForAffiliation, FFTT_FEDERATION_ID } from './federations'
+import { parseEmails, peopleFor, splitPersonName, type InvitedPerson } from './invitedPeople'
 import { personNameKey } from './namesakes'
 
 /** Two months: a club committee meets once in that time. */
@@ -39,6 +44,22 @@ export function invitationStatus(stored: InvitationStoredStatus, expiresAt: numb
   return (stored === 'sent' || stored === 'opened') && expiresAt <= now ? 'expired' : stored
 }
 
+/**
+ * Where one person's link stands. The club may have been accepted by somebody
+ * else: theirs still opens, until they answer it or its date passes.
+ */
+export function inviteeStatus(
+  stored: InvitationStoredStatus, accepted: boolean, expiresAt: number, now: number,
+): InvitationStatus {
+  if (accepted) return 'accepted'
+  return invitationStatus(stored === 'accepted' ? 'opened' : stored, expiresAt, now)
+}
+
+/** Whether somebody can still answer it: what « Refaire le lien » is offered on. */
+export const awaitsSomeone = (i: Pick<ClubInvitation, 'status' | 'expiresAt' | 'people'>, now: number) =>
+  isOpenInvitation(i.status)
+  || (i.status === 'accepted' && Date.parse(i.expiresAt) > now && i.people.some((p) => !p.acceptedAt))
+
 export interface InvitationVenue {
   label: string
   street: string
@@ -60,18 +81,24 @@ export interface InvitedClub {
   clubId?: string
 }
 
-/** One invitation, as the general admin's list shows it — never its link. */
+/** One person of an invitation, and where they stand. */
+export interface Invitee extends InvitedPerson {
+  /** When the app e-mailed them their link, if it did. */
+  emailedAt?: string
+  acceptedAt?: string
+}
+
+/** One invitation, as the general admin's list shows it — never its links. */
 export interface ClubInvitation extends InvitedClub {
   id: string
-  emails: string[]
+  people: Invitee[]
+  /** « Acceptée » once one of them has: the club is in. */
   status: InvitationStatus
   createdAt: string
   expiresAt: string
-  /** When the app e-mailed it, if it did. */
-  emailedAt?: string
   openedAt?: string
   decidedAt?: string
-  /** Who refused, if they typed an address, and why. */
+  /** Who refused, and why. */
   declinedEmail?: string
   declineReason?: string
 }
@@ -85,8 +112,8 @@ export type InvitationRefusal =
   | 'missing_name' | 'missing_number' | 'invalid_number' | 'missing_email'
   | 'duplicate_clubs' | 'number_conflict' | 'already_invited' | 'do_not_contact'
   // Answering one
-  | 'not_invited' | 'locked' | 'invalid_code' | 'email_failed' | 'send_failed' | 'invalid_licence'
-  | 'address_taken' | 'licence_taken' | 'archived' | 'general_admin' | 'full'
+  | 'locked' | 'invalid_code' | 'email_failed' | 'send_failed' | 'invalid_licence'
+  | 'address_taken' | 'licence_taken' | 'archived' | 'general_admin' | 'full' | 'already_yours'
   | 'invalid_token' | 'expired' | 'revoked' | 'accepted' | 'declined'
 
 export const INVITATION_REFUSAL_MESSAGES: Record<InvitationRefusal, string> = {
@@ -98,7 +125,6 @@ export const INVITATION_REFUSAL_MESSAGES: Record<InvitationRefusal, string> = {
   number_conflict: 'La fiche trouvée porte un autre numéro FFTT.',
   already_invited: 'Une invitation est déjà en cours pour ce club.',
   do_not_contact: 'Ce club a demandé à ne plus être contacté.',
-  not_invited: 'Cette adresse n’est pas celle à laquelle l’invitation a été envoyée.',
   locked: 'Trop de tentatives : ce lien est bloqué. Demandez-nous un nouveau lien.',
   invalid_code: 'Ce code n’est pas valable. Vérifiez-le, ou demandez-en un nouveau.',
   email_failed: 'Le code n’a pas pu être envoyé. Réessayez dans un instant.',
@@ -109,6 +135,7 @@ export const INVITATION_REFUSAL_MESSAGES: Record<InvitationRefusal, string> = {
   archived: 'Votre fiche dans ce club est archivée. Contactez-nous pour la réactiver.',
   general_admin: 'Vous êtes administrateur général : vous administrez déjà ce club.',
   full: 'Ce club a déjà le nombre maximum d’administrateurs. L’un d’eux peut vous laisser sa place.',
+  already_yours: 'Vous administrez déjà ce club avec votre autre adresse. Connectez-vous avec celle-ci.',
   invalid_token: 'Ce lien n’est pas valable. Vérifiez qu’il est entier.',
   expired: 'Cette invitation a expiré.',
   revoked: 'Cette invitation n’est plus valable.',
@@ -282,27 +309,14 @@ export const DECLINE_REASON_MAX = 300
 // ---------------------------------------------------------------------------
 
 export interface InvitationDraft extends InvitedClub {
-  emails: string[]
+  people: InvitedPerson[]
   venue: InvitationVenue
-  /** For the mail merge only: it goes from file to file, never to the server. */
-  correspondent: string
 }
 
 export const EMPTY_DRAFT: InvitationDraft = {
   clubName: '', ffttNumber: '', agrNumber: '', agrName: '', organizationId: '',
-  emails: [], correspondent: '',
+  people: [],
   venue: { label: '', street: '', postalCode: '', city: '' },
-}
-
-/** Addresses out of a cell, whatever separates them; each once, case aside. */
-export function parseEmails(cell: string): string[] {
-  const seen = new Set<string>()
-  return cell.split(/[\s,;/]+/).filter((e) => {
-    const k = e.toLowerCase()
-    if (!isPlausibleEmail(e) || seen.has(k)) return false
-    seen.add(k)
-    return true
-  })
 }
 
 /** `agr-68` out of « Haut-Rhin », « 68 » or the number itself (680036). */
@@ -316,13 +330,13 @@ export function agrOrganizationId(cell: string, agrNumber: string): string {
 
 /** Why a draft cannot become an invitation — the API asks it again. */
 export function draftRefusal(
-  d: Pick<InvitationDraft, 'clubName' | 'ffttNumber' | 'agrNumber' | 'emails'>,
+  d: Pick<InvitationDraft, 'clubName' | 'ffttNumber' | 'agrNumber' | 'people'>,
 ): 'missing_name' | 'missing_number' | 'invalid_number' | 'missing_email' | null {
   if (!d.clubName.trim()) return 'missing_name'
   if (!d.ffttNumber && !d.agrNumber) return 'missing_number'
   if (d.ffttNumber && !isValidAffiliationNumber(d.ffttNumber)) return 'invalid_number'
   if (d.agrNumber && !/^\d{1,12}$/.test(d.agrNumber)) return 'invalid_number'
-  if (d.emails.length === 0) return 'missing_email'
+  if (d.people.length === 0) return 'missing_email'
   return null
 }
 
@@ -407,8 +421,9 @@ export function parseInvitationCsv(text: string): InvitationCsv {
         agrNumber,
         agrName: get('agrName'),
         organizationId: agrNumber ? agrOrganizationId(get('organization'), agrNumber) : '',
-        emails: parseEmails(get('emails')),
-        correspondent: get('correspondent'),
+        people: peopleFor(
+          parseEmails(get('emails')), get('correspondent').split(/\s*[,;/]\s*|\s+et\s+/).map(splitPersonName), get('clubName'),
+        ),
         venue: { label: get('label'), street: get('street'), postalCode: get('postalCode'), city: get('city') },
       }
     }),
@@ -421,25 +436,36 @@ export function parseInvitationCsv(text: string): InvitationCsv {
 
 export const invitationUrl = (origin: string, token: string) => `${origin}/invitation/${token}`
 
+/** One person's link. */
 export interface InvitationLink {
+  /** The invitation's, which two people of one club share. */
   id: string
   token: string
   draft: InvitationDraft
-  /** Who « Bonjour … » is for, when the federation's record says. */
-  firstName?: string
+  person: InvitedPerson
   url: string
   /** The club had asked not to be contacted, and was invited anyway. */
   overridden: boolean
 }
 
+/** The links of an invitation just made, each with the person it is for. */
+export function linksOf(
+  origin: string, id: string, draft: InvitationDraft, tokens: ReadonlyArray<{ email: string; token: string }>, overridden = false,
+): InvitationLink[] {
+  return tokens.map(({ email, token }) => ({
+    id, token, draft, overridden, url: invitationUrl(origin, token),
+    person: draft.people.find((p) => p.email === email) ?? { email, firstName: '', lastName: '' },
+  }))
+}
+
 const csvCell = (v: string) => (/[";\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
 
-/** One line per club, for a mail merge. The BOM is what makes Excel read UTF-8. */
+/** One line per person, for a mail merge. The BOM is what makes Excel read UTF-8. */
 export function invitationLinksCsv(links: readonly InvitationLink[]): string {
   const rows = [
-    ['club', 'n_fftt', 'n_agr', 'correspondant', 'emails', 'lien', 'remarque'],
-    ...links.map(({ draft: d, url, overridden }) => [
-      d.clubName, d.ffttNumber, d.agrNumber, d.correspondent, d.emails.join(', '), url,
+    ['club', 'n_fftt', 'n_agr', 'prenom', 'nom', 'email', 'lien', 'remarque'],
+    ...links.map(({ draft: d, person: p, url, overridden }) => [
+      d.clubName, d.ffttNumber, d.agrNumber, p.firstName, p.lastName, p.email, url,
       overridden ? 'A demandé à ne plus être contacté' : '',
     ]),
   ]

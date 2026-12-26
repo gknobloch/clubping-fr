@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { BrandMark } from '@/components/BrandMark'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
@@ -7,20 +7,26 @@ import {
   DECLINE_REASON_MAX, DECLINE_REASONS, INVITATION_REFUSAL_MESSAGES, isOpenInvitation,
 } from '@/lib/clubInvitations'
 import {
-  acceptInvitation, declineInvitation, openInvitation, requestInvitationCode, verifyInvitationCode,
+  acceptInvitation, declineInvitation, fetchInvitationLicences, openInvitation, requestInvitationCode, verifyInvitationCode,
   type OpenedInvitation,
 } from '@/lib/invitationsApi'
+import { fetchClubLicencesFromBrowser } from '@/lib/ffttPlayers'
+import { licencesOfName, mergeLicences, personLabel, type ListedLicence } from '@/lib/invitedPeople'
 
 /**
- * A club invited by a link (#852): the address, a code sent to it, a name —
- * and the club is theirs to administer, signed in.
+ * A club invited by a link (#852): a code sent to the person it is for, their
+ * name — and the club is theirs to administer, signed in.
  *
  * Public, like /rejoindre, but the other way round: the general admin wrote
- * first, so nothing waits on a decision here. What the page proves is that
- * whoever opened the link holds the address it was sent to; the link alone
- * shows the club's name and opens nothing.
+ * first, so nothing waits on a decision here. The link is one person's, so the
+ * page asks for neither their address nor what we already know of them; the
+ * code proves they are the one who opened it. The link alone shows the club's
+ * name and a masked address, and opens nothing.
  */
-type Step = 'loading' | 'closed' | 'email' | 'code' | 'confirm' | 'decline' | 'declined'
+type Step = 'loading' | 'closed' | 'start' | 'code' | 'confirm' | 'decline' | 'declined'
+
+/** The club's licensees, to find this person's licence among. */
+type Licences = ListedLicence[] | 'loading' | 'failed'
 
 export function InvitationPage() {
   const { token = '' } = useParams()
@@ -29,12 +35,14 @@ export function InvitationPage() {
   const [step, setStep] = useState<Step>('loading')
   const [invitation, setInvitation] = useState<OpenedInvitation | null>(null)
   const [closed, setClosed] = useState('')
-  const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [devCode, setDevCode] = useState('')
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
-  const [licence, setLicence] = useState('')
+  /** Null until it is typed or picked: the one found under their name shows meanwhile. */
+  const [licence, setLicence] = useState<string | null>(null)
+  const [licences, setLicences] = useState<Licences>([])
+  const [known, setKnown] = useState(false)
   const [reason, setReason] = useState('')
   const [otherReason, setOtherReason] = useState('')
   const [error, setError] = useState('')
@@ -46,7 +54,7 @@ export function InvitationPage() {
       .then((r) => {
         if (cancelled) return
         setInvitation(r)
-        if (isOpenInvitation(r.status) && !r.blocked) return setStep('email')
+        if (isOpenInvitation(r.status) && !r.blocked) return setStep('start')
         setClosed(r.blocked
           ? 'Nous devons d’abord mettre à jour la fiche de votre club. Répondez au message d’invitation : nous vous enverrons un nouveau lien.'
           : INVITATION_REFUSAL_MESSAGES[r.status as 'expired' | 'revoked' | 'accepted' | 'declined'])
@@ -75,27 +83,56 @@ export function InvitationPage() {
   }
 
   const sendCode = run(async () => {
-    const r = await requestInvitationCode(token, email.trim())
+    const r = await requestInvitationCode(token)
     setDevCode(r.devCode ?? '')
     setCode('')
     setStep('code')
   })
   const checkCode = run(async () => {
-    const r = await verifyInvitationCode(token, email.trim(), code.trim())
+    const r = await verifyInvitationCode(token, code.trim())
+    void readLicences()
+    setKnown(r.known)
     setFirstName((v) => v || r.firstName)
     setLastName((v) => v || r.lastName)
     setStep('confirm')
   })
+  // The FFTT's list is read from here: it blocks our server (#613). What a
+  // source does not give is missing from the proposal, never an error.
+  const readLicences = async () => {
+    setLicences('loading')
+    const fftt = invitation?.federations.find((f) => f.id === 'fftt')?.number
+    const [ours, theirs] = await Promise.all([
+      fetchInvitationLicences(token, code.trim()).catch(() => null),
+      fftt ? fetchClubLicencesFromBrowser(fftt) : [],
+    ])
+    const list = mergeLicences(ours?.licences ?? [], (theirs ?? []).map((l) => ({ number: l.licence, firstName: l.firstName, lastName: l.lastName })))
+    setLicences(list.length === 0 && (!ours || ours.unread || !theirs) ? 'failed' : list)
+  }
+  const matches = useMemo(
+    () => licencesOfName(Array.isArray(licences) ? licences : [], { firstName, lastName }), [licences, firstName, lastName])
+  // One licensee of that name is an answer to check; two are a question.
+  const foundLicence = matches.same.length === 1 ? matches.same[0].number : ''
+  const shownLicence = licence ?? foundLicence
+  const choices = matches.same.length > 1 ? matches.same : matches.close
+  const pick = (l: ListedLicence) => {
+    setLicence(l.number)
+    // The list's spelling, which is the one their record is found by — unless
+    // we already hold their name.
+    if (known) return
+    setFirstName(l.firstName)
+    setLastName(l.lastName)
+  }
+
   const accept = run(async () => {
     const session = await acceptInvitation({
-      token, email: email.trim(), code: code.trim(), firstName: firstName.trim(), lastName: lastName.trim(), licence: licence.trim(),
+      token, code: code.trim(), firstName: firstName.trim(), lastName: lastName.trim(), licence: shownLicence.trim(),
     })
     // Together: the session arriving first would unmount this page mid-step.
     navigate(invitation?.hasAdmin ? '/club' : '/premiers-pas', { replace: true })
     adoptSession(session)
   })
   const decline = run(async () => {
-    await declineInvitation({ token, email: email.trim(), reason: reason === OTHER ? otherReason.trim() : reason })
+    await declineInvitation({ token, reason: reason === OTHER ? otherReason.trim() : reason })
     setStep('declined')
   })
 
@@ -117,7 +154,7 @@ export function InvitationPage() {
         </div>
       )}
 
-      {invitation && (step === 'email' || step === 'code' || step === 'confirm') && (
+      {invitation && (step === 'start' || step === 'code' || step === 'confirm') && (
         <>
           <p className="font-display text-lg font-semibold text-slate-800">{club}</p>
           <p className="text-xs text-slate-500">
@@ -126,7 +163,7 @@ export function InvitationPage() {
         </>
       )}
 
-      {step === 'email' && (
+      {step === 'start' && (
         <form onSubmit={sendCode}>
           <p className="mt-3 text-sm text-slate-600">
             Club Ping réunit le calendrier, les disponibilités et les compositions de vos équipes. En
@@ -137,12 +174,10 @@ export function InvitationPage() {
               Ce club est déjà sur Club Ping et a un administrateur. Vous le deviendrez aussi, à ses côtés.
             </p>
           )}
-          <Field id="invitation-email" label="Votre adresse e-mail" hint="Celle à laquelle vous avez reçu l’invitation.">
-            <input
-              id="invitation-email" type="email" autoComplete="email" required value={email}
-              onChange={(e) => setEmail(e.target.value)} className={INPUT_CLASS}
-            />
-          </Field>
+          <p className="mt-3 text-sm text-slate-600">
+            Pour vérifier que c’est bien vous, nous envoyons un code à l’adresse qui a reçu l’invitation :{' '}
+            <span className="font-medium text-slate-800">{invitation?.email}</span>
+          </p>
           <Failure message={error} />
           <button type="submit" disabled={busy} className={SUBMIT_CLASS}>
             {busy ? 'Envoi…' : 'Recevoir un code'}
@@ -153,7 +188,7 @@ export function InvitationPage() {
       {step === 'code' && (
         <form onSubmit={checkCode}>
           <p className="mt-3 text-sm text-slate-600">
-            Un code à 6 chiffres vient d’être envoyé à <span className="font-medium text-slate-800">{email.trim()}</span>.
+            Un code à 6 chiffres vient d’être envoyé à <span className="font-medium text-slate-800">{invitation?.email}</span>.
           </p>
           {devCode && <p className="mt-2 text-xs text-slate-500">Code de test : {devCode}</p>}
           <Field id="invitation-code" label="Code reçu par e-mail">
@@ -167,8 +202,8 @@ export function InvitationPage() {
           <button type="submit" disabled={busy || code.length !== 6} className={SUBMIT_CLASS}>
             {busy ? 'Vérification…' : 'Continuer'}
           </button>
-          <button type="button" onClick={() => go('email')} className={LINK_CLASS}>
-            Changer d’adresse ou renvoyer un code
+          <button type="button" disabled={busy} onClick={() => void sendCode()} className={LINK_CLASS}>
+            Renvoyer un code
           </button>
         </form>
       )}
@@ -187,11 +222,29 @@ export function InvitationPage() {
           </div>
           <Field
             id="invitation-licence" label={`N° de licence ${licenceName} (facultatif)`}
-            hint="Si vous jouez dans ce club : vous serez reconnu à l’import des licenciés."
+            hint={licences === 'loading' ? 'Recherche dans la liste des licenciés du club…'
+              : foundLicence && shownLicence === foundLicence
+                ? 'Trouvé à votre nom dans la liste des licenciés du club. Corrigez-le si ce n’est pas le vôtre.'
+                : 'Si vous jouez dans ce club : vous serez reconnu à l’import des licenciés.'}
           >
-            <input id="invitation-licence" inputMode="numeric" value={licence}
+            <input id="invitation-licence" inputMode="numeric" value={shownLicence}
               onChange={(e) => setLicence(e.target.value)} className={INPUT_CLASS} />
           </Field>
+          {!shownLicence && choices.length > 0 && (
+            <div className="mt-2">
+              <p id="invitation-licences" className="text-xs text-slate-500">Êtes-vous dans la liste du club ?</p>
+              <ul aria-labelledby="invitation-licences" className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200">
+                {choices.map((l) => (
+                  <li key={l.number}>
+                    <button type="button" onClick={() => pick(l)} className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50">
+                      <span className="font-medium text-slate-800">{personLabel(l)}</span>
+                      <span className="text-slate-500">{l.number}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="mt-4 text-sm text-slate-600">
             Je confirme vouloir administrer <span className="font-medium text-slate-800">{club}</span> sur Club Ping.
           </p>
@@ -202,7 +255,7 @@ export function InvitationPage() {
         </form>
       )}
 
-      {(step === 'email' || step === 'code') && (
+      {(step === 'start' || step === 'code') && (
         <div className="mt-4 border-t border-slate-100 pt-3">
           <button type="button" onClick={() => go('decline')} className={LINK_CLASS}>
             Ne plus me contacter
@@ -213,8 +266,9 @@ export function InvitationPage() {
       {step === 'decline' && (
         <form onSubmit={decline}>
           <p className="text-sm text-slate-600">
-            {club} ne recevra plus de message de notre part. Si vous le souhaitez, dites-nous pourquoi :
-            c’est ce qui nous aide à améliorer Club Ping.
+            {club} ne recevra plus de message de notre part. Nous gardons pour cela le nom du club, votre
+            adresse et votre motif, et rien d’autre. Si vous le souhaitez, dites-nous pourquoi : c’est ce
+            qui nous aide à améliorer Club Ping.
           </p>
           <fieldset className="mt-3">
             <legend className="text-sm font-medium text-slate-700">Motif (facultatif)</legend>
@@ -235,7 +289,7 @@ export function InvitationPage() {
           <button type="submit" disabled={busy} className={SUBMIT_CLASS}>
             {busy ? 'Envoi…' : 'Confirmer : ne plus me contacter'}
           </button>
-          <button type="button" onClick={() => go('email')} className={`mt-2 w-full ${NEUTRAL_BUTTON_CLASS}`}>
+          <button type="button" onClick={() => go('start')} className={`mt-2 w-full ${NEUTRAL_BUTTON_CLASS}`}>
             Retour à l’invitation
           </button>
         </form>

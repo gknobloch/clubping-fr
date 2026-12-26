@@ -99,6 +99,7 @@ DELETE FROM auth_otp;
 
 -- Club invitations (#852): the real addresses of real correspondents, and who
 -- said no. A preview creates its own.
+DELETE FROM club_invitees;
 DELETE FROM club_invitations;
 
 -- Google/Apple subject ids — stable per-person identifiers from the provider.
