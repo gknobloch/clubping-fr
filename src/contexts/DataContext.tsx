@@ -97,7 +97,7 @@ import type { AgrSite } from '@/lib/agrSites'
 import type { AgrSheetRef } from '@/lib/agrGameSheet'
 import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
-import { withScore, type GameScore } from '@/lib/gameScore'
+import { gameScore, withScore, type GameScore } from '@/lib/gameScore'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
   type MemberGroupResult,
@@ -855,6 +855,12 @@ interface DataContextValue extends DataState {
   updateGame: (id: string, patch: Partial<Game>) => void
   /** Enter a match's result (#793), or clear it with `null`. Captain or club admin of either side. */
   setGameScore: (id: string, score: GameScore | null) => void
+  /**
+   * Fill the blank result of a game from the match sheet just opened
+   * (`sheetScoreFill`, #865). Never replaces one. Saved for everyone only with
+   * `save`; without it the score is on this screen alone, until a refresh.
+   */
+  fillGameScore: (id: string, score: GameScore, save: boolean) => void
   addGame: (data: Omit<Game, 'id'>) => Game
   gameAvailabilities: GameAvailability[]
   setGameAvailability: (
@@ -2913,6 +2919,20 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     }
   }, [persist])
 
+  const fillGameScore = useCallback((id: string, score: GameScore, save: boolean) => {
+    setGames((prev) => prev.map((g) => (g.id === id && !gameScore(g) ? withScore(g, score) : g)))
+    if (!persist || !save) return
+    void api(`/games/${id}/score`, {
+      method: 'POST',
+      body: JSON.stringify({ homeScore: score.home, awayScore: score.away, onlyIfEmpty: true }),
+    }).then(async (res) => {
+      // Somebody entered a result since this page loaded: theirs stands.
+      if (res?.status !== 409) return
+      const held = gameScore(await res.json())
+      if (held) setGames((prev) => prev.map((g) => (g.id === id ? withScore(g, held) : g)))
+    }).catch(console.error)
+  }, [persist])
+
   const addGame = useCallback((data: Omit<Game, 'id'>) => {
     const id = gameIdFor(data.matchDayId, data.homeTeamId, data.awayTeamId)
     const game: Game = { ...data, id }
@@ -3141,6 +3161,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       addMatchDay,
       updateGame,
       setGameScore,
+      fillGameScore,
       addGame,
       gameAvailabilities,
       setGameAvailability,
@@ -3172,7 +3193,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       moveDivisionUp, moveDivisionDown,
       users, updatePlayer, addPlayer, addClubAdmin, removeClubAdmin,
       setPlayerPhasePoints, setAvatar, removeAvatar,
-      updateMatchDay, addMatchDay, updateGame, setGameScore, addGame,
+      updateMatchDay, addMatchDay, updateGame, setGameScore, fillGameScore, addGame,
       gameAvailabilities, setGameAvailability, clearGameAvailability,
       gameSelections, getGameSelectionPlayerIds, setGameSelection, setGameSelectionBatch,
     ]

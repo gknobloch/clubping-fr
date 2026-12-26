@@ -84,77 +84,12 @@ describe('TeamDetailPage — club logo in the identity banner (#386)', () => {
   })
 })
 
-describe('TeamDetailPage — game times in the match list (#424)', () => {
-  // The receiving club's time, never the viewing team's (#287).
-  function renderWithGames(games: typeof mockGames) {
-    return render(
-      <MemoryRouter initialEntries={[`/equipes/${TEAM_ID}`]}>
-        <DataProvider initialData={{ ...baseTestData(), games }}>
-          <Routes>
-            <Route path="/equipes/:id" element={<TeamDetailPage />} />
-          </Routes>
-        </DataProvider>
-      </MemoryRouter>,
-    )
-  }
-
-  it("shows the game's own time beside its date", () => {
-    renderWithGames(mockGames)
-
-    // g1-8: team-1 at home, with a time of its own (9h30).
-    expect(screen.getByText('9h30')).toBeInTheDocument()
-  })
-
-  it("falls back to the home team's default time when the game has none", () => {
-    // team-1 receives, plays Saturdays at 16h00, and this fixture carries no time.
-    const games = mockGames.map((g) =>
-      g.id === 'g1-1' ? { ...g, homeTeamId: 'team-1', awayTeamId: 'opp-etival-1' } : g,
-    )
-    renderWithGames(games)
-
-    expect(screen.getByText('16h00')).toBeInTheDocument()
-  })
-
-  it('shows no time for an away game at an opponent whose playing day is unknown', () => {
-    renderWithGames(mockGames)
-
-    // g1-1..g1-7 are away at auto-created opponents (no default day/time), so
-    // only the journée's nominal date is shown — no invented slot.
-    expect(screen.queryByText('16h00')).not.toBeInTheDocument()
-  })
-})
-
-describe('TeamDetailPage — unconfirmed dates (#429)', () => {
-  function renderWithGames(games: typeof mockGames) {
-    return render(
-      <MemoryRouter initialEntries={[`/equipes/${TEAM_ID}`]}>
-        <DataProvider initialData={{ ...baseTestData(), games }}>
-          <Routes>
-            <Route path="/equipes/:id" element={<TeamDetailPage />} />
-          </Routes>
-        </DataProvider>
-      </MemoryRouter>,
-    )
-  }
-
-  it("marks a date the receiving club's playing day has not confirmed", () => {
-    // g1-1..g1-7 are away at clubs the import created: the FFTT's nominal
-    // week-end date is a guess, and the Journées matrix has said so since #287
-    // while this list printed it as fact.
-    renderWithGames(mockGames)
-
-    expect(screen.getAllByText('Date à confirmer,', { exact: false }).length).toBeGreaterThan(0)
-  })
-
-  it('leaves a confirmed date unmarked', () => {
-    renderWithGames(mockGames)
-
-    // One "Détails du match" button per fixture row.
-    const rows = screen.getAllByRole('button', { name: 'Détails du match' })
-    const marked = screen.getAllByText('Date à confirmer,', { exact: false })
-    // Every fixture is marked but one: g1-8, team-1 at home with a date and a
-    // time of its own. The rest are away at clubs the import created.
-    expect(marked).toHaveLength(rows.length - 1)
+describe('TeamDetailPage — no second list of matches (#865)', () => {
+  it('opens a match from the planning, and dates them in the poule’s rencontres', () => {
+    renderTeam()
+    expect(screen.queryByRole('heading', { name: 'Matchs' })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Journée 1,/ })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Rencontres de la poule' })).toBeInTheDocument()
   })
 })
 

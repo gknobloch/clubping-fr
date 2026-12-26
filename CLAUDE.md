@@ -309,6 +309,17 @@ invisible dans le diff comme dans la revue.
   vérifie, c'est ce que l'écran *fait* d'un balayage, pas comment RN le
   détecte.
 
+### Modifier le match depuis l'app (#861)
+- **La date et l'heure seulement**, sur l'écran du match (`GameSlotSheet`) ;
+  l'adversaire, qui reçoit et la création restent sur le web.
+- `mayMoveGame` (`src/lib/teamAuthority.ts`) est la règle, web et app :
+  administrateur général, ou administrateur du club **recevant**. À
+  l'extérieur, un administrateur de club lit pourquoi (`AWAY_SLOT_NOTE`).
+- **Le calendrier ne sort pas de la saison** (`seasonBounds`), et un match
+  enregistré hors de la sienne s'ouvre sur la bonne année, en le disant (#859).
+- **Attendu, pas optimiste** (`moveGame`), et refusé hors connexion. Une date
+  sans heure n'est pas acceptée là où elle resterait « à confirmer » (#287).
+
 ### Partager un match (#747)
 - **Le lien est `/match/<id>?equipe=<équipe>`**, pas `/journees/<id>` : l'ouvrir
   pose la question « sous quel profil ? », et passer d'un match à l'autre dans
@@ -721,6 +732,44 @@ invisible dans le diff comme dans la revue.
   mesurée par `onLayout` et non lue sur la fenêtre), l'app les ajoute entre J
   et Parties, l'ordre du web : un téléphone couché, la fiche d'une tablette
   à côté de la liste des équipes.
+
+### Rencontres de la poule (#865)
+- **Toutes les rencontres d'une poule, une journée à la fois**, celles des
+  autres clubs comprises, sous le classement de la fiche équipe (`PoolRounds`,
+  web et app). `poolRounds` (`src/lib/poolRounds.ts`, sans DOM) est la seule
+  dérivation ; la section s'ouvre sur la journée active, comme Journées.
+- **Une rencontre jouée se déplie sur sa feuille**, lue à la demande à la
+  source de la poule (`fetchPlayedGameFrom`, #807, #848) : les joueurs, puis
+  chaque partie et son vainqueur (`PlayedGame.parties`, dans notre ordre,
+  recevant d'abord). Sans source — l'AGR du Bas-Rhin —, la liste seule.
+- **Qui a battu qui** : `PartiesList` (`PlayedLineup.tsx`, web et app) est la
+  même liste ici et dans « Qui a joué » du match ; le vainqueur est coché en
+  plus d'être en gras, le gras seul passant inaperçu.
+- **Chaque rencontre porte sa date**, jouée ou non (`poolGameWhen`) : l'en-tête
+  de la journée n'en donne que l'étendue, chaque club recevant à son jour.
+  Rien d'autre sur la ligne : pas de « résultat à venir », l'absence de score
+  le dit. Un
+  jour inconnu se dit « semaine du … », jamais comme une date (#287).
+- **Ouvrir une feuille apporte le score qui manquait**, ici comme dans « Qui a
+  joué » : la feuille affichait « Recevant · 8 » sous une rencontre sans
+  résultat. `sheetScoreFill` (`poolResults.ts`) est la règle, celle de l'import
+  (#804) : un blanc se remplit, un résultat ne se remplace jamais, un score hors
+  total n'est pas écrit. **Enregistré pour tous si le membre peut importer**
+  (`mayImportPoolResults`) ; pour les autres, sur leur écran seulement
+  (`fillGameScore`, `save`). Personne n'ayant rien demandé, l'API ne remplit
+  qu'un blanc elle aussi (`onlyIfEmpty`, dans l'`UPDATE`) : un score saisi
+  entre-temps reste, et revient (409) s'afficher. Pas de bouton « importer » :
+  savoir si le résultat est publié demande déjà la feuille. La composition,
+  elle, ne se reprend toujours que sur demande.
+- **Plus de liste « Matchs » au bas de la fiche équipe du web** : une journée
+  du planning ouvre le match, et la poule les date. L'app garde « Tous les
+  matchs », un écran à lui.
+- **Lecture seule, pour tout membre** : une composition se reprend d'après sa
+  feuille sur l'écran du match, jamais ici.
+- **C'est le calendrier en base** : importé pour une seule équipe (#287), il
+  n'a pas les autres rencontres. La journée dit combien il en manque (la
+  moitié des équipes de la poule, moins celles qu'on a) plutôt que de se lire
+  comme complète ; l'import des résultats ajoute celles qui sont jouées (#840).
 
 ### Planning de la phase (#623)
 - **La matrice des Journées lit trois journées pour toutes les équipes ; ceci
@@ -1414,8 +1463,8 @@ invisible dans le diff comme dans la revue.
   d'équipe** (#718), sous le titre de la poule, entre « Calendrier » et
   « Tous les matchs de cette équipe » : sur l'écran de chaque match, elle
   disait la même chose d'un match à l'autre, entre l'en-tête et les
-  disponibilités. Sur le web, sur la fiche d'équipe aussi, avant « Matchs » :
-  celle de la poule de la phase affichée.
+  disponibilités. Sur le web, sur la fiche d'équipe aussi, avant le
+  classement : celle de la poule de la phase affichée.
 - **La revue décide, l'API vérifie** (`POST /federation-schedules/import`) :
   phase et compétition de la fédération, joueurs par rencontre (3 en
   Division 2), et chaque nom rattaché à un club existant ou créé nu

@@ -24,3 +24,10 @@ export function dateInSeason(date: string, seasonId: string | null | undefined):
   const d = new Date(`${fitted}T00:00:00Z`)
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === fitted ? fitted : date
 }
+
+/** First and last day of season `seasonId`, or null when it cannot be read. */
+export function seasonBounds(seasonId: string | null | undefined): { start: string; end: string } | null {
+  if (!/^\d{1,2}$/.test(seasonId ?? '')) return null
+  const endYear = 2000 + Number(seasonId)
+  return { start: `${endYear - 1}-07-01`, end: `${endYear}-06-30` }
+}

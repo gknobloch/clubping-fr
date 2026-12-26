@@ -4,6 +4,7 @@ export const colors = {
   accentSoft: '#fff5f5', // red-tinted badge/surface background
   accentSoftBorder: '#fecaca', // red-tinted border (red-200)
   success: '#22c55e',    // green-500
+  successText: '#15803d', // green-700: `success` is a fill, too pale to read
   warning: '#f59e0b',    // amber-500
   // amber-700. `warning` is a fill (badges, dots); as 12px text on white it
   // sits near 2:1 contrast, so anything readable uses this instead.

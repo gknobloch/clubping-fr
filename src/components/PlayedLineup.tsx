@@ -4,10 +4,10 @@ import { useAppData } from '@/contexts/DataContext'
 import { BASE_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { DownloadIcon } from '@/components/icons'
 import {
-  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
+  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedPartie, type PlayedSide, type SheetPlayerMatch,
 } from '@/lib/ffttGameSheet'
 import {
-  playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking,
+  playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking, sheetScoreFill,
 } from '@/lib/poolResults'
 import { mayManageTeam } from '@/lib/teamAuthority'
 import { todayIso } from '@/lib/weeks'
@@ -29,6 +29,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   const { user } = useAuth()
   const {
     divisions, competitions, matchDays, groups, players, gameSelections, setGameSelection, fetchPlayedGame,
+    teams, fillGameScore,
   } = useAppData()
   const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
   const [updated, setUpdated] = useState(false)
@@ -37,9 +38,16 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   // A civil date against a civil date (#561).
   if (!where || date > todayIso()) return null
 
+  // A sheet read for a game with no result brings its score along (#865).
+  const fill = (fetched: PlayedGameFetch) => {
+    const found = sheetScoreFill(game, fetched, user, { matchDays, groups, divisions, competitions, teams })
+    if (found) fillGameScore(game.id, found.score, found.save)
+  }
   const open = async () => {
     setFetch('loading')
-    setFetch(await fetchPlayedGame(game, where))
+    const fetched = await fetchPlayedGame(game, where)
+    setFetch(fetched)
+    fill(fetched)
   }
 
   const selection = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)?.playerIds ?? []
@@ -120,6 +128,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
                 </>
               )}
             </div>
+            <PartiesList parties={fetch.played.parties} />
           </>
         )
       })()}
@@ -127,7 +136,8 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   )
 }
 
-function SheetSideList({ side, label, matches }: {
+/** One side of a match sheet. Also the poule's rencontres' (#865, PoolRounds). */
+export function SheetSideList({ side, label, matches }: {
   side: PlayedSide
   label: string
   /** For the team on screen: each player as a club member, or a question. */
@@ -154,6 +164,45 @@ function SheetSideList({ side, label, matches }: {
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+/**
+ * Who won against whom: each game of the sheet, home side first, the winner
+ * ticked as well as bold — weight alone is easy to miss. The two names meet
+ * in the middle, the tick outside, so a pairing reads at any width. Also the
+ * poule's rencontres' (#865, PoolRounds). Nothing when the sheet prints no
+ * game.
+ */
+export function PartiesList({ parties }: { parties: PlayedPartie[] }) {
+  if (parties.length === 0) return null
+  return (
+    <div className="mt-3">
+      <h4 className="text-center text-xs font-semibold text-slate-500">Parties</h4>
+      <ol aria-label="Parties" className="mx-auto mt-1 max-w-xl divide-y divide-slate-100 text-xs">
+        {parties.map((p, i) => (
+          <li key={i} className="grid grid-cols-2 gap-6 py-1.5">
+            {(['home', 'away'] as const).map((side) => {
+              const won = p.winner === side
+              return (
+                <span
+                  key={side}
+                  className={`flex min-w-0 items-baseline gap-1.5 ${side === 'home' ? 'flex-row-reverse text-right' : ''} ${won ? 'font-semibold text-slate-900' : 'text-slate-500'}`}
+                >
+                  <span className="min-w-0 break-words">{p[side].join(' / ') || '—'}</span>
+                  {won && (
+                    <>
+                      <span className="sr-only"> (gagné)</span>
+                      <span aria-hidden="true" className="shrink-0 text-emerald-700">✓</span>
+                    </>
+                  )}
+                </span>
+              )
+            })}
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }

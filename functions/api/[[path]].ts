@@ -7486,17 +7486,21 @@ app.patch('/games/:id', async (c) => {
 /**
  * Enter or clear a match's result: `{ homeScore, awayScore }`, or both `null`
  * to clear it; `forfeit` names the side that did not play it (#858), whose
- * score is 0. An app that does not send it says a result that was played. A captain or club admin of either side may (`mayEnterScore`),
- * which is not the rule of PATCH /games/:id — moving a fixture is the club's
+ * score is 0. An app that does not send it says a result that was played. A
+ * captain or club admin of either side may (`mayEnterScore`), which is not the rule of PATCH /games/:id — moving a fixture is the club's
  * business, but the captain is the one at the table when the score is known.
  * Where a poule's results are published — every FFTT poule, the AGR's
  * (#831, #858) — so may whoever runs another team of it (#806): its
  * standings are computed from every fixture's score, imported by a captain of
  * the poule (`mayEnterPoolScore`, `publishesPoolResults`).
+ *
+ * `onlyIfEmpty` is a match sheet's score, saved as the sheet is opened (#865):
+ * nobody was asked, so it only fills a blank. A result entered since that
+ * screen loaded stays, and comes back with a 409 for the screen to show.
  */
 app.post('/games/:id/score', async (c) => {
   const id = c.req.param('id')
-  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown; forfeit?: unknown }>().catch(() => null)
+  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown; forfeit?: unknown; onlyIfEmpty?: unknown }>().catch(() => null)
   const clearing = b?.homeScore === null && b?.awayScore === null
   if (!b || (!clearing && !(isScoreValue(b.homeScore) && isScoreValue(b.awayScore)))) {
     return c.json({ error: 'invalid_params' }, 400)
@@ -7538,6 +7542,21 @@ app.post('/games/:id/score', async (c) => {
     if (!scoreFitsTotal({ home: b.homeScore as number, away: b.awayScore as number }, total)) {
       return c.json({ error: 'score_total', total }, 400)
     }
+  }
+  if (b.onlyIfEmpty === true && !clearing) {
+    // The condition is in the UPDATE, so two of them cannot both land.
+    await c.env.DB.prepare(
+      'UPDATE games SET home_score = ?, away_score = ?, forfeit = ? WHERE id = ? AND home_score IS NULL AND away_score IS NULL',
+    ).bind(b.homeScore, b.awayScore, forfeit, id).run()
+    const held = await c.env.DB.prepare('SELECT home_score, away_score, forfeit FROM games WHERE id = ?')
+      .bind(id).first<{ home_score: number | null; away_score: number | null; forfeit: string | null }>()
+    if (held && (held.home_score !== b.homeScore || held.away_score !== b.awayScore)) {
+      return c.json({
+        error: 'has_score', homeScore: held.home_score, awayScore: held.away_score,
+        ...(held.forfeit ? { forfeit: held.forfeit } : {}),
+      }, 409)
+    }
+    return c.json({ ok: true })
   }
   await c.env.DB.prepare('UPDATE games SET home_score = ?, away_score = ?, forfeit = ? WHERE id = ?')
     .bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, forfeit, id).run()
