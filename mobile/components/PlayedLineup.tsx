@@ -158,8 +158,10 @@ export function SideList({ side, label, matches, testID }: {
 
 /**
  * Who won against whom: each game of the sheet, home side first, the winner
- * ticked as well as bold — weight alone is easy to miss. Also the poule's
- * rencontres' (#865, PoolRounds). Nothing when the sheet prints no game.
+ * ticked as well as bold — weight alone is easy to miss. The two names meet
+ * in the middle, the tick outside, so a pairing reads at any width. Also the
+ * poule's rencontres' (#865, PoolRounds). Nothing when the sheet prints no
+ * game.
  */
 export function PartiesList({ parties, testID }: { parties: PlayedPartie[]; testID: string }) {
   if (parties.length === 0) return null
@@ -178,13 +180,13 @@ export function PartiesList({ parties, testID }: { parties: PlayedPartie[]; test
             accessible
             accessibilityLabel={`${home} contre ${away}${winner ? `, gagné par ${winner}` : ''}`}
           >
-            <View style={styles.partieSide}>
-              <Text style={[styles.partieName, p.winner === 'home' && styles.partieWon]}>{home}</Text>
+            <View style={[styles.partieSide, styles.partieHome]}>
               {p.winner === 'home' ? tick : null}
+              <Text style={[styles.partieName, styles.partieHomeName, p.winner === 'home' && styles.partieWon]}>{home}</Text>
             </View>
-            <View style={[styles.partieSide, styles.partieAway]}>
+            <View style={styles.partieSide}>
+              <Text style={[styles.partieName, p.winner === 'away' && styles.partieWon]}>{away}</Text>
               {p.winner === 'away' ? tick : null}
-              <Text style={[styles.partieName, styles.partieAwayName, p.winner === 'away' && styles.partieWon]}>{away}</Text>
             </View>
           </View>
         )
@@ -194,12 +196,12 @@ export function PartiesList({ parties, testID }: { parties: PlayedPartie[]; test
 }
 
 const styles = StyleSheet.create({
-  partiesTitle: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.textSecondary, marginBottom: 2 },
-  partie: { flexDirection: 'row', gap: 12, paddingVertical: 4 },
+  partiesTitle: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.textSecondary, marginBottom: 2, textAlign: 'center' },
+  partie: { flexDirection: 'row', gap: 20, paddingVertical: 4 },
   partieSide: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  partieAway: { justifyContent: 'flex-end' },
+  partieHome: { justifyContent: 'flex-end' },
   partieName: { flexShrink: 1, fontSize: 12, color: colors.textSecondary },
-  partieAwayName: { textAlign: 'right' },
+  partieHomeName: { textAlign: 'right' },
   partieWon: { fontFamily: fonts.semiBold, color: colors.textPrimary },
   card: {
     backgroundColor: colors.card, borderRadius: 12,

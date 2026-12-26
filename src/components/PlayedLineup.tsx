@@ -162,23 +162,25 @@ export function SheetSideList({ side, label, matches }: {
 
 /**
  * Who won against whom: each game of the sheet, home side first, the winner
- * ticked as well as bold — weight alone is easy to miss. Also the poule's
- * rencontres' (#865, PoolRounds). Nothing when the sheet prints no game.
+ * ticked as well as bold — weight alone is easy to miss. The two names meet
+ * in the middle, the tick outside, so a pairing reads at any width. Also the
+ * poule's rencontres' (#865, PoolRounds). Nothing when the sheet prints no
+ * game.
  */
 export function PartiesList({ parties }: { parties: PlayedPartie[] }) {
   if (parties.length === 0) return null
   return (
     <div className="mt-3">
-      <h4 className="text-xs font-semibold text-slate-500">Parties</h4>
-      <ol aria-label="Parties" className="mt-1 max-w-xl divide-y divide-slate-100 text-xs">
+      <h4 className="text-center text-xs font-semibold text-slate-500">Parties</h4>
+      <ol aria-label="Parties" className="mx-auto mt-1 max-w-xl divide-y divide-slate-100 text-xs">
         {parties.map((p, i) => (
-          <li key={i} className="grid grid-cols-2 gap-3 py-1.5">
+          <li key={i} className="grid grid-cols-2 gap-6 py-1.5">
             {(['home', 'away'] as const).map((side) => {
               const won = p.winner === side
               return (
                 <span
                   key={side}
-                  className={`flex min-w-0 items-baseline gap-1.5 ${side === 'away' ? 'flex-row-reverse text-right' : ''} ${won ? 'font-semibold text-slate-900' : 'text-slate-500'}`}
+                  className={`flex min-w-0 items-baseline gap-1.5 ${side === 'home' ? 'flex-row-reverse text-right' : ''} ${won ? 'font-semibold text-slate-900' : 'text-slate-500'}`}
                 >
                   <span className="min-w-0 break-words">{p[side].join(' / ') || '—'}</span>
                   {won && (
