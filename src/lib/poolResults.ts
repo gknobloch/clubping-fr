@@ -23,6 +23,7 @@ import {
 import { formatRanking } from './ranking'
 import { AGR_FEDERATION_ID } from './federations'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
+import { isScoreLocked } from './importedResults'
 import { formatScore, gameScore, gameScoreTotal, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
 
 /** Who publishes a poule's results. */
@@ -264,6 +265,24 @@ export function sheetScoreFill(
   return { score, save: mayImportPoolResults(viewer, data.groups.find((g) => g.id === groupId), data) }
 }
 
+/**
+ * A sheet's score against the different one already entered (#866): both, for
+ * the screen to warn and offer the sheet's — or null when they agree, either
+ * is missing, or the division's total cannot hold the sheet's (#801).
+ */
+export function sheetScoreConflict(
+  game: Pick<Game, 'matchDayId' | 'homeScore' | 'awayScore'>,
+  fetch: PlayedGameFetch,
+  data: Parameters<typeof gameScoreTotal>[1],
+): { stored: GameScore; sheet: GameScore } | null {
+  const stored = gameScore(game)
+  if (fetch.state !== 'found' || !stored) return null
+  const { home: { score: home }, away: { score: away } } = fetch.played
+  if (home === null || away === null || (home === stored.home && away === stored.away)) return null
+  const sheet = { home, away }
+  return scoreFitsTotal(sheet, gameScoreTotal(game, data)) ? { stored, sheet } : null
+}
+
 // ---------------------------------------------------------------------------
 // What an import would do
 // ---------------------------------------------------------------------------
@@ -314,6 +333,16 @@ export function missingGameLines(
     const total = scoreTotalFor(data.divisions.find((d) => d.id === group?.divisionId)?.playersPerGame)
     return { missing: m, ...placeMissingGame(m, data.matchDays), score: scoreFitsTotal(m.score, total) ? m.score : null }
   })
+}
+
+/**
+ * The results typed by hand that the source confirms (#866): an import writes
+ * them again as they are, which marks them imported — no longer typed over.
+ */
+export function resultsToConfirm<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'scoreImported'>>(
+  lines: PoolResultLine<G>[],
+): PoolResultLine<G>[] {
+  return lines.filter((l) => l.status === 'same' && !isScoreLocked(l.game))
 }
 
 export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>>(
@@ -368,7 +397,7 @@ export function fetchScoreLabel(source: ResultsSource): string {
 export function resultsFetchMessage(fetch: ResultsFetch, total: number | null, source: ResultsSource): string {
   const who = RESULTS_SOURCE_ARTICLE[source]
   switch (fetch.state) {
-    case 'found': return `Score publié par ${who} : ${formatScore(fetch.score)}. Vérifiez puis enregistrez.`
+    case 'found': return `Score publié par ${who} : ${formatScore(fetch.score)}. Une fois enregistré, il ne se modifiera plus à la main.`
     case 'misfit':
       return `${resultsSourceSubject(source)} publie ${formatScore(fetch.score)}, qui ne fait pas les ${total} parties de la division `
         + '(un forfait ?) : à saisir à la main.'

@@ -139,10 +139,15 @@ export function otherSideScore(value: number | null, total: number | null): numb
   return value !== null && total !== null && value <= total ? total - value : null
 }
 
-/** `game` with `score` as its result — or with none, for `null`. */
-export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore'>>(game: G, score: GameScore | null): G {
+/** `game` with `score` as its result — or with none, for `null`; `imported` when it is the federation's (#866). */
+export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'scoreImported'>>(
+  game: G, score: GameScore | null, imported = false,
+): G {
   const next = { ...game }
   delete next.homeScore
   delete next.awayScore
-  return score ? { ...next, homeScore: score.home, awayScore: score.away } : next
+  delete next.scoreImported
+  return score
+    ? { ...next, homeScore: score.home, awayScore: score.away, ...(imported ? { scoreImported: true } : {}) }
+    : next
 }

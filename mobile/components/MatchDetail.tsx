@@ -8,6 +8,7 @@ import {
   getTeamName,
 } from '@/utils/roles'
 import { AWAY_SLOT_NOTE, answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@shared/lib/teamAuthority'
+import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@shared/lib/importedResults'
 import { declinedPicks, declinedPicksWarning } from '@shared/lib/declinedPicks'
 import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
@@ -212,6 +213,8 @@ export function MatchDetail({
   )
 
   const canManage = !!(user && mayManageTeam(user, team))
+  // Corrected by hand until the published sheet is imported (#866).
+  const lineupLocked = isLineupLocked(gameSelections, game.id, team.id)
   const canMove = !!(user && mayMoveGame(user, homeTeam))
   // The club admin reading an away match is the one who expects to move it.
   const awaySlotNote = !canMove && user?.role === 'club_admin' && user.clubId === team.clubId
@@ -387,8 +390,12 @@ export function MatchDetail({
           sheet read for one match does not follow a swipe to the next. */}
       <PlayedLineup key={`played-${game.id}`} game={game} team={team} date={thisGameDate} />
 
-      {/* Compose (captain / club-admin) */}
-      {canManage && !gameDatePast && (
+      {/* Compose (captain / club-admin) — a played match included: who played
+          is what the line-up has to say, until its sheet is imported (#866). */}
+      {canManage && lineupLocked && (
+        <Text testID="lineup-locked" style={styles.note}>{LINEUP_LOCKED_NOTE}</Text>
+      )}
+      {canManage && !lineupLocked && (
         <TouchableOpacity testID="match-compose" style={styles.compose} onPress={() => setShowCompose(true)}>
           <View style={styles.composeLeft}>
             <Ionicons name="people-outline" size={16} color={colors.textSecondary} />
@@ -482,7 +489,7 @@ export function MatchDetail({
         </ScrollView>
       </View>
 
-      {showCompose && (
+      {showCompose && !lineupLocked && (
         <CaptainSelectionSheet
           team={team}
           teamPlayers={roster}

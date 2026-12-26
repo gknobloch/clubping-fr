@@ -15,8 +15,9 @@ import {
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
+import { SCORE_LOCKED_NOTE, isScoreLocked, typedScoreWarning } from '@shared/lib/importedResults'
 import {
-  fetchGameScore, fetchPoolResults, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch,
+  RESULTS_SOURCE_ARTICLE, fetchGameScore, fetchPoolResults, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch,
 } from '@shared/lib/poolResults'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import type { Game } from '@shared/types'
@@ -125,7 +126,9 @@ export function GameResult({ game, teamId, date, large = false }: {
   const score = gameScore(game)
   const side = game.homeTeamId === teamId ? 'home' : 'away'
   const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
-  const canEdit = !!user && mayEnterScore(user, fixture)
+  const runs = !!user && mayEnterScore(user, fixture)
+  // An imported result is the federation's: only another import changes it (#866).
+  const canEdit = runs && !isScoreLocked(game)
   // Civil dates on both sides (#561).
   const played = date <= todayIso()
 
@@ -139,6 +142,7 @@ export function GameResult({ game, teamId, date, large = false }: {
     return (
       <>
         <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering(true) : undefined} />
+        {large && runs && !canEdit ? <Text style={styles.locked} testID="score-locked">{SCORE_LOCKED_NOTE}</Text> : null}
         {sheet}
       </>
     )
@@ -185,6 +189,7 @@ export function GameScoreSheet({ game, teamId, onClose }: {
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
   const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
   const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
+  const [warning, setWarning] = useState<string | null>(null)
   const [home, setHome] = useState(score ? String(score.home) : '')
   const [away, setAway] = useState(score ? String(score.away) : '')
   // Typed `null | TextInput`: the source tests split files on the JSX tag.
@@ -229,10 +234,14 @@ export function GameScoreSheet({ game, teamId, onClose }: {
   const fetchPublished = async () => {
     if (!published) return
     setFetched({ state: 'loading' })
+    setWarning(null)
     setRefused(false)
     const result = await fetchGameScore(game, published.groupId, total, (ids) =>
       fetchPoolResults(ids, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS))
     if (result.state === 'found') {
+      // What was entered by hand, before the fields take the published score (#866).
+      const typed = h !== null && a !== null ? { home: h, away: a } : score
+      setWarning(typedScoreWarning(typed, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
@@ -252,7 +261,9 @@ export function GameScoreSheet({ game, teamId, onClose }: {
       setRefused(true)
       return
     }
-    void setGameScore(game.id, pair)
+    // Saved as published, it is imported (#866); changed since, it is typed.
+    const imported = fetched.state === 'found' && fetched.score.home === pair.home && fetched.score.away === pair.away
+    void setGameScore(game.id, pair, imported)
     onClose()
   }
 
@@ -325,6 +336,12 @@ export function GameScoreSheet({ game, teamId, onClose }: {
               {fetched.state === 'loading' ? 'Recherche du résultat…' : fetchScoreLabel(published.source)}
             </Text>
           </TouchableOpacity>
+          {warning ? (
+            <View style={styles.warning} accessibilityRole="alert" testID="score-differs">
+              <Ionicons name="warning-outline" size={18} color={colors.warningText} />
+              <Text style={styles.warningTxt}>{warning}</Text>
+            </View>
+          ) : null}
           {fetched.state !== 'idle' && fetched.state !== 'loading' ? (
             <Text style={styles.ffttStatus} testID="score-fftt-status">{resultsFetchMessage(fetched, total, published.source)}</Text>
           ) : null}
@@ -377,6 +394,12 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   pencil: { padding: 12 },
+  locked: { fontSize: 12, color: colors.textSecondary, marginTop: 6 },
+  warning: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: '#FEF3C7', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, marginBottom: 6,
+  },
+  warningTxt: { flex: 1, fontSize: 14, color: colors.warningText },
   pending: { fontSize: 13, fontStyle: 'italic', color: colors.textSecondary },
   enter: {
     flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start',

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   fetchGameScore, fetchPlayedGameFrom, fetchPoolResults, fetchScoreLabel, mayImportPoolResults, playedGameMessage,
   playedSheetLabel, poolResultLines, resultsFetchMessage, resultsGroupOf, resultsSourceOf, sheetLicenceFederation,
-  sheetPlayerRanking, sheetScoreFill,
+  sheetPlayerRanking, sheetScoreConflict, sheetScoreFill, resultsToConfirm,
 } from './poolResults'
 import { publishesPoolResults } from './gameScore'
 
@@ -140,7 +140,7 @@ describe('« Récupérer depuis… »', () => {
     expect(resultsFetchMessage({ state: 'none' }, 14, 'agr')).toBe("L'AGR n'a pas encore publié ce résultat.")
     expect(resultsFetchMessage({ state: 'unreachable' }, 14, 'fftt')).toMatch(/^La FFTT ne répond pas/)
     expect(resultsFetchMessage({ state: 'found', score: { home: 8, away: 6 } }, 14, 'agr'))
-      .toBe("Score publié par l'AGR : 8 – 6. Vérifiez puis enregistrez.")
+      .toBe("Score publié par l'AGR : 8 – 6. Une fois enregistré, il ne se modifiera plus à la main.")
   })
 })
 
@@ -172,5 +172,36 @@ describe('« Qui a joué » at either source (#848)', () => {
       .toEqual({ state: 'unreachable' })
     expect(fetchers.agrSheet).toHaveBeenCalledWith(null)
     expect(fetchers.fftt).not.toHaveBeenCalled()
+  })
+})
+
+describe('what an import finds entered by hand (#866)', () => {
+  const data = {
+    matchDays: [{ id: 'md', groupId: 'g' }],
+    groups: [{ id: 'g', divisionId: 'd' }],
+    divisions: [{ id: 'd', playersPerGame: 4 }],
+  }
+  const sheetAt = (home: number | null, away: number | null) =>
+    ({ state: 'found', played: { home: { score: home }, away: { score: away } } }) as never
+  const typed = { matchDayId: 'md', homeScore: 8, awayScore: 6 }
+
+  it('gives both scores when the sheet contradicts ours', () => {
+    expect(sheetScoreConflict(typed, sheetAt(9, 5), data as never))
+      .toEqual({ stored: { home: 8, away: 6 }, sheet: { home: 9, away: 5 } })
+  })
+
+  it('says nothing when they agree, when one is missing, or for a score off the total', () => {
+    expect(sheetScoreConflict(typed, sheetAt(8, 6), data as never)).toBeNull()
+    expect(sheetScoreConflict({ matchDayId: 'md' }, sheetAt(9, 5), data as never)).toBeNull()
+    expect(sheetScoreConflict(typed, sheetAt(null, null), data as never)).toBeNull()
+    expect(sheetScoreConflict(typed, sheetAt(14, 5), data as never)).toBeNull()
+    expect(sheetScoreConflict(typed, { state: 'not_played' }, data as never)).toBeNull()
+  })
+
+  it('confirms the results typed right, once', () => {
+    const line = (id: string, status: string, scoreImported?: boolean) =>
+      ({ status, game: { id, homeScore: 8, awayScore: 6, scoreImported }, score: { home: 8, away: 6 } }) as never
+    expect(resultsToConfirm([line('a', 'same'), line('b', 'same', true), line('c', 'differs')]).map((l) => l.game.id))
+      .toEqual(['a'])
   })
 })

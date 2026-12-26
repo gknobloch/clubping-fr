@@ -34,7 +34,7 @@ const SHEET = sheet(
 )
 
 /** `agr`: the poule as one of the AGR's Haut-Rhin (#848), its players' AGR licences in `players`. */
-function renderAs(user: Record<string, unknown>, { agr = false, players = mockPlayers } = {}) {
+function renderAs(user: Record<string, unknown>, { agr = false, players = mockPlayers, games = mockGames } = {}) {
   authState.user = user
   const divisions = agr
     ? mockDivisions.map((d) => d.id === '198609' ? { ...d, competitionId: 'c-agr', organizationId: 'agr-68' } : d)
@@ -51,7 +51,7 @@ function renderAs(user: Record<string, unknown>, { agr = false, players = mockPl
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
-        games: mockGames, gameAvailabilities: mockGameAvailabilities,
+        games, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
         <GameQuickView gameId="g1-1" teamId="team-1" onClose={() => {}} />
@@ -106,6 +106,19 @@ describe('PlayedLineup (#807)', () => {
     expect(within(section()).getByRole('status')).toHaveTextContent('Composition mise à jour d’après la feuille.')
     // The line-up above follows: Lotz checked, Szulc and Lach no longer.
     expect(screen.getAllByLabelText('Sélectionné')).toHaveLength(3)
+  })
+
+  it('warns when the sheet contradicts the score typed by hand, and replaces it on request (#866)', async () => {
+    stubDafunker([PLAYED], SHEET)
+    renderAs(captain, { games: mockGames.map((g) => (g.id === 'g1-1' ? { ...g, homeScore: 6, awayScore: 8 } : g)) })
+    fireEvent.click(within(section()).getByRole('button', { name: 'Voir la feuille de la FFTT' }))
+    expect(await within(section()).findByRole('alert'))
+      .toHaveTextContent('Attention : le résultat saisi à la main est 6 – 8, la FFTT publie 4 – 10.')
+    expect(screen.getByText('6 – 8')).toBeInTheDocument()
+    fireEvent.click(within(section()).getByRole('button', { name: 'Prendre le score de la feuille' }))
+    expect(screen.getByText('4 – 10')).toBeInTheDocument()
+    expect(within(section()).queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: /modifier le résultat/ })).toBeNull()
   })
 
   it('offers no update to a team-mate', async () => {

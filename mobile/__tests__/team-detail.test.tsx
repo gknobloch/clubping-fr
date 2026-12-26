@@ -441,7 +441,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     fireEvent.press(screen.getByTestId('pool-standings-import'))
     await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
       .toBe('1 résultat importé.'))
-    expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 })
+    expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 }, true)
   })
 
   it('adds the poule’s rencontres the calendar lacks, with their score (#840)', async () => {
@@ -495,13 +495,13 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     await waitFor(() => expect(screen.getByTestId('pool-standings-differs')).toBeTruthy())
 
     // The blank fills; ours stays until asked, struck through beside the FFTT's.
-    expect(mockData.setGameScore.mock.calls).toEqual([['gm2', { home: 6, away: 8 }]])
+    expect(mockData.setGameScore.mock.calls).toEqual([['gm2', { home: 6, away: 8 }, true]])
     expect(screen.getByText('1 résultat saisi autrement que la FFTT')).toBeTruthy()
     expect(screen.getByTestId('pool-standings-differs-gm1').props.accessibilityLabel)
       .toBe('Rixheim PPA 3 – Mulhouse TT 6 : 10 – 4 enregistré, 9 – 5 à la FFTT')
 
     fireEvent.press(screen.getByTestId('pool-standings-replace'))
-    expect(mockData.setGameScore).toHaveBeenLastCalledWith('gm1', { home: 9, away: 5 })
+    expect(mockData.setGameScore).toHaveBeenLastCalledWith('gm1', { home: 9, away: 5 }, true)
     expect(screen.queryByTestId('pool-standings-differs')).toBeNull()
     expect(screen.getByTestId('pool-standings-import-status').props.children)
       .toBe('1 résultat importé. 1 résultat remplacé par celui de la FFTT.')
@@ -543,7 +543,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
       await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
         .toBe('1 résultat importé. 1 composition remplie d’après la feuille de match. ' +
           '1 nom des feuilles n’est pas reconnu au club : à compléter sur l’écran du match.'))
-      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'])
+      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], false)
       const sheetsRead = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('xml_chp_renc.php'))
       expect(sheetsRead).toEqual([expect.stringContaining('renc_id=6490001')])
     })
@@ -558,7 +558,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
         .toBe('J1 · Rixheim PPA 3 – Mulhouse TT 6 : composition Bo Martin, feuille Bo Martin, Lou Dubois')
 
       fireEvent.press(screen.getByTestId('pool-standings-replace-lineups'))
-      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'])
+      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], false)
       expect(screen.queryByTestId('pool-standings-lineup-differs')).toBeNull()
       expect(screen.getByTestId('pool-standings-import-status').props.children)
         .toContain('1 composition remplacée par la feuille de match.')
@@ -611,7 +611,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
       fireEvent.press(screen.getByTestId('pool-standings-import'))
       await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
         .toBe('1 résultat importé.'))
-      expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 })
+      expect(mockData.setGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 }, true)
       expect(fetchMock.mock.calls.every(([url]) => url.startsWith('https://agr-tt.fr/agrtt68/'))).toBe(true)
     })
 
@@ -655,7 +655,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
         fireEvent.press(screen.getByTestId('pool-standings-import'))
         await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
           .toBe('1 composition remplie d’après la feuille de match.'))
-        expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'])
+        expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], true)
         expect(fetchMock.mock.calls.every(([url]) => url.startsWith('https://agr-tt.fr/agrtt68/'))).toBe(true)
         expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('consultation.php'))).toHaveLength(3)
       })

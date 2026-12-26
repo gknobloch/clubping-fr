@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { ChevronRightIcon } from '@/components/icons'
+import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@/lib/importedResults'
 import { useMatchDayEditing } from '@/lib/useMatchDayEditing'
 import { gameDate, gameTime, isProvisionalSlot, isSlotConfirmed, playersCommittedElsewhere } from '@/lib/matchdays'
 import { sortByName } from '@/lib/sortByName'
@@ -202,7 +203,10 @@ export function MatchDayDetailPage() {
     month: 'long',
   })
 
-  const canEditSel = canEditGameSelection(team.id)
+  // Corrected by hand until the published sheet is imported (#866).
+  const lineupLocked = isLineupLocked(gameSelections, game.id, team.id)
+  const runsTeam = canEditGameSelection(team.id)
+  const canEditSel = runsTeam && !lineupLocked
   const compoOk = selectedIds.length === playersPerGame
   // Picked, yet answered « Non » (#816): still allowed — they may have
   // confirmed some other way — but never a green « Compo 4/4 » in silence.
@@ -383,6 +387,9 @@ export function MatchDayDetailPage() {
       {/* Shortcuts, in the native app's order. "Feuille de match" is app-only
           for now and is deliberately absent rather than stubbed. */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        {runsTeam && lineupLocked && (
+          <p className="border-b border-slate-100 px-4 py-3 text-sm text-slate-500">{LINEUP_LOCKED_NOTE}</p>
+        )}
         {canEditSel && (
           <button
             type="button"
@@ -427,7 +434,7 @@ export function MatchDayDetailPage() {
         />
       )}
 
-      {composing && (
+      {composing && canEditSel && (
         <SelectionSheet
           teamLabel={getTeamLabel(team.id)}
           playersPerGame={playersPerGame}

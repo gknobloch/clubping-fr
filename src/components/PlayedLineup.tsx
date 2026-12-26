@@ -4,11 +4,14 @@ import { useAppData } from '@/contexts/DataContext'
 import { BASE_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { DownloadIcon } from '@/components/icons'
 import {
-  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedPartie, type PlayedSide, type SheetPlayerMatch,
+  checkLineup, isWholeSheet, matchSheetPlayers, type PlayedGameFetch, type PlayedPartie, type PlayedSide, type SheetPlayerMatch,
 } from '@/lib/ffttGameSheet'
 import {
-  playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking, sheetScoreFill,
+  playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking, sheetScoreConflict, sheetScoreFill,
+  RESULTS_SOURCE_ARTICLE, mayImportPoolResults,
 } from '@/lib/poolResults'
+import { formatScore } from '@/lib/gameScore'
+import { typedScoreWarning } from '@/lib/importedResults'
 import { mayManageTeam } from '@/lib/teamAuthority'
 import { todayIso } from '@/lib/weeks'
 import type { Game, Team } from '@/types'
@@ -29,7 +32,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   const { user } = useAuth()
   const {
     divisions, competitions, matchDays, groups, players, gameSelections, setGameSelection, fetchPlayedGame,
-    teams, fillGameScore,
+    teams, fillGameScore, setGameScore,
   } = useAppData()
   const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
   const [updated, setUpdated] = useState(false)
@@ -80,12 +83,35 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
         )
         const check = checkLineup(matches, selection)
         const mayManage = !!user && mayManageTeam(user, team)
+        const conflict = sheetScoreConflict(game, fetch, { matchDays, groups, divisions })
+        const mayReplaceScore = mayImportPoolResults(
+          user, groups.find((g) => g.id === where.groupId), { teams, divisions, competitions })
         return (
           <>
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
               <SheetSideList side={fetch.played.home} label="Recevant" matches={ours === 'home' ? matches : undefined} />
               <SheetSideList side={fetch.played.away} label="Visiteur" matches={ours === 'away' ? matches : undefined} />
             </div>
+
+            {/* A score entered otherwise is said, and replaced on request (#866). */}
+            {conflict && (
+              <div role="alert" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <p>
+                  {game.scoreImported
+                    ? `La feuille publie maintenant ${formatScore(conflict.sheet)}.`
+                    : typedScoreWarning(conflict.stored, conflict.sheet, RESULTS_SOURCE_ARTICLE[where.source])}
+                </p>
+                {mayReplaceScore && (
+                  <button
+                    type="button"
+                    className={`${PRIMARY_BUTTON_CLASS} mt-2`}
+                    onClick={() => setGameScore(game.id, conflict.sheet, true)}
+                  >
+                    Prendre le score de la feuille
+                  </button>
+                )}
+              </div>
+            )}
 
             <div role="status" className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
               {updated ? (
@@ -118,7 +144,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
                       type="button"
                       className={`${PRIMARY_BUTTON_CLASS} mt-2`}
                       onClick={() => {
-                        setGameSelection(game.id, team.id, check.playedIds)
+                        setGameSelection(game.id, team.id, check.playedIds, isWholeSheet(check))
                         setUpdated(true)
                       }}
                     >

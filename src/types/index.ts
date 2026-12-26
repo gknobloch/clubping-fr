@@ -489,6 +489,8 @@ export interface Game {
    */
   homeScore?: number
   awayScore?: number
+  /** The result is the federation's, imported: no longer changed by hand (#866). */
+  scoreImported?: boolean
 }
 
 /** Per game, per team: which players are selected to play (captain/club admin). */
@@ -497,6 +499,8 @@ export interface GameSelection {
   gameId: string
   teamId: string
   playerIds: string[]
+  /** The published match sheet's, every name known: no longer changed by hand (#866). */
+  imported?: boolean
 }
 
 /**

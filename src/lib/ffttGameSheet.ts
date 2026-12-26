@@ -361,13 +361,15 @@ export interface SheetLineupLine {
   /** Names on the sheet no member answers to, or several do. */
   unknown: SheetPlayerMatch[]
   status: SheetLineupStatus
+  /** The line-up we hold already came from a sheet (#866). */
+  imported?: boolean
 }
 
 export interface SheetLineupData {
   games: Pick<Game, 'id' | 'homeTeamId' | 'awayTeamId'>[]
   teams: Pick<Team, 'id' | 'clubId' | 'playerIds'>[]
   players: (SheetMember & Pick<Player, 'clubId'>)[]
-  gameSelections: { gameId: string; teamId: string; playerIds: string[] }[]
+  gameSelections: { gameId: string; teamId: string; playerIds: string[]; imported?: boolean }[]
 }
 
 /** A sheet, oriented on one of our games. */
@@ -390,7 +392,8 @@ export function sheetLineupLines(
     return ([[game.homeTeamId, sides.home], [game.awayTeamId, sides.away]] as const).flatMap(([teamId, side]) => {
       const team = data.teams.find((t) => t.id === teamId)
       if (!team || !manages(team.id)) return []
-      const current = data.gameSelections.find((s) => s.gameId === gameId && s.teamId === teamId)?.playerIds ?? []
+      const held = data.gameSelections.find((s) => s.gameId === gameId && s.teamId === teamId)
+      const current = held?.playerIds ?? []
       const members = data.players.filter((p) => p.clubId === team.clubId)
       const matches = matchSheetPlayers(side, members, new Set([...current, ...team.playerIds]), licenceFederation)
       const check = checkLineup(matches, current)
@@ -404,7 +407,10 @@ export function sheetLineupLines(
           : check.missing.length === 0 && check.extra.length <= check.unknown.length
             ? 'same'
             : 'differs'
-      return [{ gameId, teamId, playedIds: check.playedIds, current, unknown: check.unknown, status }]
+      return [{
+        gameId, teamId, playedIds: check.playedIds, current, unknown: check.unknown, status,
+        ...(held?.imported ? { imported: true } : {}),
+      }]
     })
   })
 }
@@ -431,4 +437,18 @@ export async function fetchSheetLineups(
 /** The line-ups an import would write by default: only the empty ones. */
 export function sheetLineupsToWrite(lines: SheetLineupLine[], replace: boolean): SheetLineupLine[] {
   return lines.filter((l) => l.status === 'new' || (replace && l.status === 'differs'))
+}
+
+/**
+ * Whether a line-up written from the sheet is the sheet's whole (#866), hence
+ * locked: not while a name on it is nobody's we know, which has to be
+ * completed by hand.
+ */
+export function isWholeSheet(line: Pick<SheetLineupLine, 'unknown'>): boolean {
+  return line.unknown.length === 0
+}
+
+/** The hand-made line-ups a whole sheet confirms: written again as they are, to mark them imported. */
+export function sheetLineupsToConfirm(lines: SheetLineupLine[]): SheetLineupLine[] {
+  return lines.filter((l) => l.status === 'same' && !l.imported && isWholeSheet(l))
 }

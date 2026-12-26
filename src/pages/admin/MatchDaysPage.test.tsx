@@ -419,3 +419,31 @@ describe('MatchDaysPage — the match window from a header (#793)', () => {
     expect(within(dialog).getByText(/fixées par le club recevant/)).toBeInTheDocument()
   })
 })
+
+// #866 — a line-up imported from its match sheet is no longer changed by hand,
+// from the matrix either.
+describe('MatchDaysPage — an imported line-up (#866)', () => {
+  const buttonsPerRow = (imported: boolean) => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/journees']}>
+        <DataProvider initialData={{
+          ...baseData(),
+          gameSelections: mockGameSelections.map((s) =>
+            s.gameId === 'g1-8' && s.teamId === 'team-1' ? { ...s, imported } : s),
+        }}>
+          <MatchDaysPage />
+        </DataProvider>
+      </MemoryRouter>,
+    )
+    const counts = screen.getAllByRole('row').map((row) => within(row).queryAllByRole('button').length)
+    unmount()
+    return counts
+  }
+
+  it('takes the team picker away from the four players it names, and from nobody else', () => {
+    const typed = buttonsPerRow(false)
+    const locked = buttonsPerRow(true)
+    const lost = typed.map((n, i) => n - locked[i]).filter((n) => n !== 0)
+    expect(lost).toEqual([1, 1, 1, 1])
+  })
+})

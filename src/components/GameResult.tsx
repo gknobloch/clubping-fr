@@ -8,7 +8,8 @@ import {
   formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@/lib/gameScore'
-import { fetchGameScore, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch } from '@/lib/poolResults'
+import { SCORE_LOCKED_NOTE, isScoreLocked, typedScoreWarning } from '@/lib/importedResults'
+import { RESULTS_SOURCE_ARTICLE, fetchGameScore, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch } from '@/lib/poolResults'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@/lib/outcomeGlyphs'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
@@ -109,7 +110,9 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
   const score = gameScore(game)
   const side = game.homeTeamId === teamId ? 'home' : 'away'
   const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
-  const canEdit = !!user && mayEnterScore(user, fixture)
+  const runs = !!user && mayEnterScore(user, fixture)
+  // An imported result is the federation's: only another import changes it (#866).
+  const canEdit = runs && !isScoreLocked(game)
   // Civil dates on both sides (#561): toISOString() would read the first
   // hours of match day, east of Greenwich, as the day before.
   const played = date <= todayIso()
@@ -124,6 +127,7 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
     return (
       <>
         <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering(true) : undefined} />
+        {large && runs && !canEdit && <p className="mt-1 text-xs text-slate-500">{SCORE_LOCKED_NOTE}</p>}
         {dialog}
       </>
     )
@@ -178,6 +182,7 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   const [refused, setRefused] = useState(false)
   const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
   const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
+  const [warning, setWarning] = useState<string | null>(null)
   const h = parseScoreField(home)
   const a = parseScoreField(away)
 
@@ -204,9 +209,13 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   const fetchPublished = async () => {
     if (!published) return
     setFetched({ state: 'loading' })
+    setWarning(null)
     setRefused(false)
     const result = await fetchGameScore(game, published.groupId, total, fetchPoolResults)
     if (result.state === 'found') {
+      // What was entered by hand, before the fields take the published score (#866).
+      const typed = h !== null && a !== null ? { home: h, away: a } : score
+      setWarning(typedScoreWarning(typed, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
@@ -223,7 +232,9 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
       setRefused(true)
       return
     }
-    setGameScore(game.id, pair)
+    // Saved as published, it is imported (#866); changed since, it is typed.
+    const imported = fetched.state === 'found' && fetched.score.home === pair.home && fetched.score.away === pair.away
+    setGameScore(game.id, pair, imported)
     onClose()
   }
 
@@ -292,6 +303,9 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
               <DownloadIcon className="h-4 w-4" />
               {fetched.state === 'loading' ? 'Recherche du résultat…' : fetchScoreLabel(published.source)}
             </button>
+            {warning && (
+              <p role="alert" className="mt-1 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{warning}</p>
+            )}
             {fetched.state !== 'idle' && fetched.state !== 'loading' && (
               <p role="status" className="mt-1 text-sm text-slate-600">{resultsFetchMessage(fetched, total, published.source)}</p>
             )}

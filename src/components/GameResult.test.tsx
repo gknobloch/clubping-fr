@@ -110,6 +110,13 @@ describe('GameResult (#793, #801)', () => {
     expect(screen.queryByRole('button', { name: /modifier le résultat/ })).toBeNull()
   })
 
+  it('lets nobody change an imported one, and tells the captain why (#866)', () => {
+    renderAs(captain, withScore.map((g) => (g.id === GAME_ID ? { ...g, scoreImported: true } : g)))
+    expect(screen.getByText('4 – 10')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /modifier le résultat/ })).toBeNull()
+    expect(screen.getByText(/Résultat officiel importé/)).toBeInTheDocument()
+  })
+
   it('tells a team-mate the result is to come, once the match is played', () => {
     renderAs(mate)
     expect(screen.getByText('Résultat à venir')).toBeInTheDocument()
@@ -139,6 +146,17 @@ describe('GameScoreDialog — « Récupérer depuis la FFTT » (#804)', () => {
 
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
     expect(screen.getByText('4 – 10')).toBeInTheDocument()
+    // Saved as published: locked (#866).
+    expect(screen.queryByRole('button', { name: /modifier le résultat/ })).toBeNull()
+  })
+
+  it('warns when it contradicts the score typed by hand (#866)', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['5', '9'])])
+    renderAs(captain, withScore)
+    fireEvent.click(screen.getByRole('button', { name: /modifier le résultat/ }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Récupérer depuis la FFTT' }))
+    expect(await within(dialog()).findByRole('alert'))
+      .toHaveTextContent('Attention : le résultat saisi à la main est 4 – 10, la FFTT publie 5 – 9.')
   })
 
   it('says when the FFTT has not published it yet', async () => {

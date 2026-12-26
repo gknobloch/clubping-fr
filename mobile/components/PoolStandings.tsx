@@ -11,12 +11,12 @@ import { todayIso } from '@/utils/weeks'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import {
   RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, fetchPoolSheetLineups, fetchPublishedPoolResults, mayImportPoolResults, missingGameLines,
-  poolResultLines, resultsSourceOf, resultsSourceSubject, type PoolResultLine,
+  poolResultLines, resultsSourceOf, resultsSourceSubject, resultsToConfirm, type PoolResultLine,
 } from '@shared/lib/poolResults'
 import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
 import { poolStandings, standingsFederationOf, standingsPointsNote } from '@shared/lib/poolStandings'
 import { poolTitle } from '@shared/lib/poolLabel'
-import type { SheetLineupLine } from '@shared/lib/ffttGameSheet'
+import { isWholeSheet, sheetLineupsToConfirm, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
 import type { Game } from '@shared/types'
 
@@ -100,7 +100,8 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     if (!published) return setFetch({ state: 'unreachable' })
     const lines = poolResultLines(published.results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
     const fresh = lines.filter((l) => l.status === 'new')
-    for (const line of fresh) void setGameScore(line.game.id, line.score)
+    // What the source confirms is written again too: imported, it is locked (#866).
+    for (const line of [...fresh, ...resultsToConfirm(lines)]) void setGameScore(line.game.id, line.score, true)
     const missing = missingGameLines(published.missing, { matchDays, groups, divisions })
     const created = missing.length ? await createPublishedGames(missing) : 0
     // Only the viewer's own club's teams: a line-up across the table is that club's.
@@ -112,7 +113,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     const sheets = await fetchPoolSheetLineups(
       published, { groups, divisions, matchDays, games, teams, clubs, players, gameSelections }, manages, RESULTS_FETCHERS)
     const filled = sheets.lines.filter((l) => l.status === 'new')
-    for (const line of filled) void setGameSelection(line.teamId, line.gameId, line.playedIds)
+    for (const line of [...filled, ...sheetLineupsToConfirm(sheets.lines)]) {
+      void setGameSelection(line.teamId, line.gameId, line.playedIds, isWholeSheet(line))
+    }
     setFetch({
       state: 'done', written: fresh.length, created,
       differs: lines.filter((l) => l.status === 'differs'), replaced: 0,
@@ -126,7 +129,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 
   const replaceDifferingLineups = () => {
     if (fetch.state !== 'done') return
-    for (const line of fetch.lineupDiffers) void setGameSelection(line.teamId, line.gameId, line.playedIds)
+    for (const line of fetch.lineupDiffers) {
+      void setGameSelection(line.teamId, line.gameId, line.playedIds, isWholeSheet(line))
+    }
     setFetch({ ...fetch, lineupDiffers: [], lineupsReplaced: fetch.lineupsReplaced + fetch.lineupDiffers.length })
   }
 
@@ -142,7 +147,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 
   const replaceDiffering = () => {
     if (fetch.state !== 'done') return
-    for (const line of fetch.differs) void setGameScore(line.game.id, line.score)
+    for (const line of fetch.differs) void setGameScore(line.game.id, line.score, true)
     setFetch({ ...fetch, differs: [], replaced: fetch.replaced + fetch.differs.length })
   }
 

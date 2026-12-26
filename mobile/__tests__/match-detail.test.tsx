@@ -134,6 +134,7 @@ function addToCalendar() {
 
 describe("Détail d'un match — ajouter au calendrier", () => {
   it('offers it to a plain member, who composes nothing', () => {
+    mockAuth.user = { ...player, id: 'p9', role: 'player', isPlayer: true }
     render(<MatchDetailScreen />)
 
     // In the share menu (#747), not as a fourth full-width shortcut row.
@@ -337,7 +338,7 @@ describe("Détail d'un match — le résultat", () => {
     // Four players a side: 14 games, so the other half is deduced.
     expect(screen.getByTestId('score-away').props.value).toBe('4')
     fireEvent.press(screen.getByTestId('score-save'))
-    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 10, away: 4 })
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 10, away: 4 }, false)
   })
 
   it('deduces from the side typed last, and saves the pair that adds up', () => {
@@ -347,7 +348,7 @@ describe("Détail d'un match — le résultat", () => {
     // Straight from the field to « Enregistrer », without leaving it.
     fireEvent.changeText(screen.getByTestId('score-away'), '9')
     fireEvent.press(screen.getByTestId('score-save'))
-    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 5, away: 9 })
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 5, away: 9 }, false)
   })
 
   it('deduces only from the field typed in, and selects a field on entering it', () => {
@@ -386,6 +387,14 @@ describe("Détail d'un match — le résultat", () => {
     render(<MatchDetailScreen />)
     expect(screen.getByText('6 – 8')).toBeTruthy()
     expect(screen.getByTestId('outcome-D')).toBeTruthy()
+    fireEvent.press(screen.getByTestId('game-score'))
+    expect(screen.queryByTestId('score-home')).toBeNull()
+  })
+
+  it('does not let the captain change an imported one, and says why (#866)', () => {
+    mockData.games = [{ ...game, homeScore: 6, awayScore: 8, scoreImported: true }]
+    render(<MatchDetailScreen />)
+    expect(screen.getByTestId('score-locked')).toBeTruthy()
     fireEvent.press(screen.getByTestId('game-score'))
     expect(screen.queryByTestId('score-home')).toBeNull()
   })
@@ -447,7 +456,18 @@ describe("Détail d'un match — récupérer le résultat de la FFTT", () => {
     expect(screen.getByTestId('score-away').props.value).toBe('4')
     expect(mockData.setGameScore).not.toHaveBeenCalled()
     fireEvent.press(screen.getByTestId('score-save'))
-    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 10, away: 4 })
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 10, away: 4 }, true)
+  })
+
+  it('warns when it contradicts the score typed by hand (#866)', async () => {
+    mockData.games = [{ ...game, homeScore: 8, awayScore: 6 }]
+    dafunker(tour(['10', '4']))
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('game-score'))
+    fireEvent.press(screen.getByTestId('score-fftt'))
+    await waitFor(() => expect(screen.getByTestId('score-differs')).toBeTruthy())
+    expect(screen.getByText('Attention : le résultat saisi à la main est 8 – 6, la FFTT publie 10 – 4.')).toBeTruthy()
+    expect(mockData.setGameScore).not.toHaveBeenCalled()
   })
 
   it('says when the FFTT has not published it yet', async () => {
@@ -548,7 +568,7 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     fireEvent.press(screen.getByTestId('played-fetch'))
     await waitFor(() => expect(screen.getByTestId('played-update')).toBeTruthy())
     fireEvent.press(screen.getByTestId('played-update'))
-    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', expect.arrayContaining(['p2', 'p3']))
+    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', expect.arrayContaining(['p2', 'p3']), false)
     expect(mockData.setGameSelection.mock.calls[0][2]).toHaveLength(2)
     expect(screen.getByText('Composition mise à jour d’après la feuille.')).toBeTruthy()
     expect(screen.queryByTestId('played-update')).toBeNull()
@@ -570,6 +590,30 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
     expect(mockData.fillGameScore).not.toHaveBeenCalled()
     mockData.games = games
+  })
+
+  it('warns when the sheet contradicts the score typed by hand, and replaces it on request (#866)', async () => {
+    mockData.setGameScore.mockClear()
+    mockData.games = [{ ...game, homeScore: 8, awayScore: 6 }]
+    dafunker()
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-score-differs')).toBeTruthy())
+    expect(screen.getByText('Attention : le résultat saisi à la main est 8 – 6, la FFTT publie 9 – 5.')).toBeTruthy()
+    expect(mockData.setGameScore).not.toHaveBeenCalled()
+    fireEvent.press(screen.getByTestId('played-score-replace'))
+    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 9, away: 5 }, true)
+  })
+
+  it('lets the captain correct the line-up of a played match, until its sheet is imported (#866)', () => {
+    const { unmount } = render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('match-compose'))
+    expect(screen.getByTestId('selection-cancel')).toBeTruthy()
+    unmount()
+    mockData.gameSelections = [{ gameId: 'g1', teamId: 't1', playerIds: ['p1', 'p2'], imported: true }] as never
+    render(<MatchDetailScreen />)
+    expect(screen.queryByTestId('match-compose')).toBeNull()
+    expect(screen.getByTestId('lineup-locked')).toBeTruthy()
   })
 
   it('offers no update to a teammate', async () => {
@@ -666,7 +710,7 @@ describe("Détail d'un match — qui a joué, à l'AGR (#848)", () => {
     expect(fetchMock.mock.calls.every(([url]) => url.endsWith('RESULTATS-Championnat_consultation.php'))).toBe(true)
 
     fireEvent.press(screen.getByTestId('played-update'))
-    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'])
+    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], true)
   })
 
   it('says when the AGR has no sheet yet', async () => {

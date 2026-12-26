@@ -37,6 +37,12 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 - **Le score arrive avec la feuille.** Ouvrez la feuille d'un match sans
   résultat : son score s'affiche, et s'enregistre pour tout le monde si vous
   dirigez une équipe de la poule.
+- **Corriger la composition après le match.** Le capitaine et
+  l'administrateur du club peuvent la reprendre une fois le match joué,
+  jusqu'à l'import de la feuille officielle.
+- **Un résultat officiel ne se modifie plus.** Une fois importés, le score et
+  la composition sont verrouillés. Et si l'import contredit ce que vous aviez
+  saisi, l'app vous prévient avant de le remplacer.
 - **Qui a battu qui.** Sur l'écran d'un match joué, la feuille détaille aussi
   chaque partie et son vainqueur.
 

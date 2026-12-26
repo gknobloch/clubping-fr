@@ -502,9 +502,9 @@ invisible dans le diff comme dans la revue.
   seulement si on le demande — la règle des dates (#289). **Un score qui ne
   tient pas le total de la division (#801) n'est jamais écrit** : un forfait
   s'y publie souvent ainsi, et l'API le refuserait.
-- **Rien de neuf côté API** : chaque résultat passe par `POST
-  /games/:id/score`, sous `mayEnterScore` et le contrôle du total, comme une
-  saisie. La revue ne propose que les matchs que le membre peut saisir : les
+- Chaque résultat passe par `POST /games/:id/score`, sous `mayEnterScore` et
+  le contrôle du total, comme une saisie — et y est marqué importé, donc
+  verrouillé (#866, ci-dessous). La revue ne propose que les matchs que le membre peut saisir : les
   autres rencontres d'une poule sont l'affaire d'autres clubs.
 - `src/lib/ffttResults.ts` est la seule dérivation, **sans DOM** (le scanner
   de #555), partagée par le web et l'app : l'app lit la FFTT depuis le
@@ -606,6 +606,37 @@ invisible dans le diff comme dans la revue.
   à part (« Rencontres absentes du calendrier ») ; l'app les crée avec les
   autres résultats et le dit.
 
+### Ce qu'un import verrouille (#866)
+- **Un match joué se corrige à la main jusqu'à l'import, plus après.** Le
+  score comme la composition ; l'app cachait « Composer l'équipe » dès le
+  lendemain, si bien qu'un capitaine n'y corrigeait plus rien. Une fois le
+  résultat ou la feuille importés, ils sont ceux de la fédération :
+  **personne** ne les modifie, administrateur général compris, et seul un
+  autre import les remplace.
+- `games.score_imported` et `game_selections.imported` (0081) le disent,
+  chacun pour soi : un score importé ne fige pas la composition. **Tout ce
+  qui était en base compte comme saisi** — rien ne dit d'où il venait —, et
+  l'import suivant verrouille ce qu'il confirme : les données « déjà
+  conformes » sont donc réécrites (`resultsToConfirm`,
+  `sheetLineupsToConfirm`).
+- **Une feuille dont un nom n'est reconnu par personne remplit sans
+  verrouiller** (`isWholeSheet`) : quelqu'un doit pouvoir la compléter.
+- **Un import qui contredit une saisie le dit, et ne remplace que sur
+  demande** : dans la saisie du score (`typedScoreWarning`), sous la feuille
+  (`sheetScoreConflict`, « Prendre le score de la feuille »), et dans les
+  revues de #804 et #844.
+- **« Récupérer depuis la FFTT / l'AGR » puis « Enregistrer » est un import**
+  si la paire est restée celle publiée ; retouchée, c'est une saisie. Un blanc
+  rempli par une feuille (#865) en est un aussi.
+- **L'API tranche** : 409 `score_imported` / `lineup_imported` avec la valeur
+  tenue, que le client réaffiche. `imported` n'est cru que dans une poule
+  dont les résultats sont publiés (`publishesPoolResults`). La condition est
+  aussi dans l'écriture : un import peut arriver entre la lecture et elle.
+  Une app plus ancienne montre encore les contrôles et se fait refuser.
+- `src/lib/importedResults.ts` est la règle, web, app et API. Dans la matrice
+  des Journées, un joueur que nomme une composition importée n'a plus de
+  choix d'équipe, et cette équipe n'est plus proposée aux autres.
+
 ### Qui a joué (#807)
 - **La feuille de la rencontre, lue à la demande** : « Voir la feuille de la
   FFTT » (section « Qui a joué ») sur l'écran du match et dans sa fenêtre
@@ -630,6 +661,7 @@ invisible dans le diff comme dans la revue.
   feuille**, pour qui dirige l'équipe (`mayManageTeam`), et seulement sur ce
   geste : le brûlage compte les compositions (#651), donc la feuille est ce
   qui doit y être. Les noms non rapprochés n'y entrent pas — la phrase le dit.
+  Une feuille dont chaque nom est reconnu verrouille la composition (#866).
 - Rien avant le jour du match, rien hors d'une poule dont les résultats sont
   publiés (`resultsGroupOf` : la FFTT, ou l'AGR du Haut-Rhin, ci-dessous). Attention à l'ordre des arguments :
   `setGameSelection(gameId, teamId, …)` sur le web, `(teamId, gameId, …)` dans

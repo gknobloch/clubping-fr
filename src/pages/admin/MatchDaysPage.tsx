@@ -33,6 +33,7 @@ import { pointsFor } from '@/lib/phasePoints'
 import { activeSeasonId } from '@/lib/season'
 import { categoryFromIndex, seasonCategoryIndex } from '@/lib/seasonCategories'
 import { teamEligibility } from '@/lib/competitionEligibility'
+import { isLineupLocked } from '@/lib/importedResults'
 import { AWAY_SLOT_NOTE, answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@/lib/teamAuthority'
 import { unlicensedIds } from '@/lib/seasonLicences'
 import { declinedPickQuestion } from '@/lib/declinedPicks'
@@ -496,7 +497,9 @@ export function MatchDaysPage() {
       // Only include teams that actually have a game on this round
       const correspondingMdIds = getCorrespondingMatchDayIds(matchDayId)
       const roundGames = games.filter((g) => correspondingMdIds.includes(g.matchDayId))
-      const teamsWithGame = new Set(roundGames.flatMap((g) => [g.homeTeamId, g.awayTeamId]))
+      // An imported line-up takes nobody else (#866).
+      const teamsWithGame = new Set(roundGames.flatMap((g) =>
+        [g.homeTeamId, g.awayTeamId].filter((side) => !isLineupLocked(gameSelections, g.id, side))))
       all = all.filter((tid) => teamsWithGame.has(tid))
     }
     if (playerId && matchDayId) {
@@ -599,6 +602,16 @@ export function MatchDaysPage() {
   }
 
   /**
+   * Whether an imported line-up names this player that round (#866): the sheet
+   * says where they played, so the picker has nothing left to change.
+   */
+  const isPickLocked = (matchDayId: string, playerId: string): boolean => {
+    const roundIds = getCorrespondingMatchDayIds(matchDayId)
+    return games.some((g) => roundIds.includes(g.matchDayId) && [g.homeTeamId, g.awayTeamId].some((side) =>
+      isLineupLocked(gameSelections, g.id, side) && getGameSelectionPlayerIds(g.id, side).includes(playerId)))
+  }
+
+  /**
    * Set which team this player is selected for on this match-day round.
    * Player can only be in one team's selection per round: we update all games across
    * corresponding match-days (same number, all groups) in one batch.
@@ -619,7 +632,7 @@ export function MatchDaysPage() {
     const updates: Array<{ gameId: string; teamId: string; playerIds: string[] }> = []
     for (const game of allDayGames) {
       for (const side of [game.homeTeamId, game.awayTeamId]) {
-        if (!mine.has(side)) continue
+        if (!mine.has(side) || isLineupLocked(gameSelections, game.id, side)) continue
         const ids = getGameSelectionPlayerIds(game.id, side).filter((id) => id !== playerId)
         if (teamId === side) ids.push(playerId)
         updates.push({ gameId: game.id, teamId: side, playerIds: ids })
@@ -1570,7 +1583,7 @@ export function MatchDaysPage() {
                                       —
                                     </td>
                                     <td className="border-l border-slate-100 px-2 py-1.5">
-                                      {canEditSel && myClubTeamsInPhase.length > 0 ? (
+                                      {canEditSel && !isPickLocked(md.id, player.id) && myClubTeamsInPhase.length > 0 ? (
                                         <TeamSelect
                                           value={selectedTeamId}
                                           onChange={(v) =>
@@ -1619,7 +1632,7 @@ export function MatchDaysPage() {
                                     )}
                                   </td>
                                   <td key={`${md.id}-sel`} className="border-l border-slate-100 px-2 py-1.5">
-                                    {canEditSel && myClubTeamsInPhase.length > 0 ? (
+                                    {canEditSel && !isPickLocked(md.id, player.id) && myClubTeamsInPhase.length > 0 ? (
                                       <TeamSelect
                                         value={selectedTeamId}
                                         onChange={(v) =>
@@ -1904,7 +1917,7 @@ export function MatchDaysPage() {
                               —
                             </td>
                             <td className="border-l border-slate-100 px-2 py-1.5">
-                              {canEditSel && myClubTeamsInPhase.length > 0 ? (
+                              {canEditSel && !isPickLocked(md.id, player.id) && myClubTeamsInPhase.length > 0 ? (
                                 <TeamSelect
                                   value={selectedTeamId}
                                   onChange={(v) =>

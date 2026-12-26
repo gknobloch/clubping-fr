@@ -7,12 +7,14 @@ import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 import { todayIso } from '@/utils/weeks'
 import {
-  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedPartie, type PlayedSide, type SheetPlayerMatch,
+  checkLineup, isWholeSheet, matchSheetPlayers, type PlayedGameFetch, type PlayedPartie, type PlayedSide, type SheetPlayerMatch,
 } from '@shared/lib/ffttGameSheet'
 import {
   fetchPlayedGameFrom, playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking,
-  sheetScoreFill,
+  sheetScoreConflict, sheetScoreFill, RESULTS_SOURCE_ARTICLE, mayImportPoolResults,
 } from '@shared/lib/poolResults'
+import { formatScore } from '@shared/lib/gameScore'
+import { typedScoreWarning } from '@shared/lib/importedResults'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import type { Game, Team } from '@shared/types'
@@ -29,7 +31,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   const { user } = useAuth()
   const {
     groups, divisions, competitions, matchDays, games, teams, clubs, players, gameSelections,
-    setGameSelection, fillGameScore,
+    setGameSelection, fillGameScore, setGameScore,
   } = useAppData()
   const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
   const [updated, setUpdated] = useState(false)
@@ -92,6 +94,10 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   )
   const check = checkLineup(matches, selection)
   const mayManage = !!user && mayManageTeam(user, team)
+  // A score entered otherwise is said, and replaced on request (#866).
+  const conflict = sheetScoreConflict(game, fetch, { matchDays, groups, divisions })
+  const mayReplaceScore = mayImportPoolResults(
+    user, groups.find((g) => g.id === where.groupId), { teams, divisions, competitions })
   const nobody = check.unknown.filter((m) => !m.ambiguous)
   const several = check.unknown.filter((m) => m.ambiguous)
 
@@ -113,6 +119,25 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
       <Text style={styles.sectionTitle}>Qui a joué</Text>
       <SideList side={fetch.played.home} label="Recevant" matches={ours === 'home' ? matches : undefined} testID="played-home" />
       <SideList side={fetch.played.away} label="Visiteur" matches={ours === 'away' ? matches : undefined} testID="played-away" />
+      {conflict ? (
+        <View style={styles.conflict} accessibilityRole="alert" testID="played-score-differs">
+          <Text style={styles.conflictTxt}>
+            {game.scoreImported
+              ? `La feuille publie maintenant ${formatScore(conflict.sheet)}.`
+              : typedScoreWarning(conflict.stored, conflict.sheet, RESULTS_SOURCE_ARTICLE[where.source])}
+          </Text>
+          {mayReplaceScore ? (
+            <TouchableOpacity
+              style={styles.update}
+              onPress={() => void setGameScore(game.id, conflict.sheet, true)}
+              accessibilityRole="button"
+              testID="played-score-replace"
+            >
+              <Text style={styles.updateTxt}>Prendre le score de la feuille</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
       <View style={styles.check} testID="played-status">
         {lines.map((line) => <Text key={line} style={styles.checkTxt}>{line}</Text>)}
       </View>
@@ -121,7 +146,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
           style={styles.update}
           onPress={() => {
             // The app's setter takes the team first.
-            void setGameSelection(team.id, game.id, check.playedIds)
+            void setGameSelection(team.id, game.id, check.playedIds, isWholeSheet(check))
             setUpdated(true)
           }}
           accessibilityRole="button"
@@ -236,6 +261,8 @@ const styles = StyleSheet.create({
   unknown: { fontStyle: 'italic', color: colors.warningText },
   meta: { fontSize: 12, color: colors.textSecondary, fontVariant: ['tabular-nums'] },
   check: { backgroundColor: '#f8fafc', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, gap: 4 },
+  conflict: { backgroundColor: '#FEF3C7', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, gap: 8 },
+  conflictTxt: { fontSize: 14, color: colors.warningText },
   checkTxt: { fontSize: 14, color: colors.textPrimary },
   update: {
     alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16,
