@@ -93,11 +93,11 @@ function toHex(buf: ArrayBuffer): string {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-async function sha256Hex(input: string): Promise<string> {
+export async function sha256Hex(input: string): Promise<string> {
   return toHex(await crypto.subtle.digest('SHA-256', enc.encode(input)))
 }
 
-function randomToken(bytes = 32): string {
+export function randomToken(bytes = 32): string {
   const arr = new Uint8Array(bytes)
   crypto.getRandomValues(arr)
   return [...arr].map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -587,6 +587,17 @@ export const authApp = new Hono<Env>()
 async function sessionResponse(c: Context<Env>, token: string, user: UserRow, rootId: string = user.id) {
   c.header('Set-Cookie', sessionCookieHeader(token, c.req.url))
   return c.json({ token, user: serializeUser(user), profiles: await profilesOf(c.env.DB, user, rootId) })
+}
+
+/**
+ * Open a session on a profile whose address has just been proved elsewhere —
+ * the invitation of a club (#852), whose code went to that address. Never a
+ * shortcut around proving it.
+ */
+export async function signInAs(c: Context<Env>, userId: string) {
+  const user = await c.env.DB.prepare('SELECT * FROM profiles WHERE id = ?').bind(userId).first<UserRow>()
+  if (!user) return c.json({ error: 'no_account' }, 403)
+  return sessionResponse(c, await createSession(c.env.DB, user.id), user)
 }
 
 // The store-review account, if configured (see the Env type). Both the email

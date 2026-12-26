@@ -1,12 +1,17 @@
 import { useMemo, useState } from 'react'
 import { useAppData, type FfttTeamsPreview, type FfttTeamsImportResult, type TeamImportOverride } from '@/contexts/DataContext'
+import { CaptainSelect } from '@/components/CaptainSelect'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
+import { FFTT_FEDERATION_ID, phasesOfFederation } from '@/lib/federations'
 import { FFTT_CHAMPIONSHIP_CONTEST_NAME } from '@/lib/ffttSmartping'
 
 const DAYS_OF_WEEK = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche']
 const HOURS = Array.from({ length: 13 }, (_, i) => i + 9) // 9..21
 const MINUTES = ['00', '15', '30', '45']
+
+/** Already set up here, and only changing poule: nothing to fill in (#422). */
+const keepsSettings = (t: FfttTeamsPreview['teams'][number]) => !!t.moved && !t.incomplete
 
 type PreviewState = 'idle' | 'loading' | 'done' | 'error'
 
@@ -22,6 +27,7 @@ interface RowState {
   gameLocationId: string
   defaultDay: string
   defaultTime: string
+  captainId: string
 }
 
 /** Compact hour/minute pair, reused for the bulk defaults and every row. */
@@ -64,15 +70,17 @@ function TimeSelect({
  * FFTT teams import dialog for the Teams admin page (#229). The Global Admin
  * picks a club; a Club Admin is locked to their own (`lockedClubId`). Each
  * team gets its own venue / day / time, editable per-row or filled in bulk
- * via "Appliquer à tous". Teams already present locally can't be re-selected
+ * via "Appliquer à tous", and its captain (#852). Teams already present locally can't be re-selected
  * — the server re-checks anyway right before inserting.
  *
  * One exception (#422): a team FFTT now engages in another poule is offered as
  * a move. It keeps its venue, day, roster and captain — only where it plays
- * changes — so its three setting cells stay empty and disabled.
+ * changes — so its setting cells stay empty and disabled. And a team here only
+ * because another club's calendar named it is still to set up (#852): it is
+ * offered like a new one.
  */
 export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => void; lockedClubId?: string }) {
-  const { clubs, fetchTeamsPreview, importFfttTeams } = useAppData()
+  const { clubs, divisions, phases, fetchTeamsPreview, importFfttTeams } = useAppData()
 
   const selectableClubs = clubs.filter((c) => !c.isArchived)
   const [clubId, setClubId] = useState(lockedClubId ?? '')
@@ -92,6 +100,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
   const [bulkDay, setBulkDay] = useState('')
   const [bulkTime, setBulkTime] = useState('')
 
+  const completed = imported?.completedTeams?.length ?? 0
   const club = clubs.find((c) => c.id === clubId)
   const addresses = club?.addresses ?? []
 
@@ -129,9 +138,10 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
     for (const t of result.teams) {
       initialRows[t.id] = {
         selected: t.importable && (!filter || t.contestId === filter),
-        gameLocationId: t.importable && !t.moved ? (defaultAddr?.id ?? '') : '',
+        gameLocationId: t.importable && !keepsSettings(t) ? (defaultAddr?.id ?? '') : '',
         defaultDay: '',
         defaultTime: '',
+        captainId: '',
       }
     }
     setRows(initialRows)
@@ -159,7 +169,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
     setRows((prev) => {
       const next = { ...prev }
       for (const t of importable) {
-        if (t.moved) continue
+        if (keepsSettings(t)) continue
         next[t.id] = { ...next[t.id], gameLocationId: bulkLocation, defaultDay: bulkDay, defaultTime: bulkTime }
       }
       return next
@@ -181,11 +191,16 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
       gameLocationId: rows[t.id].gameLocationId,
       defaultDay: rows[t.id].defaultDay,
       defaultTime: rows[t.id].defaultTime,
+      ...(rows[t.id].captainId ? { captainId: rows[t.id].captainId } : {}),
     }))
-  const movedIds = new Set(importable.filter((t) => t.moved).map((t) => t.id))
+  const movedIds = new Set(importable.filter(keepsSettings).map((t) => t.id))
   // A move needs no venue: the team already has one (#422).
   const allSelectedHaveLocation = selectedOverrides
     .every((o) => movedIds.has(o.id) || !!o.gameLocationId)
+  /** The phase a team lands in, when it exists here: its division's, else the FFTT's of that number. */
+  const phaseIdOf = (t: FfttTeamsPreview['teams'][number]) =>
+    divisions.find((d) => d.id === t.divisionId)?.phaseId
+    ?? phasesOfFederation(phases, FFTT_FEDERATION_ID).find((p) => p.seasonId === preview?.season.id && p.name === `Phase ${t.phase}`)?.id
   const allImportableSelected = importable.length > 0 && importable.every((t) => rows[t.id]?.selected)
 
   const handleImport = async () => {
@@ -209,6 +224,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
     'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 disabled:bg-slate-100 disabled:text-slate-400'
 
   const badge = (t: FfttTeamsPreview['teams'][number]) => {
+    if (t.incomplete && t.importable && !t.moved) return { label: 'À compléter', className: 'bg-sky-100 text-sky-700' }
     if (t.moved) return { label: 'Change de poule', className: 'bg-amber-100 text-amber-700' }
     if (t.exists) return { label: 'Déjà présente', className: 'bg-slate-100 text-slate-500' }
     if (t.numberTaken) return { label: 'Numéro déjà pris', className: 'bg-amber-100 text-amber-700' }
@@ -268,8 +284,9 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
           {imported && (
             <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 space-y-1">
               <p className="text-sm text-green-800">
+                {completed > 0 && `${completed} équipe${completed > 1 ? 's' : ''} complétée${completed > 1 ? 's' : ''}. `}
                 {imported.createdTeams.length === 0
-                  ? 'Aucune équipe à importer : elles sont toutes déjà présentes.'
+                  ? completed > 0 ? '' : 'Aucune équipe à importer : elles sont toutes déjà présentes.'
                   : `${imported.createdTeams.length} équipe${imported.createdTeams.length > 1 ? 's' : ''} importée${imported.createdTeams.length > 1 ? 's' : ''}.`}
               </p>
               {!!imported.movedTeams?.length && (
@@ -285,9 +302,9 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                   {imported.createdDivisions.length} division{imported.createdDivisions.length > 1 ? 's' : ''} importée{imported.createdDivisions.length > 1 ? 's' : ''} automatiquement.
                 </p>
               )}
-              {imported.createdTeams.length > 0 && (
+              {imported.createdTeams.length + completed > 0 && (
                 <p className="text-sm text-green-800">
-                  Complétez maintenant chaque équipe (joueurs, capitaine) via « Modifier ».
+                  Ajoutez maintenant les joueurs de chaque équipe via « Modifier », puis importez les matchs depuis « Journées ».
                 </p>
               )}
             </div>
@@ -338,7 +355,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                 <p className="text-sm text-slate-600">Aucune équipe engagée trouvée pour ce club.</p>
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-slate-200">
-                  <table className="w-full min-w-[46rem] text-sm">
+                  <table className="w-full min-w-[56rem] text-sm">
                     <thead className="bg-slate-50">
                       <tr>
                         <th className="w-8 px-3 py-2">
@@ -356,6 +373,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                         <th className="px-3 py-2 text-left font-medium text-slate-700">Lieu de jeu</th>
                         <th className="px-3 py-2 text-left font-medium text-slate-700">Jour</th>
                         <th className="px-3 py-2 text-left font-medium text-slate-700">Heure</th>
+                        <th className="px-3 py-2 text-left font-medium text-slate-700">Capitaine</th>
                       </tr>
                       {/* Bulk defaults, laid out as a table row so its columns line up
                           exactly with the per-team rows below (#229 follow-up). */}
@@ -406,6 +424,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                               minuteLabel="Minutes par défaut"
                             />
                           </td>
+                          <td className="px-3 py-2" />
                         </tr>
                       )}
                     </thead>
@@ -452,7 +471,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                             <td className="px-3 py-2 align-top">
                               <select
                                 value={row?.gameLocationId ?? ''}
-                                disabled={!t.importable || t.moved}
+                                disabled={!t.importable || keepsSettings(t)}
                                 onChange={(e) => updateRow(t.id, { gameLocationId: e.target.value })}
                                 aria-label={`Lieu de jeu — ${t.name}`}
                                 className={cellSelectClass}
@@ -466,7 +485,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                             <td className="px-3 py-2 align-top">
                               <select
                                 value={row?.defaultDay ?? ''}
-                                disabled={!t.importable || t.moved}
+                                disabled={!t.importable || keepsSettings(t)}
                                 onChange={(e) => updateRow(t.id, { defaultDay: e.target.value })}
                                 aria-label={`Jour — ${t.name}`}
                                 className={cellSelectClass}
@@ -479,10 +498,25 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                             </td>
                             <td className="px-3 py-2 align-top">
                               <TimeSelect
-                                value={t.moved ? '' : row?.defaultTime ?? ''}
+                                value={keepsSettings(t) ? '' : row?.defaultTime ?? ''}
                                 onChange={(v) => updateRow(t.id, { defaultTime: v })}
                                 hourLabel={`Heure — ${t.name}`}
                                 minuteLabel={`Minutes — ${t.name}`}
+                              />
+                            </td>
+                            <td className="px-3 py-2 align-top">
+                              <CaptainSelect
+                                clubId={clubId}
+                                phaseId={phaseIdOf(t)}
+                                divisionId={t.divisionId}
+                                value={row?.captainId ?? ''}
+                                // One team per phase: the same number of another phase is no clash.
+                                taken={shownTeams.filter((o) => o.id !== t.id && o.phase === t.phase && rows[o.id]?.selected)
+                                  .flatMap((o) => rows[o.id].captainId || [])}
+                                onChange={(captainId) => updateRow(t.id, { captainId })}
+                                disabled={!t.importable || keepsSettings(t)}
+                                label={`Capitaine — ${t.name}`}
+                                className={cellSelectClass}
                               />
                             </td>
                           </tr>

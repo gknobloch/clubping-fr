@@ -1,10 +1,10 @@
-// AGR results (#831): the scores of a Haut-Rhin poule as the AGR publishes
+// AGR results (#831): the scores of a poule as the AGR publishes
 // them, laid on the games we already hold — the AGR's twin of ffttResults.ts.
 // Shared by the web (@/lib/agrResults), the app (@shared/lib/agrResults) and
 // the API (which only validates the form it relays), so it has no DOM: the
 // pages are read with regular expressions over their table cells.
 //
-// The AGR has no API, but its Haut-Rhin site publishes each poule's page —
+// The AGR has no API, but its two sites (#858) publish each poule's page —
 // standings, every rencontre of the phase with its score, ties explained — at
 // one PHP address, chosen by a POSTed form (`secteur`, `phase`, `championnat`,
 // `division`, `poule`). The same address without a form is its menu: one
@@ -17,20 +17,20 @@
 // as it reads the FFTT. Either way, a page is fetched by `fetchPage`, given
 // the poule's form — or nothing, for the menu.
 //
-// Haut-Rhin only (`agr-68`): the Bas-Rhin publishes elsewhere, otherwise.
+// The Haut-Rhin's site and the Bas-Rhin's are one application at two addresses
+// (agrSites.ts): a poule is asked of its division's.
 // Nothing here writes; see ffttResults.ts for the rules an import follows.
 
 import type { Club, Competition, Division, Game, Group, MatchDay, Team } from '../types'
-import { AGR_68_ORGANIZATION_ID, AGR_FEDERATION_ID, federationOfDivision } from './federations'
+import { AGR_FEDERATION_ID, federationOfDivision } from './federations'
+import { agrSectorOf, agrSiteOf, agrSiteUrl, type AgrSite } from './agrSites'
 import { divisionNameKey } from './divisionNames'
 import { poolLetterOf } from './agrScheduleDocument'
 import { matchFederationClub } from './federationClubMatch'
-import { isScoreValue, type GameScore } from './gameScore'
+import { flipScore, isScoreValue, type GameScore } from './gameScore'
 import { missingPoolGames, poolTeamIds, type MissingPoolGame } from './missingPoolGames'
 
-export { AGR_68_ORGANIZATION_ID }
-
-export const AGR_68_RESULTS_URL = 'https://agr-tt.fr/agrtt68/AGR/RESULTATS/RESULTATS-Championnat_Classement.php'
+export const agrResultsUrl = (site: AgrSite): string => agrSiteUrl(site, 'RESULTATS/RESULTATS-Championnat_Classement.php')
 
 // ---------------------------------------------------------------------------
 // Which poules
@@ -38,7 +38,7 @@ export const AGR_68_RESULTS_URL = 'https://agr-tt.fr/agrtt68/AGR/RESULTATS/RESUL
 
 /**
  * Whether a poule's results can be read from the AGR: its division is the
- * AGR's, in the Haut-Rhin.
+ * AGR's, of an organisation with a site.
  */
 export function isAgrResultsGroup(
   group: Pick<Group, 'divisionId'>,
@@ -49,7 +49,7 @@ export function isAgrResultsGroup(
 ): boolean {
   const division = data.divisions.find((d) => d.id === group.divisionId)
   return !!division
-    && division.organizationId === AGR_68_ORGANIZATION_ID
+    && agrSiteOf(division.organizationId) !== null
     && federationOfDivision(division, data.competitions) === AGR_FEDERATION_ID
 }
 
@@ -119,27 +119,38 @@ export function agrResultsFormBody(ref: AgrPoolRef): string {
   return body.toString()
 }
 
+/** What a division says of its place in the AGR's menu. */
+export type AgrDivision = Pick<Division, 'id' | 'displayName' | 'phaseId' | 'organizationId' | 'sector'>
+
 /**
- * The menu's page for one of our poules: same division (by its key, so
- * « Prom. HONNEUR » is « PROMOTION HONNEUR »), same poule letter, same phase.
- * A phase the menu does not list on its own is looked for in « 999 », both
- * phases together, whose rencontres say which phase they are. Ambiguous only
- * if two championships name a division alike; the men's comes first.
+ * The menu's page for one of our poules: same sector, same division (by its
+ * key, so « Prom. HONNEUR » is « PROMOTION HONNEUR »), same poule letter, same
+ * phase. A phase the menu does not list on its own is looked for in « 999 »,
+ * both phases together, whose rencontres say which phase they are. Ambiguous
+ * only if two championships name a division alike; the men's comes first.
+ *
+ * One page, or one per sector when the division does not say its own (a
+ * Bas-Rhin calendar imported before #858): a rencontre is only ever laid on
+ * two teams of the poule, so the wrong sectors' pages match nothing.
  */
-export function agrPoolRefFor(
-  division: Pick<Division, 'displayName' | 'phaseId'>,
+export function agrPoolRefsFor(
+  division: Omit<AgrDivision, 'id'>,
   group: Pick<Group, 'number'>,
   menu: AgrPoolRef[],
-): AgrPoolRef | null {
+): AgrPoolRef[] {
+  const sector = agrSectorOf(division)
   const key = divisionNameKey(division.displayName)
   const letter = poolLetterOf(group.number)
+  // The site's calendars number phase 2 « 3 » (#857); its results will too, or not.
   const phase = phaseNumberOf(division.phaseId)
+  const phaseValues = phase === null ? [] : phase === 2 ? ['2', '3'] : [String(phase)]
   const candidates = menu
-    .filter((r) => r.poule === letter && divisionNameKey(r.division) === key)
+    .filter((r) => (!sector || r.secteur === sector) && r.poule === letter && divisionNameKey(r.division) === key)
     .sort((a, b) => Number(b.championnat === 'MESSIEURS') - Number(a.championnat === 'MESSIEURS'))
-  return candidates.find((r) => phase !== null && r.phase === String(phase))
-    ?? candidates.find((r) => r.phase === '999')
-    ?? null
+  return [...new Set(candidates.map((r) => r.secteur))].flatMap((secteur) => {
+    const here = candidates.filter((r) => r.secteur === secteur)
+    return here.find((r) => phaseValues.includes(r.phase)) ?? here.find((r) => r.phase === '999') ?? []
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -184,16 +195,20 @@ export interface AgrResultsPage {
 
 const NAMED_ENTITIES: Record<string, string> = {
   nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
-  eacute: 'é', egrave: 'è', ecirc: 'ê', agrave: 'à', ccedil: 'ç',
+  eacute: 'é', egrave: 'è', ecirc: 'ê', euml: 'ë', agrave: 'à', acirc: 'â', auml: 'ä', ccedil: 'ç',
+  icirc: 'î', iuml: 'ï', ocirc: 'ô', ouml: 'ö', ugrave: 'ù', ucirc: 'û', uuml: 'ü',
+  rsquo: '’', deg: '°', laquo: '«', raquo: '»',
 }
 
-function decodeEntities(s: string): string {
+/** HTML entities as text; a named one in a capital (« &Eacute; ») is the capital. */
+export function decodeEntities(s: string): string {
   return s.replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (whole, e: string) => {
     if (e[0] === '#') {
       const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1))
       return Number.isFinite(code) ? String.fromCodePoint(code) : whole
     }
-    return NAMED_ENTITIES[e.toLowerCase()] ?? whole
+    const named = NAMED_ENTITIES[e.toLowerCase()]
+    return named === undefined ? whole : /^[A-Z][a-z]/.test(e) ? named.toUpperCase() : named
   })
 }
 
@@ -213,11 +228,20 @@ export function agrTeamName(raw: string): AgrTeamName {
   return m ? { name, club: m[1], number: Number(m[2]) } : { name, club: name, number: null }
 }
 
-function agrScore(raw: string): GameScore | null {
-  const m = raw.match(/^(\d{1,2})\s*-\s*(\d{1,2})$/)
+/**
+ * A score as the page prints it. « 14 - F » is a forfeit and « 14 - P » a match
+ * lost by penalty (#858): both give the whole match to the other side and no
+ * point to that one, so they are one thing here. « --- » is no score yet.
+ */
+export function agrScore(raw: string): GameScore | null {
+  const m = raw.match(/^(\d{1,2}|[FP])\s*-\s*(\d{1,2}|[FP])$/i)
   if (!m) return null
-  const home = Number(m[1])
-  const away = Number(m[2])
+  const [home, away] = [m[1], m[2]].map((s) => (/\d/.test(s) ? Number(s) : null))
+  if (home === null || away === null) {
+    const won = home ?? away
+    if (!won || !isScoreValue(won)) return null
+    return home === null ? { home: 0, away: won, forfeit: 'home' } : { home: won, away: 0, forfeit: 'away' }
+  }
   return isScoreValue(home) && isScoreValue(away) ? { home, away } : null
 }
 
@@ -255,38 +279,56 @@ export function parseAgrResultsPage(html: string): AgrResultsPage {
 // Fetching
 // ---------------------------------------------------------------------------
 
-/** A page of the site: a poule's for its form, the menu for `null`. Null when unreachable. */
-export type AgrFetchPage = (ref: AgrPoolRef | null) => Promise<string | null>
+/** A page of a site: a poule's for its form, the menu for `null`. Null when unreachable. */
+export type AgrFetchPage = (ref: AgrPoolRef | null, site: AgrSite) => Promise<string | null>
 
 type FetchData = {
   groups: Pick<Group, 'id' | 'number' | 'divisionId'>[]
-  divisions: Pick<Division, 'id' | 'displayName' | 'phaseId'>[]
+  divisions: AgrDivision[]
 }
 
 /**
  * Each poule's rencontres of its own phase, fetched through the menu. A poule
- * the menu does not list maps to an empty list; `null` when the site did not
- * answer at all — not the same as "no result yet".
+ * the menu does not list maps to an empty list; `null` when no site asked
+ * answered at all — not the same as "no result yet".
  */
 export async function fetchAgrResultFixtures(
   groupIds: string[],
   data: FetchData,
   fetchPage: AgrFetchPage,
 ): Promise<Map<string, AgrResultFixture[]> | null> {
-  const menuHtml = await fetchPage(null)
-  if (menuHtml === null) return null
-  const menu = parseAgrResultsMenu(menuHtml)
-  const byGroup = new Map<string, AgrResultFixture[]>()
-  await Promise.all(groupIds.map(async (id) => {
+  const pools = groupIds.map((id) => {
     const group = data.groups.find((g) => g.id === id)
     const division = group ? data.divisions.find((d) => d.id === group.divisionId) : undefined
-    const ref = group && division ? agrPoolRefFor(division, group, menu) : null
-    const html = ref ? await fetchPage(ref) : null
+    return { id, group, division, site: agrSiteOf(division?.organizationId) }
+  })
+  const menus = await agrMenus(pools.map((p) => p.site), (site) => fetchPage(null, site), parseAgrResultsMenu)
+  if (!menus) return null
+  const byGroup = new Map<string, AgrResultFixture[]>()
+  await Promise.all(pools.map(async ({ id, group, division, site }) => {
+    const refs = group && division && site ? agrPoolRefsFor(division, group, menus.get(site) ?? []) : []
+    const pages = await Promise.all(refs.map((ref) => fetchPage(ref, site!)))
     const phase = division ? phaseNumberOf(division.phaseId) : null
-    byGroup.set(id, html === null ? [] : parseAgrResultsPage(html).fixtures
+    byGroup.set(id, pages.flatMap((html) => (html === null ? [] : parseAgrResultsPage(html).fixtures))
       .filter((f) => phase === null || f.phase === phase))
   }))
   return byGroup
+}
+
+/**
+ * The menu of every site named, one request each. Null when none answered —
+ * a site that did not is absent from the map, and its poules find nothing.
+ */
+export async function agrMenus<T>(
+  sites: readonly (AgrSite | null)[], fetchMenu: (site: AgrSite) => Promise<string | null>, parse: (html: string) => T[],
+): Promise<Map<AgrSite, T[]> | null> {
+  const wanted = [...new Set(sites.flatMap((s) => s ?? []))]
+  const menus = new Map<AgrSite, T[]>()
+  await Promise.all(wanted.map(async (site) => {
+    const html = await fetchMenu(site).catch(() => null)
+    if (html !== null) menus.set(site, parse(html))
+  }))
+  return wanted.length > 0 && menus.size === 0 ? null : menus
 }
 
 // ---------------------------------------------------------------------------
@@ -309,17 +351,15 @@ type MatchContext = {
 }
 
 /**
- * Find our game for each AGR rencontre of a poule. A side is one of the
- * poule's teams: its club by the name the AGR prints (`club_federations.name`,
- * remembered by the calendar import, #647 — or its display name), then its
- * number. A rencontre is then the pair, either way round: two teams of a
- * poule meet once in a phase. Its journée breaks a tie that should not exist.
- */
-/**
  * Our team for an AGR side, among the poule's: its teams, those its
  * composition names, and those its games already hold.
+ *
+ * An entente is no club of ours: the AGR prints « ENT. SOULTZ S/F/BREMMELBACH
+ * 1 », the calendar import filed it under one of its clubs. It is found by
+ * elimination (#858): in a page of as many teams as the poule has, the one
+ * name left over is the one team left over — of the same number.
  */
-function agrSideResolver(ctx: MatchContext & { poolTeamIds?: Set<string> }) {
+function agrSideResolver(fixtures: AgrResultFixture[], ctx: MatchContext & { poolTeamIds?: Set<string> }) {
   const mdIds = new Set(ctx.matchDays.filter((m) => m.groupId === ctx.groupId).map((m) => m.id))
   const teamIds = new Set([
     ...ctx.teams.filter((t) => t.groupId === ctx.groupId).map((t) => t.id),
@@ -328,18 +368,33 @@ function agrSideResolver(ctx: MatchContext & { poolTeamIds?: Set<string> }) {
   ])
   const poolTeams = ctx.teams.filter((t) => teamIds.has(t.id))
   const poolClubs = ctx.clubs.filter((c) => poolTeams.some((t) => t.clubId === c.id))
-  return (side: AgrTeamName): string | null => {
+  const byName = (side: AgrTeamName): string | null => {
     if (side.number === null) return null
     const club = matchFederationClub(side.club, poolClubs, AGR_FEDERATION_ID)
     return poolTeams.find((t) => t.clubId === club?.id && t.number === side.number)?.id ?? null
   }
+  const found = new Map(fixtures.flatMap((f) => [f.home, f.away]).map((s) => [s.name.toLowerCase(), { side: s, id: byName(s) }]))
+  const unnamed = [...found.values()].filter((x) => x.id === null)
+  if (unnamed.length === 1 && found.size === poolTeams.length && /^ent\b/i.test(unnamed[0].side.name)) {
+    const taken = new Set([...found.values()].map((x) => x.id))
+    const left = poolTeams.filter((t) => !taken.has(t.id))
+    if (left.length === 1 && left[0].number === unnamed[0].side.number) unnamed[0].id = left[0].id
+  }
+  return (side: AgrTeamName): string | null => found.get(side.name.toLowerCase())?.id ?? null
 }
 
+/**
+ * Find our game for each AGR rencontre of a poule. A side is one of the
+ * poule's teams: its club by the name the AGR prints (`club_federations.name`,
+ * remembered by the calendar import, #647 — or its display name), then its
+ * number. A rencontre is then the pair, either way round: two teams of a
+ * poule meet once in a phase. Its journée breaks a tie that should not exist.
+ */
 export function matchAgrFixtures(fixtures: AgrResultFixture[], ctx: MatchContext): AgrFixtureMatch[] {
   const groupMatchDays = ctx.matchDays.filter((m) => m.groupId === ctx.groupId)
   const mdIds = new Set(groupMatchDays.map((m) => m.id))
   const groupGames = ctx.games.filter((g) => mdIds.has(g.matchDayId))
-  const resolve = agrSideResolver(ctx)
+  const resolve = agrSideResolver(fixtures, ctx)
 
   const seen = new Set<string>()
   return fixtures.flatMap((f) => {
@@ -361,7 +416,7 @@ export function matchAgrResults(fixtures: AgrResultFixture[], ctx: MatchContext)
   return matchAgrFixtures(fixtures, ctx).flatMap(({ gameId, fixture, flipped }) => {
     const score = fixture.score
     if (!score) return []
-    return [{ gameId, score: flipped ? { home: score.away, away: score.home } : score }]
+    return [{ gameId, score: flipped ? flipScore(score) : score }]
   })
 }
 
@@ -375,7 +430,7 @@ export function missingAgrGames(
   ctx: MatchContext & { poolTeamIds: Set<string> },
 ): MissingPoolGame[] {
   const matched = new Set(matchAgrFixtures(fixtures, ctx).map((m) => m.fixture))
-  const resolve = agrSideResolver(ctx)
+  const resolve = agrSideResolver(fixtures, ctx)
   return missingPoolGames(
     fixtures.filter((f) => !matched.has(f)).map((f) => ({
       round: f.round, homeTeamId: resolve(f.home), awayTeamId: resolve(f.away), score: f.score,
@@ -428,13 +483,14 @@ export async function fetchAgrResults(
  */
 export async function fetchAgrPageDirect(
   ref: AgrPoolRef | null,
+  site: AgrSite,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 15000,
 ): Promise<string | null> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const res = await fetchImpl(AGR_68_RESULTS_URL, ref
+    const res = await fetchImpl(agrResultsUrl(site), ref
       ? {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

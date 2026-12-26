@@ -158,3 +158,21 @@ describe('ImportPlayersModal — un homonyme sous une autre licence (#566)', () 
     expect(linkButton()).toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// Qui est licencié, une fois les licenciés créés (#488)
+//
+// The listing was recorded as it loaded, against the members the club had then
+// — none, for a club that has just come in. Everybody this import created read
+// « Sans licence » right after being imported from the federation's own list.
+// ---------------------------------------------------------------------------
+describe('ImportPlayersModal — the season’s licences', () => {
+  it('counts the licensees it has just created', async () => {
+    const user = userEvent.setup()
+    render(<ImportPlayersModal clubId="c1" onClose={() => {}} />)
+    await user.click(screen.getByRole('button', { name: /Charger tous les licenciés/ }))
+    await user.click(await screen.findByRole('button', { name: /^Importer/ }))
+    expect(data.addPlayer).toHaveBeenCalled()
+    expect(data.setClubSeasonLicences.mock.calls).toEqual([['c1', 's1', []], ['c1', 's1', ['p-new']]])
+  })
+})

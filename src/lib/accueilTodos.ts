@@ -39,6 +39,8 @@ export const SCORE_LOOKBACK_DAYS = 14
 export const FOLD_ABOVE = 2
 
 export type AccueilTodo =
+  /** A club just come in by an invitation, not up and running yet (#852). */
+  | { kind: 'firstSteps'; count: number }
   /** A match within the week whose line-up is not the division's count, or names a « Non ». */
   | {
       kind: 'lineup'
@@ -95,6 +97,8 @@ export interface AccueilTodoInput {
   members: readonly AccueilMember[]
   playerSeasonLicences: PlayerSeasonLicence[]
   seasonId: string | undefined
+  /** First steps left in the viewer's club (`firstStepsLeft`, #852); null: none. */
+  firstSteps?: number | null
 }
 
 /** A civil date moved by whole days, without a timezone to shift it. */
@@ -122,7 +126,7 @@ export function managedTeams(
     .sort((a, b) => a.number - b.number)
 }
 
-/** The to-dos, line-ups first (they have a date), then results, then the club's. */
+/** The to-dos: a new club's first steps, then line-ups (they have a date), results, the club's. */
 export function accueilTodos(input: AccueilTodoInput): AccueilTodo[] {
   const { viewer, today } = input
   const mdById = new Map(input.matchDays.map((md) => [md.id, md]))
@@ -206,7 +210,8 @@ export function accueilTodos(input: AccueilTodoInput): AccueilTodo[] {
     if (never > 0) club.push({ kind: 'signIn', count: never })
   }
 
-  return [...matchTodos, ...club]
+  const starting: AccueilTodo[] = input.firstSteps ? [{ kind: 'firstSteps', count: input.firstSteps }] : []
+  return [...starting, ...matchTodos, ...club]
 }
 
 /** Whether a member of the list a follow-up row leads to belongs on it. */
@@ -242,6 +247,11 @@ export function accueilTodoText(
   today: string,
 ): { title: string; detail: string } {
   switch (todo.kind) {
+    case 'firstSteps':
+      return {
+        title: 'Premiers pas du club',
+        detail: todo.count === 1 ? 'Il reste une étape' : `Il reste ${todo.count} étapes`,
+      }
     case 'lineup': {
       const compo = todo.selected === 0
         ? 'Composition à faire'

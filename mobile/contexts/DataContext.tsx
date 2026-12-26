@@ -33,6 +33,7 @@ import type {
   Federation,
   PlayerSeasonCategory,
   PlayerSeasonLicence,
+  ClubFirstSteps,
   MemberGroup,
   Training,
   TrainingSession,
@@ -77,6 +78,8 @@ interface DataState {
   playerSeasonLicences: PlayerSeasonLicence[]
   /** The member's own club's groups (#602) — every club's for a general admin. */
   memberGroups: MemberGroup[]
+  /** The first steps of a club that came in by an invitation (#852). */
+  clubFirstSteps: ClubFirstSteps[]
   /** The member's own club's trainings (#608), scoped like its groups. */
   trainings: Training[]
   trainingSessions: TrainingSession[]
@@ -104,6 +107,7 @@ const emptyState: DataState = {
   playerSeasonCategories: [],
   playerSeasonLicences: [],
   memberGroups: [],
+  clubFirstSteps: [],
   trainings: [],
   trainingSessions: [],
   trainingAvailabilities: [],
@@ -134,6 +138,7 @@ const withDefaults = (data: DataState): DataState => ({
   playerSeasonCategories: data.playerSeasonCategories ?? [],
   playerSeasonLicences: data.playerSeasonLicences ?? [],
   memberGroups: data.memberGroups ?? [],
+  clubFirstSteps: data.clubFirstSteps ?? [],
   // A cache written before #608 has no trainings, which is what it shows.
   trainings: data.trainings ?? [],
   trainingSessions: data.trainingSessions ?? [],
@@ -595,7 +600,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           method: 'POST',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
-            homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(imported ? { imported: true } : {}),
+            homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(score?.forfeit ? { forfeit: score.forfeit } : {}),
+            ...(imported ? { imported: true } : {}),
           }),
         }).then(async (res) => {
           // Imported since this screen loaded (#866): that result stands.
@@ -800,6 +806,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           id: p.id, clubId: p.clubId,
           ...(p.licenseNumber ? { licenseNumber: p.licenseNumber } : {}),
           ...(p.licences ? { licences: p.licences } : {}),
+          ...(p.transfer ? { transfer: p.transfer } : {}),
         })
       }
       for (const u of writes.updates) await write(`/players/${u.id}`, 'PATCH', u.patch)

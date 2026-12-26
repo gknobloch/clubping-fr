@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { Club } from '../types'
+import type { AgrDirectoryRef } from './agrDirectory'
+import type { AgrSite } from './agrSites'
+import { AGR_CLUBS, agrPage } from './__fixtures__/agrDirectory'
 import { clubsMissingVenue, fillVenuesFromFftt, venueFromClubDetailXml } from './clubVenues'
 
 const club = (id: string, over: Partial<Club> = {}): Club => ({
@@ -71,5 +74,23 @@ describe('fillVenuesFromFftt', () => {
     expect(await fillVenuesFromFftt([addressed], { fetchXml, write: vi.fn() }))
       .toEqual({ filled: 0, noInfo: 0, failed: 0 })
     expect(fetchXml).not.toHaveBeenCalled()
+  })
+
+  // #857 — a club of the AGR alone has no FFTT record: its hall is on the AGR's site.
+  it('reads the hall of a club of the AGR alone in the directory of its site, each read once (#857, #858)', async () => {
+    const agr = (id: string, number: string, organizationId = 'agr-68') => club(id, {
+      affiliationNumber: '', displayName: id, affiliations: [{ federationId: 'agr', affiliationNumber: number, organizationId }],
+    })
+    const clubs = [agr('Landser ASL', '680036'), agr('Inconnu TT', ''), agr('Bas-Rhin TT', '670001', 'agr-67')]
+    expect(clubsMissingVenue(clubs).map((c) => c.id)).toEqual(['Landser ASL', 'Inconnu TT', 'Bas-Rhin TT'])
+    const fetchXml = vi.fn()
+    const fetchAgr = vi.fn(async (ref: AgrDirectoryRef, site: AgrSite) => (site === '68' ? agrPage(ref) : AGR_CLUBS))
+    const write = vi.fn(async () => true)
+    expect(await fillVenuesFromFftt(clubs, { fetchXml, fetchAgr, write })).toEqual({ filled: 1, noInfo: 2, failed: 0 })
+    expect(write).toHaveBeenCalledWith('Landser ASL', { label: 'Salle Communale', street: 'Rue du Stade', postalCode: '', city: 'Landser' })
+    expect(fetchAgr.mock.calls).toHaveLength(3)
+    expect(fetchAgr.mock.calls).toEqual(expect.arrayContaining([[{ page: 'clubs' }, '68'], [{ page: 'club', club: '680036' }, '68'], [{ page: 'clubs' }, '67']]))
+    expect(fetchXml).not.toHaveBeenCalled()
+    expect(await fillVenuesFromFftt(clubs, { fetchXml, fetchAgr: async () => null, write })).toEqual({ filled: 0, noInfo: 0, failed: 3 })
   })
 })

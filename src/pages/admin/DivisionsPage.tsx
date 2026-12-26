@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { AGR_67_SECTORS, DEPARTMENTAL_SECTOR, divisionTitle } from '@/lib/agrSites'
+import { scoreTotalFor } from '@/lib/gameScore'
 import type { Division, Organization } from '@/types'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
@@ -14,9 +16,13 @@ import { groupOrganizationsByType } from '@/lib/ffttOrganizations'
 import { divisionIdsOfOrganization, filtersLocally, localOrganizationOptions } from '@/lib/organizationFilter'
 import { useConfirm } from '@/components/useConfirm'
 import { categoriesSummary, orderedCategories, orderedCategoryPicks, type PlayerCategory } from '@/lib/playerCategories'
-import { FFTT_FEDERATION_ID, federationOfCompetition, federationOfPhase } from '@/lib/federations'
+import { competitionsForCalendar } from '@/lib/calendarChampionship'
+import { AGR_67_ORGANIZATION_ID, FFTT_FEDERATION_ID, federationOfCompetition, federationOfPhase } from '@/lib/federations'
 import { phaseScope } from '@/lib/phaseScope'
 import { FederationSwitch } from '@/components/FederationSwitch'
+
+/** A sector is the Bas-Rhin's alone: under another organisation, the form's is nothing. */
+const sectorOf = (form: { organizationId: string; sector: string }) => (form.organizationId === AGR_67_ORGANIZATION_ID ? form.sector : '')
 
 export function DivisionsPage() {
   const {
@@ -142,6 +148,10 @@ export function DivisionsPage() {
     secondPhase: '' as '' | 'return_leg' | 'new_groups',
     /** Who runs it, for a federation without an API (#692); '' = not said. */
     organizationId: '',
+    /** The Bas-Rhin's sector (#858); '' = the whole département, or not said. */
+    sector: '',
+    /** The parties of a match, where the players do not say it (#858); 0 = they do. */
+    scoreTotal: 0,
   })
 
   const activeDivisions = useMemo(() => allDivisions.filter((d) => !d.isArchived), [allDivisions])
@@ -188,6 +198,8 @@ export function DivisionsPage() {
       categories: div.categories ?? [],
       secondPhase: div.secondPhase ?? '',
       organizationId: div.organizationId ?? '',
+      sector: div.sector ?? '',
+      scoreTotal: div.scoreTotal ?? 0,
     })
   }
 
@@ -195,6 +207,8 @@ export function DivisionsPage() {
     setEditing(null)
     setCreating(true)
     const phaseId = filterPhase?.id || orderedPhases[0]?.id || ''
+    // The organisation being filtered on, else the federation's only one.
+    const presetOrganizationId = organizationId || (localOptions.length === 1 ? localOptions[0].id : '')
     setForm({
       phaseId,
       displayName: '',
@@ -203,14 +217,20 @@ export function DivisionsPage() {
       // Outside the FFTT a division needs its competition — none would file
       // it under the FFTT (#643) —, so the federation's first is preset.
       competitionId: federationOfPhaseId(phaseId) === FFTT_FEDERATION_ID
-        ? '' : competitionsFor(phaseId, '')[0]?.id ?? '',
+        ? '' : competitionsForCalendar({ organizationId: presetOrganizationId }, competitionsFor(phaseId, ''), localOptions, allDivisions)[0]?.id ?? '',
       restrictCategories: false,
       categories: [],
       secondPhase: '',
-      // The organisation being filtered on, else the federation's only one.
-      organizationId: organizationId || (localOptions.length === 1 ? localOptions[0].id : ''),
+      organizationId: presetOrganizationId,
+      sector: '',
+      scoreTotal: 0,
     })
   }
+
+  // « Championnat du Haut-Rhin » on a division of the Bas-Rhin (#852).
+  const misplaced = !isFftt && !!form.organizationId && !!form.competitionId && !competitionsForCalendar(
+    { organizationId: form.organizationId }, competitions.filter((c) => c.id === form.competitionId), localOptions, [],
+  ).length
 
   // Creating: any division of the phase, the new one going right after it.
   // Editing: only those ranked above (#694) — a parent never ranks below its
@@ -242,7 +262,7 @@ export function DivisionsPage() {
         // API reads it as « not known » (#649).
         ...(!isFftt ? { secondPhase: (form.secondPhase || '') as Division['secondPhase'] } : {}),
         // '' clears it, as for the competition (#692).
-        ...(!isFftt ? { organizationId: form.organizationId } : {}),
+        ...(!isFftt ? { organizationId: form.organizationId, sector: sectorOf(form), scoreTotal: form.scoreTotal } : {}),
         // Only when changed (#694): an FFTT parent not imported yet is not
         // among the options, and must not be cleared by an unrelated edit.
         ...(form.parentId !== (editing.parentId ?? '') ? { parentId: form.parentId } : {}),
@@ -268,6 +288,8 @@ export function DivisionsPage() {
         ...(form.competitionId ? { competitionId: form.competitionId } : {}),
         ...(form.restrictCategories ? { categories: orderedCategoryPicks(form.categories) } : {}),
         ...(!isFftt && form.organizationId ? { organizationId: form.organizationId } : {}),
+        ...(!isFftt && sectorOf(form) ? { sector: sectorOf(form) } : {}),
+        ...(!isFftt && form.scoreTotal ? { scoreTotal: form.scoreTotal } : {}),
       })
       closeModal()
     }
@@ -382,7 +404,7 @@ export function DivisionsPage() {
             {divisionsByPhase.map((div) => (
               <tr key={div.id} className={`hover:bg-slate-50/50 ${div.isArchived ? 'opacity-50' : ''}`}>
                 <td className="px-4 py-3 text-sm font-medium text-slate-900">
-                  {div.displayName}
+                  {divisionTitle(div)}
                   {div.isArchived && (
                     <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-600">
                       Archivée
@@ -504,7 +526,7 @@ export function DivisionsPage() {
                 >
                   <option value="">Aucune (division de tête)</option>
                   {parentOptions.map((d) => (
-                    <option key={d.id} value={d.id}>{d.displayName}</option>
+                    <option key={d.id} value={d.id}>{divisionTitle(d)}</option>
                   ))}
                   {/* A parent that is not listed — deleted, archived, or an
                       FFTT division not imported yet — stays what it is. */}
@@ -604,6 +626,43 @@ export function DivisionsPage() {
                   >
                     <option value="">Non précisée</option>
                     {localOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                  </select>
+                  {misplaced && (
+                    <p role="alert" className="mt-1 text-xs text-amber-800">
+                      « {competitionName(form.competitionId)} » est le championnat d’une autre organisation : changez l’une ou l’autre.
+                    </p>
+                  )}
+                </div>
+              )}
+              {form.organizationId === AGR_67_ORGANIZATION_ID && !isFftt && (
+                <div>
+                  <label htmlFor="edit-sector" className="block text-sm font-medium text-slate-700">Secteur</label>
+                  <select
+                    id="edit-sector"
+                    value={form.sector}
+                    onChange={(e) => setForm((f) => ({ ...f, sector: e.target.value }))}
+                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                  >
+                    <option value="">Non précisé</option>
+                    <option value={DEPARTMENTAL_SECTOR}>Départemental</option>
+                    {Object.entries(AGR_67_SECTORS).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                  </select>
+                </div>
+              )}
+              {!isFftt && (
+                <div>
+                  <label htmlFor="edit-scoreTotal" className="block text-sm font-medium text-slate-700">Parties par rencontre</label>
+                  <select
+                    id="edit-scoreTotal"
+                    value={form.scoreTotal}
+                    onChange={(e) => setForm((f) => ({ ...f, scoreTotal: Number(e.target.value) }))}
+                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                  >
+                    <option value={0}>
+                      {scoreTotalFor(form.playersPerGame) ? `${scoreTotalFor(form.playersPerGame)}, selon le nombre de joueurs` : 'Non précisé'}
+                    </option>
+                    {[10, 14, 18, 20].filter((n) => n !== scoreTotalFor(form.playersPerGame) || n === form.scoreTotal)
+                      .map((n) => <option key={n} value={n}>{n}</option>)}
                   </select>
                 </div>
               )}

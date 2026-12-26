@@ -9,6 +9,7 @@ import { ImportIcon, PlusIcon } from '@/components/icons'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { RowActions, ACTIONS_HEADER, ACTIONS_CELL } from '@/components/RowActions'
 import { ImportClubModal } from '@/components/ImportClubModal'
+import { InviteClubDialog } from '@/components/InviteClubDialog'
 import { MergeClubDialog } from '@/components/MergeClubDialog'
 import { useConfirm } from '@/components/useConfirm'
 import { clubsMissingVenue, type VenueFillResult } from '@/lib/clubVenues'
@@ -21,6 +22,7 @@ export function ClubsPage() {
   const { clubs, federations, addClub, archiveClub, updateClub, deleteClub, teams, players } = useAppData()
   const [creating, setCreating] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [inviting, setInviting] = useState<Club | null>(null)
   const [merging, setMerging] = useState<Club | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const [form, setForm] = useState(emptyForm)
@@ -187,6 +189,8 @@ export function ClubsPage() {
                     label={`Actions — ${club.displayName}`}
                     actions={[
                       { label: 'Modifier', onClick: () => openEdit(club) },
+                      // A link for its correspondent to administer it (#852).
+                      !club.isArchived && { label: 'Inviter…', onClick: () => setInviting(club) },
                       // Two rows for one club, as the AGR import left them (#730).
                       !club.isArchived && { label: 'Fusionner…', onClick: () => setMerging(club) },
                       !club.isArchived && {
@@ -305,6 +309,7 @@ export function ClubsPage() {
       )}
 
       {importOpen && <ImportClubModal onClose={() => setImportOpen(false)} />}
+      {inviting && <InviteClubDialog club={inviting} onClose={() => setInviting(null)} />}
       {merging && <MergeClubDialog club={merging} onClose={() => setMerging(null)} />}
     </div>
   )
@@ -313,8 +318,8 @@ export function ClubsPage() {
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`
 
 /**
- * Fills the clubs the imports created bare with the hall FFTT publishes for
- * each (#613). The imports do it themselves for what they create from now
+ * Fills the clubs the imports created bare with the hall their federation
+ * publishes (#613) — the FFTT, or the AGR (#857). The imports do it themselves for what they create from now
  * on; this is for the clubs created before, and for any FFTT did not answer
  * the first time. It only ever fills a blank, so running it twice is harmless.
  *
@@ -341,18 +346,18 @@ function VenueBackfill() {
     <div role="status" className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
       <p>
         {progress
-          ? `Lecture de la FFTT… ${progress.done} / ${progress.total}`
+          ? `Lecture des salles… ${progress.done} / ${progress.total}`
           : result
             ? [
                 plural(result.filled, 'adresse ajoutée', 'adresses ajoutées'),
-                result.noInfo ? plural(result.noInfo, 'club sans salle à la FFTT', 'clubs sans salle à la FFTT') : '',
+                result.noInfo ? plural(result.noInfo, 'club sans salle publiée', 'clubs sans salle publiée') : '',
                 result.failed ? plural(result.failed, 'échec', 'échecs') : '',
               ].filter(Boolean).join(' · ')
-            : `${plural(missing.length, 'club n\'a', 'clubs n\'ont')} aucune adresse — la FFTT publie la salle de chacun.`}
+            : `${plural(missing.length, 'club n\'a', 'clubs n\'ont')} aucune adresse — leur fédération publie leur salle.`}
       </p>
       {!progress && missing.length > 0 && (
         <button type="button" onClick={run} className={`${NEUTRAL_BUTTON_CLASS} shrink-0`}>
-          Compléter depuis la FFTT
+          Compléter
         </button>
       )}
     </div>

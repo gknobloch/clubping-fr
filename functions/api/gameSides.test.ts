@@ -26,7 +26,7 @@ async function world() {
     headers: { Authorization: 'Bearer token-adm', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }), { DB: d1.db })
-  return { patch, stored: () => d1.rows("SELECT home_team_id, home_score, away_score, source FROM games WHERE id = 'gm1'")[0] as { source: unknown } }
+  return { exec: d1.exec, rows: d1.rows, patch, stored: () => d1.rows("SELECT home_team_id, home_score, away_score, source FROM games WHERE id = 'gm1'")[0] as { source: unknown } }
 }
 
 describe('PATCH /games/:id — swapping the sides', () => {
@@ -39,5 +39,13 @@ describe('PATCH /games/:id — swapping the sides', () => {
     // Sent again, nothing is left to swap.
     await w.patch({ homeTeamId: 't2', awayTeamId: 't1' })
     expect(w.stored()).toEqual(swapped)
+  })
+
+  it('carries a forfeit with the team that gave it (#858)', async () => {
+    const w = await world()
+    w.exec("UPDATE games SET home_score = 14, away_score = 0, forfeit = 'away'")
+    await w.patch({ homeTeamId: 't2', awayTeamId: 't1' })
+    await w.patch({ homeTeamId: 't2', awayTeamId: 't1' })
+    expect(w.rows('SELECT home_score, away_score, forfeit FROM games')).toEqual([{ home_score: 0, away_score: 14, forfeit: 'home' }])
   })
 })

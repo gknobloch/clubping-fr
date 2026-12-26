@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { DataProvider } from '@/contexts/DataContext'
 import { mockFederations } from '@/mock/data'
 import type { Club, Phase, Player, Season } from '@/types'
 import { AGR_PLAYER_LIST } from '@/lib/__fixtures__/agrPlayerList'
+import { agrPage } from '@/lib/__fixtures__/agrDirectory'
 
 // #648 — a club's AGR player list, read off its PDF and passed through the
 // import review the FFTT built.
@@ -25,11 +26,21 @@ const lucas: Player = {
   licences: [{ federationId: 'agr', number: '1251100' }],
 }
 
-function open(lines: string[], members: Player[] = [lucas]) {
-  extract.lines = lines
+/** The API's relay of the AGR's site: silent unless a test makes it answer. */
+const relay = vi.fn<(ref: { page: string }) => string | null>()
+beforeEach(() => {
+  relay.mockReset().mockReturnValue(null)
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const html = url === '/api/agr-directory' ? relay(JSON.parse(init!.body as string)) : null
+    return html === null ? new Response(null, { status: 502 }) : Response.json({ html })
+  }))
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
+function mount(members: Player[] = [lucas], club = landser) {
   render(
     <DataProvider initialData={{
-      divisions: [], clubs: [landser], seasons, phases, competitions: [], competitionGroups: [],
+      divisions: [], clubs: [club], seasons, phases, competitions: [], competitionGroups: [],
       federations: mockFederations, groups: [], teams: [], players: members, playerSeasonCategories: [],
       playerSeasonLicences: [], memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
       playerPhasePoints: [], matchDays: [], games: [], gameAvailabilities: [], gameSelections: [],
@@ -38,6 +49,11 @@ function open(lines: string[], members: Player[] = [lucas]) {
       <ImportFederationPlayersModal clubId="landser" federationId="agr" onClose={() => {}} />
     </DataProvider>,
   )
+}
+
+function open(lines: string[], members: Player[] = [lucas]) {
+  extract.lines = lines
+  mount(members)
   const input = document.querySelector('input[type="file"]') as HTMLInputElement
   fireEvent.change(input, { target: { files: [new File(['%PDF'], 'liste.pdf', { type: 'application/pdf' })] } })
 }
@@ -70,5 +86,35 @@ describe('ImportFederationPlayersModal', () => {
   it('refuses another club’s list', async () => {
     open(AGR_PLAYER_LIST.map((l) => (l === '( 680036 )' ? '( 680021 )' : l)))
     expect(await screen.findByRole('alert')).toHaveTextContent('Cette liste est celle de LANDSER ASL (n° 680021)')
+  })
+
+  it('reads the club’s list off the AGR’s site as it opens (#857)', async () => {
+    relay.mockImplementation(agrPage)
+    mount()
+    expect(await screen.findByText('3 licences')).toBeInTheDocument()
+    expect(relay.mock.calls.map(([ref]) => ref)).toEqual([{ page: 'clubs', site: '68' }, { page: 'players', club: '680036', site: '68' }])
+    fireEvent.click(screen.getByRole('button', { name: 'Importer la sélection' }))
+    expect(await screen.findByText('2 joueurs créés · 1 mis à jour.')).toBeInTheDocument()
+  })
+
+  it('says the number the AGR knows the club by, when ours is another', async () => {
+    relay.mockImplementation(agrPage)
+    mount([lucas], { ...landser, affiliations: [{ federationId: 'agr', affiliationNumber: '680999', organizationId: 'agr-68' }] })
+    expect(await screen.findByText(/L’AGR connaît ce club sous le n° 680036, et non 680999/)).toBeInTheDocument()
+    expect(screen.getByText('3 licences')).toBeInTheDocument()
+  })
+
+  it('leaves the PDF, and another try, when the site does not answer', async () => {
+    mount()
+    expect(await screen.findByText(/Le site de l’AGR ne répond pas. Réessayez, ou choisissez le PDF/)).toBeInTheDocument()
+    relay.mockImplementation(agrPage)
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findByText('3 licences')).toBeInTheDocument()
+  })
+
+  it('asks the Bas-Rhin’s own site about a club of its (#858)', async () => {
+    mount([lucas], { ...landser, affiliations: [{ federationId: 'agr', affiliationNumber: '670036', organizationId: 'agr-67' }] })
+    expect(await screen.findByText(/Le site de l’AGR ne répond pas/)).toBeInTheDocument()
+    expect(relay.mock.calls.map(([ref]) => ref)).toEqual([{ page: 'clubs', site: '67' }])
   })
 })

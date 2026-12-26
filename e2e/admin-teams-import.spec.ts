@@ -147,6 +147,13 @@ test.describe('General admin — Teams FFTT import', () => {
     // Override one row's venue individually after the bulk apply.
     await page.getByLabel('Lieu de jeu — PPA Rixheim 10').selectOption('addr-2')
 
+    // The captain is named here, among the club's players in no other team of
+    // the phase; named on one team, no longer offered on the next (#852).
+    const captain = page.getByLabel('Capitaine — PPA Rixheim 10')
+    const captainId = await captain.locator('option').nth(1).getAttribute('value')
+    await captain.selectOption(captainId)
+    await expect(page.getByLabel('Capitaine — PPA Rixheim 11').locator(`option[value="${captainId}"]`)).toHaveCount(0)
+
     await page.getByRole('button', { name: 'Importer 2 équipes' }).click()
     await expect(page.getByText('2 équipes importées.')).toBeVisible()
     await expect(page.getByText('1 division importée automatiquement.')).toBeVisible()
@@ -156,7 +163,7 @@ test.describe('General admin — Teams FFTT import', () => {
     expect(importBody).toMatchObject({
       clubId: 'club-fftt-06680011',
       teams: [
-        { id: '9110', gameLocationId: 'addr-2', defaultDay: 'Jeudi', defaultTime: '20h00' },
+        { id: '9110', gameLocationId: 'addr-2', defaultDay: 'Jeudi', defaultTime: '20h00', captainId },
         { id: '9111', gameLocationId: 'addr-1', defaultDay: 'Jeudi', defaultTime: '20h00' },
       ],
       season: { id: '26', displayName: '2025/2026' },

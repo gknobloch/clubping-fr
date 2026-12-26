@@ -12,6 +12,22 @@ import { sessionKey } from './auth'
 // decision, exhaustive and cheap, and the fetches below prove the middleware
 // actually acts on it — a decision nothing consults protects nothing.
 
+describe('needsSession — a club invitation (#852)', () => {
+  it('lets whoever holds a link answer it', () => {
+    for (const step of ['open', 'code', 'verify', 'licences', 'accept', 'decline']) {
+      expect(needsSession('POST', `/api/invitations/${step}`)).toBe(false)
+    }
+  })
+
+  it('keeps creating, listing and revoking behind the guard', () => {
+    expect(needsSession('GET', '/api/club-invitations')).toBe(true)
+    expect(needsSession('POST', '/api/club-invitations')).toBe(true)
+    expect(needsSession('POST', '/api/club-invitations/inv-1/revoke')).toBe(true)
+    expect(needsSession('GET', '/api/invitations/open')).toBe(true)
+    expect(needsSession('POST', '/api/invitations/open/extra')).toBe(true)
+  })
+})
+
 describe('needsSession — the onboarding request (#474)', () => {
   it('lets an anonymous POST ask to administer a club', () => {
     expect(needsSession('POST', '/api/onboarding/requests')).toBe(false)

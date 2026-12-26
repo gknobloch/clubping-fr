@@ -35,11 +35,12 @@
 // veterans. It is stored exactly as sent and normalized on read — see
 // src/lib/playerCategories.ts.
 
-import type { Player, PlayerPhasePoints, PlayerSeasonCategory, User } from '../types'
-import { normalizeFfttName } from './ffttClub'
+import type { Club, Player, PlayerPhasePoints, PlayerSeasonCategory, User } from '../types'
+import { normalizeFfttName } from './ffttNames'
 import { categoryFor } from './seasonCategories'
-import { FFTT_FEDERATION_ID } from './federations'
-import { licenceOf } from './licences'
+import { clubFederationIds, FFTT_FEDERATION_ID } from './federations'
+import { licenceOf, licencesOf } from './licences'
+import { transferEffect, type TransferEffect } from './licenceTransfer'
 import { rankingLabel } from './ranking'
 import { personNameKey } from './namesakes'
 
@@ -431,6 +432,8 @@ export interface PlayerImportRow {
     name: string
     /** Where that person already plays, for `on: 'person'`. */
     clubNames?: string[]
+    /** Known there under another federation alone: joined unless the admin says no (#852). */
+    presumed?: boolean
     /**
      * The licence that member carries today, when they carry one at all
      * (#566). Its presence is the difference between the two cases, and the
@@ -447,7 +450,19 @@ export interface PlayerImportRow {
    * creates this club's profile ON that person — their name, address and
    * phone, copied server side — instead of a person nobody can sign in as.
    */
-  join?: { personId: string; sourceId: string; name: string; clubNames: string[] }
+  join?: {
+    personId?: string
+    sourceId: string
+    name: string
+    clubNames: string[]
+    /** Absent when the match is a name's: this very licence, held in another club (#852). */
+    transfer?: {
+      /** What their profile there becomes; absent when it is archived already. */
+      effect?: TransferEffect
+      /** Their own profile in this club, taken up again rather than doubled. */
+      profileId?: string
+    }
+  }
 }
 
 /** Key identifying one field of one licence in a preview's selection set. */
@@ -488,6 +503,8 @@ export interface ImportCandidate {
   lastName?: string
   email?: string
   licenseNumber?: string
+  /** Whose profile it is (#655), to recognise them behind another club's. */
+  personId?: string
   /** Archived members count (#566) — see `importCandidates`. */
   archived?: boolean
 }
@@ -515,6 +532,7 @@ export function importCandidates(users: User[], clubId: string, federation?: Imp
       firstName: u.firstName,
       lastName: u.lastName,
       email: u.email,
+      personId: u.personId,
       // The licence of the federation being imported (#648).
       licenseNumber: other ? licenceOf(u, other.id) : u.licenseNumber,
       archived: u.status === 'archived',
@@ -534,28 +552,37 @@ export interface PersonCandidate {
   firstName?: string
   lastName?: string
   clubNames: string[]
+  /**
+   * They hold another federation's licence and none of this one: playing both
+   * is the ordinary reason for one name in two clubs, so they are taken to be
+   * this licensee unless the admin says otherwise (#852).
+   */
+  presumed: boolean
 }
 
 /**
- * The people of every other club, for another federation's list only: an
- * FFTT licence is one person in one club, and the same name elsewhere is a
- * transfer or a namesake, not a second profile. A person who already has a
- * profile in this club is the club's own candidate (`importCandidates`), and
- * one with no active player profile has nothing to copy from.
+ * The people of every other club. For the FFTT's list, only those it does not
+ * already know: an FFTT licence is one person in one club, and the same name
+ * under another number is a namesake. A person who already has a profile in
+ * this club is the club's own candidate (`importCandidates`), and one with no
+ * active player profile has nothing to copy from.
  */
 export function personCandidates(
   users: readonly User[], clubs: ReadonlyArray<{ id: string; displayName: string }>, clubId: string,
   federation?: ImportFederation,
 ): PersonCandidate[] {
-  if (!otherFederation(federation)) return []
+  const federationId = otherFederation(federation)?.id ?? FFTT_FEDERATION_ID
   const byPerson = new Map<string, User[]>()
   for (const u of users) if (u.personId) byPerson.set(u.personId, [...(byPerson.get(u.personId) ?? []), u])
   return [...byPerson.entries()].flatMap(([personId, profiles]) => {
     if (profiles.some((u) => u.clubId === clubId)) return []
     const source = profiles.find((u) => u.isPlayer && u.status !== 'archived' && u.clubId)
     if (!source) return []
+    const held = profiles.flatMap(licencesOf)
+    const presumed = held.length > 0 && held.every((l) => l.federationId !== federationId)
+    if (!presumed && federationId === FFTT_FEDERATION_ID) return []
     const clubNames = [...new Set(profiles.map((u) => clubs.find((c) => c.id === u.clubId)?.displayName).filter((n): n is string => !!n))]
-    return [{ personId, sourceId: source.id, firstName: source.firstName, lastName: source.lastName, clubNames }]
+    return [{ personId, sourceId: source.id, firstName: source.firstName, lastName: source.lastName, clubNames, presumed }]
   })
 }
 
@@ -622,12 +649,29 @@ export function buildImportRows(
    * club's own namesakes; a confirmation in `confirmed` names the person.
    */
   persons: PersonCandidate[] = [],
+  /**
+   * The club importing, and everybody (#852): a licence is matched among its
+   * own members, and one another club still holds is somebody who changed club.
+   */
+  home?: {
+    clubId: string
+    clubs: ReadonlyArray<Pick<Club, 'id' | 'displayName' | 'affiliationNumber' | 'affiliations'>>
+    users: readonly User[]
+  },
 ): PlayerImportRow[] {
   const other = otherFederation(federation)
-  const licenceOfPlayer = (p: Player) => (other ? licenceOf(p, other.id) : p.licenseNumber ?? '').trim()
+  const federationId = other?.id ?? FFTT_FEDERATION_ID
+  const licenceOfPlayer = (p: Pick<User, 'licenseNumber' | 'licences'>) => licenceOf(p, federationId).trim()
   const byLicence = new Map(
-    players.filter((p) => licenceOfPlayer(p)).map((p) => [licenceOfPlayer(p), p]),
+    players.filter((p) => licenceOfPlayer(p) && (!home || p.clubId === home.clubId)).map((p) => [licenceOfPlayer(p), p]),
   )
+  // Whoever holds a licence in another club: the active profile, when there is one.
+  const away = new Map<string, User>()
+  for (const u of home?.users ?? []) {
+    const number = licenceOfPlayer(u)
+    if (!number || !u.clubId || u.clubId === home!.clubId || !u.isPlayer) continue
+    if (!away.has(number) || away.get(number)!.status === 'archived') away.set(number, u)
+  }
   const byId = new Map(candidates.map((c) => [c.id, c]))
   const byPerson = new Map(persons.map((p) => [p.personId, p]))
   // Whoever a licence of this very import has already taken is spoken for, and
@@ -662,9 +706,35 @@ export function buildImportRows(
     }
   }
 
+  /** Somebody another club holds under this very licence: they join this one, and leave that one. */
+  const transferred = (licence: FfttLicence, source: User, own: { id: string } | undefined): PlayerImportRow => {
+    const club = home!.clubs.find((c) => c.id === source.clubId)
+    return {
+      licence,
+      status: 'new',
+      // Their name is the person's, which one club's list does not rewrite (#655).
+      fields: playerSyncFields(licence, { lastName: source.lastName ?? '', firstName: source.firstName ?? '', licenseNumber: '' }, federation)
+        .map((f) => (f.key === 'licenseNumber' ? { ...f, current: null }
+          : f.key === 'lastName' || f.key === 'firstName' ? { ...f, unchanged: true } : f)),
+      join: {
+        personId: source.personId, sourceId: source.id, name: personName(source), clubNames: club ? [club.displayName] : [],
+        transfer: {
+          ...(source.status === 'archived' ? {} : { effect: transferEffect(source, club ? clubFederationIds(club) : [], federationId) }),
+          ...(own ? { profileId: own.id } : {}),
+        },
+      },
+    }
+  }
+
   return licences.map((licence) => {
     const player = byLicence.get(licence.licence.trim())
-    if (player) return against(licence, player)
+    const source = away.get(licence.licence.trim())
+    // Archived here and active there: they are coming back.
+    if (player && !(player.status === 'archived' && source && source.status !== 'archived')) return against(licence, player)
+    if (source) {
+      return transferred(licence, source, player
+        ?? candidates.find((c) => source.personId && c.personId === source.personId))
+    }
 
     // No licence match. Before creating a person, see whether the club already
     // holds them — under no licence at all (#474), or under one that is wrong
@@ -711,11 +781,24 @@ export function buildImportRows(
         licence,
         status: 'new' as const,
         fields: playerSyncFields(licence, undefined, federation),
-        link: { id: p.personId, on: 'person' as const, name: personName(p), clubNames: p.clubNames },
+        link: {
+          id: p.personId, on: 'person' as const, name: personName(p), clubNames: p.clubNames,
+          ...(p.presumed ? { presumed: true } : {}),
+        },
       }
     }
     return { licence, status: 'new' as const, fields: playerSyncFields(licence, undefined, federation) }
   })
+}
+
+/**
+ * What a fresh review starts with already answered (#852): the licensees of
+ * another club this federation did not know, each joined to their person — one
+ * whom two lines of the list name stays a question.
+ */
+export function presumedLinks(rows: readonly PlayerImportRow[]): Map<string, string> {
+  const offered = rows.flatMap((r) => (r.link?.presumed ? [[r.licence.licence.trim(), r.link.id] as const] : []))
+  return new Map(offered.filter(([, id]) => offered.filter(([, o]) => o === id).length === 1))
 }
 
 const personName = (p: { firstName?: string; lastName?: string }) => `${p.firstName ?? ''} ${p.lastName ?? ''}`.trim()
@@ -769,6 +852,8 @@ export interface PlayerImportProfile {
   clubId: string
   licenseNumber?: string
   licences?: Array<{ federationId: string; number: string }>
+  /** The federation whose licence left the source's club for this one (#852): the API sees to both ends. */
+  transfer?: string
 }
 
 /** A licensee the import would correct, with only the ticked fields in it. */
@@ -780,13 +865,15 @@ export interface PlayerImportUpdate {
 /** Everything one reviewed import writes, and what it amounts to. */
 export interface PlayerImportWrites {
   creates: PlayerImportCreate[]
-  /** Profiles on a person of another club (#731) — counted in `created`. */
+  /** Profiles on a person of another club (#731, #852). */
   profiles: PlayerImportProfile[]
   updates: PlayerImportUpdate[]
   points: PlayerPhasePoints[]
   categories: PlayerSeasonCategory[]
-  /** How many licensees this creates — the count the button announces. */
+  /** How many licensees this creates, people nobody held. */
   created: number
+  /** How many come from another club: `profiles`. */
+  joined: number
   /** How many it corrects. A player only gaining points counts here too. */
   updated: number
 }
@@ -821,7 +908,7 @@ export function playerImportWrites(
   const other = federationId && federationId !== FFTT_FEDERATION_ID ? federationId : undefined
   const licencesFor = (number: string) => [{ federationId: other!, number }]
   const writes: PlayerImportWrites = {
-    creates: [], profiles: [], updates: [], points: [], categories: [], created: 0, updated: 0,
+    creates: [], profiles: [], updates: [], points: [], categories: [], created: 0, joined: 0, updated: 0,
   }
 
   for (const row of rows) {
@@ -832,13 +919,16 @@ export function playerImportWrites(
 
     let playerId = row.playerId
     if (!playerId && row.join) {
-      playerId = newId()
-      const licence = has('licenseNumber') ? row.licence.licence : ''
+      const { transfer } = row.join
+      playerId = transfer?.profileId ?? newId()
+      // A transfer IS the licence: taking anything of the row takes it.
+      const licence = transfer || has('licenseNumber') ? row.licence.licence : ''
       writes.profiles.push({
         id: playerId, sourceId: row.join.sourceId, clubId,
         ...(licence ? (other ? { licences: licencesFor(licence) } : { licenseNumber: licence }) : {}),
+        ...(transfer ? { transfer: other ?? FFTT_FEDERATION_ID } : {}),
       })
-      writes.created += 1
+      writes.joined += 1
     } else if (!playerId) {
       // A new licensee: name and licence come from FFTT, and everything else is
       // ours to fill in later — FFTT states no e-mail and no phone.
@@ -883,6 +973,29 @@ export function playerImportWrites(
 }
 
 /**
+ * The club's members a club-wide listing holds, once `writes` has landed: who
+ * has a validated licence this season (#488).
+ *
+ * The listing is read before the review, when a new club's licensees do not
+ * exist yet. Recorded only then, the set named the one member who did, and
+ * everybody the import went on to create read « Sans licence » (#852).
+ */
+export function listedMemberIds(
+  listing: ReadonlyArray<Pick<FfttLicence, 'licence'>>,
+  clubPlayers: ReadonlyArray<{ id: string; licenseNumber?: string }>,
+  writes?: Pick<PlayerImportWrites, 'creates' | 'updates'> & Partial<Pick<PlayerImportWrites, 'profiles'>>,
+): string[] {
+  const listed = new Set(listing.map((l) => l.licence.trim()))
+  const corrected = new Map(writes?.updates.flatMap((u) => (
+    u.patch.licenseNumber === undefined ? [] : [[u.id, u.patch.licenseNumber] as const])))
+  return [
+    ...clubPlayers.map((p) => ({ id: p.id, licenseNumber: corrected.get(p.id) ?? p.licenseNumber })),
+    ...(writes?.creates ?? []),
+    ...(writes?.profiles ?? []),
+  ].filter((p) => listed.has((p.licenseNumber ?? '').trim())).map((p) => p.id)
+}
+
+/**
  * Everything a fresh review starts ticked: exactly what is writable.
  *
  * Importing an identical value is a no-op, and there is nothing to decide about
@@ -892,4 +1005,87 @@ export function defaultImportSelection(rows: PlayerImportRow[]): Set<string> {
   return new Set(
     rows.flatMap((r) => writableFields(r.fields).map((f) => fieldKey(r.licence.licence, f.key))),
   )
+}
+
+// ---------------------------------------------------------------------------
+// What an import amounts to, before it is made (#852)
+// ---------------------------------------------------------------------------
+
+export interface PlayerImportSummaryLine {
+  key: 'created' | 'joined' | 'moved' | 'updated' | 'unchanged' | 'ignored'
+  text: string
+  detail?: string
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** « Paul Martin (Rixheim PPA) ». */
+const withClubs = (join: NonNullable<PlayerImportRow['join']>) =>
+  join.clubNames.length ? `${join.name} (${join.clubNames.join(', ')})` : join.name
+
+/** What becomes of a licensee's profile in the club they left, as the review says it. */
+export function transferText(join: NonNullable<PlayerImportRow['join']>, federationName: string): string {
+  const club = join.clubNames.join(', ') || 'un autre club'
+  return join.transfer?.effect === 'archived' ? `Vient de ${club}, où son profil sera archivé.`
+    : join.transfer?.effect === 'licence' ? `Vient de ${club}, où son profil reste, sans sa licence ${federationName}.`
+      : `Vient de ${club}, où son profil est déjà archivé.`
+}
+
+/**
+ * The review in a few lines, for the ticks as they are: who is new, who comes
+ * from another club and what becomes of them there, what changes on those the
+ * club has. Said before the import, on both platforms.
+ */
+export function playerImportSummary(
+  rows: readonly PlayerImportRow[], selected: ReadonlySet<string>, federationName = 'FFTT',
+): PlayerImportSummaryLine[] {
+  const picked = (r: PlayerImportRow) =>
+    writableFields(r.fields).filter((f) => selected.has(fieldKey(r.licence.licence, f.key)))
+  const writable = rows.filter((r) => writableFields(r.fields).length > 0)
+  const taken = writable.filter((r) => picked(r).length > 0)
+  const created = taken.filter((r) => !r.playerId && !r.join)
+  const moved = taken.flatMap((r) => (r.join?.transfer ? [r.join] : []))
+  const joined = taken.flatMap((r) => (r.join && !r.join.transfer ? [r.join] : []))
+  const updated = taken.filter((r) => r.playerId)
+
+  const changes = new Map<string, number>()
+  for (const f of updated.flatMap(picked)) changes.set(f.label, (changes.get(f.label) ?? 0) + 1)
+  const leaving = (effect: TransferEffect) => moved.filter((j) => j.transfer?.effect === effect).map(withClubs).join(', ')
+  const archived = leaving('archived'), kept = leaving('licence')
+
+  const lines: Array<PlayerImportSummaryLine | false> = [
+    created.length > 0 && { key: 'created', text: plural(created.length, 'nouveau joueur', 'nouveaux joueurs') },
+    moved.length > 0 && {
+      key: 'moved',
+      text: `${plural(moved.length, 'joueur vient', 'joueurs viennent')} d’un autre club ${federationName}`,
+      detail: [
+        archived && `Profil archivé là-bas : ${archived}.`,
+        kept && `Profil gardé là-bas, sans la licence ${federationName} : ${kept}.`,
+      ].filter(Boolean).join(' ') || undefined,
+    },
+    joined.length > 0 && {
+      key: 'joined',
+      text: `${plural(joined.length, 'joueur joue', 'joueurs jouent')} aussi dans un autre club`,
+      detail: `Un profil ici, pour la même personne : ${joined.map(withClubs).join(', ')}.`,
+    },
+    updated.length > 0 && {
+      key: 'updated',
+      text: plural(updated.length, 'joueur mis à jour', 'joueurs mis à jour'),
+      detail: `${[...changes].map(([label, n]) => `${label} : ${n}`).join(' · ')}.`,
+    },
+    rows.length > writable.length && { key: 'unchanged', text: `${rows.length - writable.length} déjà à jour` },
+    writable.length > taken.length && {
+      key: 'ignored', text: plural(writable.length - taken.length, 'joueur ignoré', 'joueurs ignorés'),
+    },
+  ]
+  return lines.filter((l): l is PlayerImportSummaryLine => !!l)
+}
+
+/** « 12 joueurs créés · 2 venus d’un autre club · 5 mis à jour. » — once it is done. */
+export function playerImportDone({ created, joined, updated }: Pick<PlayerImportWrites, 'created' | 'joined' | 'updated'>): string {
+  return [
+    plural(created, 'joueur créé', 'joueurs créés'),
+    ...(joined ? [plural(joined, 'venu d’un autre club', 'venus d’un autre club')] : []),
+    `${updated} mis à jour`,
+  ].join(' · ') + '.'
 }

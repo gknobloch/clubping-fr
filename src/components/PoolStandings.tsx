@@ -18,7 +18,7 @@ import { todayIso } from '@/lib/weeks'
  * « Résultats FFTT » or « Résultats AGR » to whoever may import them
  * (`mayImportPoolResults`). Counted by the poule's federation's rules (#831);
  * nothing for a poule that has no standings (`standingsFederationOf`: the
- * FFTT's, the AGR Haut-Rhin's).
+ * FFTT's, the AGR's).
  */
 export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
   groupId: string

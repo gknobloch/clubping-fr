@@ -60,6 +60,64 @@ describe('a licence already held in the receiving club (#733)', () => {
   })
 })
 
+// #852 — a club's own list says a licensee of another club is now theirs.
+describe('a licensee who changed club', () => {
+  const KEMBS = 'club-fftt-06680140'
+  function transferWorld() {
+    const d1 = world()
+    d1.exec(`INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('${KEMBS}', '06680140', 'Kembs TT', 0)`)
+    for (const id of [KEMBS, LANDSER]) d1.exec(`INSERT INTO club_federations (club_id, federation_id, affiliation_number) VALUES ('${id}', 'agr', '')`)
+    addMember(d1.exec, { id: 'kembs-admin', firstName: 'Lou', clubId: KEMBS, role: 'club_admin' })
+    return d1
+  }
+  const users = (d1: ReturnType<typeof world>) => Object.fromEntries(d1.rows<{ id: string; status: string; license_number: string; club_id: string }>(
+    'SELECT id, status, license_number, club_id FROM users').map((u) => [u.id, `${u.club_id} ${u.status} ${u.license_number}`.trim()]))
+  const body = { id: 'minted', clubId: KEMBS, licenseNumber: '6815464', transfer: 'fftt' }
+
+  it('gets a profile here on the same person, and the one they leave is archived', async () => {
+    const d1 = transferWorld()
+    const admin = await as(d1, 'kembs-admin')
+    expect(await (await admin('/players/vincent-rix/profiles', 'POST', body)).json()).toEqual({ ok: true, id: 'minted' })
+    expect(users(d1)).toMatchObject({ minted: `${KEMBS} active 6815464`, 'vincent-rix': `${RIXHEIM} archived 6815464` })
+    expect(d1.rows("SELECT person_id FROM users WHERE id = 'minted'")).toEqual([{ person_id: 'person-vincent-rix' }])
+  })
+
+  it('leaves an administrator, or who plays another federation there, their profile without the licence', async () => {
+    const d1 = transferWorld()
+    d1.exec("UPDATE users SET role = 'club_admin' WHERE id = 'vincent-rix'")
+    const admin = await as(d1, 'kembs-admin')
+    expect((await admin('/players/vincent-rix/profiles', 'POST', body)).status).toBe(200)
+    expect(users(d1)['vincent-rix']).toBe(`${RIXHEIM} active`)
+    // The AGR licence goes the other way; the FFTT one Kembs plays under stays.
+    d1.exec("INSERT INTO federation_licences (user_id, federation_id, number) VALUES ('minted', 'agr', '351100')")
+    const ga = await as(d1, 'ga')
+    const res = await ga('/players/minted/profiles', 'POST', { clubId: LANDSER, licences: [{ federationId: 'agr', number: '351100' }], transfer: 'agr' })
+    const { id } = await res.json() as { id: string }
+    expect(users(d1)).toMatchObject({ minted: `${KEMBS} active 6815464`, [id]: `${LANDSER} active` })
+    expect(d1.rows('SELECT user_id, number FROM federation_licences')).toEqual([{ user_id: id, number: '351100' }])
+  })
+
+  it('takes up again the profile they had, when they come back', async () => {
+    const d1 = transferWorld()
+    const admin = await as(d1, 'kembs-admin')
+    await admin('/players/vincent-rix/profiles', 'POST', body)
+    addMember(d1.exec, { id: 'rix-admin', firstName: 'Zoé', clubId: RIXHEIM, role: 'club_admin' })
+    const back = await (await as(d1, 'rix-admin'))('/players/minted/profiles', 'POST', { ...body, id: 'vincent-rix', clubId: RIXHEIM })
+    expect(await back.json()).toEqual({ ok: true, id: 'vincent-rix' })
+    expect(users(d1)).toMatchObject({ minted: `${KEMBS} archived 6815464`, 'vincent-rix': `${RIXHEIM} active 6815464` })
+  })
+
+  it('touches nobody on a licence they do not hold, a federation the club is not in, or another club’s say', async () => {
+    const d1 = transferWorld()
+    const before = users(d1)
+    const admin = await as(d1, 'kembs-admin')
+    expect(await (await admin('/players/vincent-rix/profiles', 'POST', { ...body, licenseNumber: '1' })).json()).toMatchObject({ error: 'not_held' })
+    expect((await admin('/players/vincent-rix/profiles', 'POST', { ...body, clubId: LANDSER })).status).toBe(403)
+    expect((await (await as(d1, 'ga'))('/players/vincent-rix/profiles', 'POST', { ...body, clubId: LANDSER })).status).toBe(400)
+    expect(users(d1)).toEqual(before)
+  })
+})
+
 describe('deleting a profile nobody used (#733)', () => {
   it('deletes the profile, and its person when it was their only one', async () => {
     const d1 = world()

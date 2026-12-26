@@ -27,10 +27,15 @@ import {
   fetchFfttPlayerFromBrowser,
   fieldKey,
   importCandidates,
+  listedMemberIds,
   personCandidates,
+  playerImportDone,
+  playerImportSummary,
   playerImportWrites,
   playersMissingFromFftt,
+  presumedLinks,
   sameClubNumber,
+  transferText,
   writableFields,
   type FfttLicence,
   type PlayerImportRow,
@@ -38,6 +43,8 @@ import {
 } from '@shared/lib/ffttPlayers'
 import type { Player } from '@shared/types'
 import { activePhaseOf, clubAffiliations } from '@shared/lib/federations'
+import { fetchAgrDirectoryDirect, fetchAgrPlayers } from '@shared/lib/agrDirectory'
+import { agrSiteOfAffiliation } from '@shared/lib/agrSites'
 import { isAgrPlayerList, parseAgrPlayerListLines } from '@shared/lib/agrPlayerList'
 import { readPdfLines } from '@/utils/api'
 import { pickPdf as pickPdfFile } from '@/utils/documentPicker'
@@ -65,7 +72,7 @@ import type { ImportFederation } from '@shared/lib/ffttPlayers'
 // ---------------------------------------------------------------------------
 
 type Status =
-  /** A federation without an API (#681): waiting for its PDF. */
+  /** A federation without an API (#681): waiting for its PDF, or its site did not give the list (#857). */
   | { kind: 'pick'; message?: string }
   | { kind: 'loading' }
   /** FFTT unreachable — offline, or their proxy down. */
@@ -74,7 +81,7 @@ type Status =
   | { kind: 'empty' }
   | { kind: 'review' }
   | { kind: 'importing' }
-  | { kind: 'done'; created: number; updated: number }
+  | { kind: 'done'; text: string }
 
 /**
  * Where the deck on screen came from (#557).
@@ -103,8 +110,8 @@ export default function ImportPlayersScreen() {
     setClubSeasonLicences, applyPlayerImport, federations = [],
   } = useAppData()
   const router = useRouter()
-  // `?federation=agr`: the club's list from that federation's PDF (#681) — the
-  // AGR has no API, so the deck comes from a file instead of the FFTT's
+  // `?federation=agr`: that federation's own list — read off the AGR's site
+  // (#857), or from its PDF when that does not answer (#681) — instead of the FFTT's
   // listing. The review is the same; what differs is matched on the AGR
   // licence, filed under the AGR phase, and never renames a person (#648).
   const { federation: federationParam } = useLocalSearchParams<{ federation?: string }>()
@@ -119,6 +126,7 @@ export default function ImportPlayersScreen() {
   const affiliation = club && fromPdf
     ? clubAffiliations(club).find((a) => a.federationId === federationParam)
     : undefined
+  const onSite = fromPdf && agrSiteOfAffiliation(affiliation) !== null
   const mayImport = !!user && !!club && canManageClub(user, club.id)
     && (fromPdf ? !!affiliation : !!club.affiliationNumber)
 
@@ -133,17 +141,21 @@ export default function ImportPlayersScreen() {
     return activePhaseOf(phases) ?? ordered[ordered.length - 1]
   }, [phases, seasons, fromPdf, federationParam])
 
-  const [status, setStatus] = useState<Status>(fromPdf ? { kind: 'pick' } : { kind: 'loading' })
+  const [status, setStatus] = useState<Status>(fromPdf && !onSite ? { kind: 'pick' } : { kind: 'loading' })
   /** The licensees with something to write — the deck being reviewed. */
   const [deck, setDeck] = useState<PlayerImportRow[]>([])
   const [index, setIndex] = useState(0)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   /** Licensees FFTT lists that we already hold, field for field. */
   const [upToDate, setUpToDate] = useState(0)
+  /** The club-wide listing the review came from, for who is licensed (#488). */
+  const listing = useRef<FfttLicence[]>([])
   const [missing, setMissing] = useState<Player[]>([])
   const [scope, setScope] = useState<Scope>('club')
   const [licenceInput, setLicenceInput] = useState('')
   const [search, setSearch] = useState<Search>({ kind: 'idle' })
+  /** The AGR knows the club under another number than ours (#857). */
+  const [otherNumber, setOtherNumber] = useState('')
   /** Name matches the member has confirmed: licence number → member id (#566). */
   const [confirmed, setConfirmed] = useState<Map<string, string>>(new Map())
 
@@ -187,16 +199,17 @@ export default function ImportPlayersScreen() {
     // match (#566). This argument was `[]` on both clients, which is why a
     // licensee already held under a wrong number was recreated beside himself.
     const candidates = importCandidates(users, club?.id ?? '', importFederation)
-    // People of other clubs, for another federation's list (#731).
+    // People of other clubs this federation does not know (#731, #852).
     const persons = personCandidates(users, clubs, club?.id ?? '', importFederation)
     const make = (links: ReadonlyMap<string, string>) => buildImportRows(
       licences, players, playerPhasePoints, phase?.id ?? '', candidates,
       importFederation ? [] : playerSeasonCategories, importFederation ? undefined : phase?.seasonId, links,
-      importFederation, persons,
+      importFederation, persons, { clubId: club?.id ?? '', clubs, users },
     )
     rebuild.current = make
-    setConfirmed(new Map())
-    setSelected(defaultImportSelection(seat(make(new Map()))))
+    const links = presumedLinks(make(new Map()))
+    setConfirmed(links)
+    setSelected(defaultImportSelection(seat(make(links))))
     setIndex(0)
     setScope(nextScope)
     setStatus({ kind: 'review' })
@@ -282,7 +295,25 @@ export default function ImportPlayersScreen() {
     showRows(list.licences, 'club')
   }, [affiliation?.affiliationNumber, club?.displayName, importFederation?.shortName, showRows])
 
+  /** The list off the AGR's site, read by the phone itself: no CORS binds an app (#857). */
+  const loadSite = useCallback(async () => {
+    if (!club) return
+    setStatus({ kind: 'loading' })
+    setOtherNumber('')
+    const result = await fetchAgrPlayers(club, (ref, site) => fetchAgrDirectoryDirect(ref, site))
+    if (!result.ok) {
+      return setStatus({ kind: 'pick', message: `${result.message} Réessayez, ou choisissez le PDF de la liste.` })
+    }
+    if (result.list.licences.length === 0) return setStatus({ kind: 'empty' })
+    setOtherNumber(result.otherNumber ?? '')
+    setMissing([])
+    showRows(result.list.licences, 'club')
+    // Read once, against the data of that moment — see `showRows`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [club?.id, showRows])
+
   const load = useCallback(async () => {
+    if (onSite) return phase ? loadSite() : setStatus({ kind: 'pick' })
     if (fromPdf || !club?.affiliationNumber) return
     setStatus({ kind: 'loading' })
     setSearch({ kind: 'idle' })
@@ -302,16 +333,12 @@ export default function ImportPlayersScreen() {
     // absent from it (#488). Best-effort: it is a by-product of the fetch, and
     // failing to record it must not stand between the member and the review.
     if (phase?.seasonId) {
-      const listed = new Set(ours.map((l) => l.licence.trim()))
-      setClubSeasonLicences(
-        club.id,
-        phase.seasonId,
-        clubPlayers.filter((p) => listed.has((p.licenseNumber ?? '').trim())).map((p) => p.id),
-      ).catch(() => {})
+      listing.current = ours
+      setClubSeasonLicences(club.id, phase.seasonId, listedMemberIds(ours, clubPlayers)).catch(() => {})
     }
     // `players` and the rest are read at call time — see `showRows`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [club?.id, club?.affiliationNumber, phase?.id, phase?.seasonId, showRows, fromPdf])
+  }, [club?.id, club?.affiliationNumber, phase?.id, phase?.seasonId, showRows, fromPdf, onSite, loadSite])
 
   /**
    * One licence, by number (#557) — the half of #384 the app did not carry.
@@ -359,7 +386,7 @@ export default function ImportPlayersScreen() {
     [deck, selected, club?.id, phase?.id, phase?.seasonId, fromPdf, importFederation],
   )
 
-  const nothingPicked = writes.created + writes.updated === 0
+  const nothingPicked = writes.created + writes.joined + writes.updated === 0
 
   const move = (direction: -1 | 1) =>
     setIndex((i) => Math.min(deck.length - 1, Math.max(0, i + direction)))
@@ -398,18 +425,26 @@ export default function ImportPlayersScreen() {
    * the writing, and it costs one tap to back out of.
    */
   const confirmImport = () => {
-    Alert.alert('Importer ?', countLine(writes.created, writes.updated), [
+    const summary = playerImportSummary(deck, selected, importFederation?.shortName)
+      .map((l) => (l.detail ? `${l.text}\n${l.detail}` : l.text)).join('\n\n')
+    Alert.alert('Importer ?', summary, [
       { text: 'Annuler', style: 'cancel' },
       { text: 'Importer', onPress: () => { void runImport() } },
     ])
   }
 
   const runImport = async () => {
-    const { created, updated } = writes
     setStatus({ kind: 'importing' })
     try {
       await applyPlayerImport(writes)
-      setStatus({ kind: 'done', created, updated })
+      // Again, now that whoever this import creates exists (#852). Only a
+      // club-wide listing may say it (#488), and it stays a by-product.
+      if (scope === 'club' && !fromPdf && club && phase?.seasonId && listing.current.length > 0) {
+        await setClubSeasonLicences(
+          club.id, phase.seasonId, listedMemberIds(listing.current, clubPlayers, writes),
+        ).catch(() => {})
+      }
+      setStatus({ kind: 'done', text: playerImportDone(writes) })
     } catch {
       // Say so and stay on the review: the ticks are still there, and the
       // member can try again. Claiming an import that never left the phone is
@@ -466,9 +501,16 @@ export default function ImportPlayersScreen() {
               Aucune phase active pour cette fédération : l’administrateur général la crée d’abord.
             </Text>
           ) : (
-            <TouchableOpacity testID="import-pick-pdf" style={s.primary} onPress={() => void pickPdf()}>
-              <Text style={s.primaryTxt}>Choisir le PDF de la liste {importFederation?.shortName}</Text>
-            </TouchableOpacity>
+            <>
+              {onSite && (
+                <TouchableOpacity testID="import-read-site" style={s.primary} onPress={() => void loadSite()}>
+                  <Text style={s.primaryTxt}>Réessayer le site de l’AGR</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity testID="import-pick-pdf" style={s.primary} onPress={() => void pickPdf()}>
+                <Text style={s.primaryTxt}>Choisir le PDF de la liste {importFederation?.shortName}</Text>
+              </TouchableOpacity>
+            </>
           )}
           {status.message ? (
             <Text testID="import-pick-message" style={s.searchWarn} accessibilityRole="alert">{status.message}</Text>
@@ -509,7 +551,7 @@ export default function ImportPlayersScreen() {
             <Ionicons name="checkmark-circle" size={32} color={colors.success} />
             <Text style={s.doneTitle}>Import terminé</Text>
             <Text style={s.doneBody}>
-              {countLine(status.created, status.updated)}
+              {status.text}
             </Text>
           </View>
           {missing.length > 0 && <MissingNote missing={missing} />}
@@ -530,6 +572,12 @@ export default function ImportPlayersScreen() {
         <Text style={s.lede}>
           {club?.displayName} · n° {fromPdf ? affiliation?.affiliationNumber : club?.affiliationNumber}
         </Text>
+
+        {otherNumber ? (
+          <Text testID="import-other-number" style={s.searchNote}>
+            L’AGR connaît ce club sous le n° {otherNumber}, et non {affiliation?.affiliationNumber} : corrigez-le sur la fiche du club.
+          </Text>
+        ) : null}
 
         {/* One licence by number is an FFTT look-up (#557): a PDF list has no
             such thing to ask. */}
@@ -690,20 +738,6 @@ export default function ImportPlayersScreen() {
 }
 
 /**
- * What the import amounts to, in words.
- *
- * Stated as a fact and never as a consequence: nothing is removed by an import
- * (`playersMissingFromFftt` is reported, never acted on), so a sentence about
- * what will "disappear" would be untrue — the same care #482 takes.
- */
-function countLine(created: number, updated: number): string {
-  const parts: string[] = []
-  if (created > 0) parts.push(created === 1 ? '1 licencié créé' : `${created} licenciés créés`)
-  if (updated > 0) parts.push(updated === 1 ? '1 mis à jour' : `${updated} mis à jour`)
-  return parts.length ? `${parts.join(' · ')}.` : 'Rien à écrire.'
-}
-
-/**
  * How to call this licensee: the name we already hold, falling back to FFTT's
  * for someone we do not know yet.
  *
@@ -713,9 +747,12 @@ function countLine(created: number, updated: number): string {
  * two. Same rule as the web's `PlayerImportPreview`.
  */
 function rowName(row: PlayerImportRow): string {
+  if (row.join) return row.join.name
   const held = (key: PlayerSyncField['key']) => row.fields.find((f) => f.key === key)?.current
   return `${held('firstName') ?? row.licence.firstName} ${held('lastName') ?? row.licence.lastName}`
 }
+
+const FROM_ANOTHER_CLUB = { label: 'Autre club', bg: '#e0f2fe', fg: '#075985' }
 
 const STATUS_BADGE: Record<'new' | 'changed', { label: string; bg: string; fg: string }> = {
   new: { label: 'Nouveau', bg: '#dcfce7', fg: '#166534' },
@@ -738,7 +775,7 @@ function LicenceCard({
   const fields = writableFields(row.fields)
   const taken = fields.filter((f) => selected.has(fieldKey(row.licence.licence, f.key)))
   const ignored = taken.length === 0
-  const badge = STATUS_BADGE[row.status === 'new' ? 'new' : 'changed']
+  const badge = row.join ? FROM_ANOTHER_CLUB : STATUS_BADGE[row.status === 'new' ? 'new' : 'changed']
 
   return (
     <View testID={`import-card-${row.licence.licence}`} style={[s.card, ignored && s.cardIgnored]}>
@@ -793,11 +830,16 @@ function LicenceCard({
           </TouchableOpacity>
         </View>
       )}
+      {row.join?.transfer && (
+        <View testID={`import-transfer-${row.licence.licence}`} style={s.linkBox}>
+          <Text style={s.linkNote}>{transferText(row.join, federationName ?? 'FFTT')}</Text>
+        </View>
+      )}
       {linked && (
         <View style={s.linkBox}>
           <Text style={s.linkNote}>
             {row.join
-              ? `Profil ajouté à ${row.join.name}, qui joue aussi à ${row.join.clubNames.join(', ')}.`
+              ? `Joue aussi à ${row.join.clubNames.join(', ')} : un profil ici, pour la même personne.`
               : 'Rattaché à un membre du club.'}
           </Text>
           <TouchableOpacity
@@ -805,7 +847,7 @@ function LicenceCard({
             style={s.linkBtn}
             onPress={() => onConfirmLink(row.licence.licence, null)}
           >
-            <Text style={s.linkBtnTxt}>Annuler le rattachement</Text>
+            <Text style={s.linkBtnTxt}>{row.join ? 'Ce n’est pas la même personne' : 'Annuler le rattachement'}</Text>
           </TouchableOpacity>
         </View>
       )}

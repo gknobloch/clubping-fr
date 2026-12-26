@@ -4,12 +4,15 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ChevronRightIcon } from '@/components/icons'
 import { accueilTodos, accueilTodoText, type AccueilTodo } from '@/lib/accueilTodos'
+import { firstStepsLeft, viewerFirstSteps } from '@/lib/firstSteps'
 import { activeSeasonId } from '@/lib/season'
 import { getTeamName } from '@/lib/teamName'
 
 /** Where a row leads: the screen that fixes it. */
 function todoPath(todo: AccueilTodo): string {
   switch (todo.kind) {
+    case 'firstSteps':
+      return '/premiers-pas'
     case 'lineup':
     case 'score':
       return `/journees/${todo.gameId}?equipe=${todo.teamId}`
@@ -39,7 +42,7 @@ export function AccueilTodoCard({ today }: { today: string }) {
   const { user } = useAuth()
   const {
     clubs, seasons, teams, phases, games, matchDays, groups, divisions,
-    gameSelections, gameAvailabilities, players, playerSeasonLicences,
+    gameSelections, gameAvailabilities, players, playerSeasonLicences, clubFirstSteps, users,
   } = useAppData()
 
   const todos = useMemo(
@@ -53,9 +56,10 @@ export function AccueilTodoCard({ today }: { today: string }) {
             members: players,
             playerSeasonLicences,
             seasonId: activeSeasonId(seasons),
+            firstSteps: firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, teams, phases, games })),
           })
         : [],
-    [user, today, teams, phases, games, matchDays, groups, divisions, gameSelections, gameAvailabilities, players, playerSeasonLicences, seasons],
+    [user, today, teams, phases, games, matchDays, groups, divisions, gameSelections, gameAvailabilities, players, playerSeasonLicences, seasons, clubs, clubFirstSteps, users],
   )
   if (todos.length === 0) return null
 

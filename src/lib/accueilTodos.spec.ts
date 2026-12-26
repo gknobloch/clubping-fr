@@ -99,6 +99,15 @@ describe('accueilTodos — line-ups', () => {
   })
 })
 
+describe('accueilTodos — a new club’s first steps (#852)', () => {
+  it('leads the list while any is left, and says how many', () => {
+    const [first] = accueilTodos(base({ firstSteps: 4 }))
+    expect(first).toEqual({ kind: 'firstSteps', count: 4 })
+    expect(accueilTodoText(first, () => '', TODAY)).toEqual({ title: 'Premiers pas du club', detail: 'Il reste 4 étapes' })
+    expect(accueilTodos(base({ firstSteps: null }))).toEqual([])
+  })
+})
+
 describe('accueilTodos — scores', () => {
   it('counts the played matches without a result, pointing at the latest', () => {
     const todos = accueilTodos(base({

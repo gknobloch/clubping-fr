@@ -79,10 +79,10 @@ describe('ClubsPage — completing addresses from FFTT (#613)', () => {
     vi.stubGlobal('fetch', fetchMock)
     renderPage()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Compléter depuis la FFTT' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Compléter' }))
 
     await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('1 adresse ajoutée · 1 club sans salle à la FFTT'),
+      expect(screen.getByRole('status')).toHaveTextContent('1 adresse ajoutée · 1 club sans salle publiée'),
     )
     expect(fetchMock).toHaveBeenCalledWith('/api/clubs/club-epinal/fftt-venue', expect.objectContaining({
       method: 'POST',

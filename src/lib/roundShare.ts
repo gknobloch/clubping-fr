@@ -212,7 +212,7 @@ export function roundResultsMessage(round: RoundShare, url: string): string {
   const lines = round.games.map((g) => {
     const fixture = `${g.home} - ${g.away}`
     const result = g.score
-      ? `${g.score.home}-${g.score.away}${g.outcome ? ` ${OUTCOME_EMOJI[g.outcome]}` : ''}`
+      ? `${g.score.home}-${g.score.away}${g.score.forfeit ? ' (forfait)' : ''}${g.outcome ? ` ${OUTCOME_EMOJI[g.outcome]}` : ''}`
       : 'résultat à venir ⏳'
     return `• ${fixture} : ${result}`
   })

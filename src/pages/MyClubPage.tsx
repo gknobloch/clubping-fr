@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Navigate, useLocation } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ClubDetailView, ChannelIcon, channelTypeLabel } from '@/components/ClubDetailView'
@@ -10,18 +10,20 @@ import { ClubCompetitions } from '@/components/ClubCompetitions'
 import { ClubLogo } from '@/components/ClubLogo'
 import { IdentityCard } from '@/components/IdentityCard'
 import { HeaderAction, TEXT_TARGET_CLASS } from '@/components/Button'
-import { EditIcon } from '@/components/icons'
+import { ChevronRightIcon, EditIcon } from '@/components/icons'
+import { firstStepsLeft, viewerFirstSteps } from '@/lib/firstSteps'
 import { affiliationsLine } from '@/lib/federations'
 
 export function MyClubPage() {
   const { user } = useAuth()
-  const { clubs, federations } = useAppData()
+  const { clubs, users, federations, clubFirstSteps, players, teams, phases, games } = useAppData()
   const [editing, setEditing] = useState(false)
 
   const clubId = user?.clubId ?? null
   const currentClub = clubId
     ? (clubs.find((c) => c.id === clubId) ?? null)
     : null
+  const stepsLeft = firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, teams, phases, games }))
   const canEdit = user !== null && user.role === 'club_admin'
 
   // A link to one section (/club#competitions, where the old Compétitions
@@ -86,6 +88,22 @@ export function MyClubPage() {
           {affiliationsLine(currentClub, (id) => federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase())}
         </p>
       </IdentityCard>
+
+      {/* A club just come in by an invitation (#852), until it is running. */}
+      {stepsLeft !== null && (
+        <Link
+          to="/premiers-pas"
+          className="flex min-h-11 items-center gap-3 rounded-2xl border border-amber-200 bg-white px-5 py-3 shadow-sm hover:bg-slate-50"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-slate-800">Premiers pas</span>
+            <span className="block text-sm text-slate-600">
+              {stepsLeft === 1 ? 'Il reste une étape' : `Il reste ${stepsLeft} étapes`}
+            </span>
+          </span>
+          <ChevronRightIcon className="h-4 w-4 shrink-0 text-slate-400" />
+        </Link>
+      )}
 
       {/* Addresses */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

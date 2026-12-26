@@ -14,15 +14,17 @@ const sources = {
     { id: '234142' },
     { id: 'd-hr', competitionId: 'c-agr', organizationId: 'agr-68' },
     { id: 'd-br', competitionId: 'c-agr', organizationId: 'agr-67' },
+    { id: 'd-none', competitionId: 'c-agr' },
   ],
   competitions: [{ id: 'c-agr', federationId: 'agr' }],
 }
 
 describe('resultsSourceOf', () => {
-  it('is the FFTT for its poules, the AGR for the Haut-Rhin’s, nothing elsewhere', () => {
+  it('is the FFTT for its poules, the AGR for a département’s, nothing for a division of no organisation', () => {
     expect(resultsSourceOf({ divisionId: '234142' }, sources)).toBe('fftt')
     expect(resultsSourceOf({ divisionId: 'd-hr' }, sources)).toBe('agr')
-    expect(resultsSourceOf({ divisionId: 'd-br' }, sources)).toBeNull()
+    expect(resultsSourceOf({ divisionId: 'd-br' }, sources)).toBe('agr')
+    expect(resultsSourceOf({ divisionId: 'd-none' }, sources)).toBeNull()
     expect(resultsSourceOf(undefined, sources)).toBeNull()
   })
 
@@ -37,7 +39,7 @@ describe('publishesPoolResults — the API’s question', () => {
   it('asks the federation and the organisation of the division', () => {
     expect(publishesPoolResults('fftt', null)).toBe(true)
     expect(publishesPoolResults('agr', 'agr-68')).toBe(true)
-    expect(publishesPoolResults('agr', 'agr-67')).toBe(false)
+    expect(publishesPoolResults('agr', 'agr-67')).toBe(true)
     expect(publishesPoolResults('agr', null)).toBe(false)
   })
 })
@@ -48,7 +50,7 @@ describe('mayImportPoolResults', () => {
   it('is whoever runs a team of a poule with a source', () => {
     const captain = { id: 'cap', role: 'player' as const, clubId: 'c1' }
     expect(mayImportPoolResults(captain, { id: 'g', divisionId: 'd-hr' }, data)).toBe(true)
-    expect(mayImportPoolResults(captain, { id: 'g', divisionId: 'd-br' }, data)).toBe(false)
+    expect(mayImportPoolResults(captain, { id: 'g', divisionId: 'd-none' }, data)).toBe(false)
     expect(mayImportPoolResults({ id: 'x', role: 'player', clubId: 'c1' }, { id: 'g', divisionId: 'd-hr' }, data)).toBe(false)
     expect(mayImportPoolResults(null, { id: 'g', divisionId: 'd-hr' }, data)).toBe(false)
   })
@@ -85,13 +87,13 @@ describe('sheetScoreFill (#865)', () => {
 describe('fetchPoolResults', () => {
   const data = {
     ...sources,
-    groups: [{ id: 'g-br', divisionId: 'd-br', number: 1, teamIds: [] }],
+    groups: [{ id: 'g-none', divisionId: 'd-none', number: 1, teamIds: [] }],
     matchDays: [], games: [], teams: [], clubs: [],
   } as unknown as Parameters<typeof fetchPoolResults>[1]
 
   it('asks no source for a poule that has none, and says nobody answered', async () => {
     const fetchers = { fftt: vi.fn(async () => null), agr: vi.fn(async () => null), agrSheet: vi.fn(async () => null) }
-    expect(await fetchPoolResults(['g-br'], data, fetchers)).toBeNull()
+    expect(await fetchPoolResults(['g-none'], data, fetchers)).toBeNull()
     expect(fetchers.fftt).not.toHaveBeenCalled()
     expect(fetchers.agr).not.toHaveBeenCalled()
   })
@@ -166,10 +168,13 @@ describe('« Qui a joué » at either source (#848)', () => {
 
   it('asks each source its own way', async () => {
     const fetchers = { fftt: vi.fn(async () => null), agrSheet: vi.fn(async () => null) }
-    const data = { groups: [], divisions: [], matchDays: [], games: [], teams: [], clubs: [] }
+    const data = {
+      groups: [{ id: 'x', divisionId: 'd', number: 1, teamIds: [], isArchived: false }], divisions: [{ id: 'd', displayName: 'Excellence', phaseId: 'p-1', organizationId: 'agr-67' }],
+      matchDays: [], games: [], teams: [], clubs: [],
+    }
     expect(await fetchPlayedGameFrom({ id: 'g', matchDayId: 'md' }, { groupId: 'x', source: 'agr' }, data, fetchers))
       .toEqual({ state: 'unreachable' })
-    expect(fetchers.agrSheet).toHaveBeenCalledWith(null)
+    expect(fetchers.agrSheet).toHaveBeenCalledWith(null, '67')
     expect(fetchers.fftt).not.toHaveBeenCalled()
   })
 })

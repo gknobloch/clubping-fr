@@ -548,17 +548,17 @@ invisible dans le diff comme dans la revue.
 - **Poules FFTT seulement** (`isFfttResultsGroup`) : une division de l'AGR, ou
   créée à la main, n'a pas d'id que dafunker connaisse.
 
-### Résultats et classement de l'AGR du Haut-Rhin (#831)
-- **L'AGR du Haut-Rhin publie ses résultats** : une page par poule
+### Résultats et classement de l'AGR (#831)
+- **L'AGR publie ses résultats** : une page par poule
   (`agr-tt.fr/agrtt68/…/RESULTATS-Championnat_Classement.php`, un formulaire
   `secteur / phase / championnat / division / poule` en POST, sans cookie),
-  chaque rencontre par journée (« 8 - 6 », « --- » avant), et son propre
-  classement. `src/lib/agrResults.ts` la lit, sans DOM. **Le Haut-Rhin
-  seulement** (`organizationId === 'agr-68'`, `isAgrResultsGroup`) : le
-  Bas-Rhin publie ailleurs, autrement.
+  chaque rencontre par journée (« 8 - 6 », « 14 - F », « --- » avant), et son propre
+  classement. `src/lib/agrResults.ts` la lit, sans DOM. Le Bas-Rhin a
+  la même page à une autre adresse (#858, plus bas) ; une poule de l'AGR sans
+  organisation n'a pas de site, donc pas de résultats (`isAgrResultsGroup`).
 - **On trouve une poule par le menu**, jamais par un formulaire reconstruit : la
   page d'accueil liste chaque poule en `onClick` (`parseAgrResultsMenu`), et
-  `agrPoolRefFor` y cherche la division (`divisionNameKey` : « Prom. HONNEUR »
+  `agrPoolRefsFor` y cherche le secteur (#858), la division (`divisionNameKey` : « Prom. HONNEUR »
   est « PROMOTION HONNEUR »), la lettre de la poule et le numéro de phase
   (`phase-agr-27-1` → 1) ; à défaut, « 999 », les deux phases ensemble.
 - **Une équipe se rapproche par le nom AGR de son club** (`matchFederationClub`,
@@ -585,8 +585,8 @@ invisible dans le diff comme dans la revue.
   **art. 80** : parties gagnées sur toute la poule, puis parties gagnées entre
   les équipes à égalité, puis points entre elles — un sous-ensemble encore à
   égalité recommence entre ses seules équipes. Manches et points de manche ne
-  sont pas dans un score : au-delà, le rang est partagé. Un forfait (5 / 0)
-  ne s'y lit pas non plus.
+  sont pas dans un score : au-delà, le rang est partagé. Un forfait vaut 5
+  et 0, et la rencontre le dit (`games.forfeit`, #858).
 - **Le site de l'AGR départage dans un autre ordre** (« jeu » entre elles avant
   « résultat » entre elles, l'inverse de l'art. 80 b et c) : on suit le
   règlement. Les deux poules de Landser donnent exactement le classement
@@ -723,7 +723,7 @@ invisible dans le diff comme dans la revue.
   phrase le dit. Une feuille dont chaque nom est reconnu verrouille la
   composition.
 - Rien avant le jour du match, rien hors d'une poule dont les résultats sont
-  publiés (`resultsGroupOf` : la FFTT, ou l'AGR du Haut-Rhin, ci-dessous). Attention à l'ordre des arguments :
+  publiés (`resultsGroupOf` : la FFTT, ou l'AGR). Attention à l'ordre des arguments :
   `setGameSelection(gameId, teamId, …)` sur le web, `(teamId, gameId, …)` dans
   l'app.
 - **L'import des résultats lit aussi les feuilles** (#844) : une phase
@@ -773,8 +773,9 @@ invisible dans le diff comme dans la revue.
   est enregistré. `poolStandings` (`src/lib/poolStandings.ts`, sans DOM) est
   la seule dérivation, web et app ; les équipes sont la composition de la
   poule (`teamIds`, #422).
-- **Victoire 3, nul 2, défaite 1** (forfait 0, mais un score seul ne le dit
-  pas — la FFTT le publie hors du total, et #804 ne l'écrit jamais).
+- **Victoire 3, nul 2, défaite 1, forfait 0.** Un score seul ne dit pas le
+  forfait : la rencontre le porte (`games.forfeit`, #858). Celui que la FFTT
+  publie hors du total, #804 ne l'écrit toujours pas : il se saisit.
 - **Égalité : l'article I.202.2, « toutes les parties sont jouées »** (#824) —
   nos poules, un score y tenant le total de la division (#801). D'abord le
   quotient des parties **sur toute la poule** (« départage général ») ; puis,
@@ -789,15 +790,14 @@ invisible dans le diff comme dans la revue.
 - **Les rencontres jouées sans score sont comptées et dites** (« 3
   rencontres jouées n'ont pas encore de résultat ») : un classement qui les
   sauterait en silence se lirait comme complet.
-- **Poules FFTT, et celles de l'AGR du Haut-Rhin** (`standingsFederationOf`,
-  #831, ci-dessous) : ailleurs, une poule n'a que les résultats que ses clubs
+- **Poules FFTT, et celles de l'AGR** (`standingsFederationOf`,
+  #831, #858) : ailleurs, une poule n'a que les résultats que ses clubs
   ont saisis, et un classement s'y lirait comme complet.
 - **Les autres rencontres de la poule s'écrivent** (`mayEnterPoolScore`) : un
   classement calculé les demande toutes. Qui dirige une équipe d'une poule
-  FFTT — ou de l'AGR du Haut-Rhin (#831) — peut écrire le score de
+  FFTT — ou de l'AGR (#831, #858) — peut écrire le score de
   n'importe laquelle de ses rencontres : c'est « Résultats FFTT » / « Résultats
-  AGR » qui les importe, sur Journées comme sur le classement. Ailleurs à
-  l'AGR, un résultat reste celui de ses deux clubs. La saisie à la
+  AGR » qui les importe, sur Journées comme sur le classement. La saisie à la
   main (`GameResult`) reste offerte aux deux côtés seuls (`mayEnterScore`).
   L'API lit les équipes de la poule par `teams.group_id` (#577), seulement
   quand les deux côtés n'admettent pas déjà l'appelant ; testé sur un SQLite
@@ -1199,8 +1199,8 @@ invisible dans le diff comme dans la revue.
   pas d'« Importer depuis la FFTT » pour un club sans numéro FFTT, ni d'import
   de calendrier FFTT pour une poule d'une autre fédération (`importableGroupIds`,
   « Importer les matchs » d'une équipe, « Importer les groupes FFTT »). Sur
-  `/clubs` filtré sur une autre fédération, ni l'import ni « Compléter depuis
-  la FFTT » ; la fiche d'un club de cette seule fédération n'offre pas de
+  `/clubs` filtré sur une autre fédération, ni l'import ni le rattrapage des
+  salles ; la fiche d'un club de cette seule fédération n'offre pas de
   synchronisation FFTT — il ne lui manque aucun numéro (#698).
 
 ### Une licence par fédération (#644)
@@ -1536,7 +1536,7 @@ invisible dans le diff comme dans la revue.
 
 ### Calendrier d'une fédération sans API (#647)
 - **L'AGR n'a pas d'API** : le calendrier d'une poule est un PDF à couche
-  texte propre. `src/lib/agrScheduleDocument.ts` le lit (en-tête, « Journée
+  texte propre (ou une page de son site, #857). `src/lib/agrScheduleDocument.ts` le lit (en-tête, « Journée
   N », une ligne par rencontre, notes de pied) à côté de l'analyseur FFTT,
   sans rien en partager : pas de tableau d'effectif ni de numéro
   d'affiliation, un club est son **nom AGR** suivi du numéro d'équipe.
@@ -1582,6 +1582,24 @@ invisible dans le diff comme dans la revue.
   prise, ou « Créer ». L'API prend celle choisie (refusée si elle n'est pas
   de la phase) et, sans choix, cherche avec la même clé. Le miroir de la
   phase retour (#649) aussi.
+- **Un calendrier ne va que dans le championnat de son organisation** (#852,
+  `src/lib/calendarChampionship.ts`, revue et API) : faute de « Championnat du
+  Bas-Rhin », la revue prenait la première compétition de la liste, et un club
+  du Bas-Rhin construisait sa division dans celui du Haut-Rhin. Une compétition
+  est d'une organisation par son nom, sinon par ses divisions ; celle d'une
+  autre n'est jamais proposée ni acceptée, ni les jeunes chez les adultes.
+  Aucune qui convienne : rien ne s'importe, et la revue nomme celle que
+  l'administrateur général doit créer. Il y en a **quatre** à l'AGR : adultes et
+  jeunes, dans chaque département.
+- **Une division déjà rangée dans le championnat d'une autre organisation** se
+  corrige d'abord sur Divisions (409 `misfiled_division`) : en créer une seconde
+  doublerait ses équipes.
+- **Ce que le calendrier dit n'est pas au choix d'un administrateur de club** :
+  organisation, phase, championnat, division reconnue et clubs désignés par leur
+  numéro sont affichés, pas demandés. L'API tient la phase, l'organisation de
+  son club et les numéros.
+- **Une équipe ne quitte sa poule que pour un calendrier de son championnat** :
+  les jeunes 1 d'un club emmenaient son équipe senior 1, par le numéro.
 - **La phase est celle que le calendrier nomme**, saison et numéro, et
   aucune autre : un calendrier de phase 2 rangé en phase 1 empilerait ses
   journées 8 à 14 sur celles de la phase 1. Absente, rien n'est choisi et la
@@ -1657,7 +1675,7 @@ invisible dans le diff comme dans la revue.
   AGR active ; et **le nom d'une personne existante n'est jamais proposé** —
   la FFTT et l'AGR l'écrivent différemment (#655). Un homonyme reste une
   question, jamais une fusion.
-- **« NC » et « 80-D » sont des classements** (#765), gardés tels qu'imprimés :
+- **« NC », « NC-D » et « 80-D » sont des classements** (#765, #857), gardés tels qu'imprimés :
   non classé, et classement dames. `compareRanking` les lit — un classement
   dames vaut le classement messieurs + 15 (`AGR_WOMEN_OFFSET` : 60-D joue
   comme un 75, donc un 70 est mieux classé), et NC passe après tout
@@ -1711,17 +1729,31 @@ invisible dans le diff comme dans la revue.
   (« Mêmes noms dans plusieurs clubs ») et sur la fiche, pour
   l'administrateur général. **Une question, jamais une fusion** : un père et
   son fils portent un même nom.
-- **L'import d'une liste d'une autre fédération le demande d'avance**
-  (`personCandidates`, dernier argument de `buildImportRows`) : après les
-  homonymes du club, une personne d'un autre club de même nom est proposée
-  (`link.on: 'person'`). Confirmée, la ligne écrit un **profil sur cette
-  personne** (`writes.profiles`, `POST /players/:sourceId/profiles`, qui
-  copie nom, adresse et téléphone côté serveur) — la personne garde son nom,
-  seuls la licence et le classement sont de la liste. L'id est frappé par
-  l'appelant, comme pour `POST /players`, pour que le classement s'y range
-  dans la même passe ; pris, il est refusé. Jamais pour une liste FFTT : une
-  licence FFTT est une personne dans un club, le même nom ailleurs est un
-  transfert ou un homonyme.
+- **L'import d'une liste réunit d'avance** (`personCandidates`,
+  `presumedLinks`, #852) : après les homonymes du club, une personne d'un autre
+  club, de même nom et connue de **l'autre fédération seulement**, est prise
+  pour la même (`link.presumed`) — FFTT vers AGR comme AGR vers FFTT. La ligne
+  écrit un **profil sur cette personne** (`writes.profiles`, `POST
+  /players/:sourceId/profiles`, qui copie nom, adresse et téléphone côté
+  serveur) ; la personne garde son nom, seuls la licence et le classement sont
+  de la liste. « Ce n'est pas la même personne » la rend à la création : un père
+  et son fils portent un même nom. Deux lignes du même nom, ou une personne qui
+  a déjà un autre numéro dans cette fédération, restent une question. L'id est
+  frappé par l'appelant, comme pour `POST /players` ; pris, il est refusé.
+- **Une licence qu'un autre club porte encore, c'est un joueur qui a changé de
+  club** (#852) : la liste de la fédération dit où il joue. Il reçoit un profil
+  ici, sur la même personne (ou reprend celui qu'il y avait), et **l'ancien est
+  archivé** — sauf s'il y joue encore dans une autre fédération, ou s'il
+  l'administre : alors il n'y perd que cette licence. `transferEffect`
+  (`src/lib/licenceTransfer.ts`) est la règle, web, app et API ; `transfer` sur
+  la même route, en un seul batch, refusé (`not_held`) si la source ne porte pas
+  exactement cette licence. L'API croit la liste que le navigateur a lue (la
+  FFTT bloque Cloudflare) : un administrateur de club peut donc archiver un
+  profil d'un autre club, que celui-ci peut réactiver.
+- **Un résumé avant d'importer** (`playerImportSummary`) : nouveaux, venus d'un
+  autre club — réunis, ou transférés avec ce que devient leur profil là-bas —,
+  mis à jour (points, catégorie…), déjà à jour, ignorés. Au-dessus du tableau
+  sur le web, dans la confirmation de l'app.
 
 - **Deux orthographes, une personne** (#733) : la FFTT écrit « Rambeau », l'AGR
   « Rambeaux », et aucune liste de noms identiques ne les rapprochera. Sur la
@@ -1737,6 +1769,98 @@ invisible dans le diff comme dans la revue.
 - **« Ajouter à un autre club » refuse une licence déjà prise dans ce club**
   (409 `licence_taken`, avec l'id du profil qui la porte) : c'est ainsi qu'un
   troisième Vincent était né à Rixheim, sous la licence du premier.
+
+### Importer depuis le site de l'AGR (#857)
+- **Le site de l'AGR publie ce que ses PDF contiennent, et plus** :
+  l'annuaire des clubs (numéro, salle, correspondant), leurs équipes, leurs
+  joueurs, et le calendrier de chaque poule. `src/lib/agrDirectory.ts` lit ces
+  pages, sans DOM, partagé par le web, l'app et l'API. **Le PDF reste**,
+  quand le site ne répond pas. Le Bas-Rhin a le même site (#858, ci-dessous).
+- **Une page est remise en lignes de PDF** : la liste des joueurs et le
+  calendrier passent par les analyseurs de #648 et #647, donc une seule revue et
+  un seul import. Ne pas écrire un second chemin.
+- **Deux pages répondent par un formulaire caché** à renvoyer (`form_calcul`,
+  `form_renvoi`) ; le premier porte du PHP sérialisé. Les deux temps se font dans
+  `fetchAgrDirectoryDirect`, jamais depuis le navigateur (la règle de #846).
+- **Le web passe par `POST /api/agr-directory`** (pas de CORS), réservé aux
+  administrateurs : un nom de page et des champs qu'`isAgrDirectoryRef` admet,
+  rien d'autre. L'app lit le site directement.
+- **La phase se lit sur l'intitulé du menu, pas sur sa valeur** : la phase 2 y
+  vaut « 3 ». `agrPoolRefFor` admet « 2 » et « 3 » pour les résultats, dont la
+  phase 2 n'est pas encore publiée.
+- **La liste des joueurs se lit à l'ouverture** du dialogue (et de l'écran de
+  l'app). Un club se trouve par son numéro, sinon par son nom quand un seul
+  correspond ; si le numéro de l'AGR n'est pas le nôtre, on le dit.
+- **« Importer un calendrier » s'ouvre sur les équipes du club** (#852), une
+  case par équipe et par phase, « tout » en tête de colonne ; puis le PDF. Une
+  poule où le club n'est pas se choisit par l'administrateur général seul, qui
+  n'a pas d'équipes. **Une équipe qu'aucun championnat de l'application ne peut
+  prendre n'est pas proposée** (les jeunes, tant que leur compétition n'existe
+  pas), et une ligne dit laquelle manque ; une phase absente non plus.
+- **Plusieurs calendriers se vérifient ensemble et s'importent l'un après
+  l'autre** (`CalendarReview`, une carte chacun, ouverte d'elle-même quand il y
+  a quelque chose à décider). Un refus reste à l'écran avec sa raison, les
+  autres sont faits. Le second retrouve les clubs que le premier a créés par
+  leur nom imprimé — cherché **après** le contrôle des droits, qui se juge sur
+  ce que la revue a rattaché.
+- **Le capitaine et les titulaires publiés sont proposés**, par licence AGR,
+  pour les équipes du club de l'administrateur seulement. `rosters` ne remplit
+  qu'un effectif que personne n'a fait (vide, ou son capitaine seul), avec des
+  membres du club qui ne jouent pas déjà dans une autre équipe du championnat —
+  l'API le vérifie. Qui ne peut pas être repris est nommé.
+- **Un calendrier jeunes ne va jamais dans le championnat des adultes** : les
+  numéros s'y recoupent (#855). Sans compétition « jeunes », l'équipe n'est pas
+  proposée, et un PDF attend dans la revue.
+- **Chaque club du calendrier arrive avec son numéro AGR** : un blanc se
+  remplit, un numéro déjà écrit ne bouge pas, un club créé prend l'id de #643, et
+  un numéro que quelqu'un porte déjà désigne ce club, plutôt qu'un second.
+- Un exempt (« RELACHE ») n'est pas une ligne non lue ; une rencontre sans date
+  en est une. La fiche d'un joueur donne sa date de naissance : **on ne la lit
+  pas**.
+- **Les fixtures copient le balisage, jamais les gens** : noms, licences et
+  adresses y sont inventés.
+
+### L'AGR du Bas-Rhin, et les forfaits (#858)
+- **Le Bas-Rhin est la même application que le Haut-Rhin, à une autre adresse**
+  (`agrtt67`) : mêmes pages, mêmes champs, mêmes analyseurs. `src/lib/agrSites.ts`
+  dit tout ce qui diffère ; un site est `'68'` ou `'67'`, lu sur l'organisation
+  de la division ou de l'affiliation (`agrSiteOf`, `agrSiteOfAffiliation`), et
+  chaque lecture le prend en argument. Les trois relais l'acceptent (`site`) et
+  rien d'autre ; absent, c'est le Haut-Rhin — une page chargée avant #858.
+- **Une division s'y joue par secteur** : quatre « Division 1 » d'un même nom,
+  une par secteur géographique, et les départementales au-dessus.
+  `divisions.sector` (0083) porte le code du site ; `agrSectorOf` le déduit là
+  où il n'y a rien à dire (tout le Haut-Rhin ; les divisions départementales du
+  Bas-Rhin). `divisionTitle` l'écrit à côté du nom — « Division 1 · Strasbourg » —
+  sur Divisions, Groupes, Équipes et dans les sélecteurs de division.
+- **Jamais la division d'un autre secteur, ni d'un autre département**
+  (`matchAgrDivision`). Une division dont on ne connaît pas le secteur n'est
+  proposée que si cette poule peut être la sienne, et prend alors le secteur du
+  calendrier ; l'API, sans choix de la revue, en crée une. Ses résultats se
+  lisent, eux, dans chaque secteur candidat : seules les rencontres de ses
+  équipes s'y posent.
+- **Le format dépend aussi du secteur** (`agrFormatOf`, relevé sur les deux
+  sites) : 3, 4 ou 6 joueurs, et une Promotion Honneur de Haguenau -
+  Wissembourg à 4 joueurs et **18 parties**, d'où `divisions.score_total`, qui
+  l'emporte sur `SCORE_TOTALS` (`scoreTotalFor`). La revue le propose ; l'import
+  ne change pas une division qui existe, et le dit.
+- **Une entente n'est pas un club** : la page de l'équipe nomme les deux
+  (« engagée à travers l'ENTENTE : … »), le calendrier l'entente seule. Elle est
+  rangée sous le club qui importe, son nom n'est jamais retenu comme celui du
+  club, et dans les résultats elle se retrouve par élimination — la seule équipe
+  restante, de même numéro, sinon rien.
+- **Un forfait est un résultat** : `games.forfeit` nomme le côté fautif, le
+  score reste entier (14-0) pour que les vieilles apps le lisent. Au
+  classement, 0 point au fautif, la meilleure victoire à l'autre, toutes les
+  parties comptées. Affiché « 14 – F » (`formatScore`), lu « 14 – 0, par
+  forfait » (`spokenScore`). « F » et « P » (pénalité) de l'AGR sont la même
+  chose ici. Un 14-0 saisi sans forfait **diffère** du forfait publié : montré,
+  remplacé si on le demande.
+- **À la main** : la case « Forfait de … » n'apparaît que quand un côté a 0 et
+  l'autre non (`forfeitSideOf`), et la route refuse un forfait que son score
+  contredit (`forfeitOf`). Partout où un score se retourne, le forfait aussi
+  (`flipScore`, `withSides`, et le `CASE` de `PATCH /games/:id` et de l'import
+  d'un calendrier). Un forfait importé est verrouillé avec son score (#866).
 
 ### Phase retour (#649)
 - Une division AGR joue sa phase 2 de deux façons : **les mêmes poules,
@@ -1980,7 +2104,9 @@ invisible dans le diff comme dans la revue.
   club and must not empty it.
 - It is written when the listing is fetched, not when the fields are applied:
   who holds a licence is a fact about FFTT's answer, not about which checkboxes
-  an admin ticked.
+  an admin ticked. **And again once the import has created or corrected
+  members** (`listedMemberIds`): on the first write a new club has nobody to
+  record, and everybody it had just imported read « Sans licence » (#852).
 - It **never filters and never blocks** — an unvalidated licence is usually a
   renewal in flight. The tag rides next to the name, and the line-up names
   whoever is picked, on web and mobile alike.
@@ -2801,6 +2927,8 @@ invisible dans le diff comme dans la revue.
   qu'il vient de créer (en arrière-plan : le résumé n'attend pas la FFTT), et
   sur `/clubs` pour l'administrateur général, en rattrapage.
   `fillVenuesFromFftt` (`src/lib/clubVenues.ts`) est la seule règle des deux.
+- **Un club de l'AGR seule** n'a pas de fiche FFTT : sa salle se lit
+  dans l'annuaire de l'AGR (#857), par le même chemin et sous les mêmes gardes.
 - **La route ne remplit qu'un blanc** : un club qui a une adresse, quelle
   qu'elle soit, répond 409, et la condition est dans l'`INSERT` lui-même — deux
   exécutions concurrentes ne peuvent pas atterrir toutes les deux. Rejouer
@@ -2810,6 +2938,118 @@ invisible dans le diff comme dans la revue.
   n'a aucun administrateur à lui**. Un club qui utilise l'app tient sa propre
   adresse. La donnée vient du navigateur, comme les noms de clubs que l'import
   crée déjà : la confiance est la même.
+
+### Inviter un club par un lien (#852)
+- **L'inverse de la demande d'accès (#474)** : là, quelqu'un demande un club et
+  nous vérifions ; ici, nous écrivons au club, et son correspondant devient
+  administrateur en ouvrant un lien. L'administrateur général crée les liens
+  sur `/demandes` (un club, ou un CSV) ou depuis un club de `/clubs`
+  (« Inviter… »).
+- **Créer un lien n'envoie rien ; l'envoyer est un second geste** (`POST
+  /club-invitations/:id/send`), le message sous les yeux et modifiable
+  (`src/lib/invitationMessage.ts`, `{prénom}`, `{club}`, `{lien}`). Un e-mail
+  par personne, signé de l'administrateur, les réponses à **son** adresse.
+  L'API n'a que l'empreinte du lien : le navigateur le lui rend, et le message
+  doit le contenir. `emailed_at` dit quand ; un lien refait l'efface. Le lien, le message ou un CSV peuvent toujours partir d'ailleurs,
+  d'où « Pas encore ouverte » et non « Envoyée ».
+- **Un lien par personne** (`club_invitees`, 0084), une invitation par club :
+  chacune des personnes invitées accepte de son côté et devient administratrice.
+  La première fait passer l'invitation à « Acceptée » ; le lien des autres
+  s'ouvre encore jusqu'à sa date (`inviteeStatus`, `awaitsSomeone`), se refait
+  ou se ferme seul. Un seul lien pour deux adresses fermait la porte à la
+  seconde, et obligeait la page à demander à chacun qui il était.
+- **Le lien sait à qui il est, donc la page ne le redemande pas** : ni l'adresse
+  (le code part à celle du lien, montrée masquée), ni le nom. Rien de tout cela
+  n'est dit avant le code : un lien se transfère. Le nom enregistré pour cette
+  adresse l'emporte sur celui de l'invitation.
+- **D'où viennent les noms** (`peopleFor`, `src/lib/invitedPeople.ts`) : une
+  fédération publie un correspondant et parfois deux adresses. Le nom va à
+  l'adresse qui l'épelle, l'autre peut épeler le sien (`lea.dubois@`), sinon il
+  reste vide — jamais deviné. L'administrateur général le voit et le corrige
+  avant que le lien n'existe, la personne avant de confirmer.
+- **La licence se cherche dans la liste du club** (`licencesOfName`) : un
+  licencié du même nom la remplit, un même nom de famille est une question.
+  Nos fiches et la liste de l'AGR viennent de `/invitations/licences`, derrière
+  le code ; celle de la FFTT est lue par la page (#613).
+- Une même personne derrière deux adresses n'est pas deux administrateurs
+  (`already_yours`).
+- `src/lib/clubInvitations.ts` est la règle, web et API ; `invitationRoutes.ts`
+  les routes. Celles du club (`/invitations/open|code|verify|licences|accept|decline`)
+  sont **publiques, en POST, le jeton dans le corps** ; aucune autre n'est
+  ouverte par `PUBLIC_INVITATION_PATH`.
+- **« Rechercher un club »** (`ClubSearch`, `src/lib/clubSearch.ts`) remplit la
+  fiche d'une invitation : nos clubs d'abord, puis l'annuaire de la FFTT, par
+  nom (`xml_club_b.php`, dont le paramètre `ville` cherche en fait dans le nom)
+  ou par numéro. **La FFTT ne cherche qu'une suite de caractères** — « saint
+  louis » manque SAINT-LOUIS —, donc on lui demande le mot le plus parlant
+  (`ffttSearchTerm`) et `clubNameMatches` lit les autres. L'adresse proposée est
+  celle du correspondant publié ; **une adresse tapée n'est jamais remplacée**.
+  Les deux annuaires de l'AGR sont cherchés aussi (#857, #858), adresse du
+  correspondant comprise.
+- **Une ville trouve aussi les clubs de l'AGR**, dont l'annuaire ne donne que
+  des noms : « STBG » se lit Strasbourg, « WILLER/THUR » se trouve par « Willer
+  sur Thur », et les trois clubs dont le nom ne dit pas la ville la portent dans
+  `AGR_TOWNS`. La liste garde douze clubs **de chaque source**
+  (`limitFoundClubs`) : coupée d'un bloc, les onze clubs FFTT de Strasbourg en
+  chassaient ceux de l'AGR.
+- **Le lien ne suffit pas** : il se transfère. Accepter demande un code reçu à
+  l'adresse pour laquelle il a été fait. Le jeton est haché en base — un lien
+  n'est donc montré qu'**une fois** ; perdu, il se refait, et l'ancien meurt.
+  Usage unique, 60 jours ; par lien, cinq essais par code et dix codes, puis il
+  faut le refaire.
+- **Deux clics ne font qu'un administrateur** : l'acceptation est un seul batch
+  dont les premières écritures mettent `status` ou `code_attempts` à NULL quand
+  l'invitation n'est plus ouverte, ou que cette personne a déjà accepté ; les
+  colonnes sont `NOT NULL`, donc tout le batch échoue. Deux personnes au même
+  instant passent toutes les deux.
+- **Le club se reconnaît à un numéro, ou à son nom AGR exact**
+  (`findInvitedClub`) ; un nom qui ressemble (`possibleClub`) est une question
+  de la revue, jamais une réponse. Deux fiches pour un club, ou un numéro qui
+  en contredit un autre, refusent la ligne : elles se fusionnent d'abord
+  (#730). Rien n'est créé avant l'acceptation ; un club qui existe ne voit que
+  ses blancs remplis.
+- **La personne suit #655** : une adresse connue garde sa personne (un profil
+  de plus, ou un membre du club promu) ; une adresse qui est celle de quelqu'un
+  d'autre refuse et n'écrit rien. Un club déjà administré gagne un second
+  administrateur, et la page le dit avant.
+- **Un refus se retient, pas les adresses.** « Ne plus me contacter » ne
+  demande pas de code ; il garde le club, la date, le motif et l'adresse qui a
+  refusé, et efface les noms et les autres adresses de l'invitation (RGPD, dit
+  sur la page et sur `/confidentialite`). Une fois le club accepté par
+  quelqu'un, un refus n'enlève que cette personne. Réinviter un club qui a
+  refusé se fait à la main (« Inviter quand même », ou la case du CSV, décochée
+  d'office) — l'API le refuse sinon.
+- **Les listes de correspondants sont des données personnelles** : jamais dans
+  le dépôt ni dans une fixture. L'anonymisation de la base dev supprime les
+  invitations.
+- **Premiers pas** (`/premiers-pas`, `src/lib/firstSteps.ts`) : la fiche, les
+  licenciés, les équipes, le calendrier, le partage de l'app. À l'AGR seule,
+  quatre étapes : un PDF apporte équipes et rencontres ensemble
+  (`firstStepOrder`). Le milieu se lit sur la donnée ; la fiche et le partage se
+  disent — d'où `club_first_steps`, une ligne seulement pour un club entré par
+  une invitation et sans administrateur. Pas de ligne, pas de premiers pas :
+  c'est le cas de tous les autres clubs. **Les licenciés sont faits quand le club
+  en a un qui n'est pas de ses administrateurs** : ceux-là sont venus par
+  l'invitation, pas par un import. **Les équipes sont faites quand chacune
+  a son capitaine, le calendrier quand chacune a plus d'un match** : une équipe
+  sans capitaine et un seul match sont ce que le calendrier d'un autre club
+  laisse d'un adversaire. Tant qu'il en reste, une ligne en tête de « À faire »
+  (#817) et un bandeau sur `/club` ; dans l'app, la ligne ouvre le site, où sont
+  les imports.
+- **Importer une équipe la règle** (`ImportTeamsModal`, et la revue d'un
+  calendrier AGR pour les équipes de son propre club) : le capitaine s'y choisit
+  (`CaptainSelect`, premier de l'effectif, facultatif ; l'API n'admet qu'un
+  membre du club), et une couleur vient avec (`newTeamColor`,
+  `src/lib/teamColors.ts`) : celle de la même équipe dans une autre phase, sinon
+  la première que le club n'a pas dans celle-ci. Pas un tirage au sort, qui
+  donnerait deux fois la même.
+- **Une équipe connue comme adversaire seulement est « À compléter »**, plus
+  « Déjà présente » : ni salle, ni capitaine, ni effectif, elle vient du
+  calendrier d'un autre club, et l'import de son propre club la règle. Une
+  équipe déjà réglée n'est jamais touchée.
+- **La salle se lit depuis le navigateur du nouvel administrateur** (la FFTT
+  bloque Cloudflare, #613) : `POST /clubs/:id/fftt-venue` admet donc aussi
+  l'administrateur du club lui-même, qui n'a encore aucune poule.
 
 ### Import from a file (#260, #486)
 - **One FFTT export holds every poule of a division**, one page each (the real

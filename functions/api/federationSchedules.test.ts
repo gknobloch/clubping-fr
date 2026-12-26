@@ -80,6 +80,94 @@ describe('importing an AGR calendar (#647)', () => {
     expect(d1.rows(`SELECT name FROM club_federations WHERE club_id = '${LANDSER}'`)).toEqual([{ name: 'LANDSER ASL' }])
   })
 
+  // #852 — the review names the captains of the importer's own teams.
+  it('names a captain of one’s own team, never of another club’s, and colours the teams', async () => {
+    const d1 = world()
+    addMember(d1.exec, { id: 'cap', firstName: 'Léa', email: 'cap@example.fr', clubId: LANDSER })
+    const landser = await as(d1, 'landser-admin')
+    const body = payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS })
+    const named = (club: string) => body.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away])).find((s) => s.club === club)!
+    const captains = [
+      { ...named('LANDSER ASL'), playerId: 'cap' }, { ...named('KEMBS ASL TT'), playerId: 'kembs-admin' },
+    ]
+    expect((await landser({ ...body, captains })).status).toBe(200)
+    const team = `SELECT captain_id, player_ids FROM teams WHERE club_id = '${LANDSER}'`
+    expect(d1.rows(team)).toEqual([{ captain_id: 'cap', player_ids: '["cap"]' }])
+    expect(d1.rows(`SELECT captain_id, player_ids FROM teams WHERE club_id = '${KEMBS}'`)).toEqual([{ captain_id: '', player_ids: '[]' }])
+    expect(d1.count('teams WHERE color IS NULL')).toBe(0)
+    // Imported again under another name, the captain it has stays.
+    expect((await landser({ ...body, captains: [{ ...captains[0], playerId: 'landser-admin' }] })).status).toBe(200)
+    expect(d1.rows(team)).toEqual([{ captain_id: 'cap', player_ids: '["cap"]' }])
+  })
+
+  // #857 — off the AGR's site, each club comes with its number.
+  it('keeps the numbers the AGR gives: a new club’s id, a blank filled, a holder found, never two for one', async () => {
+    const d1 = world()
+    d1.exec(`INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('club-spech', '', 'Mon Spechbach', 0), ('club-lutt', '', 'Lutterbach', 0)`)
+    d1.exec(`INSERT INTO club_federations (club_id, federation_id, affiliation_number, name) VALUES ('club-spech', 'agr', '680063', NULL), ('club-lutt', 'agr', '', NULL)`)
+    const body = payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS, 'LUTTERBACH SG': 'club-lutt' })
+    const numbers: Record<string, string> = {
+      'KEMBS ASL TT': '680032', 'SPECHBACH MJC': '680063', 'LUTTERBACH SG': '680039', 'ILLZACH ST JEAN BAPTISTE': '680029', 'LANDSER ASL': 'x; DROP',
+    }
+    const landser = await as(d1, 'landser-admin')
+    const sent = { ...body, clubs: body.clubs.map((cl, i) => ({ ...cl, number: numbers[cl.name] ?? `68090${i}` })) }
+    const res = await landser(sent)
+    expect(res.status).toBe(200)
+    const agr = Object.fromEntries(d1.rows<{ club_id: string; n: string }>(
+      "SELECT club_id, affiliation_number AS n FROM club_federations WHERE federation_id = 'agr'").map((r) => [r.club_id, r.n]))
+    expect(agr).toMatchObject({
+      [LANDSER]: '680036', 'club-lutt': '680039', 'club-spech': '680063',
+      // Ours, however it differs: a number somebody wrote is not overwritten.
+      [KEMBS]: '680021',
+    })
+    expect(agr['club-agr-680029']).toBe('680029')
+    // Spechbach was sent as « to create »: its number is somebody's already.
+    expect(d1.count("teams WHERE club_id = 'club-spech'")).toBe(1)
+    expect(d1.count("clubs WHERE display_name LIKE 'Spechbach%'")).toBe(0)
+    // Who has no hall yet, for the browser to look up; not a club whose own admin keeps it.
+    const { clubsWithoutHall } = await res.json() as { clubsWithoutHall: Array<{ id: string; affiliations: unknown[] }> }
+    expect(clubsWithoutHall.find((cl) => cl.id === 'club-agr-680029')?.affiliations)
+      .toEqual([{ federationId: 'agr', affiliationNumber: '680029', name: 'ILLZACH ST JEAN BAPTISTE' }])
+    expect(clubsWithoutHall.map((cl) => cl.id)).toContain(LANDSER)
+    expect(clubsWithoutHall.map((cl) => cl.id)).not.toContain(KEMBS)
+    // Again, still sent as « to create »: the same clubs.
+    const before = d1.count('clubs')
+    expect((await landser(sent)).status).toBe(200)
+    expect(d1.count('clubs')).toBe(before)
+  })
+
+  it('fills the roster of one’s own team with the published players, and only one nobody has made (#857)', async () => {
+    const d1 = world()
+    for (const id of ['cap', 'ann', 'bea', 'busy']) addMember(d1.exec, { id, firstName: id, email: `${id}@example.fr`, clubId: LANDSER })
+    const landser = await as(d1, 'landser-admin')
+    const body = payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS })
+    const side = (club: string) => {
+      const { club: name, number } = body.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away])).find((s) => s.club === club)!
+      return { club: name, number }
+    }
+    const roster = (clubId: string, number: number) => JSON.parse(
+      d1.rows<{ p: string }>('SELECT player_ids AS p FROM teams WHERE club_id = \'' + clubId + '\' AND number = ' + number)[0].p) as string[]
+    const mine = side('LANDSER ASL'), theirs = side('KEMBS ASL TT')
+    // « busy » already plays in another team of the same championship.
+    d1.exec("INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, competition_id) VALUES ('d-x', 'phase-agr-27-1', 'Excellence', 1, 4, 'comp-agr')")
+    d1.exec("INSERT INTO groups (id, division_id, number, team_ids) VALUES ('g-x', 'd-x', 1, '[]')")
+    d1.exec(`INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, is_archived)
+      VALUES ('t-x', '${LANDSER}', 'phase-agr-27-1', 9, 'g-x', '', '', '', '', '["busy"]', 0)`)
+    const sent = {
+      ...body, captains: [{ ...mine, playerId: 'cap' }],
+      rosters: [
+        { ...mine, playerIds: ['ann', 'busy', 'kembs-admin', 'nobody', 'cap'] },
+        { ...theirs, playerIds: ['kembs-admin'] },
+      ],
+    }
+    expect((await landser(sent)).status).toBe(200)
+    expect(roster(LANDSER, mine.number).sort()).toEqual(['ann', 'cap'])
+    expect(roster(KEMBS, theirs.number)).toEqual([])
+    // A roster somebody has made is theirs.
+    expect((await landser({ ...sent, rosters: [{ ...mine, playerIds: ['bea'] }] })).status).toBe(200)
+    expect(roster(LANDSER, mine.number).sort()).toEqual(['ann', 'cap'])
+  })
+
   it('finds the same poule again when Kembs imports it, and creates nothing', async () => {
     const d1 = world()
     await (await as(d1, 'landser-admin'))(payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS }))
@@ -92,6 +180,19 @@ describe('importing an AGR calendar (#647)', () => {
     })
     expect(d1.count('groups')).toBe(1)
     expect(d1.count('games')).toBe(28)
+  })
+
+  // Two calendars reviewed together: the second still says « to create » of the
+  // clubs the first has just created (#852).
+  it('finds by its printed name a club the calendar before created', async () => {
+    const d1 = world()
+    const imp = await as(d1, 'landser-admin')
+    const body = payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER })
+    expect((await imp(body)).status).toBe(200)
+    const clubs = d1.count('clubs')
+    const again = await (await imp(body)).json() as { created: { clubs: number; teams: number; games: number } }
+    expect(again.created).toMatchObject({ clubs: 0, teams: 0, games: 0 })
+    expect(d1.count('clubs')).toBe(clubs)
   })
 
   it('names the clubs it creates for people, and the ones still in capitals it finds again (#704)', async () => {
@@ -249,5 +350,142 @@ describe('importing an AGR calendar (#647)', () => {
     const body = payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS })
     expect((await landser({ ...body, divisionId: 'd-p2' })).status).toBe(400)
     expect(await (await landser({ ...body, divisionId: 'd-chosen' })).json()).toMatchObject({ divisionId: 'd-chosen' })
+  })
+})
+
+// #858 — the Bas-Rhin plays a « Division 1 » per sector: the same name, four
+// divisions. Its calendar says which; the API never files one in another's.
+describe('a calendar of a sector (#858)', () => {
+  const FEW = { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS }
+  const inSector = (sector: string | undefined, extra: Record<string, unknown> = {}) => ({
+    ...payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', FEW), organizationId: 'agr-67', ...(sector ? { sector } : {}), ...extra,
+  })
+  const divisions = (d1: ReturnType<typeof world>) =>
+    d1.rows<{ id: string; sector: string | null; players_per_game: number; score_total: number | null }>(
+      'SELECT id, sector, players_per_game, score_total FROM divisions ORDER BY rank')
+
+  it('creates the sector’s own division, with how it is played, and finds it again', async () => {
+    const d1 = world()
+    const ga = await as(d1, 'ga')
+    expect((await ga(inSector('4', { scoreTotal: 18 }))).status).toBe(200)
+    expect(divisions(d1)).toMatchObject([{ sector: '4', players_per_game: 4, score_total: 18 }])
+    expect(await (await ga(inSector('4'))).json()).toMatchObject({ created: { division: false, group: false } })
+    expect(divisions(d1)).toHaveLength(1)
+  })
+
+  it('never uses another sector’s, nor another département’s, division of the same name', async () => {
+    const d1 = world()
+    d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id, organization_id, sector) VALUES
+      ('d-strasbourg', 'phase-agr-27-1', 'Promotion Honneur', 1, 4, 0, 'comp-agr', 'agr-67', '2'),
+      ('d-unknown', 'phase-agr-27-1', 'Promotion Honneur', 2, 4, 0, 'comp-agr', 'agr-67', NULL),
+      ('d-haut-rhin', 'phase-agr-27-1', 'Promotion Honneur', 3, 4, 0, 'comp-agr', 'agr-68', NULL)`)
+    const ga = await as(d1, 'ga')
+    expect(await (await ga(inSector('4'))).json()).toMatchObject({ created: { division: true } })
+    expect(divisions(d1)).toHaveLength(4)
+    expect(divisions(d1).find((d) => d.id === 'd-unknown')?.sector).toBeNull()
+  })
+
+  it('gives its sector to the division the review chose, and never changes one', async () => {
+    const d1 = world()
+    d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id, organization_id) VALUES
+      ('d-unknown', 'phase-agr-27-1', 'Promotion Honneur', 1, 4, 0, 'comp-agr', 'agr-67')`)
+    const ga = await as(d1, 'ga')
+    expect((await ga(inSector('1', { divisionId: 'd-unknown' }))).status).toBe(200)
+    expect(divisions(d1)).toMatchObject([{ id: 'd-unknown', sector: '1' }])
+    await ga(inSector('3', { divisionId: 'd-unknown' }))
+    expect(divisions(d1)).toMatchObject([{ id: 'd-unknown', sector: '1' }])
+  })
+
+  it('takes six a side, and no format it does not know', async () => {
+    const d1 = world()
+    const ga = await as(d1, 'ga')
+    await ga(inSector('99', { playersPerGame: 6, scoreTotal: 'x' }))
+    expect(divisions(d1)).toMatchObject([{ players_per_game: 6, score_total: null }])
+  })
+
+  it('does not learn an entente as its club’s name', async () => {
+    const d1 = world()
+    d1.exec("INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('bremm', '', 'Bremmelbach Etoile', 0)")
+    const lines = PROM_HONNEUR_A_PHASE_1.map((l) => l.replaceAll('KEMBS ASL TT', 'ENT. SOULTZ/BREMMELBACH'))
+    const body = payload(doc(lines), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER, 'ENT. SOULTZ/BREMMELBACH': 'bremm' })
+    const ga = await as(d1, 'ga')
+    expect((await ga({ ...body, organizationId: 'agr-67', sector: '4' })).status).toBe(200)
+    expect(d1.count("teams WHERE club_id = 'bremm'")).toBe(1)
+    expect(d1.rows("SELECT name, organization_id FROM club_federations WHERE club_id = 'bremm'")).toEqual([{ name: null, organization_id: 'agr-67' }])
+  })
+})
+
+// #852 — the structure is every club's: an invited club's admin, or anybody,
+// never files a calendar in another organisation's championship.
+describe('a calendar stays in its own championship (#852)', () => {
+  const FEW = { 'LANDSER ASL': LANDSER, 'KEMBS ASL TT': KEMBS }
+  const body = (extra: Record<string, unknown> = {}) => ({
+    ...payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', FEW), organizationId: 'agr-68', competitionId: 'c-haut', championship: 'Championnat Messieurs', ...extra,
+  })
+  function regions() {
+    const d1 = world()
+    d1.exec("DELETE FROM competitions WHERE id = 'comp-agr'")
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-haut', 'Championnat du Haut-Rhin', 'agr')")
+    return d1
+  }
+  const refused = async (res: Response, error: string, status = 400) => {
+    expect(res.status).toBe(status)
+    const said = await res.json() as { error: string; message: string }
+    expect(said.error).toBe(error)
+    return said.message
+  }
+
+  it('refuses the Haut-Rhin’s championship to a Bas-Rhin calendar, whoever sends it', async () => {
+    const d1 = regions()
+    expect(await refused(await (await as(d1, 'ga'))(body({ organizationId: 'agr-67', sector: '4' })), 'wrong_championship'))
+      .toBe('Ce calendrier ne va pas dans « Championnat du Haut-Rhin » : il lui faut « Championnat du Bas-Rhin ».')
+    expect(d1.count('divisions') + d1.count('teams') + d1.count('groups')).toBe(0)
+  })
+
+  it('refuses the adults’ championship to the youth’s calendar', async () => {
+    const d1 = regions()
+    expect(await refused(await (await as(d1, 'ga'))(body({ championship: 'Championnat Jeunes' })), 'wrong_championship'))
+      .toContain('« Championnat Jeunes du Haut-Rhin »')
+  })
+
+  it('leaves the club’s senior team in its poule when its youth team of the same number comes in', async () => {
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-jeunes', 'Championnat Jeunes du Haut-Rhin', 'agr')")
+    const landser = await as(d1, 'landser-admin')
+    expect((await landser(body())).status).toBe(200)
+    const [seniors] = d1.rows<{ id: string }>('SELECT id FROM groups')
+    // The same sides, in the youth's: with or without the confirmation to move.
+    const res = await landser(body({ competitionId: 'c-jeunes', championship: 'Championnat Jeunes', division: 'CADETS', moveTeams: true }))
+    expect(await res.json()).toMatchObject({ created: { division: true, teams: 8 }, moved: { teams: 0, games: 0 } })
+    expect(d1.count(`teams WHERE group_id = '${seniors.id}'`)).toBe(8)
+  })
+
+  it('refuses to double a division filed in the wrong championship, and takes it once put right', async () => {
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-bas', 'Championnat du Bas-Rhin', 'agr')")
+    d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id, organization_id, sector) VALUES
+      ('d-misfiled', 'phase-agr-27-1', 'Promotion Honneur', 1, 4, 0, 'c-haut', 'agr-67', '4')`)
+    const ga = await as(d1, 'ga')
+    const sent = body({ organizationId: 'agr-67', sector: '4', competitionId: 'c-bas' })
+    expect(await refused(await ga(sent), 'misfiled_division', 409)).toContain('« Championnat du Haut-Rhin »')
+    await refused(await ga({ ...sent, divisionId: 'd-misfiled' }), 'wrong_division')
+    d1.exec("UPDATE divisions SET competition_id = 'c-bas' WHERE id = 'd-misfiled'")
+    expect(await (await ga(sent)).json()).toMatchObject({ divisionId: 'd-misfiled' })
+  })
+
+  it('holds a club admin to what the calendar says: its phase, their organisation, the clubs its numbers are', async () => {
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-bas', 'Championnat du Bas-Rhin', 'agr')")
+    const landser = await as(d1, 'landser-admin')
+    await refused(await landser(body({ seasonId: '27', phaseNumber: 2 })), 'wrong_phase')
+    await refused(await landser(body({ seasonId: '26', phaseNumber: 1 })), 'wrong_phase')
+    await refused(await landser(body({ organizationId: 'agr-67', competitionId: 'c-bas' })), 'wrong_organization')
+    const swapped = body()
+    // Kembs's number, attached to Rixheim.
+    await refused(await landser({
+      ...swapped, clubs: swapped.clubs.map((cl) => (cl.name === 'KEMBS ASL TT' ? { ...cl, clubId: RIXHEIM, number: '680021' } : cl)),
+    }), 'wrong_club')
+    expect(d1.count('divisions')).toBe(0)
+    expect((await landser(body({ seasonId: '27', phaseNumber: 1 }))).status).toBe(200)
   })
 })

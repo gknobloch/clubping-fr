@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { divisionTitle } from '@/lib/agrSites'
 import type { Group, Organization } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
@@ -322,7 +323,7 @@ export function GroupsPage() {
           >
             <option value="">Choisir une division…</option>
             {divisionsInPhase.map((d) => (
-              <option key={d.id} value={d.id}>{d.displayName}</option>
+              <option key={d.id} value={d.id}>{divisionTitle(d)}</option>
             ))}
           </select>
         </div>
@@ -425,7 +426,7 @@ export function GroupsPage() {
         <ImportGroupsModal
           onClose={() => setImportOpen(false)}
           divisionId={division.id}
-          divisionName={division.displayName}
+          divisionName={divisionTitle(division)}
         />
       )}
 
@@ -490,7 +491,7 @@ export function GroupsPage() {
                 >
                   {dialogDivisions.length === 0 && <option value="">Aucune division</option>}
                   {dialogDivisions.map((d) => (
-                    <option key={d.id} value={d.id}>{d.displayName}</option>
+                    <option key={d.id} value={d.id}>{divisionTitle(d)}</option>
                   ))}
                 </select>
               </div>

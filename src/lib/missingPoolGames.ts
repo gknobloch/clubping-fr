@@ -11,8 +11,8 @@
 // the source publishes, PLAYED (it has a score), whose two sides are teams of
 // the poule, and which we hold neither way round on that journée. It is
 // created with its score, and its journée if the poule has none of that
-// number — only with a date to give it, which the AGR's pages do not carry. A score the division's total cannot hold (#801) — a forfeit,
-// usually — is not written: the rencontre is created without it, and its
+// number — only with a date to give it, which the AGR's pages do not carry. A score the division's total cannot hold (#801) — an FFTT
+// forfeit, usually — is not written: the rencontre is created without it, and its
 // standings then say one played fixture still lacks a result.
 //
 // Never a team: a side that is not one of the poule's teams is skipped. That

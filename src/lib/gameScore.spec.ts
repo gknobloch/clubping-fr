@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  formatScore, gameScore, gameScoreTotal, mayEnterPoolScore, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
-  scoreFitsTotal, scoreTotalFor,
+  flipScore, forfeitOf, forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterPoolScore, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  sameScore, scoreFitsTotal, scoreTotalFor, spokenScore, withScore, withSides,
 } from './gameScore'
 
 describe('gameScore (#793)', () => {
@@ -71,8 +71,7 @@ describe('mayEnterPoolScore (#806)', () => {
 })
 
 describe('withScore', () => {
-  it('sets, replaces and clears both sides at once', async () => {
-    const { withScore } = await import('./gameScore')
+  it('sets, replaces and clears both sides at once', () => {
     const g = { id: 'g', homeScore: 1, awayScore: 2 }
     expect(withScore(g, { home: 7, away: 7 })).toEqual({ id: 'g', homeScore: 7, awayScore: 7 })
     expect(withScore(g, null)).toEqual({ id: 'g' })
@@ -113,5 +112,41 @@ describe('the total a match is played in (#801)', () => {
     expect(otherSideScore(15, 14)).toBeNull()
     expect(otherSideScore(3, null)).toBeNull()
     expect(otherSideScore(null, 14)).toBeNull()
+  })
+})
+
+describe('a forfeit (#858)', () => {
+  it('goes with the team that gave it when the sides swap, and stays imported', () => {
+    const game = { homeTeamId: 'a', awayTeamId: 'b', homeScore: 14, awayScore: 0, forfeit: 'away' as const, scoreImported: true }
+    expect(withSides(game, 'b', 'a')).toEqual({ homeTeamId: 'b', awayTeamId: 'a', homeScore: 0, awayScore: 14, forfeit: 'home', scoreImported: true })
+    expect(withSides(game, 'a', 'c')).toEqual({ ...game, awayTeamId: 'c' })
+  })
+
+  const forfeit = { home: 14, away: 0, forfeit: 'away' as const }
+
+  it('prints an F for the side at fault, and is read out in words', () => {
+    expect([formatScore(forfeit), formatScore(flipScore(forfeit))]).toEqual(['14 – F', 'F – 14'])
+    expect(spokenScore(forfeit)).toBe('14 – 0, par forfait')
+    expect(spokenScore({ home: 14, away: 0 })).toBe('14 – 0')
+  })
+
+  it('is not the same result as a 14–0 played', () => {
+    expect(sameScore(forfeit, { ...forfeit })).toBe(true)
+    expect(sameScore(forfeit, { home: 14, away: 0 })).toBe(false)
+  })
+
+  it('may only be the side’s that has nothing', () => {
+    expect([forfeitSideOf(forfeit), forfeitSideOf({ home: 0, away: 14 }), forfeitSideOf({ home: 0, away: 0 }), forfeitSideOf({ home: 10, away: 4 }), forfeitSideOf(null)])
+      .toEqual(['away', 'home', null, null, null])
+    expect([forfeitOf('away', forfeit), forfeitOf(undefined, forfeit), forfeitOf('home', forfeit), forfeitOf(1, forfeit)])
+      .toEqual(['away', null, undefined, undefined])
+  })
+
+  it('rides with the game, and leaves with its score', () => {
+    const game = withScore({}, forfeit)
+    expect(game).toEqual({ homeScore: 14, awayScore: 0, forfeit: 'away' })
+    expect(gameScore(game)).toEqual(forfeit)
+    expect(withScore(game, { home: 9, away: 5 })).toEqual({ homeScore: 9, awayScore: 5 })
+    expect(withScore(game, null)).toEqual({})
   })
 })

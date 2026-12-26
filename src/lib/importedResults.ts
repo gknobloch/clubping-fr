@@ -9,7 +9,7 @@
 // name no member answers to fills the line-up without locking it — somebody
 // has to complete it.
 import type { Game, GameSelection } from '../types'
-import { formatScore, gameScore, type GameScore } from './gameScore'
+import { formatScore, gameScore, sameScore, type GameScore } from './gameScore'
 
 /** Whether the result is the federation's, hence not to be typed over. */
 export function isScoreLocked(game: Pick<Game, 'homeScore' | 'awayScore' | 'scoreImported'>): boolean {
@@ -38,6 +38,6 @@ export const LINEUP_LOCKED_NOTE = 'Composition importée de la feuille de match 
  * Null when there was none, or the same. `who` is « la FFTT », « l'AGR ».
  */
 export function typedScoreWarning(typed: GameScore | null, published: GameScore, who: string): string | null {
-  if (!typed || (typed.home === published.home && typed.away === published.away)) return null
+  if (!typed || sameScore(typed, published)) return null
   return `Attention : le résultat saisi à la main est ${formatScore(typed)}, ${who} publie ${formatScore(published)}.`
 }

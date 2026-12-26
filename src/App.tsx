@@ -25,6 +25,8 @@ import { TrainingsPage } from '@/pages/TrainingsPage'
 import { PrivacyPage } from '@/pages/PrivacyPage'
 import { JoinPage } from '@/pages/JoinPage'
 import { ConfirmRequestPage } from '@/pages/ConfirmRequestPage'
+import { InvitationPage } from '@/pages/InvitationPage'
+import { FirstStepsPage } from '@/pages/FirstStepsPage'
 import { RequestsPage } from '@/pages/admin/RequestsPage'
 import { DeleteAccountPage } from '@/pages/DeleteAccountPage'
 import { SharedGamePage } from '@/pages/SharedGamePage'
@@ -92,6 +94,8 @@ export default function App() {
           {/* The club's confirmation step. Public because a correspondent has
               no account: the token in the link is their authorisation (#474). */}
           <Route path="/confirmer-demande" element={<ConfirmRequestPage />} />
+          {/* A club invited by a link (#852): public, the token being the way in. */}
+          <Route path="/invitation/:token" element={<InvitationPage />} />
           <Route path="/confidentialite" element={<PrivacyPage />} />
           {/* Public for the same reason, and for one more: Google Play prints
               this URL on the listing, and a member who can no longer sign in
@@ -124,6 +128,7 @@ export default function App() {
                 universal links claim. */}
             <Route path="match/:gameId" element={<SharedGamePage />} />
             <Route path="club" element={<MyClubPage />} />
+            <Route path="premiers-pas" element={<FirstStepsPage />} />
             <Route path="entrainements" element={<TrainingsPage />} />
             <Route path="compte" element={<ComptePage />} />
           </Route>

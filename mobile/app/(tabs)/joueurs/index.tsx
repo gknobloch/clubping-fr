@@ -72,7 +72,7 @@ export default function JoueursScreen() {
   const ownClub = user?.clubId ? clubs.find((c) => c.id === user.clubId) : undefined
   const canImport =
     !!user && !!ownClub && canManageClub(user, ownClub.id) && !!ownClub.affiliationNumber
-  // The club's federations without an API, whose list it imports from a PDF (#681).
+  // The club's federations without an API, whose own list it imports (#681, #857).
   const listFederations = !!user && !!ownClub && canManageClub(user, ownClub.id)
     ? (federations ?? []).filter((f) => !f.isImported
       && clubAffiliations(ownClub).some((a) => a.federationId === f.id))
@@ -222,7 +222,7 @@ export default function JoueursScreen() {
             <Ionicons name="cloud-download-outline" size={22} color={colors.accent} />
           </TouchableOpacity>
         )}
-        {/* A federation without an API: its list is a PDF (#681). */}
+        {/* A federation without an API: its own list (#681, #857). */}
         {listFederations.map((f) => (
           <TouchableOpacity
             key={f.id}
