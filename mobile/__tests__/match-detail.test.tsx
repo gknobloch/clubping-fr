@@ -143,7 +143,8 @@ describe("Détail d'un match — ajouter au calendrier", () => {
     // First in the menu: it is the icon's old gesture (#747).
     const rows = screen.getAllByTestId(/^share-game-(calendar|whatsapp|copy|native)$/)
     expect(rows[0].props.testID).toBe('share-game-calendar')
-    expect(screen.queryByText("Composer l'équipe")).toBeNull()
+    expect(screen.queryByTestId('match-compose')).toBeNull()
+    expect(screen.getByText('Feuille')).toBeTruthy()
   })
 
   it('hands the OS an event pre-filled with the match', async () => {
@@ -645,8 +646,12 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     unmount()
     mockData.gameSelections = [{ gameId: 'g1', teamId: 't1', playerIds: ['p1', 'p2'], imported: true }] as never
     render(<MatchDetailScreen />)
-    expect(screen.queryByTestId('match-compose')).toBeNull()
-    expect(screen.getByTestId('lineup-locked')).toBeTruthy()
+    // Locked, not gone (#868): the button says why to who listens to it.
+    const locked = screen.getByTestId('match-compose')
+    expect(locked.props.accessibilityState).toEqual({ disabled: true })
+    expect(locked.props.accessibilityLabel).toMatch(/^Composition importée/)
+    fireEvent.press(locked)
+    expect(screen.queryByTestId('selection-cancel')).toBeNull()
   })
 
   it('offers no update to a teammate', async () => {
@@ -756,7 +761,7 @@ describe("Détail d'un match — qui a joué, à l'AGR (#848)", () => {
 })
 
 // On a tablet the screen is wide enough for two columns (#820): the match and
-// who answered on the left, the line-up and its sheets on the right.
+// who answered on the left, who played and the ways on to the right.
 describe("Détail d'un match — deux colonnes sur une tablette", () => {
   const layoutAt = (width: number) =>
     fireEvent(screen.getByTestId('match-scroll'), 'layout', { nativeEvent: { layout: { width, height: 900, x: 0, y: 0 } } })
@@ -774,8 +779,9 @@ describe("Détail d'un match — deux colonnes sur une tablette", () => {
     const left = screen.getByTestId('match-column-left')
     const right = screen.getByTestId('match-column-right')
     expect(within(left).getByText('Disponibilités')).toBeTruthy()
-    expect(within(right).getByTestId('match-sheet-open')).toBeTruthy()
-    expect(within(left).queryByTestId('match-sheet-open')).toBeNull()
+    // With the availabilities it stands above (#868).
+    expect(within(left).getByTestId('match-sheet-open')).toBeTruthy()
+    expect(within(right).getByTestId('match-phase-games')).toBeTruthy()
   })
 })
 

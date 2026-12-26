@@ -309,6 +309,24 @@ invisible dans le diff comme dans la revue.
   vérifie, c'est ce que l'écran *fait* d'un balayage, pas comment RN le
   détecte.
 
+### La fiche équipe de l'app, et les actions d'un match (#868)
+- **La fiche se balaie d'une équipe du club à l'autre**, comme un match à
+  l'autre (#552) : `teamNeighbours` (`src/lib/teamNeighbours.ts`) suit l'ordre
+  de la liste des Équipes, dans la phase de l'équipe — donc une seule
+  fédération. En place (`setParams`), points sous l'en-tête, et le retour par
+  balayage du navigateur est coupé tant qu'il y a une voisine. Rien dans un
+  volet : la liste est à côté.
+- **Planning et Matchs sont dans « Calendrier »**, plus au pied de la fiche,
+  sous la poule. Sur une tablette, un seul bouton : « Tous les matchs » y
+  porte déjà le planning dans son volet.
+- **Les points de l'effectif sont ceux de la phase de l'équipe**
+  (`formatRankingShort` : le classement à l'AGR), sur la fiche et dans
+  « Modifier l'équipe ». Rien pour qui n'en a pas.
+- **« Composer » et « Feuille » sont côte à côte dans « Disponibilités »**,
+  au-dessus des joueurs. Une composition importée (#866) laisse « Composer »
+  en place, cadenassé, plutôt qu'une phrase ; qui ne compose pas ne le voit
+  pas, et « Feuille » prend la rangée.
+
 ### Modifier le match depuis l'app (#861)
 - **La date et l'heure seulement**, sur l'écran du match (`GameSlotSheet`) ;
   l'adversaire, qui reçoit et la création restent sur le web.

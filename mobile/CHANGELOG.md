@@ -46,6 +46,11 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 - **Un résultat officiel ne se modifie plus.** Une fois importés, le score et
   la composition sont verrouillés. Et si l'import contredit ce que vous aviez
   saisi, l'app vous prévient avant de le remplacer.
+- **La fiche d'une équipe, plus directe.** Les points de chaque joueur, le
+  planning et les matchs dès la section Calendrier, et un balayage pour passer
+  d'une équipe du club à l'autre.
+- **Composer et Feuille au-dessus des disponibilités.** Sur l'écran d'un
+  match, les deux boutons sont côte à côte, sans avoir à descendre.
 - **Qui a battu qui.** Sur l'écran d'un match joué, la feuille détaille aussi
   chaque partie et son vainqueur.
 

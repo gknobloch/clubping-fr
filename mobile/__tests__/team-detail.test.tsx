@@ -1,6 +1,7 @@
 import { Linking, Text } from 'react-native'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react-native'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native'
 import { render } from '@/__tests__/support/render'
+import { PHONE_WIDTH, TABLET_SMALL, resetWindowSize, setWindowSize } from '@/__tests__/support/window'
 import type { Club, Competition, Division, Group, Phase, Player, Team, User } from '@shared/types'
 import TeamDetailScreen from '@/app/(tabs)/(detail)/team/[id]'
 
@@ -33,6 +34,8 @@ const mockData = {
   // A club's group for a competition (#604) — none unless a test says so.
   competitionGroups: [] as { clubId: string; competitionId: string; groupId: string }[],
   memberGroups: [] as { id: string; clubId: string; displayName: string; memberIds: string[] }[],
+  gameAvailabilities: [],
+  playerPhasePoints: [] as { phaseId: string; playerId: string; points: string }[],
   updateTeam,
   setGameScore: jest.fn(),
   fillGameScore: jest.fn(),
@@ -42,10 +45,23 @@ const mockData = {
 
 jest.mock('@/contexts/AuthContext', () => ({ useAuth: () => mockAuth }))
 jest.mock('@/contexts/DataContext', () => ({ useAppData: () => mockData }))
+const mockPush = jest.fn()
+const mockSetParams = jest.fn()
+const mockSetOptions = jest.fn()
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ id: 't1' }),
-  useNavigation: () => ({ setOptions: jest.fn() }),
-  useRouter: () => ({ push: jest.fn() }),
+  useNavigation: () => ({ setOptions: mockSetOptions }),
+  useRouter: () => ({ push: mockPush, setParams: mockSetParams }),
+}))
+// A PanResponder's gestureState cannot be synthesised: the hook hands the
+// screen's own callback back, as in match-pager.test.tsx.
+let mockSwipe: ((direction: -1 | 1) => void) | null = null
+jest.mock('@/components/Pager', () => ({
+  ...jest.requireActual('@/components/Pager'),
+  usePagerSwipe: (fn: (direction: -1 | 1) => void) => {
+    mockSwipe = fn
+    return {}
+  },
 }))
 // The logo is fetched over the network; the screen under test is the layout
 // around it, not the image.
@@ -660,5 +676,87 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
         expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('consultation.php'))).toHaveLength(3)
       })
     })
+  })
+})
+
+// #868 — the squad's points, the calendar's two doors, the team next door.
+describe('Fiche équipe — points, calendrier, équipe voisine (#868)', () => {
+  const second: Team = { ...team, id: 't-second', number: 4, playerIds: [], captainId: '' }
+  const first: Team = { ...team, id: 't-first', number: 1, playerIds: [], captainId: '' }
+
+  afterEach(resetWindowSize)
+  beforeEach(() => {
+    setWindowSize(PHONE_WIDTH)
+    mockPush.mockClear()
+    mockSetParams.mockClear()
+    mockSetOptions.mockClear()
+    mockData.playerPhasePoints = []
+    mockData.matchDays = [{ id: 'md1', groupId: 'g1', number: 1, date: '2026-09-18' }]
+    mockData.games = [{ id: 'gm1', matchDayId: 'md1', homeTeamId: 't1', awayTeamId: 'x' }]
+  })
+  afterEach(() => {
+    mockData.playerPhasePoints = []
+    mockData.matchDays = []
+    mockData.games = []
+  })
+
+  it('prints each player’s points of the team’s phase, and no other phase’s', () => {
+    mockData.playerPhasePoints = [
+      { phaseId: 'ph1', playerId: 'p1', points: '1491' },
+      { phaseId: 'ph0', playerId: 'p2', points: '902' },
+    ]
+    render(<TeamDetailScreen />)
+    expect(within(screen.getByTestId('squad-player-p1')).getByText('1491 pts')).toBeTruthy()
+    expect(within(screen.getByTestId('squad-player-p2')).queryByText(/pts|—/)).toBeNull()
+  })
+
+  it('prints the classement of an AGR phase', () => {
+    mockData.phases = [{ ...mockData.phases[0], federationId: 'agr' }]
+    mockData.playerPhasePoints = [{ phaseId: 'ph1', playerId: 'p1', points: '45' }]
+    render(<TeamDetailScreen />)
+    expect(within(screen.getByTestId('squad-player-p1')).getByText('45')).toBeTruthy()
+  })
+
+  it('opens the planning in place, and the matches on their screen', () => {
+    render(<TeamDetailScreen />)
+    fireEvent.press(screen.getByTestId('team-planning'))
+    expect(screen.getByTestId('phase-sheet')).toBeTruthy()
+    expect(mockPush).not.toHaveBeenCalled()
+    fireEvent.press(screen.getByTestId('team-games'))
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/team/phase-games', params: { teamId: 't1' } })
+  })
+
+  it('is one door on a tablet, whose match list holds the planning', () => {
+    setWindowSize(TABLET_SMALL)
+    render(<TeamDetailScreen />)
+    expect(screen.queryByTestId('team-planning')).toBeNull()
+    expect(screen.getByText('Planning et matchs')).toBeTruthy()
+  })
+
+  it('offers neither without a match', () => {
+    mockData.games = []
+    render(<TeamDetailScreen />)
+    expect(screen.queryByTestId('team-planning')).toBeNull()
+    expect(screen.queryByTestId('team-games')).toBeNull()
+  })
+
+  it('steps in place to the club’s next and previous team, by number', () => {
+    mockData.teams = [second, team, first, { ...first, id: 'x', clubId: 'c2' }, { ...first, id: 't-old', phaseId: 'ph0' }]
+    render(<TeamDetailScreen />)
+    expect(screen.getByTestId('team-dots').children).toHaveLength(3)
+    act(() => mockSwipe?.(1))
+    expect(mockSetParams).toHaveBeenLastCalledWith({ id: 't-second' })
+    act(() => mockSwipe?.(-1))
+    expect(mockSetParams).toHaveBeenLastCalledWith({ id: 't-first' })
+    // The stack's swipe-back answers the same gesture.
+    expect(mockSetOptions).toHaveBeenCalledWith({ gestureEnabled: false, fullScreenGestureEnabled: false })
+  })
+
+  it('goes nowhere when the club fields this team alone', () => {
+    render(<TeamDetailScreen />)
+    expect(screen.queryByTestId('team-dots')).toBeNull()
+    act(() => mockSwipe?.(1))
+    expect(mockSetParams).not.toHaveBeenCalled()
+    expect(mockSetOptions).toHaveBeenCalledWith({ gestureEnabled: true, fullScreenGestureEnabled: true })
   })
 })

@@ -321,6 +321,48 @@ export function MatchDetail({
   const availabilities = (
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Disponibilités</Text>
+        {/* The line-up and the match sheet, above the answers they come from
+            (#868). An imported line-up is the federation's (#866): the button
+            stays, locked, for whoever would look for it. */}
+        <View style={styles.actions}>
+          {canManage && (
+            <TouchableOpacity
+              testID="match-compose"
+              style={[styles.action, lineupLocked && styles.actionLocked]}
+              onPress={() => setShowCompose(true)}
+              disabled={lineupLocked}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: lineupLocked }}
+              accessibilityLabel={lineupLocked
+                ? LINEUP_LOCKED_NOTE
+                : `Composer l'équipe, ${selection.length} sur ${playersPerGame}`}
+            >
+              <Ionicons
+                name={lineupLocked ? 'lock-closed-outline' : 'people-outline'}
+                size={16}
+                color={colors.textSecondary}
+              />
+              <Text style={[styles.actionTxt, lineupLocked && styles.actionTxtLocked]}>Composer</Text>
+              <Text style={[styles.composeCount, {
+                color: lineupLocked ? colors.textSecondary
+                  : selection.length >= playersPerGame && declined.length === 0 ? colors.success : colors.warning,
+              }]}>
+                {selection.length}/{playersPerGame}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {/* Read-only, for everyone — the whole row for who composes nothing. */}
+          <TouchableOpacity
+            testID="match-sheet-open"
+            style={styles.action}
+            onPress={() => setShowSheet(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Feuille de match"
+          >
+            <Ionicons name="document-text-outline" size={16} color={colors.textSecondary} />
+            <Text style={styles.actionTxt}>Feuille</Text>
+          </TouchableOpacity>
+        </View>
         {roster.map((p) => {
           const lockedTeam = !selection.includes(p.id) ? committed.get(p.id) : undefined
           if (lockedTeam !== undefined) {
@@ -390,26 +432,6 @@ export function MatchDetail({
           sheet read for one match does not follow a swipe to the next. */}
       <PlayedLineup key={`played-${game.id}`} game={game} team={team} date={thisGameDate} />
 
-      {/* Compose (captain / club-admin) — a played match included: who played
-          is what the line-up has to say, until its sheet is imported (#866). */}
-      {canManage && lineupLocked && (
-        <Text testID="lineup-locked" style={styles.note}>{LINEUP_LOCKED_NOTE}</Text>
-      )}
-      {canManage && !lineupLocked && (
-        <TouchableOpacity testID="match-compose" style={styles.compose} onPress={() => setShowCompose(true)}>
-          <View style={styles.composeLeft}>
-            <Ionicons name="people-outline" size={16} color={colors.textSecondary} />
-            <Text style={styles.composeTxt}>Composer l'équipe</Text>
-          </View>
-          <View style={styles.composeRight}>
-            <Text style={[styles.composeCount, { color: selection.length >= playersPerGame && declined.length === 0 ? colors.success : colors.warning }]}>
-              {selection.length}/{playersPerGame}
-            </Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-          </View>
-        </TouchableOpacity>
-      )}
-
       {/* The match's date and time (#861), for whoever may move it */}
       {canMove && (
         <TouchableOpacity
@@ -425,15 +447,6 @@ export function MatchDetail({
           <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
         </TouchableOpacity>
       )}
-
-      {/* Feuille de match — read-only, for everyone */}
-      <TouchableOpacity testID="match-sheet-open" style={styles.compose} onPress={() => setShowSheet(true)}>
-        <View style={styles.composeLeft}>
-          <Ionicons name="document-text-outline" size={16} color={colors.textSecondary} />
-          <Text style={styles.composeTxt}>Feuille de match</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-      </TouchableOpacity>
 
       {/* Jump to the team's full phase view (roster + all matches).
           Absent dans un volet : c'est l'écran où l'on se trouve déjà, et
@@ -475,7 +488,7 @@ export function MatchDetail({
         >
           {twoColumns ? (
             // Two columns on a tablet (#820): the match and who answered on
-            // the left, the line-up and its sheets on the right. One column
+            // the left, who played and the ways on to the right. One column
             // of 640 pt left half a landscape iPad empty, and a wider one
             // would only stretch each row — a name at one end, its answer at
             // the other.
@@ -617,6 +630,14 @@ const styles = StyleSheet.create({
   },
   composeLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   composeTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
-  composeRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   composeCount: { fontSize: 14, fontFamily: fonts.bold },
+
+  actions: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  action: {
+    flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    paddingHorizontal: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 10,
+  },
+  actionLocked: { backgroundColor: colors.bg },
+  actionTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  actionTxtLocked: { color: colors.textSecondary },
 })
