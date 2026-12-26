@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  fetchGameScore, fetchPlayedGameFrom, fetchPoolResults, fetchScoreLabel, mayImportPoolResults, playedGameMessage,
+  fetchGameImport, fetchGameScore, fetchPlayedGameFrom, lineupsToSave, mayImportLineup, replacesByDefault, fetchPoolResults, fetchScoreLabel, mayImportPoolResults, playedGameMessage,
   playedSheetLabel, poolResultLines, resultsFetchMessage, resultsGroupOf, resultsSourceOf, sheetLicenceFederation,
   sheetPlayerRanking, sheetScoreConflict, sheetScoreFill, resultsToConfirm,
 } from './poolResults'
+import type { SheetLineupLine } from './ffttGameSheet'
 import { publishesPoolResults } from './gameScore'
 
 // #804, #831 — a poule's published results, whoever publishes them.
@@ -203,5 +204,52 @@ describe('what an import finds entered by hand (#866)', () => {
       ({ status, game: { id, homeScore: 8, awayScore: 6, scoreImported }, score: { home: 8, away: 6 } }) as never
     expect(resultsToConfirm([line('a', 'same'), line('b', 'same', true), line('c', 'differs')]).map((l) => l.game.id))
       .toEqual(['a'])
+  })
+})
+
+describe('the line-up with the score', () => {
+  const line = (over: Partial<SheetLineupLine>): SheetLineupLine =>
+    ({ gameId: 'g', teamId: 't', playedIds: ['a', 'b'], current: ['a', 'c'], unknown: [], status: 'differs', ...over })
+  const unknown = [{ name: 'X', points: null, playerId: null, ambiguous: false }] as unknown as SheetLineupLine['unknown']
+  const ticked = new Set(['t'])
+  const none = new Set<string>()
+
+  it('writes a blank, a ticked difference, and a typed line-up the whole sheet confirms', () => {
+    expect(lineupsToSave([line({ status: 'new', current: [] })], none)).toHaveLength(1)
+    expect(lineupsToSave([line({})], none)).toHaveLength(0)
+    expect(lineupsToSave([line({})], ticked)).toHaveLength(1)
+    expect(lineupsToSave([line({ status: 'same' })], none)).toHaveLength(1)
+    expect(lineupsToSave([line({ status: 'same', imported: true })], none)).toHaveLength(0)
+    expect(lineupsToSave([line({ status: 'unmatched' })], ticked)).toHaveLength(0)
+  })
+
+  it('never replaces an imported line-up from a sheet with an unknown name', () => {
+    expect(lineupsToSave([line({ imported: true, unknown })], ticked)).toHaveLength(0)
+    expect(lineupsToSave([line({ imported: true })], ticked)).toHaveLength(1)
+  })
+
+  it('proposes replacing ticked only when the sheet names everybody', () => {
+    expect(replacesByDefault(line({}))).toBe(true)
+    expect(replacesByDefault(line({ unknown }))).toBe(false)
+  })
+
+  it("is the viewer's own club's, and the team on screen — never the club's across the table", () => {
+    const ours = { id: 't', clubId: 'c1', captainId: 'cap', playerIds: [], isArchived: false } as never
+    const theirs = { id: 'u', clubId: 'c2', captainId: 'x', playerIds: [], isArchived: false } as never
+    const captain = { id: 'cap', role: 'player', clubId: 'c1' } as never
+    const general = { id: 'ga', role: 'general_admin' } as never
+    expect(mayImportLineup(captain, ours, 'u')).toBe(true)
+    expect(mayImportLineup(captain, theirs, 'u')).toBe(false)
+    expect(mayImportLineup(general, ours, 't')).toBe(true)
+    expect(mayImportLineup(general, theirs, 't')).toBe(false)
+  })
+
+  it('keeps the score when the sheet fails, and reads none when there is no score', async () => {
+    const published = { results: [{ gameId: 'g', score: { home: 4, away: 10 } }], missing: [], ffttFixtures: [], agrFixtures: [] }
+    const failing = async () => { throw new Error('offline') }
+    expect(await fetchGameImport({ id: 'g' }, 'p', 14, async () => published, failing))
+      .toEqual({ result: { state: 'found', score: { home: 4, away: 10 } }, lineups: [], sheetUnreachable: true })
+    expect(await fetchGameImport({ id: 'other' }, 'p', 14, async () => published, failing))
+      .toEqual({ result: { state: 'none' }, lineups: [], sheetUnreachable: false })
   })
 })

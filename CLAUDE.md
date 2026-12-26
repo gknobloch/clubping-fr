@@ -628,6 +628,14 @@ invisible dans le diff comme dans la revue.
 - **« Récupérer depuis la FFTT / l'AGR » puis « Enregistrer » est un import**
   si la paire est restée celle publiée ; retouchée, c'est une saisie. Un blanc
   rempli par une feuille (#865) en est un aussi.
+- **« Récupérer depuis la FFTT / l'AGR » apporte aussi la composition**
+  (`fetchGameImport`, `poolResults.ts`) : la feuille de la rencontre est lue
+  avec le score, et le même « Enregistrer » remplit une composition vide,
+  corrige une composition différente — montrée d'abord, case « Remplacer »
+  **cochée** — et verrouille celle que la feuille confirme. **Décochée quand un
+  nom de la feuille n'est reconnu par personne** : le joueur qu'on retirerait
+  est peut-être celui-là. Les équipes de son club, et celle à l'écran
+  (`mayImportLineup`) ; une feuille illisible ne coûte jamais le score.
 - **L'API tranche** : 409 `score_imported` / `lineup_imported` avec la valeur
   tenue, que le client réaffiche. `imported` n'est cru que dans une poule
   dont les résultats sont publiés (`publishesPoolResults`). La condition est

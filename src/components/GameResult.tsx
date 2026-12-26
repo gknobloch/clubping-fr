@@ -9,7 +9,12 @@ import {
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@/lib/gameScore'
 import { SCORE_LOCKED_NOTE, isScoreLocked, typedScoreWarning } from '@/lib/importedResults'
-import { RESULTS_SOURCE_ARTICLE, fetchGameScore, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch } from '@/lib/poolResults'
+import { isWholeSheet } from '@/lib/ffttGameSheet'
+import {
+  REPLACE_LINEUP_LABEL, RESULTS_SOURCE_ARTICLE, SHEET_UNREACHABLE_NOTE, fetchGameImport, fetchScoreLabel, lineupReplaceable,
+  lineupsToSave, mayImportLineup, replacesByDefault, resultsFetchMessage, resultsGroupOf, sheetLineupMessage,
+  type GameImport, type ResultsFetch,
+} from '@/lib/poolResults'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@/lib/outcomeGlyphs'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
@@ -154,6 +159,13 @@ const FIELD_CLASS =
   'h-14 w-[72px] shrink-0 rounded-xl border-[1.5px] border-slate-300 text-center font-display text-3xl font-bold text-slate-900 ' +
   'focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/20'
 
+/** A set with `id` in it if it was not, and out of it if it was. */
+function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const next = new Set(set)
+  if (!next.delete(id)) next.add(id)
+  return next
+}
+
 /**
  * Entering a result: one row per club, its points at the end. The total is
  * the division's (#801) — 10, 14 or 20 games for three, four or six players —
@@ -164,7 +176,9 @@ const FIELD_CLASS =
  * Where a poule's results are published, « Récupérer depuis la FFTT » (#804)
  * or « … depuis l'AGR » (#831) fills both fields with the published score;
  * nothing is saved until « Enregistrer », so an imported result is checked
- * like a typed one.
+ * like a typed one. The match sheet comes with it: an empty line-up is filled
+ * by the same « Enregistrer », a different one said and replaced unless its
+ * box is unticked.
  */
 export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   game: Game
@@ -172,7 +186,11 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   z?: 30 | 40 | 50
   onClose: () => void
 }) {
-  const { teams, clubs, matchDays, groups, divisions, competitions, setGameScore, fetchPoolResults } = useAppData()
+  const { user } = useAuth()
+  const {
+    teams, clubs, matchDays, groups, divisions, competitions, players, setGameScore, setGameSelection,
+    fetchPublishedPoolResults, fetchPoolSheetLineups,
+  } = useAppData()
   const titleId = useId()
   const score = gameScore(game)
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
@@ -183,12 +201,18 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
   const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
   const [warning, setWarning] = useState<string | null>(null)
+  const [sheet, setSheet] = useState<Pick<GameImport, 'lineups' | 'sheetUnreachable'>>({ lineups: [], sheetUnreachable: false })
+  const [replace, setReplace] = useState<ReadonlySet<string>>(new Set())
   const h = parseScoreField(home)
   const a = parseScoreField(away)
 
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
+  }
+  const playerName = (id: string) => {
+    const p = players.find((x) => x.id === id)
+    return p ? `${p.firstName} ${p.lastName}` : '?'
   }
 
   /** The pair the total leaves when `from` is the side that was typed. */
@@ -211,7 +235,10 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
     setFetched({ state: 'loading' })
     setWarning(null)
     setRefused(false)
-    const result = await fetchGameScore(game, published.groupId, total, fetchPoolResults)
+    const { result, lineups, sheetUnreachable } = await fetchGameImport(
+      game, published.groupId, total, fetchPublishedPoolResults,
+      (found) => fetchPoolSheetLineups(found, (id) => mayImportLineup(user, teams.find((t) => t.id === id), teamId)),
+    )
     if (result.state === 'found') {
       // What was entered by hand, before the fields take the published score (#866).
       const typed = h !== null && a !== null ? { home: h, away: a } : score
@@ -220,6 +247,8 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
       setAway(String(result.score.away))
       setLastEdited(null)
     }
+    setSheet({ lineups, sheetUnreachable })
+    setReplace(new Set(lineups.filter(replacesByDefault).map((l) => l.teamId)))
     setFetched(result)
   }
 
@@ -235,6 +264,9 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
     // Saved as published, it is imported (#866); changed since, it is typed.
     const imported = fetched.state === 'found' && fetched.score.home === pair.home && fetched.score.away === pair.away
     setGameScore(game.id, pair, imported)
+    for (const line of lineupsToSave(sheet.lineups, replace)) {
+      setGameSelection(game.id, line.teamId, line.playedIds, isWholeSheet(line))
+    }
     onClose()
   }
 
@@ -309,6 +341,29 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
             {fetched.state !== 'idle' && fetched.state !== 'loading' && (
               <p role="status" className="mt-1 text-sm text-slate-600">{resultsFetchMessage(fetched, total, published.source)}</p>
             )}
+            {sheet.sheetUnreachable && <p className="mt-1 text-sm text-slate-600">{SHEET_UNREACHABLE_NOTE}</p>}
+            {sheet.lineups.map((line) => (
+              <div
+                key={line.teamId}
+                role={line.status === 'differs' ? 'alert' : undefined}
+                className={line.status === 'differs'
+                  ? 'mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900'
+                  : 'mt-1 text-sm text-slate-600'}
+              >
+                {sheet.lineups.length > 1 && <p className="font-semibold">{nameOf(line.teamId)}</p>}
+                <p>{sheetLineupMessage(line, playerName)}</p>
+                {lineupReplaceable(line) && (
+                  <label className="mt-1 flex min-h-[44px] items-center gap-2 font-medium md:min-h-0">
+                    <input
+                      type="checkbox"
+                      checked={replace.has(line.teamId)}
+                      onChange={() => setReplace((prev) => toggled(prev, line.teamId))}
+                    />
+                    {REPLACE_LINEUP_LABEL}
+                  </label>
+                )}
+              </div>
+            ))}
           </div>
         )}
 

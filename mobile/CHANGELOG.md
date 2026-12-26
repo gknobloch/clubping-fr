@@ -40,6 +40,9 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 - **Corriger la composition après le match.** Le capitaine et
   l'administrateur du club peuvent la reprendre une fois le match joué,
   jusqu'à l'import de la feuille officielle.
+- **La composition arrive avec le score.** En récupérant un résultat depuis
+  la FFTT ou l'AGR, la feuille de match remplit une composition vide et
+  corrige celle qui ne dit pas qui a joué, après vous l'avoir montrée.
 - **Un résultat officiel ne se modifie plus.** Une fois importés, le score et
   la composition sont verrouillés. Et si l'import contredit ce que vous aviez
   saisi, l'app vous prévient avant de le remplacer.

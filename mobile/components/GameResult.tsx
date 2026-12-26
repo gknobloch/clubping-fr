@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native'
+import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Svg, { Path } from 'react-native-svg'
 import { useAuth } from '@/contexts/AuthContext'
@@ -16,8 +16,11 @@ import {
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
 import { SCORE_LOCKED_NOTE, isScoreLocked, typedScoreWarning } from '@shared/lib/importedResults'
+import { isWholeSheet } from '@shared/lib/ffttGameSheet'
 import {
-  RESULTS_SOURCE_ARTICLE, fetchGameScore, fetchPoolResults, fetchScoreLabel, resultsFetchMessage, resultsGroupOf, type ResultsFetch,
+  REPLACE_LINEUP_LABEL, RESULTS_SOURCE_ARTICLE, SHEET_UNREACHABLE_NOTE, fetchGameImport, fetchPoolSheetLineups,
+  fetchPublishedPoolResults, fetchScoreLabel, lineupReplaceable, lineupsToSave, mayImportLineup, replacesByDefault,
+  resultsFetchMessage, resultsGroupOf, sheetLineupMessage, type GameImport, type ResultsFetch,
 } from '@shared/lib/poolResults'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import type { Game } from '@shared/types'
@@ -168,6 +171,13 @@ export function GameResult({ game, teamId, date, large = false }: {
   )
 }
 
+/** A set with `id` in it if it was not, and out of it if it was. */
+function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const next = new Set(set)
+  if (!next.delete(id)) next.add(id)
+  return next
+}
+
 /**
  * Entering a result: one row per club, its points at the end. The total is
  * the division's (#801) — 10, 14 or 20 games for three, four or six players —
@@ -176,7 +186,9 @@ export function GameResult({ game, teamId, date, large = false }: {
  *
  * Where a poule's results are published, « Récupérer depuis la FFTT » (#804)
  * or « … depuis l'AGR » (#831) fills both fields with the published score,
- * fetched from the phone; nothing is saved until « Enregistrer ».
+ * fetched from the phone; nothing is saved until « Enregistrer ». The match
+ * sheet comes with it: an empty line-up is filled by the same press, a
+ * different one said and replaced unless its box is unticked.
  * (The `score-fftt` test ids predate the AGR, and name the control.)
  */
 export function GameScoreSheet({ game, teamId, onClose }: {
@@ -184,12 +196,17 @@ export function GameScoreSheet({ game, teamId, onClose }: {
   teamId: string
   onClose: () => void
 }) {
-  const { teams, clubs, matchDays, groups, divisions, competitions, games, setGameScore } = useAppData()
+  const { user } = useAuth()
+  const {
+    teams, clubs, matchDays, groups, divisions, competitions, games, players, gameSelections, setGameScore, setGameSelection,
+  } = useAppData()
   const score = gameScore(game)
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
   const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
   const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
   const [warning, setWarning] = useState<string | null>(null)
+  const [sheet, setSheet] = useState<Pick<GameImport, 'lineups' | 'sheetUnreachable'>>({ lineups: [], sheetUnreachable: false })
+  const [replace, setReplace] = useState<ReadonlySet<string>>(new Set())
   const [home, setHome] = useState(score ? String(score.home) : '')
   const [away, setAway] = useState(score ? String(score.away) : '')
   // Typed `null | TextInput`: the source tests split files on the JSX tag.
@@ -198,6 +215,10 @@ export function GameScoreSheet({ game, teamId, onClose }: {
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
+  }
+  const playerName = (id: string) => {
+    const p = players.find((x) => x.id === id)
+    return p ? `${p.firstName} ${p.lastName}` : '?'
   }
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
   const [refused, setRefused] = useState(false)
@@ -236,8 +257,13 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     setFetched({ state: 'loading' })
     setWarning(null)
     setRefused(false)
-    const result = await fetchGameScore(game, published.groupId, total, (ids) =>
-      fetchPoolResults(ids, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS))
+    const { result, lineups, sheetUnreachable } = await fetchGameImport(
+      game, published.groupId, total,
+      (ids) => fetchPublishedPoolResults(ids, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS),
+      (found) => fetchPoolSheetLineups(
+        found, { groups, divisions, matchDays, games, teams, clubs, players, gameSelections },
+        (id) => mayImportLineup(user, teams.find((t) => t.id === id), teamId), RESULTS_FETCHERS),
+    )
     if (result.state === 'found') {
       // What was entered by hand, before the fields take the published score (#866).
       const typed = h !== null && a !== null ? { home: h, away: a } : score
@@ -247,6 +273,8 @@ export function GameScoreSheet({ game, teamId, onClose }: {
       setLastEdited(null)
       setSelecting(null)
     }
+    setSheet({ lineups, sheetUnreachable })
+    setReplace(new Set(lineups.filter(replacesByDefault).map((l) => l.teamId)))
     setFetched(result)
   }
 
@@ -264,6 +292,10 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     // Saved as published, it is imported (#866); changed since, it is typed.
     const imported = fetched.state === 'found' && fetched.score.home === pair.home && fetched.score.away === pair.away
     void setGameScore(game.id, pair, imported)
+    for (const line of lineupsToSave(sheet.lineups, replace)) {
+      // The app's setter takes the team first.
+      void setGameSelection(line.teamId, game.id, line.playedIds, isWholeSheet(line))
+    }
     onClose()
   }
 
@@ -278,6 +310,9 @@ export function GameScoreSheet({ game, teamId, onClose }: {
       <Text style={selection.title}>Résultat du match</Text>
       {md ? <Text style={styles.subtitle}>Journée {md.number}</Text> : null}
 
+      {/* flexShrink: with the sheet's line-ups the content outgrows the capped
+          panel, and « Enregistrer » must stay in it. */}
+      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       <View style={styles.rows}>
         {rows.map((row, i) => {
           const id = row.side === 'home' ? game.homeTeamId : game.awayTeamId
@@ -345,6 +380,34 @@ export function GameScoreSheet({ game, teamId, onClose }: {
           {fetched.state !== 'idle' && fetched.state !== 'loading' ? (
             <Text style={styles.ffttStatus} testID="score-fftt-status">{resultsFetchMessage(fetched, total, published.source)}</Text>
           ) : null}
+          {sheet.sheetUnreachable ? <Text style={styles.ffttStatus}>{SHEET_UNREACHABLE_NOTE}</Text> : null}
+          {sheet.lineups.map((line) => {
+            const differs = line.status === 'differs'
+            const ticked = replace.has(line.teamId)
+            return (
+              <View
+                key={line.teamId}
+                style={differs ? styles.lineupDiffers : styles.lineup}
+                accessibilityRole={differs ? 'alert' : undefined}
+                testID={`score-lineup-${line.teamId}`}
+              >
+                {sheet.lineups.length > 1 ? <Text style={styles.lineupTeam}>{nameOf(line.teamId)}</Text> : null}
+                <Text style={differs ? styles.lineupWarningTxt : styles.ffttStatus}>{sheetLineupMessage(line, playerName)}</Text>
+                {lineupReplaceable(line) ? (
+                  <TouchableOpacity
+                    style={styles.replace}
+                    onPress={() => setReplace((prev) => toggled(prev, line.teamId))}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: ticked }}
+                    testID={`score-lineup-replace-${line.teamId}`}
+                  >
+                    <Ionicons name={ticked ? 'checkbox' : 'square-outline'} size={22} color={colors.warningText} />
+                    <Text style={styles.replaceTxt}>{REPLACE_LINEUP_LABEL}</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )
+          })}
         </View>
       ) : null}
 
@@ -372,6 +435,8 @@ export function GameScoreSheet({ game, teamId, onClose }: {
           <Text style={styles.clearTxt}>Effacer le résultat</Text>
         </TouchableOpacity>
       ) : null}
+
+      </ScrollView>
 
       <SelectionActions onCancel={onClose} onSave={save} saveDisabled={h === null && a === null} saveTestID="score-save" />
     </Sheet>
@@ -414,6 +479,7 @@ const styles = StyleSheet.create({
   },
   enterLargeTxt: { fontSize: 15, fontFamily: fonts.semiBold, color: colors.accent },
   subtitle: { fontSize: 13, color: colors.textSecondary, marginTop: -4, marginBottom: 12 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   rows: { borderWidth: 1, borderColor: colors.border, borderRadius: 14, marginBottom: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 14, paddingRight: 10 },
   rowDivider: { borderTopWidth: 1, borderTopColor: colors.border },
@@ -437,6 +503,12 @@ const styles = StyleSheet.create({
   ffttBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 44 },
   ffttTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.accent },
   ffttStatus: { fontSize: 13, color: colors.textSecondary },
+  lineup: { marginTop: 6 },
+  lineupDiffers: { backgroundColor: '#FEF3C7', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, marginTop: 8 },
+  lineupTeam: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  lineupWarningTxt: { fontSize: 14, color: colors.warningText },
+  replace: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
+  replaceTxt: { flex: 1, fontSize: 14, fontFamily: fonts.semiBold, color: colors.warningText },
   clear: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, marginBottom: 4 },
   clearTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.danger },
 })

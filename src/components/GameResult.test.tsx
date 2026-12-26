@@ -7,8 +7,8 @@ import {
   mockPlayers, mockPlayerPhasePoints, mockPlayerSeasonCategories, mockPlayerSeasonLicences, mockMatchDays, mockGames, mockGameAvailabilities, mockGameSelections,
   mockUsers, mockCompetitions,
 } from '@/mock/data'
-import type { Game } from '@/types'
-import { ETIVAL_1, RIXHEIM_1, stubDafunker, tour } from '@/test/ffttResultsFixture'
+import type { Game, GameSelection } from '@/types'
+import { ETIVAL_1, RIXHEIM_1, sheet, stubDafunker, tour } from '@/test/ffttResultsFixture'
 
 // #793 — entering a match's result from the match window.
 const authState = vi.hoisted(() => ({ user: null as Record<string, unknown> | null }))
@@ -27,7 +27,7 @@ const captain = { id: 'p2-player-2', role: 'player', isPlayer: true, clubId: CLU
 const mate = { id: 'p2-player-3', role: 'player', isPlayer: true, clubId: CLUB }
 const clubAdmin = { id: 'admin', role: 'club_admin', isPlayer: false, clubId: CLUB }
 
-function renderAs(user: Record<string, unknown>, games: Game[] = mockGames) {
+function renderAs(user: Record<string, unknown>, games: Game[] = mockGames, gameSelections: GameSelection[] = mockGameSelections) {
   authState.user = user
   return render(
     <MemoryRouter>
@@ -39,7 +39,7 @@ function renderAs(user: Record<string, unknown>, games: Game[] = mockGames) {
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
         games, gameAvailabilities: mockGameAvailabilities,
-        gameSelections: mockGameSelections, users: mockUsers,
+        gameSelections, users: mockUsers,
       }}>
         <GameQuickView gameId={GAME_ID} teamId={TEAM_ID} onClose={() => {}} />
       </DataProvider>
@@ -180,5 +180,74 @@ describe('GameScoreDialog — « Récupérer depuis la FFTT » (#804)', () => {
     renderAs(captain)
     open()
     expect(await within(dialog()).findByRole('status')).toHaveTextContent('La FFTT ne répond pas')
+  })
+})
+
+// The match sheet comes with the score: the same « Enregistrer » fills an
+// empty line-up and puts a wrong one right. g1-1's line-up, for team-1:
+// Szulc, Canaque, Colle, Lach.
+describe('GameScoreDialog — the line-up with the score', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const PLAYED = tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['4', '10'])
+  const sheetOf = (players: string[]) => sheet(
+    { team: 'RIXHEIM PPA 1', score: 10, players },
+    { team: 'ETIVAL 1', score: 4, players: ['A Un', 'B Deux', 'C Trois', 'D Quatre'] },
+  )
+  const WHOLE = sheetOf(['CANAQUE Gregory', 'COLLE Quentin', 'LOTZ Enzo', 'LACH Stephane'])
+  const PARTIAL = sheetOf(['CANAQUE Gregory', 'COLLE Quentin', 'LOTZ Enzo', 'INCONNU Paul'])
+  const noLineup = mockGameSelections.filter((s) => s.gameId !== GAME_ID)
+
+  const fetchScore = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Saisir le résultat' }))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Récupérer depuis la FFTT' }))
+    await within(dialog()).findByRole('status')
+  }
+  const save = () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+  const selected = () => screen.queryAllByLabelText('Sélectionné')
+  const row = (name: RegExp) => screen.getAllByText(name)[0].closest('li')!
+
+  it('fills an empty line-up, on « Enregistrer » only', async () => {
+    stubDafunker([PLAYED], WHOLE)
+    renderAs(captain, mockGames, noLineup)
+    await fetchScore()
+    expect(within(dialog()).getByText(/Composition remplie d'après la feuille : .*Enzo Lotz/)).toBeInTheDocument()
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+    expect(selected()).toHaveLength(0)
+    save()
+    expect(selected()).toHaveLength(4)
+  })
+
+  it('warns of a wrong one, and puts it right', async () => {
+    stubDafunker([PLAYED], WHOLE)
+    renderAs(captain)
+    await fetchScore()
+    const alert = within(dialog()).getByRole('alert')
+    expect(alert).toHaveTextContent('Attention : la composition saisie à la main diffère de la feuille de match.')
+    expect(alert).toHaveTextContent('A joué sans y être : Enzo Lotz.')
+    expect(alert).toHaveTextContent('Y figure sans avoir joué : Joris Szulc.')
+    expect(within(alert).getByRole('checkbox')).toBeChecked()
+    save()
+    expect(selected()).toHaveLength(4)
+    expect(within(row(/Lotz/)).getByLabelText('Sélectionné')).toBeInTheDocument()
+    expect(within(row(/Szulc/)).queryByLabelText('Sélectionné')).toBeNull()
+  })
+
+  it('keeps it when the box is unticked', async () => {
+    stubDafunker([PLAYED], WHOLE)
+    renderAs(captain)
+    await fetchScore()
+    fireEvent.click(within(dialog()).getByRole('checkbox'))
+    save()
+    expect(screen.getByText('4 – 10')).toBeInTheDocument()
+    expect(within(row(/Szulc/)).getByLabelText('Sélectionné')).toBeInTheDocument()
+  })
+
+  it('does not tick the box for a sheet with a name nobody answers to', async () => {
+    stubDafunker([PLAYED], PARTIAL)
+    renderAs(captain)
+    await fetchScore()
+    expect(within(dialog()).getByRole('alert')).toHaveTextContent('Non reconnu au club : INCONNU Paul')
+    expect(within(dialog()).getByRole('checkbox')).not.toBeChecked()
   })
 })

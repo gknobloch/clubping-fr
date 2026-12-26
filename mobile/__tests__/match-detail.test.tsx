@@ -562,6 +562,39 @@ describe("Détail d'un match — qui a joué (#807)", () => {
       .getByLabelText('COLLE Ana contre DUPONT Luc, gagné par COLLE Ana')).toBeTruthy()
   })
 
+  // The score's own import brings the sheet along.
+  const importScore = async () => {
+    fireEvent.press(screen.getByText('Saisir le résultat'))
+    fireEvent.press(screen.getByTestId('score-fftt'))
+    await waitFor(() => expect(screen.getByTestId('score-fftt-status')).toBeTruthy())
+  }
+
+  it('fills an empty line-up with the score, on « Enregistrer »', async () => {
+    mockData.gameSelections = []
+    dafunker()
+    render(<MatchDetailScreen />)
+    await importScore()
+    expect(screen.getByText(/Composition remplie d'après la feuille : Ana Colle, Enzo Lotz\./)).toBeTruthy()
+    expect(mockData.setGameSelection).not.toHaveBeenCalled()
+    fireEvent.press(screen.getByTestId('score-save'))
+    // Paul Inconnu is nobody's: filled, not locked.
+    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], false)
+  })
+
+  it('warns of a different line-up, and replaces it with the score when ticked', async () => {
+    dafunker()
+    render(<MatchDetailScreen />)
+    await importScore()
+    expect(screen.getByText(/la composition saisie à la main diffère de la feuille de match/)).toBeTruthy()
+    const box = () => screen.getByTestId('score-lineup-replace-t1')
+    // A name on the sheet is unknown: not proposed ticked.
+    expect(box().props.accessibilityState.checked).toBe(false)
+    fireEvent.press(box())
+    expect(box().props.accessibilityState.checked).toBe(true)
+    fireEvent.press(screen.getByTestId('score-save'))
+    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], false)
+  })
+
   it('lets the captain take the sheet as the line-up', async () => {
     dafunker()
     render(<MatchDetailScreen />)
