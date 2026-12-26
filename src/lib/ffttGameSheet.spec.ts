@@ -77,6 +77,17 @@ describe('orientGameSheet', () => {
     expect(orientGameSheet(sheet, FIXTURE, true)!.home.teamName).toBe('RIXHEIM PPA 1')
   })
 
+  it('turns every game with its sides, the winner included (#865)', () => {
+    // Rixheim is the sheet's side A, and visits: its names go away.
+    const played = orientGameSheet(sheet, FIXTURE, false)!
+    expect(played.parties[0]).toEqual({ home: ['DUPONT Jules'], away: ['MARTIN Léa'], winner: 'home' })
+    expect(played.parties[3]).toEqual({
+      home: ['DUPONT Jules', 'ROUX Jean'], away: ['MARTIN Léa', 'DA COSTA Hugo'], winner: 'away',
+    })
+    expect(orientGameSheet(sheet, FIXTURE, true)!.parties[0])
+      .toEqual({ home: ['MARTIN Léa'], away: ['DUPONT Jules'], winner: 'away' })
+  })
+
   it("is nothing when neither of the sheet's teams is the rencontre's", () => {
     const other = { home: { ...FIXTURE.home, teamName: 'COLMAR MJC 1' }, away: { ...FIXTURE.away, teamName: 'METZ 1' } }
     expect(orientGameSheet(sheet, other, false)).toBeNull()

@@ -26,10 +26,10 @@ async function world(playersPerGame: number) {
   d1.exec("INSERT INTO games (id, match_day_id, home_team_id, away_team_id) VALUES ('gm1', 'md1', 't1', 't2')")
   d1.exec('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, 0, ?)',
     await sessionKey('token-ga'), 'ga', Date.now() + 3_600_000)
-  const post = (homeScore: number | null, awayScore: number | null) => app.fetch(new Request('http://localhost/api/games/gm1/score', {
+  const post = (homeScore: number | null, awayScore: number | null, extra: object = {}) => app.fetch(new Request('http://localhost/api/games/gm1/score', {
     method: 'POST',
     headers: { Authorization: 'Bearer token-ga', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ homeScore, awayScore }),
+    body: JSON.stringify({ homeScore, awayScore, ...extra }),
   }), { DB: d1.db })
   const stored = () => d1.rows<{ home_score: number | null; away_score: number | null }>(
     "SELECT home_score, away_score FROM games WHERE id = 'gm1'")[0]
@@ -50,6 +50,18 @@ describe('POST /games/:id/score — the total (#801), on a migrated D1', () => {
     expect(res.status).toBe(400)
     expect(await res.json()).toEqual({ error: 'score_total', total: 10 })
     expect(w.stored()).toEqual({ home_score: 6, away_score: 4 })
+  })
+
+  it('fills a blank from a match sheet, and never replaces a result (#865)', async () => {
+    const w = await world(4)
+    expect((await w.post(8, 6, { onlyIfEmpty: true })).status).toBe(200)
+    expect(w.stored()).toEqual({ home_score: 8, away_score: 6 })
+    // The same score again is no conflict.
+    expect((await w.post(8, 6, { onlyIfEmpty: true })).status).toBe(200)
+    const res = await w.post(9, 5, { onlyIfEmpty: true })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'has_score', homeScore: 8, awayScore: 6 })
+    expect(w.stored()).toEqual({ home_score: 8, away_score: 6 })
   })
 
   it('clears a result', async () => {

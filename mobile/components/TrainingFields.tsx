@@ -129,13 +129,14 @@ export function EndTimeField({
  * open end of a slot, the « jusqu'au » of a weekly run.
  */
 export function DateField({
-  label, value, onChange, today, min, optional, testID,
+  label, value, onChange, today, min, max, optional, testID,
 }: {
   label: string
   value: string
   onChange: (date: string) => void
   today: string
   min?: string
+  max?: string
   optional?: boolean
   testID: string
 }) {
@@ -172,6 +173,7 @@ export function DateField({
           selected={value ? [value] : []}
           today={today}
           min={min}
+          max={max}
           onToggle={(d) => { onChange(d); setOpen(false) }}
         />
       )}

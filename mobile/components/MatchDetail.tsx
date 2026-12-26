@@ -7,7 +7,7 @@ import { useAppData } from '@/contexts/DataContext'
 import {
   getTeamName,
 } from '@/utils/roles'
-import { answerOverride, mayAnswerFor, mayManageTeam } from '@shared/lib/teamAuthority'
+import { AWAY_SLOT_NOTE, answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@shared/lib/teamAuthority'
 import { declinedPicks, declinedPicksWarning } from '@shared/lib/declinedPicks'
 import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
@@ -21,6 +21,7 @@ import { PlayerQuickView } from '@/components/PlayerQuickView'
 import { CaptainSelectionSheet } from '@/components/CaptainSelectionSheet'
 import { MatchSheet } from '@/components/MatchSheet'
 import { ShareGameSheet } from '@/components/ShareGameSheet'
+import { GameSlotSheet } from '@/components/GameSlotSheet'
 import { GameResult } from '@/components/GameResult'
 import { PlayedLineup } from '@/components/PlayedLineup'
 import { buildMatchEvent } from '@/utils/calendar'
@@ -77,6 +78,8 @@ export function MatchDetail({
 
   const [showCompose, setShowCompose] = useState(false)
   const [showSheet, setShowSheet] = useState(false)
+  // The match being moved (#861), not a flag: a sheet never follows a swipe.
+  const [movingGameId, setMovingGameId] = useState<string | null>(null)
   const [sharing, setSharing] = useState(false)
   const [quickViewPlayer, setQuickViewPlayer] = useState<Player | null>(null)
   // The width the screen is given — the window when pushed, the pane beside
@@ -209,6 +212,9 @@ export function MatchDetail({
   )
 
   const canManage = !!(user && mayManageTeam(user, team))
+  const canMove = !!(user && mayMoveGame(user, homeTeam))
+  // The club admin reading an away match is the one who expects to move it.
+  const awaySlotNote = !canMove && user?.role === 'club_admin' && user.clubId === team.clubId
   const thisGameDate = gameDate(game, matchDay)
   // The receiving club's time (#287): the game's own, else the home team's
   // default, and none at all when that club's playing day is unknown.
@@ -397,6 +403,22 @@ export function MatchDetail({
         </TouchableOpacity>
       )}
 
+      {/* The match's date and time (#861), for whoever may move it */}
+      {canMove && (
+        <TouchableOpacity
+          testID="match-edit-slot"
+          style={styles.compose}
+          onPress={() => setMovingGameId(game.id)}
+          accessibilityRole="button"
+        >
+          <View style={styles.composeLeft}>
+            <Ionicons name="create-outline" size={16} color={colors.textSecondary} />
+            <Text style={styles.composeTxt}>Modifier le match</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+        </TouchableOpacity>
+      )}
+
       {/* Feuille de match — read-only, for everyone */}
       <TouchableOpacity testID="match-sheet-open" style={styles.compose} onPress={() => setShowSheet(true)}>
         <View style={styles.composeLeft}>
@@ -427,6 +449,8 @@ export function MatchDetail({
           <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
         </TouchableOpacity>
       )}
+
+      {awaySlotNote && <Text testID="match-away-slot" style={styles.note}>{AWAY_SLOT_NOTE}</Text>}
     </>
   )
 
@@ -504,6 +528,17 @@ export function MatchDetail({
         />
       )}
 
+      {movingGameId === game.id && canMove && (
+        <GameSlotSheet
+          game={game}
+          matchDay={matchDay}
+          homeTeam={homeTeam}
+          seasonId={phases.find((p) => p.id === team.phaseId)?.seasonId}
+          matchup={matchup}
+          onClose={() => setMovingGameId(null)}
+        />
+      )}
+
       {sharing && (
         <ShareGameSheet
           game={game}
@@ -556,6 +591,7 @@ const styles = StyleSheet.create({
   column: { flex: 1, minWidth: 0, gap: 12 },
   licenceWarning: { fontSize: 13, color: '#92400E' },
   declinedCard: { backgroundColor: '#FEF3C7', borderColor: '#FDE68A', gap: 6 },
+  note: { fontSize: 13, color: colors.textSecondary, paddingHorizontal: 2 },
   notFound: { padding: 24, color: colors.textSecondary, textAlign: 'center' },
 
   card: {

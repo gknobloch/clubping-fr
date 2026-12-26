@@ -20,16 +20,16 @@ test.describe('Player — Team detail', () => {
     await expect(page.getByRole('button', { name: 'Phase suivante' })).toBeDisabled()
   })
 
-  test('opens the game info modal from the games list', async ({ page }) => {
-    await expect(page.getByRole('heading', { name: 'Matchs' })).toBeVisible()
-    await page.getByRole('button', { name: 'Détails du match' }).first().click()
+  test('opens the game info modal from the planning, with no second list of matches (#865)', async ({ page }) => {
+    await expect(page.getByRole('heading', { name: 'Matchs' })).toHaveCount(0)
+    await page.getByRole('button', { name: /^Journée 1,/ }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.getByRole('button', { name: 'Fermer' }).click()
     await expect(page.getByRole('dialog')).not.toBeVisible()
   })
 
   test('clicking a player in the game modal opens their profile and closes the modal', async ({ page }) => {
-    await page.getByRole('button', { name: 'Détails du match' }).first().click()
+    await page.getByRole('button', { name: /^Journée 1,/ }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
     await dialog.getByRole('link', { name: /Joris Szulc/ }).click()

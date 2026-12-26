@@ -33,7 +33,7 @@ import { pointsFor } from '@/lib/phasePoints'
 import { activeSeasonId } from '@/lib/season'
 import { categoryFromIndex, seasonCategoryIndex } from '@/lib/seasonCategories'
 import { teamEligibility } from '@/lib/competitionEligibility'
-import { answerOverride, mayAnswerFor, mayManageTeam } from '@/lib/teamAuthority'
+import { AWAY_SLOT_NOTE, answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@/lib/teamAuthority'
 import { unlicensedIds } from '@/lib/seasonLicences'
 import { declinedPickQuestion } from '@/lib/declinedPicks'
 import { useConfirm } from '@/components/useConfirm'
@@ -1339,7 +1339,7 @@ export function MatchDaysPage() {
                           // on their day, so its slot is not this club's to
                           // set (#294). A general admin manages every club and
                           // keeps both; a club admin only gets its home games.
-                          const canEditSlot = isAdmin && (user?.role === 'general_admin' || isHome)
+                          const canEditSlot = !!user && mayMoveGame(user, game ? teams.find((t) => t.id === game.homeTeamId) : undefined)
                           // A match opens its window, for everyone (#793): the
                           // same one as the accueil and the team page — result,
                           // availabilities, line-up — with « Modifier le match »
@@ -2030,7 +2030,7 @@ export function MatchDaysPage() {
           // The hint the header used to carry as a tooltip: a club admin
           // reading an away match is the one who expects to move it (#294).
           editNote={isAdmin && !quickGame.canEditSlot
-            ? 'Match à l’extérieur : la date et l’heure sont fixées par le club recevant.'
+            ? AWAY_SLOT_NOTE
             : undefined}
           onEdit={quickGame.canEditSlot ? () => {
             const { teamId, matchDayId } = quickGame

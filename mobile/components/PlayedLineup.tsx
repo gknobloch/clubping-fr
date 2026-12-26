@@ -7,10 +7,11 @@ import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 import { todayIso } from '@/utils/weeks'
 import {
-  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedSide, type SheetPlayerMatch,
+  checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedPartie, type PlayedSide, type SheetPlayerMatch,
 } from '@shared/lib/ffttGameSheet'
 import {
   fetchPlayedGameFrom, playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking,
+  sheetScoreFill,
 } from '@shared/lib/poolResults'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
@@ -28,7 +29,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   const { user } = useAuth()
   const {
     groups, divisions, competitions, matchDays, games, teams, clubs, players, gameSelections,
-    setGameSelection,
+    setGameSelection, fillGameScore,
   } = useAppData()
   const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
   const [updated, setUpdated] = useState(false)
@@ -37,9 +38,16 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   // A civil date against a civil date (#561).
   if (!where || date > todayIso()) return null
 
+  // A sheet read for a game with no result brings its score along (#865).
+  const fill = (fetched: PlayedGameFetch) => {
+    const found = sheetScoreFill(game, fetched, user, { matchDays, groups, divisions, competitions, teams })
+    if (found) void fillGameScore(game.id, found.score, found.save)
+  }
   const open = async () => {
     setFetch('loading')
-    setFetch(await fetchPlayedGameFrom(game, where, { groups, divisions, matchDays, games, teams, clubs }, RESULTS_FETCHERS))
+    const fetched = await fetchPlayedGameFrom(game, where, { groups, divisions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
+    setFetch(fetched)
+    fill(fetched)
   }
 
   const selection = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)?.playerIds ?? []
@@ -122,11 +130,13 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
           <Text style={styles.updateTxt}>Mettre la composition à jour</Text>
         </TouchableOpacity>
       ) : null}
+      <PartiesList parties={fetch.played.parties} testID="played-parties" />
     </View>
   )
 }
 
-function SideList({ side, label, matches, testID }: {
+/** One side of a match sheet. Also the poule's rencontres' (#865, PoolRounds). */
+export function SideList({ side, label, matches, testID }: {
   side: PlayedSide
   label: string
   matches?: SheetPlayerMatch[]
@@ -154,7 +164,53 @@ function SideList({ side, label, matches, testID }: {
   )
 }
 
+/**
+ * Who won against whom: each game of the sheet, home side first, the winner
+ * ticked as well as bold — weight alone is easy to miss. The two names meet
+ * in the middle, the tick outside, so a pairing reads at any width. Also the
+ * poule's rencontres' (#865, PoolRounds). Nothing when the sheet prints no
+ * game.
+ */
+export function PartiesList({ parties, testID }: { parties: PlayedPartie[]; testID: string }) {
+  if (parties.length === 0) return null
+  return (
+    <View testID={testID}>
+      <Text style={styles.partiesTitle}>Parties</Text>
+      {parties.map((p, i) => {
+        const home = p.home.join(' / ') || '—'
+        const away = p.away.join(' / ') || '—'
+        const winner = p.winner === 'home' ? home : p.winner === 'away' ? away : null
+        const tick = <Ionicons name="checkmark" size={13} color={colors.successText} />
+        return (
+          <View
+            key={i}
+            style={styles.partie}
+            accessible
+            accessibilityLabel={`${home} contre ${away}${winner ? `, gagné par ${winner}` : ''}`}
+          >
+            <View style={[styles.partieSide, styles.partieHome]}>
+              {p.winner === 'home' ? tick : null}
+              <Text style={[styles.partieName, styles.partieHomeName, p.winner === 'home' && styles.partieWon]}>{home}</Text>
+            </View>
+            <View style={styles.partieSide}>
+              <Text style={[styles.partieName, p.winner === 'away' && styles.partieWon]}>{away}</Text>
+              {p.winner === 'away' ? tick : null}
+            </View>
+          </View>
+        )
+      })}
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
+  partiesTitle: { fontSize: 12, fontFamily: fonts.semiBold, color: colors.textSecondary, marginBottom: 2, textAlign: 'center' },
+  partie: { flexDirection: 'row', gap: 20, paddingVertical: 4 },
+  partieSide: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  partieHome: { justifyContent: 'flex-end' },
+  partieName: { flexShrink: 1, fontSize: 12, color: colors.textSecondary },
+  partieHomeName: { textAlign: 'right' },
+  partieWon: { fontFamily: fonts.semiBold, color: colors.textPrimary },
   card: {
     backgroundColor: colors.card, borderRadius: 12,
     borderWidth: 1, borderColor: colors.border, padding: 14, gap: 8,

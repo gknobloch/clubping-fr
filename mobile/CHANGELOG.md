@@ -27,6 +27,19 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
+- **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
+  administrateur de club change le créneau d'un match à domicile, sans passer
+  par le site.
+- **Toutes les rencontres de la poule.** Sur la fiche d'une équipe, sous le
+  classement, les matchs des autres équipes aussi, journée par journée, avec leur date.
+  Touchez une rencontre jouée pour voir sa feuille : qui a joué, et le
+  vainqueur de chaque partie. À la FFTT comme à l'AGR du Haut-Rhin.
+- **Le score arrive avec la feuille.** Ouvrez la feuille d'un match sans
+  résultat : son score s'affiche, et s'enregistre pour tout le monde si vous
+  dirigez une équipe de la poule.
+- **Qui a battu qui.** Sur l'écran d'un match joué, la feuille détaille aussi
+  chaque partie et son vainqueur.
+
 ## 1.12.0 — 16 décembre 2026
 
 Des résultats complets, et qui a joué, à la FFTT comme à l'AGR.

@@ -47,6 +47,7 @@ export function MonthCalendar({
   today,
   existing = [],
   min,
+  max,
   testID = 'month-calendar',
 }: {
   selected: readonly string[]
@@ -57,11 +58,14 @@ export function MonthCalendar({
   existing?: readonly string[]
   /** Nothing before it can be picked; today by default. */
   min?: string
+  /** Nothing after it can be picked; no limit by default. */
+  max?: string
   testID?: string
 }) {
   const floor = min ?? today
   const [month, setMonth] = useState(() => firstOfMonth(selected[0] ?? floor))
   const grid = monthGrid(month)
+  const atEnd = !!max && month >= firstOfMonth(max)
 
   return (
     <View testID={testID} style={s.box}>
@@ -84,11 +88,12 @@ export function MonthCalendar({
         <TouchableOpacity
           testID={`${testID}-next`}
           onPress={() => setMonth((m) => shiftMonth(m, 1))}
+          disabled={atEnd}
           style={s.nav}
           accessibilityRole="button"
           accessibilityLabel="Mois suivant"
         >
-          <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
+          <Ionicons name="chevron-forward" size={20} color={atEnd ? colors.border : colors.textPrimary} />
         </TouchableOpacity>
       </View>
       <View style={s.row}>
@@ -100,7 +105,7 @@ export function MonthCalendar({
         <View key={week} style={s.row}>
           {grid.slice(week * 7, week * 7 + 7).map((d, i) => {
             if (!d) return <View key={`pad-${i}`} style={s.cell} />
-            const past = d < floor
+            const past = d < floor || (!!max && d > max)
             const already = existing.includes(d)
             const on = selected.includes(d)
             return (

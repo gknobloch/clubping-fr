@@ -61,6 +61,27 @@ export function mayManageTeam(viewer: AuthorityViewer, team: AuthorityTeam): boo
 }
 
 /**
+ * Who may move a match — its date and its time (#294, #861): a general admin,
+ * or the administrator of the club **receiving** it. An away fixture is played
+ * in the opponent's hall on their evening, so its slot is not the visitors' to
+ * set; and a captain runs a team, not a hall.
+ *
+ * What the screens offer, web and app. The API is wider (`administersAny`:
+ * either club's administrator may write the fixture), which this stays within.
+ */
+export function mayMoveGame(
+  viewer: AuthorityViewer,
+  homeTeam: Pick<AuthorityTeam, 'clubId'> | undefined,
+): boolean {
+  if (viewer.role === 'general_admin') return true
+  return viewer.role === 'club_admin' && !!viewer.clubId && viewer.clubId === homeTeam?.clubId
+}
+
+/** Why a club administrator is not offered « Modifier le match » away. */
+export const AWAY_SLOT_NOTE =
+  'Match à l’extérieur : la date et l’heure sont fixées par le club recevant.'
+
+/**
  * Whether `viewer` may set `player`'s availability for a game `team` is playing
  * (#462): the player themselves, their captain, or their club's administrator —
  * and nobody else.

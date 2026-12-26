@@ -22,8 +22,8 @@ test.describe('General admin — réinitialiser les matchs d’un groupe (#270)'
   test('team-1 has games to begin with', async ({ page }) => {
     await page.goto('/equipes/team-1')
 
-    await expect(page.getByRole('heading', { name: 'Matchs' })).toBeVisible()
-    expect(await page.getByRole('button', { name: 'Détails du match' }).count()).toBeGreaterThan(0)
+    await expect(page.getByRole('heading', { name: 'Planning de la phase' })).toBeVisible()
+    expect(await page.getByRole('button', { name: /^Journée \d+,/ }).count()).toBeGreaterThan(0)
   })
 
   test('warns before clearing, then keeps the group and its teams', async ({ page }) => {
@@ -46,7 +46,7 @@ test.describe('General admin — réinitialiser les matchs d’un groupe (#270)'
     await page.getByRole('link', { name: /PPA Rixheim 1/ }).first().click()
 
     await expect(page.getByRole('heading', { name: 'PPA Rixheim 1' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Détails du match' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Journée \d+,/ })).toHaveCount(0)
   })
 
   test('declining the confirmation leaves the calendar alone', async ({ page }) => {
@@ -59,6 +59,6 @@ test.describe('General admin — réinitialiser les matchs d’un groupe (#270)'
     await page.getByRole('link', { name: 'Équipes' }).click()
     await page.getByRole('link', { name: /PPA Rixheim 1/ }).first().click()
 
-    expect(await page.getByRole('button', { name: 'Détails du match' }).count()).toBeGreaterThan(0)
+    expect(await page.getByRole('button', { name: /^Journée \d+,/ }).count()).toBeGreaterThan(0)
   })
 })

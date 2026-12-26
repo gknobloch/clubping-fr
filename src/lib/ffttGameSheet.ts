@@ -105,10 +105,19 @@ export interface PlayedSide {
   players: PlayedPlayer[]
 }
 
+/** One game of the rencontre, in our order: a single (one name a side) or a double. */
+export interface PlayedPartie {
+  home: string[]
+  away: string[]
+  winner: 'home' | 'away' | null
+}
+
 /** The sheet in our game's order: home and away as we hold them. */
 export interface PlayedGame {
   home: PlayedSide
   away: PlayedSide
+  /** Every game played, in the sheet's order (#865). */
+  parties: PlayedPartie[]
 }
 
 /** Team names compared as the FFTT writes them twice: case, accents and spacing apart. */
@@ -147,9 +156,17 @@ export function orientGameSheet(
   else return null
   const sideA = played(sheet.a, sheet.games, 'a')
   const sideB = played(sheet.b, sheet.games, 'b')
-  const ffttHome = aIsHome ? sideA : sideB
-  const ffttAway = aIsHome ? sideB : sideA
-  return flipped ? { home: ffttAway, away: ffttHome } : { home: ffttHome, away: ffttAway }
+  const homeIsA = aIsHome !== flipped
+  return {
+    home: homeIsA ? sideA : sideB,
+    away: homeIsA ? sideB : sideA,
+    // A game with nobody named on either side says nothing.
+    parties: sheet.games.filter((g) => g.a.length || g.b.length).map((g) => ({
+      home: homeIsA ? g.a : g.b,
+      away: homeIsA ? g.b : g.a,
+      winner: g.winner && ((g.winner === 'a') === homeIsA ? 'home' : 'away'),
+    })),
+  }
 }
 
 // ---------------------------------------------------------------------------

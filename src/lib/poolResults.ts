@@ -23,7 +23,7 @@ import {
 import { formatRanking } from './ranking'
 import { AGR_FEDERATION_ID } from './federations'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
-import { formatScore, gameScore, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
+import { formatScore, gameScore, gameScoreTotal, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
 
 /** Who publishes a poule's results. */
 export type ResultsSource = 'fftt' | 'agr'
@@ -233,6 +233,35 @@ export function playedGameMessage(fetch: PlayedGameFetch, source: ResultsSource)
     case 'not_played': return `${who} n'a pas encore publié la feuille de cette rencontre.`
     default: return ''
   }
+}
+
+/**
+ * The score a sheet just read brings to a game that has none (#865), and
+ * whether the viewer saves it for everyone: whoever may import the poule's
+ * results (`mayImportPoolResults`) — anyone else sees it on their own screen
+ * only. Null when there is nothing to fill: a result we already hold is never
+ * replaced, and one the division's total cannot hold (#801), a forfeit
+ * usually, is left to be typed — the import's own rules.
+ */
+export function sheetScoreFill(
+  game: Pick<Game, 'matchDayId' | 'homeScore' | 'awayScore'>,
+  fetch: PlayedGameFetch,
+  viewer: AuthorityViewer | null | undefined,
+  data: {
+    matchDays: Pick<MatchDay, 'id' | 'groupId'>[]
+    groups: Pick<Group, 'id' | 'divisionId'>[]
+    divisions: Pick<Division, 'id' | 'competitionId' | 'organizationId' | 'playersPerGame'>[]
+    competitions: SourceData['competitions']
+    teams: (AuthorityTeam & Pick<Team, 'groupId' | 'isArchived'>)[]
+  },
+): { score: GameScore; save: boolean } | null {
+  if (fetch.state !== 'found' || gameScore(game)) return null
+  const { home: { score: home }, away: { score: away } } = fetch.played
+  if (home === null || away === null) return null
+  const score = { home, away }
+  if (!scoreFitsTotal(score, gameScoreTotal(game, data))) return null
+  const groupId = data.matchDays.find((m) => m.id === game.matchDayId)?.groupId
+  return { score, save: mayImportPoolResults(viewer, data.groups.find((g) => g.id === groupId), data) }
 }
 
 // ---------------------------------------------------------------------------
