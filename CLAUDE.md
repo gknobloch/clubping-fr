@@ -745,8 +745,10 @@ invisible dans le diff comme dans la revue.
 - **Qui a battu qui** : `PartiesList` (`PlayedLineup.tsx`, web et app) est la
   même liste ici et dans « Qui a joué » du match ; le vainqueur est coché en
   plus d'être en gras, le gras seul passant inaperçu.
-- **Chaque rencontre porte sa date**, jouée ou non (`poolGameNote`) : l'en-tête
-  de la journée n'en donne que l'étendue, chaque club recevant à son jour. Un
+- **Chaque rencontre porte sa date**, jouée ou non (`poolGameWhen`) : l'en-tête
+  de la journée n'en donne que l'étendue, chaque club recevant à son jour.
+  Rien d'autre sur la ligne : pas de « résultat à venir », l'absence de score
+  le dit. Un
   jour inconnu se dit « semaine du … », jamais comme une date (#287).
 - **Plus de liste « Matchs » au bas de la fiche équipe du web** : une journée
   du planning ouvre le match, et la poule les date. L'app garde « Tous les

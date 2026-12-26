@@ -12,7 +12,7 @@ import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import { getTeamName } from '@/utils/roles'
 import type { PlayedGame, PlayedGameFetch } from '@shared/lib/ffttGameSheet'
 import { fetchPlayedGameFrom, mayImportPoolResults, playedGameMessage, resultsSourceOf } from '@shared/lib/poolResults'
-import { missingRoundGames, poolGameNote, poolRounds, type PoolRoundGame } from '@shared/lib/poolRounds'
+import { missingRoundGames, poolGameWhen, poolRounds, type PoolRoundGame } from '@shared/lib/poolRounds'
 import type { Game } from '@shared/types'
 
 /**
@@ -77,7 +77,7 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
               </View>
             )
           })}
-        <Text style={styles.when}>{poolGameNote(entry)}</Text>
+        <Text style={styles.when}>{poolGameWhen(entry.schedule)}</Text>
       </View>
     )
   }
@@ -86,7 +86,7 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
     const teamsLine = score
       ? `${nameOf(game.homeTeamId)} ${score.home}, ${nameOf(game.awayTeamId)} ${score.away}`
       : `${nameOf(game.homeTeamId)}, ${nameOf(game.awayTeamId)}`
-    return `${teamsLine}, ${poolGameNote(entry)}`
+    return `${teamsLine}, ${poolGameWhen(entry.schedule)}`
   }
 
   return (

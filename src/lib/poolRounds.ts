@@ -81,20 +81,14 @@ export function poolRounds(
 const shortDate = (iso: string, weekday?: 'short') =>
   new Date(iso + 'T12:00:00').toLocaleDateString('fr-FR', { weekday, day: 'numeric', month: 'short' })
 
-/** « ven. 10 oct. 20h00 », or « semaine du 5 oct. » when only the week is known. */
+/**
+ * When a rencontre is or was played: « ven. 10 oct. 20h00 », or « semaine du
+ * 5 oct. » when only the week is known. Under every one, played or not — the
+ * round's header only gives a range, each club receiving on its own day.
+ */
 export function poolGameWhen(schedule: GameSchedule): string {
   if (schedule.date) return [shortDate(schedule.date, 'short'), schedule.time].filter(Boolean).join(' ')
   return schedule.week?.start ? `semaine du ${shortDate(schedule.week.start)}` : 'date à confirmer'
-}
-
-/**
- * The line under a rencontre: when it is or was played — the round's header
- * only gives a range, each poule playing over a week — and, once its day has
- * passed, that its result is still missing.
- */
-export function poolGameNote({ schedule, score, played }: Pick<PoolRoundGame, 'schedule' | 'score' | 'played'>): string {
-  const when = poolGameWhen(schedule)
-  return played && !score ? `${when} · résultat à venir` : when
 }
 
 /** What a round lacks, in words — or null when it holds every rencontre. */

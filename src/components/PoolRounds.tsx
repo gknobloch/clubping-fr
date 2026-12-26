@@ -6,7 +6,7 @@ import { PartiesList, SheetSideList } from '@/components/PlayedLineup'
 import type { PlayedGame, PlayedGameFetch } from '@/lib/ffttGameSheet'
 import { formatMatchDayRange } from '@/lib/matchdays'
 import { mayImportPoolResults, playedGameMessage, resultsSourceOf } from '@/lib/poolResults'
-import { missingRoundGames, poolGameNote, poolRounds, type PoolRoundGame } from '@/lib/poolRounds'
+import { missingRoundGames, poolGameWhen, poolRounds, type PoolRoundGame } from '@/lib/poolRounds'
 import { getTeamName } from '@/lib/teamName'
 import type { Game } from '@/types'
 
@@ -75,7 +75,7 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
               </span>
             )
           })}
-        <span className="block text-xs text-slate-500">{poolGameNote(entry)}</span>
+        <span className="block text-xs text-slate-500">{poolGameWhen(entry.schedule)}</span>
       </span>
     )
   }

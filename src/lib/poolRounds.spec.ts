@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { missingRoundGames, poolGameNote, poolGameWhen, poolRounds } from './poolRounds'
+import { missingRoundGames, poolGameWhen, poolRounds } from './poolRounds'
 import type { Game, MatchDay } from '../types'
 
 const groups = [{ id: 'g', teamIds: ['a', 'b', 'c', 'd'] }]
@@ -61,13 +61,6 @@ describe('poolRounds (#865)', () => {
     expect(poolGameWhen({ date: '2026-10-09', time: '20h00', week: null })).toBe('ven. 9 oct. 20h00')
     expect(poolGameWhen({ date: null, time: '', week: { start: '2026-10-05', end: '2026-10-11' } })).toBe('semaine du 5 oct.')
     expect(poolGameWhen({ date: null, time: '', week: null })).toBe('date à confirmer')
-  })
-
-  it('dates a rencontre whether or not it is played, and says when its result is missing', () => {
-    const schedule = { date: '2026-10-09', time: '20h00', week: null }
-    expect(poolGameNote({ schedule, played: true, score: { home: 8, away: 6 } })).toBe('ven. 9 oct. 20h00')
-    expect(poolGameNote({ schedule, played: true, score: null })).toBe('ven. 9 oct. 20h00 · résultat à venir')
-    expect(poolGameNote({ schedule, played: false, score: null })).toBe('ven. 9 oct. 20h00')
   })
 
   it('says how many are missing, and what adds them, to whoever can', () => {

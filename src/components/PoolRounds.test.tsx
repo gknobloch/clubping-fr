@@ -80,6 +80,7 @@ describe('PoolRounds (#865)', () => {
     expect(within(section()).getByRole('button', { name: /Etival 1.*4.*Rixheim 1.*10/ })).toBeInTheDocument()
     // A played one keeps its date: the header only gives the round's range.
     expect(within(section()).getByRole('button', { name: OTHERS })).toHaveTextContent(/27 sept\.|semaine du 22 sept\./)
+    expect(within(section()).queryByText(/résultat à venir/i)).toBeNull()
     // Eight teams, two rencontres held; a team-mate cannot import the rest.
     expect(within(section()).getByText('2 rencontres de cette journée ne sont pas dans le calendrier.')).toBeInTheDocument()
     fireEvent.click(within(section()).getByRole('button', { name: 'Journée suivante' }))
