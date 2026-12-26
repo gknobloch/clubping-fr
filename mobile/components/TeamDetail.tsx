@@ -18,12 +18,11 @@ import {
   PLAYER_SEARCH_THRESHOLD,
   filterPlayersBySearch,
 } from '@shared/lib/playerSearch'
-import { selectablePlayers } from '@shared/lib/playerVisibility'
 import { colors } from '@/constants/colors'
 import { LicenceTag } from '@/components/LicenceTag'
 import { unlicensedIds } from '@shared/lib/seasonLicences'
-import { categoryFromIndex, seasonCategoryIndex } from '@shared/lib/seasonCategories'
-import { teamEligibility } from '@shared/lib/competitionEligibility'
+import { withSeasonCategory } from '@shared/lib/seasonCategories'
+import { rosterCandidates } from '@shared/lib/rosterCandidates'
 import { Screen, contentWidth } from '@/components/Screen'
 import { ClubLogo } from '@/components/ClubLogo'
 import { TeamColorBadge } from '@/components/TeamColorBadge'
@@ -70,7 +69,7 @@ export function TeamDetail({
 }) {
   const id = teamId
   const {
-    teams, players, clubs, seasons, phases, divisions, groups, matchDays, games, playerSeasonLicences, playerSeasonCategories,
+    teams, players, clubs, seasons, phases, divisions, groups, matchDays, games, gameSelections, playerSeasonLicences, playerSeasonCategories,
     competitions, competitionGroups, memberGroups, playerPhasePoints = [], updateTeam,
   } = useAppData()
   const { user } = useAuth()
@@ -151,41 +150,18 @@ export function TeamDetail({
     navigation.setOptions({ gestureEnabled: !hasPager, fullScreenGestureEnabled: !hasPager })
   }, [navigation, embedded, hasPager])
 
-  // Players available to join this team: active, same club, not on another team
-  // in the same phase, and admitted by the competition its division belongs to
-  // (#482, #498). An archived player already on the roster stays listed,
-  // otherwise the captain could not take them off it (#454) — and so does one
-  // the competition no longer admits, for the same reason: the roster is where
-  // the restriction belongs, but it never empties a squad already picked.
-  const eligiblePlayers = useMemo(() => {
-    if (!team) return []
-    const takenElsewhere = new Set(
-      teams
-        .filter((t) => t.phaseId === team.phaseId && t.id !== team.id)
-        .flatMap((t) => t.playerIds),
+  // Who may join this team, the squad included so a captain can take somebody
+  // off it, and why the others are not listed (`rosterCandidates`). The season
+  // being played decides the category: it is a fact about a season (#482).
+  const { eligiblePlayers, leftOut } = useMemo(() => {
+    if (!team) return { eligiblePlayers: [], leftOut: null }
+    const candidates = rosterCandidates(
+      team,
+      withSeasonCategory(players, playerSeasonCategories, activeSeasonId(seasons)),
+      { teams, gameSelections, divisions, competitions, competitionGroups, memberGroups },
     )
-    const eligibility = teamEligibility([team], {
-      divisions,
-      competitions,
-      competitionGroups,
-      memberGroups,
-    })
-    // The season being played decides: a category is a fact about a season.
-    const seasonId = activeSeasonId(seasons)
-    const categoryIndex = seasonCategoryIndex(playerSeasonCategories)
-    return sortByName(
-      selectablePlayers(
-        players.filter(
-          (p) => p.clubId === team.clubId && !takenElsewhere.has(p.id)
-            && eligibility.mayField(team.id, {
-              id: p.id,
-              category: categoryFromIndex(categoryIndex, seasonId, p.id),
-            }),
-        ),
-        team.playerIds,
-      ),
-    )
-  }, [team, teams, players, divisions, competitions, competitionGroups, memberGroups,
+    return { eligiblePlayers: sortByName(candidates.offered), leftOut: candidates.leftOut }
+  }, [team, teams, players, gameSelections, divisions, competitions, competitionGroups, memberGroups,
       seasons, playerSeasonCategories])
 
   // Past a dozen licenciés this is the whole club to scroll through (#454).
@@ -470,6 +446,9 @@ export function TeamDetail({
                   )}
                 </View>
               }
+              ListFooterComponent={leftOut
+                ? <Text testID="roster-left-out" style={styles.fieldHint}>{leftOut}</Text>
+                : null}
               ListEmptyComponent={
                 rosterQuery.trim() !== '' ? (
                   <Text style={styles.pickerEmpty}>

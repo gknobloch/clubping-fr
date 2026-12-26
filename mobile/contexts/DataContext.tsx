@@ -40,7 +40,7 @@ import type {
   User,
 } from '@shared/types'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
-import { gameScore, withScore, type GameScore } from '@shared/lib/gameScore'
+import { gameScore, withScore, withSides, type GameScore } from '@shared/lib/gameScore'
 import type { SheetSide } from '@shared/lib/matchSheet'
 import type { MissingGameLine } from '@shared/lib/poolResults'
 import {
@@ -149,6 +149,9 @@ const withDefaults = (data: DataState): DataState => ({
 // Context value
 // ---------------------------------------------------------------------------
 type PlayerProfilePatch = Partial<Pick<Player, 'email' | 'phone' | 'birthDate' | 'birthPlace'>>
+/** Either half alone, or both at once. */
+export type GameChange = { date?: string; time?: string; homeTeamId?: string; awayTeamId?: string }
+
 type TeamPatch = { playerIds?: string[]; captainId?: string; whatsappLink?: string | null }
 
 interface DataContextValue extends DataState {
@@ -194,11 +197,12 @@ interface DataContextValue extends DataState {
    */
   fillGameScore: (gameId: string, score: GameScore, save: boolean) => Promise<void>
   /**
-   * Move a match (#861): its date and its time. Awaited, and refused offline:
+   * Change a match (#861): its date and its time, and which side receives
+   * (`homeTeamId` / `awayTeamId`, together). Awaited, and refused offline:
    * a member told « enregistré » about a date nobody else will see turns up on
    * the wrong evening. `null` is success, else why it failed.
    */
-  moveGame: (gameId: string, slot: { date: string; time?: string }) => Promise<string | null>
+  moveGame: (gameId: string, change: GameChange) => Promise<string | null>
   /**
    * Create the rencontres a results import found missing (#840), with their
    * score — `POST /groups/:id/published-games`, one call per poule. Awaited,
@@ -630,13 +634,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const moveGame = useCallback(
-    async (gameId: string, slot: { date: string; time?: string }): Promise<string | null> => {
+    async (gameId: string, change: GameChange): Promise<string | null> => {
       if (!apiAvailable) return 'Connexion indisponible. Réessayez plus tard.'
       try {
         const res = await fetch(apiUrl(`/games/${encodeURIComponent(gameId)}`), {
           method: 'PATCH',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(slot),
+          body: JSON.stringify(change),
         })
         if (res.status === 403) return 'Vous ne pouvez pas modifier ce match.'
         if (!res.ok) return MOVE_FAILED
@@ -646,12 +650,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => {
         // The API marks the slot as set by hand, so no import overwrites it
         // (#294), and derives the journée's date from its matches (#271).
-        const games = prev.games.map((g) => (g.id === gameId ? { ...g, ...slot, source: 'manual' as const } : g))
+        const games = prev.games.map((g) => (g.id === gameId
+          ? {
+              ...withSides(g, change.homeTeamId ?? g.homeTeamId, change.awayTeamId ?? g.awayTeamId),
+              ...change,
+              ...(change.date ? { source: 'manual' as const } : {}),
+            }
+          : g))
         const matchDayId = games.find((g) => g.id === gameId)?.matchDayId
         return {
           ...prev,
           games,
-          matchDays: prev.matchDays.map((m) => (m.id === matchDayId
+          matchDays: prev.matchDays.map((m) => (change.date && m.id === matchDayId
             ? { ...m, date: deriveMatchDayDate(games.filter((g) => g.matchDayId === m.id), m.date) }
             : m)),
         }

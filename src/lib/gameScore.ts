@@ -151,3 +151,19 @@ export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'scor
     ? { ...next, homeScore: score.home, awayScore: score.away, ...(imported ? { scoreImported: true } : {}) }
     : next
 }
+
+/**
+ * A fixture with its two sides swapped, or re-pointed at another team: the
+ * result's points follow their teams (#793), as the API writes them.
+ */
+export function withSides<G extends Pick<Game, 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore'>>(
+  game: G,
+  homeTeamId: string,
+  awayTeamId: string,
+): G {
+  const swapped = game.homeTeamId === awayTeamId && game.awayTeamId === homeTeamId
+  return {
+    ...game, homeTeamId, awayTeamId,
+    ...(swapped ? { homeScore: game.awayScore, awayScore: game.homeScore } : {}),
+  }
+}

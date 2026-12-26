@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { formatRankingShort } from '@/lib/ranking'
-import { SHEET_LOCKED_NOTE, placeBestRanked, reservedLine, reservedLineNote, sheetLetters, sheetOrderRefusal, type SheetSide } from '@/lib/matchSheet'
+import { placeBestRanked, reservedLine, reservedLineNote, sheetLetters, sheetOrderRefusal, type SheetSide } from '@/lib/matchSheet'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS } from '@/components/Button'
 
@@ -186,7 +186,6 @@ export function MatchSheetView({
               </ul>
               {refusal && <p role="alert" className="mt-3 text-sm text-red-600">{refusal}</p>}
               {note && !locked && <p className="mt-3 text-xs text-slate-600">{note}</p>}
-              {locked && <p className="mt-3 text-xs text-slate-500">{SHEET_LOCKED_NOTE}</p>}
             </>
           )}
         </div>

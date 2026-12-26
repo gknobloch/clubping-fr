@@ -78,6 +78,20 @@ export function mayMoveGame(
 }
 
 /**
+ * Who may say a match changed sides — the clubs swapped the two legs, or one
+ * always receives: either club's administrator, since an exchange turns as many
+ * away matches into home ones as the reverse. Its date and time still belong to
+ * whoever receives (`mayMoveGame`), hence to them once it is swapped.
+ */
+export function maySwapGameSides(
+  viewer: AuthorityViewer,
+  homeTeam: Pick<AuthorityTeam, 'clubId'> | undefined,
+  awayTeam: Pick<AuthorityTeam, 'clubId'> | undefined,
+): boolean {
+  return mayMoveGame(viewer, homeTeam) || mayMoveGame(viewer, awayTeam)
+}
+
+/**
  * Whether `viewer` may set `player`'s availability for a game `team` is playing
  * (#462): the player themselves, their captain, or their club's administrator —
  * and nobody else.

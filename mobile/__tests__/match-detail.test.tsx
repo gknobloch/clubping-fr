@@ -135,6 +135,24 @@ function addToCalendar() {
 }
 
 describe("Détail d'un match — ajouter au calendrier", () => {
+  // Before the match, only the date faked: `waitFor` needs the real timers.
+  beforeEach(() => {
+    jest.useFakeTimers({
+      now: new Date(2025, 8, 10, 12),
+      doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate',
+        'queueMicrotask', 'nextTick', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    })
+  })
+  afterEach(() => jest.useRealTimers())
+
+  it('is not offered once the match is over', () => {
+    jest.setSystemTime(new Date(2025, 8, 18, 12))
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByLabelText('Partager le match'))
+    expect(screen.getByTestId('share-game-copy')).toBeTruthy()
+    expect(screen.queryByTestId('share-game-calendar')).toBeNull()
+  })
+
   it('offers it to a plain member, who composes nothing', () => {
     mockAuth.user = { ...player, id: 'p9', role: 'player', isPlayer: true }
     render(<MatchDetailScreen />)
@@ -559,7 +577,12 @@ describe("Détail d'un match — récupérer le résultat et la composition", ()
     dafunker()
     render(<MatchDetailScreen />)
     await importScore()
-    expect(screen.getByText(/Composition remplie d'après la feuille : Ana Colle, Enzo Lotz\./)).toBeTruthy()
+    expect(screen.getByText("Composition remplie d'après la feuille.")).toBeTruthy()
+    // Side A of the sheet is the visitor: ours are listed, the unknown one too.
+    const rows = within(screen.getByTestId('score-players-t1'))
+    for (const name of ['Ana Colle', 'Enzo Lotz', 'INCONNU Paul']) expect(rows.getByText(name)).toBeTruthy()
+    expect(rows.getByText('Équipe 4')).toBeTruthy()
+    expect(rows.getByText('Non reconnu au club')).toBeTruthy()
     expect(mockData.setGameSelection).not.toHaveBeenCalled()
     fireEvent.press(screen.getByTestId('score-save'))
     // Paul Inconnu is nobody's: filled, not locked.
@@ -580,7 +603,7 @@ describe("Détail d'un match — récupérer le résultat et la composition", ()
     expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], false, 'away')
   })
 
-  it('offers each player in no team to the squad, one box each, unticked', async () => {
+  it('offers each player in no team to the squad, whatever the competition’s group says', async () => {
     mockData.updateTeam.mockClear()
     dafunker()
     render(<MatchDetailScreen />)
@@ -588,20 +611,21 @@ describe("Détail d'un match — récupérer le résultat et la composition", ()
     // Ana is in the squad already; Enzo is in none.
     expect(screen.queryByTestId('score-squad-p2')).toBeNull()
     const box = () => screen.getByTestId('score-squad-p3')
-    expect(screen.getByText("Ajouter Enzo Lotz à l'équipe 4")).toBeTruthy()
+    expect(screen.getByLabelText("Enzo Lotz, Ajouter à l'équipe 4")).toBeTruthy()
     expect(box().props.accessibilityState.checked).toBe(false)
     fireEvent.press(box())
     fireEvent.press(screen.getByTestId('score-save'))
     expect(mockData.updateTeam).toHaveBeenCalledWith('t1', { playerIds: ['p1', 'p2', 'p3'] })
   })
 
-  it('leaves the squads alone unless asked, and a player of another team out of it', async () => {
+  it('leaves the squads alone unless asked, and says a renfort’s own team', async () => {
     mockData.updateTeam.mockClear()
     mockData.teams = [...mockData.teams, { ...team, id: 't9', number: 9, playerIds: ['p3'] }]
     dafunker()
     render(<MatchDetailScreen />)
     await importScore()
-    expect(screen.queryByTestId('score-squad')).toBeNull()
+    expect(screen.queryByTestId('score-squad-p3')).toBeNull()
+    expect(screen.getByText('Renfort · Équipe 9')).toBeTruthy()
     fireEvent.press(screen.getByTestId('score-save'))
     expect(mockData.updateTeam).not.toHaveBeenCalled()
   })
@@ -746,10 +770,28 @@ describe("Détail d'un match — modifier le match", () => {
     expect(mockData.moveGame).toHaveBeenCalledWith('g1', { date: '2025-09-19', time: '20h00' })
   })
 
-  it('does not offer a club admin an away match', () => {
+  it('swaps who receives, on the day announced', async () => {
+    open()
+    fireEvent.press(screen.getByTestId('game-slot-home-swap'))
+    // Received elsewhere now: the slot is theirs to set.
+    expect(screen.queryByTestId('game-slot-date')).toBeNull()
+    await act(async () => { fireEvent.press(screen.getByTestId('game-slot-save')) })
+    expect(mockData.moveGame).toHaveBeenCalledWith('g1', {
+      date: '2025-09-17', time: '19h30', homeTeamId: 't2', awayTeamId: 't1',
+    })
+  })
+
+  it('offers a club admin only the swap on an away match, then its slot', async () => {
     mockData.games = [{ ...game, homeTeamId: 't2', awayTeamId: 't1' }]
-    render(<MatchDetailScreen />)
-    expect(screen.queryByTestId('match-edit-slot')).toBeNull()
+    open()
+    expect(screen.queryByTestId('game-slot-date')).toBeNull()
+    expect(screen.getByTestId('game-slot-save').props.accessibilityState).toMatchObject({ disabled: true })
+    fireEvent.press(screen.getByTestId('game-slot-home-swap'))
+    fireEvent.press(screen.getByTestId('game-slot-time-plus'))
+    await act(async () => { fireEvent.press(screen.getByTestId('game-slot-save')) })
+    expect(mockData.moveGame).toHaveBeenCalledWith('g1', {
+      date: '2025-09-17', time: '20h30', homeTeamId: 't1', awayTeamId: 't2',
+    })
   })
 
   it('offers nothing to the captain', () => {

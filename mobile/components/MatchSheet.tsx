@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { formatRankingShort } from '@shared/lib/ranking'
 import {
-  SHEET_LOCKED_NOTE, placeBestRanked, reservedLine, reservedLineNote, sheetLetters, sheetOrderRefusal, type SheetSide,
+  placeBestRanked, reservedLine, reservedLineNote, sheetLetters, sheetOrderRefusal, type SheetSide,
 } from '@shared/lib/matchSheet'
 import {
   ScrollView, StyleSheet, Text, TouchableOpacity, View,
@@ -197,7 +197,6 @@ export function MatchSheet({
         {order.length === 0 && <Text style={s.empty}>Aucun joueur sélectionné.</Text>}
         {refusal && <Text style={s.refusal} accessibilityRole="alert">{refusal}</Text>}
         {note && !locked && order.length > 0 && <Text style={s.rule}>{note}</Text>}
-        {locked && order.length > 0 && <Text style={s.rule}>{SHEET_LOCKED_NOTE}</Text>}
       </ScrollView>
 
       <TouchableOpacity testID="match-sheet-close" style={s.closeBtn} onPress={onClose}>

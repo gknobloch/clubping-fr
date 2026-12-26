@@ -281,6 +281,8 @@ describe('Fiche équipe — l’éligibilité aux compétitions (#498)', () => {
     openPicker()
 
     expect(screen.queryByText('Hugo Bernard')).toBeNull()
+    // … and says why, rather than showing the squad alone.
+    expect(screen.getByTestId('roster-left-out').props.children).toContain('1 hors du groupe « Compétiteurs »')
   })
 
   it('laisse sur la liste celui que l’effectif porte déjà', () => {

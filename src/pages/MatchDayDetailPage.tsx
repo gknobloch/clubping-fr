@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
-import { ChevronRightIcon } from '@/components/icons'
+import { ChevronRightIcon, LockIcon } from '@/components/icons'
 import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@/lib/importedResults'
 import { useMatchDayEditing } from '@/lib/useMatchDayEditing'
 import { gameDate, gameTime, isProvisionalSlot, isSlotConfirmed, playersCommittedElsewhere } from '@/lib/matchdays'
@@ -118,7 +118,7 @@ export function MatchDayDetailPage() {
   // in the "Autres joueurs" matrix, which is desktop-only, so without this they
   // would silently vanish from the line-up on a phone (#306).
   const rosterIds = new Set(roster.map((p) => p.id))
-  const borrowed = players.filter((p) => selectedIds.includes(p.id) && !rosterIds.has(p.id))
+  const borrowed = sortByName(players.filter((p) => selectedIds.includes(p.id) && !rosterIds.has(p.id)))
   const availableCount = roster.filter((p) => getAvailability(game.id, p.id) === 'available').length
 
   // Club players outside the roster who are still eligible for this team this
@@ -380,7 +380,17 @@ export function MatchDayDetailPage() {
           for now and is deliberately absent rather than stubbed. */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         {runsTeam && lineupLocked && (
-          <p className="border-b border-slate-100 px-4 py-3 text-sm text-slate-500">{LINEUP_LOCKED_NOTE}</p>
+          // Locked rather than gone, as in the app (#868): the lock says why.
+          <div
+            className="flex min-h-11 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 text-slate-500"
+            title={LINEUP_LOCKED_NOTE}
+          >
+            <span className="font-medium">Composer l'équipe<span className="sr-only"> — {LINEUP_LOCKED_NOTE}</span></span>
+            <span className="flex shrink-0 items-center gap-2">
+              <span className="text-sm font-semibold">{selectedIds.length}/{playersPerGame}</span>
+              <LockIcon className="h-4 w-4" />
+            </span>
+          </div>
         )}
         {canEditSel && (
           <button

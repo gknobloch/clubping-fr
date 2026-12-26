@@ -136,7 +136,7 @@ describe('MatchSheetView (#383)', () => {
     expect(names()[3]).toContain('Zoé')
     expect(screen.queryByRole('button', { name: /Descendre/ })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'ABCD' })).toBeDisabled()
-    expect(screen.getByText('Ordre et lettres de la feuille officielle importée.')).toBeInTheDocument()
+    expect(screen.queryByText(/feuille officielle/)).toBeNull()
   })
 
   it('points at the line-up step when nothing is picked yet', () => {

@@ -214,7 +214,8 @@ describe('GameScoreDialog — the line-up with the score', () => {
     stubDafunker([PLAYED], WHOLE)
     renderAs(captain, mockGames, noLineup)
     await fetchScore()
-    expect(within(dialog()).getByText(/Composition remplie d'après la feuille : .*Enzo Lotz/)).toBeInTheDocument()
+    expect(within(dialog()).getByText("Composition remplie d'après la feuille.")).toBeInTheDocument()
+    expect(within(dialog()).getByRole('list', { name: 'Joueurs de la feuille' })).toHaveTextContent('Enzo Lotz')
     expect(within(dialog()).queryByRole('alert')).toBeNull()
     expect(selected()).toHaveLength(0)
     save()
@@ -250,7 +251,7 @@ describe('GameScoreDialog — the line-up with the score', () => {
     stubDafunker([PLAYED], PARTIAL)
     renderAs(captain)
     await fetchScore()
-    expect(within(dialog()).getByRole('alert')).toHaveTextContent('Non reconnu au club : INCONNU Paul')
+    expect(within(dialog()).getByText('INCONNU Paul').closest('li')).toHaveTextContent('Non reconnu au club')
     expect(within(dialog()).getByRole('checkbox')).not.toBeChecked()
   })
 })
@@ -297,15 +298,16 @@ describe('GameResult — « Récupérer depuis… » in the header', () => {
     expect(header()).toBeNull()
   })
 
-  it('offers each player in no team to the squad, unticked', async () => {
+  it('gives each player a row — squad, or in no team and offered to it, unticked', async () => {
     stubDafunker([PLAYED], SHEET)
     const lotz = mockPlayers.find((p) => p.lastName === 'Lotz' && p.firstName === 'Enzo')!
     const teams = mockTeams.map((t) => ({ ...t, playerIds: t.playerIds.filter((id) => id !== lotz.id) }))
     renderAs(captain, mockGames, mockGameSelections, { teams })
     fireEvent.click(header()!)
-    const box = await within(dialog()).findByRole('checkbox', { name: "Ajouter Enzo Lotz à l'équipe 1" })
+    const box = await within(dialog()).findByRole('checkbox', { name: "Enzo Lotz : Ajouter à l'équipe 1" })
     expect(box).not.toBeChecked()
-    expect(within(dialog()).getAllByRole('checkbox', { name: /^Ajouter/ })).toHaveLength(1)
+    expect(within(dialog()).getAllByRole('checkbox', { name: /Ajouter à l'équipe/ })).toHaveLength(1)
+    expect(within(dialog()).getAllByText('Équipe 1').length).toBeGreaterThan(0)
     fireEvent.click(box)
     save()
     // In the squad, he has a line of availabilities of his own.

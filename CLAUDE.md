@@ -334,11 +334,18 @@ invisible dans le diff comme dans la revue.
   pas, et « Feuille » prend la rangée.
 
 ### Modifier le match depuis l'app (#861)
-- **La date et l'heure seulement**, sur l'écran du match (`GameSlotSheet`) ;
-  l'adversaire, qui reçoit et la création restent sur le web.
-- `mayMoveGame` (`src/lib/teamAuthority.ts`) est la règle, web et app :
-  administrateur général, ou administrateur du club **recevant**. À
-  l'extérieur, rien n'est offert, et rien ne l'explique (#869).
+- **La date, l'heure, et qui reçoit**, sur l'écran du match
+  (`GameSlotSheet`) ; l'adversaire et la création restent sur le web.
+- `mayMoveGame` (`src/lib/teamAuthority.ts`) est la règle du créneau, web et
+  app : administrateur général, ou administrateur du club **recevant**.
+- **Inverser la rencontre** (deux clubs qui échangent, ou qui jouent toujours
+  chez le même) est à l'administrateur de **l'un ou l'autre** club
+  (`maySwapGameSides`) : un échange fait aussi d'un match à l'extérieur un
+  match à domicile. À l'extérieur, la feuille n'offre que cela ; le créneau
+  s'ouvre une fois l'inversion choisie, puisqu'on reçoit. La date annoncée est
+  gardée, une date devinée ne devient pas confirmée.
+- **Le score suit ses équipes** (`withSides`, et dans l'`UPDATE` de `PATCH
+  /games/:id` : rejoué, il n'inverse qu'une fois).
 - **Le calendrier ne sort pas de la saison** (`seasonBounds`), et un match
   enregistré hors de la sienne s'ouvre sur la bonne année, en le disant (#859).
 - **Attendu, pas optimiste** (`moveGame`), et refusé hors connexion. Une date
@@ -371,6 +378,7 @@ invisible dans le diff comme dans la revue.
   et non à l'écran du match, donc la fenêtre est le seul endroit où il serait
   trouvé. Il s'y ouvre au-dessus (`z` 50), et `ModalShell` ne laisse plus que
   la fenêtre du dessus répondre au clavier : un Échap fermait les deux.
+- **Rien pour l'agenda une fois le match passé.**
 - **« Ajouter à mon agenda » d'un match est une ligne de ce menu**, plus une
   icône : partout où l'icône d'agenda d'un match était (accueil, écran et
   fenêtre du match, matrice des Journées), c'est l'icône Partager, et la ligne
@@ -665,6 +673,10 @@ invisible dans le diff comme dans la revue.
   dont les résultats sont publiés (`publishesPoolResults`). La condition est
   aussi dans l'écriture : un import peut arriver entre la lecture et elle.
   Une app plus ancienne montre encore les contrôles et se fait refuser.
+- **Le verrou se dit par un cadenas**, à la place du crayon, pas par une phrase
+  (`SCORE_LOCKED_NOTE` reste le libellé lu par VoiceOver et l'infobulle).
+- **« Disponibilités » reste par ordre alphabétique**, l'effectif puis les
+  renforts : l'ordre de la composition est celui de la feuille, et n'est que là.
 - `src/lib/importedResults.ts` est la règle, web, app et API. Dans la matrice
   des Journées, un joueur que nomme une composition importée n'a plus de
   choix d'équipe, et cette équipe n'est plus proposée aux autres.
@@ -677,12 +689,21 @@ invisible dans le diff comme dans la revue.
   fois le match joué, jusqu'à ce que score **et** composition soient importés ;
   sous un score importé, les champs ne se tapent plus. La feuille elle-même se
   lit dans « Rencontres de la poule » (#865), pour tout membre.
-- **Un joueur de la feuille dans aucune équipe est proposé à l'effectif**
-  (`squadSuggestions`, `src/lib/squadSuggestions.ts`) : une case chacun,
-  **décochée** — jouer une fois ne fait pas entrer dans une équipe. Jamais qui
-  est dans une autre équipe du club de la même phase (un renfort), ni qui la
-  compétition refuse (#482, #604). L'import d'un match seulement, pas celui
-  d'une poule entière.
+- **Une ligne par joueur de la feuille** (`sheetSquadRows`,
+  `src/lib/squadSuggestions.ts`), avec son équipe : dans l'effectif
+  (« Équipe 8 »), « Renfort · Équipe 5 », ou dans aucune équipe du club de la
+  phase — alors « Ajouter à l'équipe 8 », une case chacun, **décochée** : jouer
+  une fois ne fait pas entrer dans une équipe. Offert **quoi que disent les
+  catégories et le groupe de la compétition** (#482, #604) : la feuille
+  officielle l'a aligné, et la première version, qui les suivait, n'offrait
+  personne sans le dire. Un nom non reconnu a sa ligne aussi. L'import d'un
+  match seulement, pas celui d'une poule entière.
+- **« Modifier l'équipe » dit qui il ne propose pas** (`rosterCandidates`,
+  `src/lib/rosterCandidates.ts`, web et app) : tant dans une autre équipe, tant
+  hors du groupe « … » auquel le club réserve la compétition, tant hors
+  catégories. Sans cette ligne, une compétition réservée ne montrait que
+  l'effectif et se lisait comme une panne. Qui figure déjà dans une composition
+  de l'équipe est toujours proposé ; une équipe archivée ne retient personne.
 - `xml_chp_renc.php?renc_id=` (dafunker, depuis le navigateur ou le téléphone,
   comme #804) ; le `renc_id` vient du rapprochement de l'import des résultats
   (`matchFfttFixtures`, qui rend aussi les rencontres sans score).

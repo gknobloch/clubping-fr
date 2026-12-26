@@ -79,6 +79,6 @@ describe('MatchSheet — order and letters kept (#869)', () => {
     expect(screen.queryByTestId('sheet-drag-a')).toBeNull()
     fireEvent.press(screen.getByTestId('sheet-letters-away'))
     expect(onChange).not.toHaveBeenCalled()
-    expect(screen.getByText('Ordre et lettres de la feuille officielle importée.')).toBeTruthy()
+    expect(screen.queryByText(/feuille officielle/)).toBeNull()
   })
 })

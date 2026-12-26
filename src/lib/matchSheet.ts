@@ -24,9 +24,6 @@ export function isSheetSide(v: unknown): v is SheetSide {
   return v === 'home' || v === 'away'
 }
 
-/** What a locked sheet says under its players (#869). */
-export const SHEET_LOCKED_NOTE = 'Ordre et lettres de la feuille officielle importée.'
-
 interface SheetRule {
   /** The away side's first letter; undefined ends the set at Z (the FFTT). */
   awayFrom?: string

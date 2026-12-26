@@ -17,6 +17,7 @@ import { getMatchVenue } from '@/lib/venue'
 import { MatchVenueLink } from '@/components/MatchVenueLink'
 import { gameDate, gameSchedule, isProvisionalSlot, isSlotConfirmed, playersCommittedElsewhere } from '@/lib/matchdays'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
+import { sortByName } from '@/lib/sortByName'
 import { todayIso } from '@/lib/weeks'
 
 // Read-only quick view of a single game from one team's perspective — match
@@ -96,10 +97,7 @@ export function GameQuickView({
   )
 
   const rosterIds = new Set(roster.map((p) => p.id))
-  const borrowed = selection
-    .filter((pid) => !rosterIds.has(pid))
-    .map((pid) => players.find((p) => p.id === pid))
-    .filter(Boolean) as typeof players
+  const borrowed = sortByName(players.filter((p) => selection.includes(p.id) && !rosterIds.has(p.id)))
   const availOf = (pid: string) =>
     gameAvailabilities.find((a) => a.playerId === pid && a.gameId === game.id)?.status
 

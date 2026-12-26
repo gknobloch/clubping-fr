@@ -7161,6 +7161,15 @@ app.patch('/games/:id', async (c) => {
   if ('matchDayId' in p) { s.push('match_day_id = ?'); v.push(p.matchDayId) }
   if ('homeTeamId' in p) { s.push('home_team_id = ?'); v.push(p.homeTeamId) }
   if ('awayTeamId' in p) { s.push('away_team_id = ?'); v.push(p.awayTeamId) }
+  // The two sides swapped: the result's points follow their teams (#793).
+  // Decided in the write itself, so a request sent twice swaps them once.
+  if (typeof p.homeTeamId === 'string' && typeof p.awayTeamId === 'string') {
+    const swapped = 'CASE WHEN home_team_id = ? AND away_team_id = ? THEN'
+    s.push(`home_score = ${swapped} away_score ELSE home_score END`)
+    v.push(p.awayTeamId, p.homeTeamId)
+    s.push(`away_score = ${swapped} home_score ELSE away_score END`)
+    v.push(p.awayTeamId, p.homeTeamId)
+  }
   if ('time' in p) { s.push('time = ?'); v.push(p.time ?? null) }
   if ('date' in p) { s.push('date = ?'); v.push(p.date ?? null) }
   // Changing a slot by hand is a decision, not an import (#294): mark it so no

@@ -3,6 +3,7 @@ import { buildMatchEvent } from '@/lib/calendar'
 import { icsFileName, toIcs } from '@/lib/ics'
 import { downloadIcs } from '@/lib/icsDownload'
 import { gameDate, gameSchedule, isSlotConfirmed } from '@/lib/matchdays'
+import { todayIso } from '@/lib/weeks'
 import { getTeamName } from '@/lib/teamName'
 import { getVenue, getVenueAddress } from '@/lib/venue'
 import type { Game, MatchDay, Team } from '@/types'
@@ -22,7 +23,8 @@ import type { Game, MatchDay, Team } from '@/types'
  *
  * `confirmed` is false while the date is the FFTT's guess (#429): the screens
  * that print it mark it, and an agenda is no place for a guess. One rule, so
- * every screen offering it agrees.
+ * every screen offering it agrees. False too once the match is over: an agenda
+ * has no use for a day gone by.
  */
 export function useMatchCalendar(
   game: Game,
@@ -37,7 +39,7 @@ export function useMatchCalendar(
   const opponent = teams.find((t) => t.id === (isHome ? game.awayTeamId : game.homeTeamId))
   const opponentName = opponent ? getTeamName(opponent, clubs) : '?'
   const division = divisions.find((d) => d.id === team.divisionId)
-  const confirmed = isSlotConfirmed(game, matchDay, homeTeam)
+  const confirmed = isSlotConfirmed(game, matchDay, homeTeam) && gameDate(game, matchDay) >= todayIso()
 
   function add() {
     const teamName = getTeamName(team, clubs)

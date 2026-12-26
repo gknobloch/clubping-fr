@@ -1,16 +1,16 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { BASE_BUTTON_CLASS, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
-import { AwayIcon, DownloadIcon, EditIcon, HomeIcon, PlusIcon } from '@/components/icons'
+import { AwayIcon, DownloadIcon, EditIcon, HomeIcon, LockIcon, PlusIcon } from '@/components/icons'
 import {
   formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@/lib/gameScore'
 import { SCORE_LOCKED_NOTE, isLineupLocked, isScoreLocked, typedScoreWarning } from '@/lib/importedResults'
-import { SQUAD_SUGGESTION_TITLE, squadSuggestionLabel, squadSuggestions, squadsToSave, type SquadSuggestion } from '@/lib/squadSuggestions'
-import { isWholeSheet } from '@/lib/ffttGameSheet'
+import { sheetSquadRows, squadRowKey, squadRowLabel, squadsToSave, unknownRowLabel } from '@/lib/squadSuggestions'
+import { isWholeSheet, type SheetLineupLine } from '@/lib/ffttGameSheet'
 import {
   REPLACE_LINEUP_LABEL, RESULTS_SOURCE_ARTICLE, SHEET_UNREACHABLE_NOTE, fetchGameImport, fetchScoreLabel, lineupReplaceable,
   lineupsToSave, mayImportLineup, replacesByDefault, resultsFetchMessage, resultsGroupOf, sheetLineupMessage,
@@ -19,7 +19,7 @@ import {
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@/lib/outcomeGlyphs'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
-import type { Game } from '@/types'
+import type { Game, Team } from '@/types'
 
 // A match's result (#793, laid out again in #801): one line under the
 // fixture's title — the outcome's icon, then the score in the title's order
@@ -51,10 +51,12 @@ export function OutcomeIcon({ outcome, size = 'md' }: { outcome: GameOutcome; si
  * The score line. `large` is a match's header: a tinted strip, which opens
  * the dialog for whoever may change the result (`onEdit`).
  */
-export function ScoreLine({ score, side, large = false, onEdit }: {
+export function ScoreLine({ score, side, large = false, locked = false, onEdit }: {
   score: GameScore
   side: 'home' | 'away'
   large?: boolean
+  /** Imported (#866): said by a lock where the pencil would be. */
+  locked?: boolean
   onEdit?: () => void
 }) {
   const outcome = outcomeFor(score, side)
@@ -78,6 +80,12 @@ export function ScoreLine({ score, side, large = false, onEdit }: {
         {formatScore(score)}
       </span>
       {onEdit && <EditIcon className="h-4 w-4 text-slate-500" />}
+      {locked && (
+        <span title={SCORE_LOCKED_NOTE} data-testid="score-locked">
+          <LockIcon className="h-4 w-4 text-slate-500" />
+          <span className="sr-only">{SCORE_LOCKED_NOTE}</span>
+        </span>
+      )}
     </>
   )
   const className = 'flex min-h-[52px] w-full items-center gap-3 rounded-xl border pl-2.5 pr-3'
@@ -150,8 +158,7 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
   if (score) {
     return (
       <>
-        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering('type') : undefined} />
-        {large && runs && !canEdit && <p className="mt-1 text-xs text-slate-500">{SCORE_LOCKED_NOTE}</p>}
+        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering('type') : undefined} locked={runs && !canEdit} />
         {fetchButton}
         {dialog}
       </>
@@ -179,6 +186,58 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
 const FIELD_CLASS =
   'h-14 w-[72px] shrink-0 rounded-xl border-[1.5px] border-slate-300 text-center font-display text-3xl font-bold text-slate-900 ' +
   'focus:border-accent-500 focus:outline-none focus:ring-4 focus:ring-accent-500/20'
+
+/**
+ * Everyone the sheet names, one row each (#869): in the squad, a renfort and
+ * their own team, or in no team — then a box to join this one.
+ */
+function SheetPlayers({ line, teams, nameOf, join, onToggle }: {
+  line: SheetLineupLine
+  teams: Team[]
+  nameOf: (playerId: string) => string
+  join: ReadonlySet<string>
+  onToggle: (key: string) => void
+}) {
+  if (!line.playedIds.length && !line.unknown.length) return null
+  const row = 'flex min-h-[44px] items-center justify-between gap-3 px-3 text-sm md:min-h-[36px]'
+  return (
+    <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200" aria-label="Joueurs de la feuille">
+      {sheetSquadRows(line, teams).map((r) => {
+        const key = squadRowKey(r)
+        const label = squadRowLabel(r, teams)
+        return (
+          <li key={key}>
+            {r.place === 'none' ? (
+              <label className={`${row} cursor-pointer`}>
+                <span className="min-w-0 truncate text-slate-800">{nameOf(r.playerId)}</span>
+                <span className="flex shrink-0 items-center gap-2 font-medium text-accent-600">
+                  {label}
+                  <input
+                    type="checkbox"
+                    aria-label={`${nameOf(r.playerId)} : ${label}`}
+                    checked={join.has(key)}
+                    onChange={() => onToggle(key)}
+                  />
+                </span>
+              </label>
+            ) : (
+              <div className={row}>
+                <span className="min-w-0 truncate text-slate-800">{nameOf(r.playerId)}</span>
+                <span className="shrink-0 text-slate-500">{label}</span>
+              </div>
+            )}
+          </li>
+        )
+      })}
+      {line.unknown.map((m) => (
+        <li key={m.name} className={row}>
+          <span className="min-w-0 truncate text-slate-800">{m.name}</span>
+          <span className="shrink-0 text-amber-700">{unknownRowLabel(m)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 /** A set with `id` in it if it was not, and out of it if it was. */
 function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
@@ -213,7 +272,7 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
   const { user } = useAuth()
   const {
     teams, clubs, matchDays, groups, divisions, competitions, players, setGameScore, setGameSelection, updateTeam,
-    seasons, playerSeasonCategories, competitionGroups, memberGroups, fetchPublishedPoolResults, fetchPoolSheetLineups,
+    fetchPublishedPoolResults, fetchPoolSheetLineups,
   } = useAppData()
   const titleId = useId()
   const score = gameScore(game)
@@ -229,8 +288,7 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
   const [warning, setWarning] = useState<string | null>(null)
   const [sheet, setSheet] = useState<Pick<GameImport, 'lineups' | 'sheetUnreachable'>>({ lineups: [], sheetUnreachable: false })
   const [replace, setReplace] = useState<ReadonlySet<string>>(new Set())
-  // Who played and is in no team (#869): one box each, unticked.
-  const [suggestions, setSuggestions] = useState<SquadSuggestion[]>([])
+  // Who played and is in no team (#869): one box each, unticked — `squadRowKey`s.
   const [join, setJoin] = useState<ReadonlySet<string>>(new Set())
   const h = parseScoreField(home)
   const a = parseScoreField(away)
@@ -278,9 +336,6 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
     }
     setSheet({ lineups, sheetUnreachable })
     setReplace(new Set(lineups.filter(replacesByDefault).map((l) => l.teamId)))
-    setSuggestions(squadSuggestions(lineups, {
-      teams, seasons, playerSeasonCategories, divisions, competitions, competitionGroups, memberGroups,
-    }))
     setJoin(new Set())
     setFetched(result)
   }
@@ -295,6 +350,7 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
   }, [])
 
   const save = () => {
+    const joining = sheet.lineups.flatMap((l) => sheetSquadRows(l, teams)).filter((r) => join.has(squadRowKey(r)))
     const typed = h !== null && a !== null ? { home: h, away: a } : null
     const pair = typed && scoreFitsTotal(typed, total)
       ? typed
@@ -310,7 +366,7 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
     for (const line of lineupsToSave(sheet.lineups, replace)) {
       setGameSelection(game.id, line.teamId, line.playedIds, isWholeSheet(line), line.letters)
     }
-    for (const squad of squadsToSave(suggestions.filter((s) => join.has(s.playerId)), teams)) {
+    for (const squad of squadsToSave(joining, teams)) {
       updateTeam(squad.teamId, { playerIds: squad.playerIds })
     }
     onClose()
@@ -390,8 +446,8 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
             )}
             {sheet.sheetUnreachable && <p className="mt-1 text-sm text-slate-600">{SHEET_UNREACHABLE_NOTE}</p>}
             {sheet.lineups.map((line) => (
+              <Fragment key={line.teamId}>
               <div
-                key={line.teamId}
                 role={line.status === 'differs' ? 'alert' : undefined}
                 className={line.status === 'differs'
                   ? 'mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900'
@@ -410,22 +466,9 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
                   </label>
                 )}
               </div>
+              <SheetPlayers line={line} teams={teams} nameOf={playerName} join={join} onToggle={(key) => setJoin((prev) => toggled(prev, key))} />
+              </Fragment>
             ))}
-            {suggestions.length > 0 && (
-              <fieldset className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700">
-                <legend className="px-1 text-xs font-semibold text-slate-500">{SQUAD_SUGGESTION_TITLE}</legend>
-                {suggestions.map((s) => (
-                  <label key={s.playerId} className="flex min-h-[44px] items-center gap-2 md:min-h-[32px]">
-                    <input
-                      type="checkbox"
-                      checked={join.has(s.playerId)}
-                      onChange={() => setJoin((prev) => toggled(prev, s.playerId))}
-                    />
-                    {squadSuggestionLabel(playerName(s.playerId), teams.find((t) => t.id === s.teamId)?.number)}
-                  </label>
-                ))}
-              </fieldset>
-            )}
           </div>
         )}
 

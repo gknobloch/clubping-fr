@@ -471,7 +471,7 @@ export function sheetLineupMessage(line: SheetLineupLine, nameOf: (playerId: str
   const said: string[] = []
   switch (line.status) {
     case 'new':
-      said.push(`Composition remplie d'après la feuille : ${names(line.playedIds)}.`)
+      said.push("Composition remplie d'après la feuille.")
       break
     case 'same':
       said.push('La composition correspond à la feuille de match.')
@@ -487,9 +487,6 @@ export function sheetLineupMessage(line: SheetLineupLine, nameOf: (playerId: str
       if (missing.length) said.push(`A joué sans y être : ${names(missing)}.`)
       if (extra.length) said.push(`Y figure sans avoir joué : ${names(extra)}.`)
     }
-  }
-  if (line.unknown.length && line.status !== 'unmatched') {
-    said.push(`Non reconnu au club : ${line.unknown.map((m) => m.name).join(', ')} — à ajouter à la main.`)
   }
   return said.join(' ')
 }

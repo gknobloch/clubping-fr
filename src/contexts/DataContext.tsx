@@ -94,7 +94,7 @@ import type { AgrSheetRef } from '@/lib/agrGameSheet'
 import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
 import type { SheetSide } from '@/lib/matchSheet'
-import { gameScore, withScore, type GameScore } from '@/lib/gameScore'
+import { gameScore, withScore, withSides, type GameScore } from '@/lib/gameScore'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
   type MemberGroupResult,
@@ -2829,7 +2829,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   const updateGame = useCallback((id: string, patch: Partial<Game>) => {
     setGames((prev) => {
-      const next = prev.map((g) => (g.id === id ? { ...g, ...patch } : g))
+      const next = prev.map((g) => (g.id === id
+        ? { ...withSides(g, patch.homeTeamId ?? g.homeTeamId, patch.awayTeamId ?? g.awayTeamId), ...patch }
+        : g))
       if ('date' in patch) {
         const game = next.find((g) => g.id === id)
         if (game) syncMatchDayDate(game.matchDayId, next.filter((g) => g.matchDayId === game.matchDayId))

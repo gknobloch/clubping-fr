@@ -29,7 +29,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 - **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
   administrateur de club change le créneau d'un match à domicile, sans passer
-  par le site.
+  par le site. Il peut aussi inverser la rencontre, à domicile comme à
+  l'extérieur, quand les deux clubs échangent.
 - **Toutes les rencontres de la poule.** Sur la fiche d'une équipe, sous le
   classement, les matchs des autres équipes aussi, journée par journée, avec leur date.
   Touchez une rencontre jouée pour voir sa feuille : qui a joué, et le
@@ -53,9 +54,11 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   match, les deux boutons sont côte à côte, sans avoir à descendre.
 - **Un match joué, un seul bouton.** « Récupérer depuis la FFTT » (ou l'AGR)
   est maintenant sous le résultat, en haut du match : le score et la
-  composition arrivent ensemble. Un joueur qui n'est dans aucune équipe peut
-  rejoindre l'effectif au passage, si vous cochez son nom. La feuille détaillée
-  se lit dans les rencontres de la poule.
+  composition arrivent ensemble. Chaque joueur est
+  listé avec son équipe, et celui qui n'en a aucune peut rejoindre l'effectif
+  d'une case. La feuille détaillée se lit dans les rencontres de la poule.
+- **Modifier l'équipe explique ses absents.** Sous la liste, l'app dit combien
+  de licenciés ne sont pas proposés, et pourquoi.
 - **La feuille de match garde son ordre.** L'ordre des joueurs et les lettres
   (ABCD ou WXYZ) sont enregistrés. Importer la feuille officielle les remet
   dans le bon ordre, puis les verrouille.

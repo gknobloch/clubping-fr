@@ -7,7 +7,7 @@ import { useAppData } from '@/contexts/DataContext'
 import {
   getTeamName,
 } from '@/utils/roles'
-import { answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@shared/lib/teamAuthority'
+import { answerOverride, mayAnswerFor, mayManageTeam, maySwapGameSides } from '@shared/lib/teamAuthority'
 import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@shared/lib/importedResults'
 import { declinedPicks, declinedPicksWarning } from '@shared/lib/declinedPicks'
 import { colors } from '@/constants/colors'
@@ -186,7 +186,8 @@ export function MatchDetail({
   const selection = heldLineup?.playerIds ?? []
   const selectedPlayers = selection.map((pid) => playerMap.get(pid)).filter(Boolean) as Player[]
   const rosterIds = new Set(roster.map((p) => p.id))
-  const borrowedSelected = selectedPlayers.filter((p) => !rosterIds.has(p.id))
+  // By name like the squad above: the line-up's own order is the match sheet's (#869).
+  const borrowedSelected = sortByName(selectedPlayers.filter((p) => !rosterIds.has(p.id)))
 
   // Whose licence the federation has not listed this season (#488). Not a
   // filter: an unvalidated licence is usually a renewal in flight.
@@ -215,7 +216,7 @@ export function MatchDetail({
   const canManage = !!(user && mayManageTeam(user, team))
   // Corrected by hand until the published sheet is imported (#866).
   const lineupLocked = isLineupLocked(gameSelections, game.id, team.id)
-  const canMove = !!(user && mayMoveGame(user, homeTeam))
+  const canEditGame = !!(user && maySwapGameSides(user, homeTeam, teams.find((t) => t.id === game.awayTeamId)))
   const thisGameDate = gameDate(game, matchDay)
   // The receiving club's time (#287): the game's own, else the home team's
   // default, and none at all when that club's playing day is unknown.
@@ -426,8 +427,9 @@ export function MatchDetail({
   )
   const lineup = (
     <>
-      {/* The match's date and time (#861), for whoever may move it */}
-      {canMove && (
+      {/* The match's date and time (#861) for whoever may move it, and which
+          side receives, for either club */}
+      {canEditGame && (
         <TouchableOpacity
           testID="match-edit-slot"
           style={styles.compose}
@@ -540,11 +542,12 @@ export function MatchDetail({
         />
       )}
 
-      {movingGameId === game.id && canMove && (
+      {movingGameId === game.id && canEditGame && (
         <GameSlotSheet
           game={game}
           matchDay={matchDay}
           homeTeam={homeTeam}
+          awayTeam={teams.find((t) => t.id === game.awayTeamId)}
           seasonId={phases.find((p) => p.id === team.phaseId)?.seasonId}
           matchup={matchup}
           onClose={() => setMovingGameId(null)}
@@ -558,8 +561,8 @@ export function MatchDetail({
           team={team}
           teams={teams}
           clubs={clubs}
-          // No agenda gets the FFTT's guess (#429).
-          onAddToCalendar={slotConfirmed ? () => openMatchInCalendar(calendarEvent) : undefined}
+          // No agenda gets the FFTT's guess (#429), nor a match already played.
+          onAddToCalendar={slotConfirmed && !gameDatePast ? () => openMatchInCalendar(calendarEvent) : undefined}
           onClose={() => setSharing(false)}
         />
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Svg, { Path } from 'react-native-svg'
@@ -16,15 +16,15 @@ import {
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
 import { SCORE_LOCKED_NOTE, isLineupLocked, isScoreLocked, typedScoreWarning } from '@shared/lib/importedResults'
-import { SQUAD_SUGGESTION_TITLE, squadSuggestionLabel, squadSuggestions, squadsToSave, type SquadSuggestion } from '@shared/lib/squadSuggestions'
-import { isWholeSheet } from '@shared/lib/ffttGameSheet'
+import { sheetSquadRows, squadRowKey, squadRowLabel, squadsToSave, unknownRowLabel } from '@shared/lib/squadSuggestions'
+import { isWholeSheet, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
 import {
   REPLACE_LINEUP_LABEL, RESULTS_SOURCE_ARTICLE, SHEET_UNREACHABLE_NOTE, fetchGameImport, fetchPoolSheetLineups,
   fetchPublishedPoolResults, fetchScoreLabel, lineupReplaceable, lineupsToSave, mayImportLineup, replacesByDefault,
   resultsFetchMessage, resultsGroupOf, sheetLineupMessage, type GameImport, type ResultsFetch,
 } from '@shared/lib/poolResults'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
-import type { Game } from '@shared/types'
+import type { Game, Team } from '@shared/types'
 
 // ---------------------------------------------------------------------------
 // A match's result (#793, laid out again in #801): one line under the
@@ -63,10 +63,12 @@ export function OutcomeIcon({ outcome, size = 26 }: { outcome: GameOutcome; size
  * The score line. `large` is the match screen's header, a tinted strip that
  * opens the sheet for whoever may change it (`onEdit`).
  */
-export function ScoreLine({ score, side, large = false, onEdit }: {
+export function ScoreLine({ score, side, large = false, locked = false, onEdit }: {
   score: GameScore
   side: 'home' | 'away'
   large?: boolean
+  /** Imported (#866): said by a lock where the pencil would be. */
+  locked?: boolean
   onEdit?: () => void
 }) {
   const outcome = outcomeFor(score, side)
@@ -85,6 +87,11 @@ export function ScoreLine({ score, side, large = false, onEdit }: {
       <OutcomeIcon outcome={outcome} size={34} />
       <Text style={styles.scoreLarge}>{formatScore(score)}</Text>
       {onEdit ? <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} style={styles.pencil} /> : null}
+      {locked ? (
+        <View testID="score-locked">
+          <Ionicons name="lock-closed-outline" size={18} color={colors.textSecondary} style={styles.pencil} />
+        </View>
+      ) : null}
     </>
   )
   return onEdit ? (
@@ -101,7 +108,7 @@ export function ScoreLine({ score, side, large = false, onEdit }: {
     <View
       style={[styles.strip, { backgroundColor: o.soft, borderColor: o.tint }]}
       accessible
-      accessibilityLabel={label}
+      accessibilityLabel={locked ? `${label}. ${SCORE_LOCKED_NOTE}` : label}
       testID="game-score"
     >
       {body}
@@ -163,8 +170,7 @@ export function GameResult({ game, teamId, date, large = false }: {
   if (score) {
     return (
       <>
-        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering('type') : undefined} />
-        {large && runs && !canEdit ? <Text style={styles.locked} testID="score-locked">{SCORE_LOCKED_NOTE}</Text> : null}
+        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering('type') : undefined} locked={runs && !canEdit} />
         {fetchButton}
         {sheet}
       </>
@@ -189,6 +195,60 @@ export function GameResult({ game, teamId, date, large = false }: {
       {fetchButton}
       {sheet}
     </>
+  )
+}
+
+/**
+ * Everyone the sheet names, one row each (#869): in the squad, a renfort and
+ * their own team, or in no team — then a box to join this one.
+ */
+function SheetPlayers({ line, teams, nameOf, join, onToggle }: {
+  line: SheetLineupLine
+  teams: Team[]
+  nameOf: (playerId: string) => string
+  join: ReadonlySet<string>
+  onToggle: (key: string) => void
+}) {
+  if (!line.playedIds.length && !line.unknown.length) return null
+  return (
+    <View style={styles.players} testID={`score-players-${line.teamId}`}>
+      {sheetSquadRows(line, teams).map((r, i) => {
+        const key = squadRowKey(r)
+        const label = squadRowLabel(r, teams)
+        const name = nameOf(r.playerId)
+        const style = [styles.playerRow, i > 0 && styles.rowDivider]
+        if (r.place !== 'none') {
+          return (
+            <View key={key} style={style} accessible accessibilityLabel={`${name}, ${label}`}>
+              <Text style={styles.playerName} numberOfLines={1}>{name}</Text>
+              <Text style={styles.playerPlace}>{label}</Text>
+            </View>
+          )
+        }
+        const ticked = join.has(key)
+        return (
+          <TouchableOpacity
+            key={key}
+            style={style}
+            onPress={() => onToggle(key)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: ticked }}
+            accessibilityLabel={`${name}, ${label}`}
+            testID={`score-squad-${r.playerId}`}
+          >
+            <Text style={styles.playerName} numberOfLines={1}>{name}</Text>
+            <Text style={styles.playerJoin}>{label}</Text>
+            <Ionicons name={ticked ? 'checkbox' : 'square-outline'} size={22} color={colors.accent} />
+          </TouchableOpacity>
+        )
+      })}
+      {line.unknown.map((m, i) => (
+        <View key={m.name} style={[styles.playerRow, line.playedIds.length + i > 0 && styles.rowDivider]}>
+          <Text style={styles.playerName} numberOfLines={1}>{m.name}</Text>
+          <Text style={styles.playerUnknown}>{unknownRowLabel(m)}</Text>
+        </View>
+      ))}
+    </View>
   )
 }
 
@@ -224,7 +284,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
   const { user } = useAuth()
   const {
     teams, clubs, matchDays, groups, divisions, competitions, games, players, gameSelections, setGameScore, setGameSelection,
-    updateTeam, seasons, playerSeasonCategories, competitionGroups, memberGroups,
+    updateTeam,
   } = useAppData()
   const score = gameScore(game)
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
@@ -235,8 +295,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
   const [warning, setWarning] = useState<string | null>(null)
   const [sheet, setSheet] = useState<Pick<GameImport, 'lineups' | 'sheetUnreachable'>>({ lineups: [], sheetUnreachable: false })
   const [replace, setReplace] = useState<ReadonlySet<string>>(new Set())
-  // Who played and is in no team (#869): one box each, unticked.
-  const [suggestions, setSuggestions] = useState<SquadSuggestion[]>([])
+  // Who played and is in no team (#869): one box each, unticked — `squadRowKey`s.
   const [join, setJoin] = useState<ReadonlySet<string>>(new Set())
   const [home, setHome] = useState(score ? String(score.home) : '')
   const [away, setAway] = useState(score ? String(score.away) : '')
@@ -306,9 +365,6 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
     }
     setSheet({ lineups, sheetUnreachable })
     setReplace(new Set(lineups.filter(replacesByDefault).map((l) => l.teamId)))
-    setSuggestions(squadSuggestions(lineups, {
-      teams, seasons, playerSeasonCategories, divisions, competitions, competitionGroups, memberGroups,
-    }))
     setJoin(new Set())
     setFetched(result)
   }
@@ -325,6 +381,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
   // Pressing « Enregistrer » straight from a field leaves it too, without the
   // field hearing of it: the side typed last decides, as on leaving it.
   const save = () => {
+    const joining = sheet.lineups.flatMap((l) => sheetSquadRows(l, teams)).filter((r) => join.has(squadRowKey(r)))
     const typed = h !== null && a !== null ? { home: h, away: a } : null
     const pair = typed && scoreFitsTotal(typed, total)
       ? typed
@@ -341,7 +398,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
       // The app's setter takes the team first.
       void setGameSelection(line.teamId, game.id, line.playedIds, isWholeSheet(line), line.letters)
     }
-    for (const squad of squadsToSave(suggestions.filter((s) => join.has(s.playerId)), teams)) {
+    for (const squad of squadsToSave(joining, teams)) {
       updateTeam(squad.teamId, { playerIds: squad.playerIds })
     }
     onClose()
@@ -434,8 +491,8 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
             const differs = line.status === 'differs'
             const ticked = replace.has(line.teamId)
             return (
+              <Fragment key={line.teamId}>
               <View
-                key={line.teamId}
                 style={differs ? styles.lineupDiffers : styles.lineup}
                 accessibilityRole={differs ? 'alert' : undefined}
                 testID={`score-lineup-${line.teamId}`}
@@ -455,31 +512,10 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
                   </TouchableOpacity>
                 ) : null}
               </View>
+              <SheetPlayers line={line} teams={teams} nameOf={playerName} join={join} onToggle={(key) => setJoin((prev) => toggled(prev, key))} />
+              </Fragment>
             )
           })}
-          {suggestions.length > 0 ? (
-            <View style={styles.squad} testID="score-squad">
-              <Text style={styles.lineupTeam}>{SQUAD_SUGGESTION_TITLE}</Text>
-              {suggestions.map((s) => {
-                const ticked = join.has(s.playerId)
-                return (
-                  <TouchableOpacity
-                    key={s.playerId}
-                    style={styles.replace}
-                    onPress={() => setJoin((prev) => toggled(prev, s.playerId))}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: ticked }}
-                    testID={`score-squad-${s.playerId}`}
-                  >
-                    <Ionicons name={ticked ? 'checkbox' : 'square-outline'} size={22} color={ticked ? colors.accent : colors.textSecondary} />
-                    <Text style={styles.squadTxt}>
-                      {squadSuggestionLabel(playerName(s.playerId), teams.find((t) => t.id === s.teamId)?.number)}
-                    </Text>
-                  </TouchableOpacity>
-                )
-              })}
-            </View>
-          ) : null}
         </View>
       ) : null}
 
@@ -531,7 +567,6 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   pencil: { padding: 12 },
-  locked: { fontSize: 12, color: colors.textSecondary, marginTop: 6 },
   warning: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
     backgroundColor: '#FEF3C7', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, marginBottom: 6,
@@ -581,8 +616,12 @@ const styles = StyleSheet.create({
   lineupWarningTxt: { fontSize: 14, color: colors.warningText },
   replace: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   replaceTxt: { flex: 1, fontSize: 14, fontFamily: fonts.semiBold, color: colors.warningText },
-  squad: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingTop: 9, paddingHorizontal: 12, marginTop: 8 },
-  squadTxt: { flex: 1, fontSize: 14, color: colors.textPrimary },
+  players: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, marginTop: 8 },
+  playerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12 },
+  playerName: { flex: 1, fontSize: 14, color: colors.textPrimary },
+  playerPlace: { fontSize: 13, color: colors.textSecondary },
+  playerJoin: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.accent },
+  playerUnknown: { fontSize: 13, color: colors.warningText },
   fetchLarge: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, marginTop: 4,
   },
