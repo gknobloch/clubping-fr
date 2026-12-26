@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   flipScore, forfeitOf, forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterPoolScore, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
-  sameScore, scoreFitsTotal, scoreTotalFor, spokenScore, withScore,
+  sameScore, scoreFitsTotal, scoreTotalFor, spokenScore, withScore, withSides,
 } from './gameScore'
 
 describe('gameScore (#793)', () => {
@@ -116,6 +116,12 @@ describe('the total a match is played in (#801)', () => {
 })
 
 describe('a forfeit (#858)', () => {
+  it('goes with the team that gave it when the sides swap, and stays imported', () => {
+    const game = { homeTeamId: 'a', awayTeamId: 'b', homeScore: 14, awayScore: 0, forfeit: 'away' as const, scoreImported: true }
+    expect(withSides(game, 'b', 'a')).toEqual({ homeTeamId: 'b', awayTeamId: 'a', homeScore: 0, awayScore: 14, forfeit: 'home', scoreImported: true })
+    expect(withSides(game, 'a', 'c')).toEqual({ ...game, awayTeamId: 'c' })
+  })
+
   const forfeit = { home: 14, away: 0, forfeit: 'away' as const }
 
   it('prints an F for the side at fault, and is read out in words', () => {

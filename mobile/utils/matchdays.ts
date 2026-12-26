@@ -20,3 +20,12 @@ export type { UpcomingRound } from '@shared/lib/matchdays'
 // cut at the day while this screen cut at the week and so kept a match played
 // on Thursday in front of someone on Friday.
 export { upcomingTeamGames } from '@shared/lib/matchdays'
+
+/** «sam. 5 sept.» — tout ce qu'une ligne de liste a la place de dire. */
+export function shortDate(iso: string): string {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+}

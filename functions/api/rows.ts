@@ -281,6 +281,8 @@ export interface GameRow {
   away_score: number | null
   /** 0083 (#858): the side that forfeited; null for a match played. */
   forfeit?: string | null
+  /** 1 when the result was imported (#866). */
+  score_imported: number
 }
 
 export interface GameAvailabilityRow {
@@ -295,6 +297,10 @@ export interface GameSelectionRow {
   team_id: string
   /** JSON array of player ids. */
   player_ids: string
+  /** 1 when the line-up is the published sheet's (#866). */
+  imported: number
+  /** 'home' | 'away': whose letters its match sheet uses; NULL when nobody said (#869). */
+  sheet_side: string | null
 }
 
 export interface UserRow {

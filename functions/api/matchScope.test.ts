@@ -374,8 +374,8 @@ describe('POST /games/:id/score — entering a result', () => {
     const res = await send(db, `/games/${GAME}/score`, 'POST', score)
     expect(res.status).toBe(200)
     const [write] = featureWrites(writes)
-    expect(write.sql).toMatch(/UPDATE games SET home_score = \?, away_score = \?, forfeit = \? WHERE id = \?/)
-    expect(write.params).toEqual([7, 7, null, GAME])
+    expect(write.sql).toMatch(/UPDATE games SET home_score = \?, away_score = \?, forfeit = \?, score_imported = \? WHERE id = \?/)
+    expect(write.params).toEqual([7, 7, null, 0, GAME, 0])
   })
 
   it('lets the away captain enter it through their own side', async () => {
@@ -408,7 +408,7 @@ describe('POST /games/:id/score — entering a result', () => {
     const { db, writes } = fakeDb([captain], 'cap')
     const res = await send(db, `/games/${GAME}/score`, 'POST', { homeScore: null, awayScore: null })
     expect(res.status).toBe(200)
-    expect(featureWrites(writes)[0].params).toEqual([null, null, null, GAME])
+    expect(featureWrites(writes)[0].params).toEqual([null, null, null, 0, GAME, 0])
   })
 
   it.each([

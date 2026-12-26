@@ -98,7 +98,8 @@ import type { AgrSite } from '@/lib/agrSites'
 import type { AgrSheetRef } from '@/lib/agrGameSheet'
 import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
-import { gameScore, withScore, type GameScore } from '@/lib/gameScore'
+import type { SheetSide } from '@/lib/matchSheet'
+import { gameScore, withScore, withSides, type GameScore } from '@/lib/gameScore'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
   type MemberGroupResult,
@@ -856,8 +857,12 @@ interface DataContextValue extends DataState {
   updateMatchDay: (id: string, patch: Partial<MatchDay>) => void
   addMatchDay: (data: Omit<MatchDay, 'id'>) => MatchDay
   updateGame: (id: string, patch: Partial<Game>) => void
-  /** Enter a match's result (#793), or clear it with `null`. Captain or club admin of either side. */
-  setGameScore: (id: string, score: GameScore | null) => void
+  /**
+   * Enter a match's result (#793), or clear it with `null`. Captain or club
+   * admin of either side. `imported` when it is the published one (#866): from
+   * then on the API refuses a change by hand.
+   */
+  setGameScore: (id: string, score: GameScore | null, imported?: boolean) => void
   /**
    * Fill the blank result of a game from the match sheet just opened
    * (`sheetScoreFill`, #865). Never replaces one. Saved for everyone only with
@@ -880,7 +885,8 @@ interface DataContextValue extends DataState {
    */
   staleSince: string | null
   getGameSelectionPlayerIds: (gameId: string, teamId: string) => string[]
-  setGameSelection: (gameId: string, teamId: string, playerIds: string[]) => void
+  /** `imported` when it is the published sheet's, every name known (#866). */
+  setGameSelection: (gameId: string, teamId: string, playerIds: string[], imported?: boolean, sheetSide?: SheetSide) => void
   setGameSelectionBatch: (
     updates: Array<{ gameId: string; teamId: string; playerIds: string[] }>
   ) => void
@@ -1501,7 +1507,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
           id: l.gameId, matchDayId: l.matchDayId, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
           ...(l.missing.date ? { date: l.missing.date } : {}),
           ...(l.missing.sourceGameId ? { gameId: l.missing.sourceGameId, source: 'fftt' as const } : {}),
-        }, l.score)),
+        }, l.score, true)),
       )
       return lines.length
     }
@@ -2920,7 +2926,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   const updateGame = useCallback((id: string, patch: Partial<Game>) => {
     setGames((prev) => {
-      const next = prev.map((g) => (g.id === id ? { ...g, ...patch } : g))
+      const next = prev.map((g) => (g.id === id
+        ? { ...withSides(g, patch.homeTeamId ?? g.homeTeamId, patch.awayTeamId ?? g.awayTeamId), ...patch }
+        : g))
       if ('date' in patch) {
         const game = next.find((g) => g.id === id)
         if (game) syncMatchDayDate(game.matchDayId, next.filter((g) => g.matchDayId === game.matchDayId))
@@ -2930,30 +2938,34 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     if (persist) api(`/games/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
   }, [persist])
 
-  const setGameScore = useCallback((id: string, score: GameScore | null) => {
-    setGames((prev) => prev.map((g) => (g.id === id ? withScore(g, score) : g)))
-    if (persist) {
-      api(`/games/${id}/score`, {
-        method: 'POST',
-        body: JSON.stringify(score
-          ? { homeScore: score.home, awayScore: score.away, ...(score.forfeit ? { forfeit: score.forfeit } : {}) }
-          : { homeScore: null, awayScore: null }),
-      })
-    }
+  // A 409 from the score route carries the result held — entered or imported
+  // since this page loaded: that one stands, and is shown.
+  const showHeldScore = async (id: string, res: Response | void) => {
+    if (res?.status !== 409) return
+    const body = await res.json()
+    const held = gameScore(body)
+    if (held) setGames((prev) => prev.map((g) => (g.id === id ? withScore(g, held, !!body.scoreImported) : g)))
+  }
+
+  const setGameScore = useCallback((id: string, score: GameScore | null, imported = false) => {
+    setGames((prev) => prev.map((g) => (g.id === id ? withScore(g, score, imported) : g)))
+    if (!persist) return
+    void api(`/games/${id}/score`, {
+      method: 'POST',
+      body: JSON.stringify({
+        homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(score?.forfeit ? { forfeit: score.forfeit } : {}),
+        ...(imported ? { imported: true } : {}),
+      }),
+    }).then((res) => showHeldScore(id, res)).catch(console.error)
   }, [persist])
 
   const fillGameScore = useCallback((id: string, score: GameScore, save: boolean) => {
-    setGames((prev) => prev.map((g) => (g.id === id && !gameScore(g) ? withScore(g, score) : g)))
+    setGames((prev) => prev.map((g) => (g.id === id && !gameScore(g) ? withScore(g, score, true) : g)))
     if (!persist || !save) return
     void api(`/games/${id}/score`, {
       method: 'POST',
       body: JSON.stringify({ homeScore: score.home, awayScore: score.away, onlyIfEmpty: true }),
-    }).then(async (res) => {
-      // Somebody entered a result since this page loaded: theirs stands.
-      if (res?.status !== 409) return
-      const held = gameScore(await res.json())
-      if (held) setGames((prev) => prev.map((g) => (g.id === id ? withScore(g, held) : g)))
-    }).catch(console.error)
+    }).then((res) => showHeldScore(id, res)).catch(console.error)
   }, [persist])
 
   const addGame = useCallback((data: Omit<Game, 'id'>) => {
@@ -3017,20 +3029,31 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     )
   }, [gameSelections])
 
-  const setGameSelection = useCallback((gameId: string, teamId: string, playerIds: string[]) => {
-    setGameSelections((prev) => {
-      const rest = prev.filter((s) => !(s.gameId === gameId && s.teamId === teamId))
-      if (playerIds.length === 0) {
-        if (persist) api('/game-selections/set', { method: 'POST', body: JSON.stringify({ gameId, teamId, playerIds: [] }) })
-        return rest
-      }
-      const existing = prev.find((s) => s.gameId === gameId && s.teamId === teamId)
-      if (persist) api('/game-selections/set', { method: 'POST', body: JSON.stringify({ gameId, teamId, playerIds }) })
-      return [
-        ...rest,
-        existing ? { ...existing, playerIds } : { gameId, teamId, playerIds },
-      ]
+  const setGameSelection = useCallback((
+    gameId: string, teamId: string, playerIds: string[], imported = false, sheetSide?: SheetSide,
+  ) => {
+    // The letters survive a line-up composed again (#869), as in the API.
+    const put = (ids: string[], locked: boolean, letters?: SheetSide) => setGameSelections((prev) => {
+      const held = prev.find((s) => s.gameId === gameId && s.teamId === teamId)
+      const rest = prev.filter((s) => s !== held)
+      const side = letters ?? held?.sheetSide
+      return ids.length === 0 ? rest : [...rest, {
+        gameId, teamId, playerIds: ids, ...(locked ? { imported: true } : {}), ...(side ? { sheetSide: side } : {}),
+      }]
     })
+    put(playerIds, imported, sheetSide)
+    if (!persist) return
+    void api('/game-selections/set', {
+      method: 'POST',
+      body: JSON.stringify({
+        gameId, teamId, playerIds, ...(imported ? { imported: true } : {}), ...(sheetSide ? { sheetSide } : {}),
+      }),
+    }).then(async (res) => {
+      // Imported since this page loaded (#866): the sheet's stands.
+      if (res?.status !== 409) return
+      const held = await res.json()
+      put(held.playerIds ?? [], true, held.sheetSide)
+    }).catch(console.error)
   }, [persist])
 
   const setGameSelectionBatch = useCallback(

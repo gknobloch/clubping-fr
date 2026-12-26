@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react-native'
+import { fireEvent, screen, within } from '@testing-library/react-native'
 import { render, TABLET } from '@/__tests__/support/render'
 import {
   PHONE_WIDTH,
@@ -121,10 +121,32 @@ describe('sur un téléphone', () => {
 
     render(<PhaseGamesScreen />)
 
-    expect(screen.getByText('Planning de la phase')).toBeTruthy()
-    expect(screen.getByText('Voir la fiche équipe')).toBeTruthy()
+    expect(screen.getByText('Fiche équipe')).toBeTruthy()
+    expect(screen.getByText('Planning')).toBeTruthy()
     expect(screen.getByText('Matchs (2)')).toBeTruthy()
     expect(screen.queryByTestId('rail-planning')).toBeNull()
+  })
+
+  // #869 : la carte dit la journée, l'adversaire et l'heure, puis le score.
+  it('donne une carte courte par match, sans ses joueurs', () => {
+    setWindowSize(PHONE_WIDTH)
+    mockData.games = [{ ...mockData.games[0], homeScore: 10, awayScore: 4 }, mockData.games[1]]
+
+    render(<PhaseGamesScreen />)
+
+    const played = within(screen.getByTestId('game-card-g1'))
+    expect(played.getByText('J1 · sam. 3 janv.')).toBeTruthy()
+    expect(played.getByText('Kembs TT 4')).toBeTruthy()
+    expect(played.getByText('10 – 4')).toBeTruthy()
+    expect(played.queryByText(/Louis/)).toBeNull()
+    const next = within(screen.getByTestId('game-card-g2'))
+    expect(next.getByText('16h00')).toBeTruthy()
+    expect(next.getByLabelText('Extérieur')).toBeTruthy()
+
+    fireEvent.press(screen.getByTestId('game-card-g2'))
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/match/[id]', params: { id: 'g2', teamId: 't1', from: 'team' },
+    })
   })
 
   // #623 : le planning dit déjà « 3/7 » dans sa colonne « Sél. », à côté des

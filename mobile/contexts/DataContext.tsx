@@ -41,7 +41,8 @@ import type {
   User,
 } from '@shared/types'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
-import { gameScore, withScore, type GameScore } from '@shared/lib/gameScore'
+import { gameScore, withScore, withSides, type GameScore } from '@shared/lib/gameScore'
+import type { SheetSide } from '@shared/lib/matchSheet'
 import type { MissingGameLine } from '@shared/lib/poolResults'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
@@ -153,6 +154,9 @@ const withDefaults = (data: DataState): DataState => ({
 // Context value
 // ---------------------------------------------------------------------------
 type PlayerProfilePatch = Partial<Pick<Player, 'email' | 'phone' | 'birthDate' | 'birthPlace'>>
+/** Either half alone, or both at once. */
+export type GameChange = { date?: string; time?: string; homeTeamId?: string; awayTeamId?: string }
+
 type TeamPatch = { playerIds?: string[]; captainId?: string; whatsappLink?: string | null }
 
 interface DataContextValue extends DataState {
@@ -180,9 +184,17 @@ interface DataContextValue extends DataState {
     teamId: string,
     gameId: string,
     playerIds: string[],
+    /** The published sheet's, every name known (#866). */
+    imported?: boolean,
+    /** Whose letters the match sheet uses (#869); omitted, they stay as they are. */
+    sheetSide?: SheetSide,
   ) => Promise<void>
-  /** Enter a match's result (#793), or clear it with `null`. Captain or club admin of either side. */
-  setGameScore: (gameId: string, score: GameScore | null) => Promise<void>
+  /**
+   * Enter a match's result (#793), or clear it with `null`. Captain or club
+   * admin of either side. `imported` when it is the published one (#866): from
+   * then on the API refuses a change by hand.
+   */
+  setGameScore: (gameId: string, score: GameScore | null, imported?: boolean) => Promise<void>
   /**
    * Fill the blank result of a game from the match sheet just opened
    * (`sheetScoreFill`, #865). Never replaces one. Saved for everyone only with
@@ -190,11 +202,12 @@ interface DataContextValue extends DataState {
    */
   fillGameScore: (gameId: string, score: GameScore, save: boolean) => Promise<void>
   /**
-   * Move a match (#861): its date and its time. Awaited, and refused offline:
+   * Change a match (#861): its date and its time, and which side receives
+   * (`homeTeamId` / `awayTeamId`, together). Awaited, and refused offline:
    * a member told « enregistré » about a date nobody else will see turns up on
    * the wrong evening. `null` is success, else why it failed.
    */
-  moveGame: (gameId: string, slot: { date: string; time?: string }) => Promise<string | null>
+  moveGame: (gameId: string, change: GameChange) => Promise<string | null>
   /**
    * Create the rencontres a results import found missing (#840), with their
    * score — `POST /groups/:id/published-games`, one call per poule. Awaited,
@@ -526,12 +539,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const setGameSelection = useCallback(
-    async (teamId: string, gameId: string, playerIds: string[]) => {
+    async (teamId: string, gameId: string, playerIds: string[], imported = false, sheetSide?: SheetSide) => {
       // Always generate an ID; the server uses it only when creating a new record
       // (existing records are updated by their DB id).
       const id = `sel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 
-      setState((prev) => {
+      const put = (ids: string[], locked: boolean, letters?: SheetSide) => setState((prev) => {
         const existing = prev.gameSelections.find(
           (s) => s.teamId === teamId && s.gameId === gameId,
         )
@@ -540,7 +553,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             ...prev,
             gameSelections: prev.gameSelections.map((s) =>
               s.teamId === teamId && s.gameId === gameId
-                ? { ...s, playerIds }
+                // The letters survive a line-up composed again (#869), as in the API.
+                ? { ...s, playerIds: ids, imported: locked, sheetSide: letters ?? s.sheetSide }
                 : s,
             ),
           }
@@ -549,16 +563,24 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           gameSelections: [
             ...prev.gameSelections,
-            { id, teamId, gameId, playerIds },
+            { id, teamId, gameId, playerIds: ids, imported: locked, sheetSide: letters },
           ],
         }
       })
+      put(playerIds, imported, sheetSide)
 
       if (apiAvailable) {
         fetch(apiUrl('/game-selections/set'), {
           method: 'POST',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ id, teamId, gameId, playerIds }),
+          body: JSON.stringify({
+            id, teamId, gameId, playerIds, ...(imported ? { imported: true } : {}), ...(sheetSide ? { sheetSide } : {}),
+          }),
+        }).then(async (res) => {
+          // Imported since this screen loaded (#866): the sheet's stands.
+          if (res.status !== 409) return
+          const held = await res.json()
+          put(held.playerIds ?? [], true, held.sheetSide)
         }).catch(() => {})
       }
     },
@@ -566,21 +588,25 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const setGameScore = useCallback(
-    async (gameId: string, score: GameScore | null) => {
-      setState((prev) => ({
+    async (gameId: string, score: GameScore | null, imported = false) => {
+      const put = (value: GameScore | null, locked: boolean) => setState((prev) => ({
         ...prev,
-        games: prev.games.map((g) => (g.id === gameId ? withScore(g, score) : g)),
+        games: prev.games.map((g) => (g.id === gameId ? withScore(g, value, locked) : g)),
       }))
+      put(score, imported)
 
       if (apiAvailable) {
         fetch(apiUrl(`/games/${encodeURIComponent(gameId)}/score`), {
           method: 'POST',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(
-            score
-              ? { homeScore: score.home, awayScore: score.away, ...(score.forfeit ? { forfeit: score.forfeit } : {}) }
-              : { homeScore: null, awayScore: null },
-          ),
+          body: JSON.stringify({
+            homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(score?.forfeit ? { forfeit: score.forfeit } : {}),
+            ...(imported ? { imported: true } : {}),
+          }),
+        }).then(async (res) => {
+          // Imported since this screen loaded (#866): that result stands.
+          const held = res.status === 409 ? gameScore(await res.json()) : null
+          if (held) put(held, true)
         }).catch(() => {})
       }
     },
@@ -589,11 +615,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const fillGameScore = useCallback(
     async (gameId: string, score: GameScore, save: boolean) => {
-      const put = (value: GameScore, replace: boolean) => setState((prev) => ({
+      const put = (value: GameScore, replace: boolean, locked: boolean) => setState((prev) => ({
         ...prev,
-        games: prev.games.map((g) => (g.id === gameId && (replace || !gameScore(g)) ? withScore(g, value) : g)),
+        games: prev.games.map((g) => (g.id === gameId && (replace || !gameScore(g)) ? withScore(g, value, locked) : g)),
       }))
-      put(score, false)
+      put(score, false, true)
       if (!apiAvailable || !save) return
       try {
         const res = await fetch(apiUrl(`/games/${encodeURIComponent(gameId)}/score`), {
@@ -602,8 +628,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ homeScore: score.home, awayScore: score.away, onlyIfEmpty: true }),
         })
         // Somebody entered a result since this screen loaded: theirs stands.
-        const held = res.status === 409 ? gameScore(await res.json()) : null
-        if (held) put(held, true)
+        if (res.status !== 409) return
+        const body = await res.json()
+        const held = gameScore(body)
+        if (held) put(held, true, !!body.scoreImported)
       } catch {
         // As for a typed score: the next opening of the sheet tries again.
       }
@@ -612,13 +640,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const moveGame = useCallback(
-    async (gameId: string, slot: { date: string; time?: string }): Promise<string | null> => {
+    async (gameId: string, change: GameChange): Promise<string | null> => {
       if (!apiAvailable) return 'Connexion indisponible. Réessayez plus tard.'
       try {
         const res = await fetch(apiUrl(`/games/${encodeURIComponent(gameId)}`), {
           method: 'PATCH',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(slot),
+          body: JSON.stringify(change),
         })
         if (res.status === 403) return 'Vous ne pouvez pas modifier ce match.'
         if (!res.ok) return MOVE_FAILED
@@ -628,12 +656,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => {
         // The API marks the slot as set by hand, so no import overwrites it
         // (#294), and derives the journée's date from its matches (#271).
-        const games = prev.games.map((g) => (g.id === gameId ? { ...g, ...slot, source: 'manual' as const } : g))
+        const games = prev.games.map((g) => (g.id === gameId
+          ? {
+              ...withSides(g, change.homeTeamId ?? g.homeTeamId, change.awayTeamId ?? g.awayTeamId),
+              ...change,
+              ...(change.date ? { source: 'manual' as const } : {}),
+            }
+          : g))
         const matchDayId = games.find((g) => g.id === gameId)?.matchDayId
         return {
           ...prev,
           games,
-          matchDays: prev.matchDays.map((m) => (m.id === matchDayId
+          matchDays: prev.matchDays.map((m) => (change.date && m.id === matchDayId
             ? { ...m, date: deriveMatchDayDate(games.filter((g) => g.matchDayId === m.id), m.date) }
             : m)),
         }

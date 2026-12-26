@@ -15,6 +15,7 @@ import { PlayerPhaseHistory } from '@/components/PlayerPhaseHistory'
 import { SelectionSheet } from '@/components/SelectionSheet'
 import { AvailabilityButtons, AvailabilityChip, AvailabilityPills, LineupCheck, MyAvailabilityField } from '@/components/Availability'
 import { HomeIcon, AwayIcon, Pill, PhaseSwitchButton, AlertIcon, ChevronRightIcon } from '@/components/icons'
+import { isLineupLocked } from '@/lib/importedResults'
 import { useMatchDayEditing } from '@/lib/useMatchDayEditing'
 import { getTeamName } from '@/lib/teamName'
 import { getMatchVenue } from '@/lib/venue'
@@ -223,7 +224,7 @@ export function HomePage() {
                 const availableCount = teamRoster.filter((p) => statusOf(g.id, p.id) === 'available').length
                 const noResponseCount = teamRoster.filter((p) => statusOf(g.id, p.id) === undefined).length
                 const selectedIds = gameSelections.find((s) => s.gameId === g.id && s.teamId === myActiveTeam.id)?.playerIds ?? []
-                const canCompose = canEditGameSelection(myActiveTeam.id)
+                const canCompose = canEditGameSelection(myActiveTeam.id) && !isLineupLocked(gameSelections, g.id, myActiveTeam.id)
                 const short = availableCount < playersPerGame
                 // Brûlage, then the competition the team's division belongs
                 // to (#482): a renfort has to be admitted by both.

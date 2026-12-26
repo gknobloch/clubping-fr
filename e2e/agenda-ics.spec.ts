@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { loginAs } from './helpers'
+import { loginAs, shortDateLabel } from './helpers'
 
 // The .ics download (#426) — the one part of "add to my calendar" that unit
 // tests cannot reach: the browser has to actually be handed a file. A row of
@@ -30,14 +30,14 @@ test.describe('Player — add a match to their calendar', () => {
     expect(ics).toContain('END:VCALENDAR')
   })
 
-  test('the journées matrix offers one on every fixture', async ({ page }) => {
+  test('the journées matrix offers one on a match to come', async ({ page }) => {
     await page.getByRole('link', { name: 'Journées' }).click()
 
     // The matrix cell is a dead end otherwise: inert for a member, and for an
     // admin it opens the slot editor. The icon must not open that.
-    const icons = page.getByRole('button', { name: 'Partager le match' })
-    await expect(icons.first()).toBeVisible()
-    await icons.first().click()
+    // On g1-8, sixteen days out: a match already played has no agenda row.
+    await page.getByRole('button').filter({ hasText: shortDateLabel(16) })
+      .getByRole('button', { name: 'Partager le match' }).click()
 
     const [download] = await Promise.all([
       page.waitForEvent('download'),

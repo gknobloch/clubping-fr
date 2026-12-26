@@ -30,6 +30,7 @@ import {
   type MatrixRow,
 } from '@/components/MatchDayMatrix'
 import { useLayout } from '@/constants/layout'
+import { isLineupLocked } from '@shared/lib/importedResults'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@shared/lib/teamAuthority'
 import { declinedPickQuestion } from '@shared/lib/declinedPicks'
 import { sortByName } from '@shared/lib/sortByName'
@@ -464,7 +465,7 @@ export default function JourneesScreen() {
           // The line-up rule, not the availability one. `mayManageTeam` is what
           // the match screen asks before it lets anybody compose, and asking a
           // different question here would make the same action mean two things.
-          canCompose: !!user && mayManageTeam(user, team),
+          canCompose: !!user && mayManageTeam(user, team) && !pickLocked(player.id, visibleGroups[i]),
         })),
       }
     })
@@ -521,7 +522,10 @@ export default function JourneesScreen() {
     // actually play it, and `mayManageTeam` over them — the web's
     // `ourClubTeamsThisDay.some(canEditGameSelection)`.
     const composable = visibleGroups.map((group) =>
-      clubTeams.some((t) => !!teamGame(t, group.matchDays).game && !!user && mayManageTeam(user, t)),
+      clubTeams.some((t) => {
+        const { game } = teamGame(t, group.matchDays)
+        return !!game && !!user && mayManageTeam(user, t) && !isLineupLocked(gameSelections, game.id, t.id)
+      }),
     )
     // Nobody's team: the club's teams of this phase decide (#644).
     const federationId = federationOfTeam(clubTeams[0], divisions, competitions)
@@ -546,7 +550,7 @@ export default function JourneesScreen() {
           status: undefined,
           canEdit: false,
           selectedTeam: selectedTeamFor(player.id, i),
-          canCompose: composable[i] ?? false,
+          canCompose: (composable[i] ?? false) && !pickLocked(player.id, visibleGroups[i]),
         })),
       }
     })
@@ -557,6 +561,17 @@ export default function JourneesScreen() {
 
   const selectionOf = (teamId: string, gameId: string): string[] =>
     gameSelections.find((sel) => sel.teamId === teamId && sel.gameId === gameId)?.playerIds ?? []
+
+  /**
+   * Whether an imported line-up names this player that journée (#866): the
+   * sheet says where they played, so the picker has nothing left to change.
+   */
+  function pickLocked(playerId: string, group: MatchDayGroup | undefined): boolean {
+    return !!group && clubTeams.some((t) => {
+      const { game } = teamGame(t, group.matchDays)
+      return !!game && isLineupLocked(gameSelections, game.id, t.id) && selectionOf(t.id, game.id).includes(playerId)
+    })
+  }
 
   /**
    * Which of the club's teams fielded this player that journée, if any — the
@@ -588,7 +603,7 @@ export default function JourneesScreen() {
       .sort((a, b) => a.number - b.number)
       .flatMap((t) => {
         const { matchDay, game } = teamGame(t, group.matchDays)
-        if (!game || !matchDay) return []
+        if (!game || !matchDay || isLineupLocked(gameSelections, game.id, t.id)) return []
         // `t.id === current` keeps whatever this round already holds on the
         // list, for the brûlage and the competition alike: a line-up made
         // before an exclusion stays undoable rather than becoming a dead end.
@@ -661,7 +676,7 @@ export default function JourneesScreen() {
     const roundCtx = { divisions: divisions ?? [], competitions: competitions ?? [] }
     for (const t of clubTeams) {
       const { game } = teamGame(t, group.matchDays)
-      if (!game) continue
+      if (!game || isLineupLocked(gameSelections, game.id, t.id)) continue
       if (target && t.id !== target.id && mayPlayBothInRound(target, t, group.number, roundCtx)) continue
       const current = selectionOf(t.id, game.id)
       const next =

@@ -1,0 +1,12 @@
+-- #869 — which letters a line-up's match sheet uses.
+--
+-- The line-up's own order (player_ids) is already the sheet's. What it cannot
+-- say is the set of letters: at the FFTT they are drawn by lot, so a home team
+-- may well be W X Y Z.
+--
+--   'home'  A, B, C(, D)
+--   'away'  W, X, Y, Z at the FFTT; U, V, W(, X) at the AGR
+--   NULL    nobody said: the side the team plays on
+--
+-- Additive, one deploy: nothing that runs today names the column.
+ALTER TABLE game_selections ADD COLUMN sheet_side TEXT;

@@ -181,13 +181,34 @@ export function otherSideScore(value: number | null, total: number | null): numb
   return value !== null && total !== null && value <= total ? total - value : null
 }
 
-/** `game` with `score` as its result — or with none, for `null`. */
-export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'forfeit'>>(game: G, score: GameScore | null): G {
+/** `game` with `score` as its result — or with none, for `null`; `imported` when it is the federation's (#866). */
+export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'forfeit' | 'scoreImported'>>(
+  game: G, score: GameScore | null, imported = false,
+): G {
   const next = { ...game }
   delete next.homeScore
   delete next.awayScore
   delete next.forfeit
+  delete next.scoreImported
   return score
-    ? { ...next, homeScore: score.home, awayScore: score.away, ...(score.forfeit ? { forfeit: score.forfeit } : {}) }
+    ? {
+        ...next, homeScore: score.home, awayScore: score.away,
+        ...(score.forfeit ? { forfeit: score.forfeit } : {}), ...(imported ? { scoreImported: true } : {}),
+      }
     : next
+}
+
+/**
+ * A fixture with its two sides swapped, or re-pointed at another team: the
+ * result follows its teams (#793), forfeit included, as the API writes them.
+ */
+export function withSides<G extends Pick<Game, 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'forfeit' | 'scoreImported'>>(
+  game: G,
+  homeTeamId: string,
+  awayTeamId: string,
+): G {
+  const swapped = game.homeTeamId === awayTeamId && game.awayTeamId === homeTeamId
+  const score = gameScore(game)
+  const moved = { ...game, homeTeamId, awayTeamId }
+  return swapped && score ? withScore(moved, flipScore(score), !!game.scoreImported) : moved
 }

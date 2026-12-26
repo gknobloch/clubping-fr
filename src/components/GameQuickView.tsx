@@ -11,13 +11,13 @@ import { Pill } from '@/components/icons'
 import { ModalShell } from '@/components/ModalShell'
 import { ShareGameButton } from '@/components/ShareGameButton'
 import { GameResult } from '@/components/GameResult'
-import { PlayedLineup } from '@/components/PlayedLineup'
 import { MatchDate } from '@/components/MatchDate'
 import { getTeamName } from '@/lib/teamName'
 import { getMatchVenue } from '@/lib/venue'
 import { MatchVenueLink } from '@/components/MatchVenueLink'
 import { gameDate, gameSchedule, isProvisionalSlot, isSlotConfirmed, playersCommittedElsewhere } from '@/lib/matchdays'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
+import { sortByName } from '@/lib/sortByName'
 import { todayIso } from '@/lib/weeks'
 
 // Read-only quick view of a single game from one team's perspective — match
@@ -29,7 +29,6 @@ export function GameQuickView({
   onClose,
   fromMatrix = false,
   onEdit,
-  editNote,
 }: {
   gameId: string
   teamId: string
@@ -38,8 +37,6 @@ export function GameQuickView({
   fromMatrix?: boolean
   /** « Modifier le match » (date, heure, adversaire) — passed only to whoever may. */
   onEdit?: () => void
-  /** Why there is no « Modifier le match », when the viewer might expect one. */
-  editNote?: string
 }) {
   const { user } = useAuth()
   const {
@@ -100,10 +97,7 @@ export function GameQuickView({
   )
 
   const rosterIds = new Set(roster.map((p) => p.id))
-  const borrowed = selection
-    .filter((pid) => !rosterIds.has(pid))
-    .map((pid) => players.find((p) => p.id === pid))
-    .filter(Boolean) as typeof players
+  const borrowed = sortByName(players.filter((p) => selection.includes(p.id) && !rosterIds.has(p.id)))
   const availOf = (pid: string) =>
     gameAvailabilities.find((a) => a.playerId === pid && a.gameId === game.id)?.status
 
@@ -207,11 +201,6 @@ export function GameQuickView({
             </li>
           ))}
         </ul>
-
-        {/* Who played, from the FFTT's sheet (#807), against the line-up above. */}
-        <PlayedLineup key={game.id} game={game} team={team} date={date} />
-
-        {editNote && !onEdit && <p className="mt-5 text-xs text-slate-500">{editNote}</p>}
 
         {/* Two columns: the way out and the way on are peers, and stacked they
             pushed the roster off a phone screen. From the matrix the way on is

@@ -14,7 +14,7 @@ export interface MatchSheetPlayer {
 }
 
 /**
- * Read-only aid for filling the official FFTT match sheet at the table (#383),
+ * The aid for filling the official match sheet at the table (#383),
  * mirroring the native app's MatchSheet: club identity, then the line-up with
  * each player's position letter, licence and phase points.
  *
@@ -25,30 +25,38 @@ export interface MatchSheetPlayer {
  * (#650): the sheet opens with them there and refuses a move that would put
  * anyone else there, saying why.
  *
- * Nothing here is written. The order is a convenience for copying onto paper,
- * which is why it resets on close and why the sheet says so.
+ * The order and the letters are the line-up's (#869): `onChange` saves each
+ * change, and is only given to whoever runs the team — anyone else reads. An
+ * imported line-up (`locked`) has the official sheet's, which nobody edits.
  */
 export function MatchSheetView({
   matchup,
   clubName,
   affiliationNumber,
   players,
-  /** Home side defaults to A..; the visiting side to ..Z. */
-  isHome = true,
+  side,
+  locked = false,
+  onChange,
   federationId,
   onClose,
 }: {
   matchup: string
   clubName: string
   affiliationNumber?: string
+  /** In the sheet's order. */
   players: MatchSheetPlayer[]
-  isHome?: boolean
+  /** Whose letters: A.. at home, ..Z away. */
+  side: SheetSide
+  /** The official sheet's order and letters, imported. */
+  locked?: boolean
+  onChange?: (playerIds: string[], side: SheetSide) => void
   /** Whose ranking the values are: « 1731 pts », or « 45 » at the AGR (#646, #735). */
   federationId?: string
   onClose: () => void
 }) {
-  const [side, setSide] = useState<SheetSide>(isHome ? 'home' : 'away')
-  const [order, setOrder] = useState(() => placeBestRanked(players, federationId, isHome ? 'home' : 'away'))
+  const editable = !locked && !!onChange
+  // The official sheet is shown as it is, the reserved line included.
+  const order = locked ? players : placeBestRanked(players, federationId, side)
   const [refusal, setRefusal] = useState<string | null>(null)
 
   const n = order.length
@@ -61,8 +69,7 @@ export function MatchSheetView({
   // The other side has its own reserved line: switching re-places the best
   // ranked there rather than refusing the order the sheet itself set up.
   const changeSide = (next: SheetSide) => {
-    setSide(next)
-    setOrder((prev) => placeBestRanked(prev, federationId, next))
+    onChange?.(placeBestRanked(order, federationId, next).map((p) => p.id), next)
     setRefusal(null)
   }
 
@@ -76,12 +83,12 @@ export function MatchSheetView({
     next.splice(to, 0, row)
     const why = sheetOrderRefusal(next, federationId, side)
     setRefusal(why)
-    if (!why) setOrder(next)
+    if (!why) onChange?.(next.map((p) => p.id), side)
   }
 
   const toggleClass = (active: boolean) =>
     `min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold md:min-h-0 md:py-1 ${
-      active ? 'bg-accent-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+      active ? 'bg-accent-600 text-white' : `bg-slate-100 text-slate-600 ${editable ? 'hover:bg-slate-200' : 'opacity-50'}`
     }`
 
   return (
@@ -115,10 +122,10 @@ export function MatchSheetView({
             </p>
             {n > 0 && (
               <div className="flex w-40 gap-1" role="group" aria-label="Jeu de lettres">
-                <button type="button" onClick={() => changeSide('home')} className={toggleClass(side === 'home')}>
+                <button type="button" disabled={!editable} aria-pressed={side === 'home'} onClick={() => changeSide('home')} className={toggleClass(side === 'home')}>
                   {homeSet.join('')}
                 </button>
-                <button type="button" onClick={() => changeSide('away')} className={toggleClass(side === 'away')}>
+                <button type="button" disabled={!editable} aria-pressed={side === 'away'} onClick={() => changeSide('away')} className={toggleClass(side === 'away')}>
                   {awaySet.join('')}
                 </button>
               </div>
@@ -154,7 +161,7 @@ export function MatchSheetView({
                       <span className="block font-mono">{player.license || '—'}</span>
                       <span className="block">{formatRankingShort(player.points, federationId)}</span>
                     </span>
-                    <span className="flex shrink-0 flex-col">
+                    {editable && <span className="flex shrink-0 flex-col">
                       <button
                         type="button"
                         onClick={() => move(i, i - 1)}
@@ -173,15 +180,12 @@ export function MatchSheetView({
                       >
                         ▼
                       </button>
-                    </span>
+                    </span>}
                   </li>
                 ))}
               </ul>
               {refusal && <p role="alert" className="mt-3 text-sm text-red-600">{refusal}</p>}
-              {note && <p className="mt-3 text-xs text-slate-600">{note}</p>}
-              <p className="mt-3 text-xs text-slate-500">
-                L'ordre est indicatif et n'est pas enregistré.
-              </p>
+              {note && !locked && <p className="mt-3 text-xs text-slate-600">{note}</p>}
             </>
           )}
         </div>

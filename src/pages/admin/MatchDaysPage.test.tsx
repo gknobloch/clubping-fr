@@ -410,12 +410,45 @@ describe('MatchDaysPage — the match window from a header (#793)', () => {
     expect(screen.getByRole('heading', { name: 'Modifier le match' })).toBeInTheDocument()
   })
 
-  it('opens it on an away match too, without editing, and says why', () => {
+  it('opens it on an away match too, whose slot opens once it is swapped', () => {
     renderWith()
     fireEvent.click(header(6, 'Moussey 1'))
     const dialog = screen.getByRole('dialog', { name: 'Détails du match' })
     expect(within(dialog).getByRole('heading', { name: /Moussey 1/ })).toBeInTheDocument()
-    expect(within(dialog).queryByRole('button', { name: 'Modifier le match' })).toBeNull()
-    expect(within(dialog).getByText(/fixées par le club recevant/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Modifier le match' }))
+    for (const field of ['Date', 'Heure', 'Adversaire']) expect(screen.getByLabelText(field)).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Domicile' }))
+    expect(screen.getByLabelText('Date')).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    fireEvent.click(header(6, 'Moussey 1'))
+    expect(within(screen.getByRole('dialog', { name: 'Détails du match' })).getByRole('heading', { name: /– Moussey 1/ })).toBeInTheDocument()
+  })
+})
+
+// #866 — a line-up imported from its match sheet is no longer changed by hand,
+// from the matrix either.
+describe('MatchDaysPage — an imported line-up (#866)', () => {
+  const buttonsPerRow = (imported: boolean) => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/journees']}>
+        <DataProvider initialData={{
+          ...baseData(),
+          gameSelections: mockGameSelections.map((s) =>
+            s.gameId === 'g1-8' && s.teamId === 'team-1' ? { ...s, imported } : s),
+        }}>
+          <MatchDaysPage />
+        </DataProvider>
+      </MemoryRouter>,
+    )
+    const counts = screen.getAllByRole('row').map((row) => within(row).queryAllByRole('button').length)
+    unmount()
+    return counts
+  }
+
+  it('takes the team picker away from the four players it names, and from nobody else', () => {
+    const typed = buttonsPerRow(false)
+    const locked = buttonsPerRow(true)
+    const lost = typed.map((n, i) => n - locked[i]).filter((n) => n !== 0)
+    expect(lost).toEqual([1, 1, 1, 1])
   })
 })

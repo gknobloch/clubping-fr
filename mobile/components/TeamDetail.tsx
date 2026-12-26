@@ -18,12 +18,11 @@ import {
   PLAYER_SEARCH_THRESHOLD,
   filterPlayersBySearch,
 } from '@shared/lib/playerSearch'
-import { selectablePlayers } from '@shared/lib/playerVisibility'
 import { colors } from '@/constants/colors'
 import { LicenceTag } from '@/components/LicenceTag'
 import { unlicensedIds } from '@shared/lib/seasonLicences'
-import { categoryFromIndex, seasonCategoryIndex } from '@shared/lib/seasonCategories'
-import { teamEligibility } from '@shared/lib/competitionEligibility'
+import { withSeasonCategory } from '@shared/lib/seasonCategories'
+import { rosterCandidates } from '@shared/lib/rosterCandidates'
 import { Screen, contentWidth } from '@/components/Screen'
 import { ClubLogo } from '@/components/ClubLogo'
 import { TeamColorBadge } from '@/components/TeamColorBadge'
@@ -34,6 +33,13 @@ import { MODAL_ORIENTATIONS } from '@/components/Sheet'
 import type { Player } from '@shared/types'
 import { fonts } from '@/constants/typography'
 import { activeSeasonId } from '@shared/lib/season'
+import { PagerPosition, usePagerSwipe } from '@/components/Pager'
+import { PhaseAvailabilitySheet } from '@/components/PhaseAvailabilitySheet'
+import { useLayout } from '@/constants/layout'
+import { teamNeighbours } from '@shared/lib/teamNeighbours'
+import { pointsFor } from '@shared/lib/phasePoints'
+import { formatRankingShort } from '@shared/lib/ranking'
+import { federationOfPhase } from '@shared/lib/federations'
 
 function openUrl(url: string) {
   Linking.openURL(url).catch(() => {
@@ -63,8 +69,8 @@ export function TeamDetail({
 }) {
   const id = teamId
   const {
-    teams, players, clubs, seasons, phases, divisions, groups, matchDays, games, playerSeasonLicences, playerSeasonCategories,
-    competitions, competitionGroups, memberGroups, updateTeam,
+    teams, players, clubs, seasons, phases, divisions, groups, matchDays, games, gameSelections, playerSeasonLicences, playerSeasonCategories,
+    competitions, competitionGroups, memberGroups, playerPhasePoints = [], updateTeam,
   } = useAppData()
   const { user } = useAuth()
   const navigation = useNavigation()
@@ -76,6 +82,8 @@ export function TeamDetail({
   const [whatsappDraft, setWhatsappDraft] = useState('')
   const [rosterQuery, setRosterQuery] = useState('')
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null)
+  const [showPlanning, setShowPlanning] = useState(false)
+  const { isTwoPane } = useLayout()
 
   const team = teams.find((t) => t.id === id)
   const club = clubs.find((c) => c.id === team?.clubId)
@@ -105,48 +113,55 @@ export function TeamDetail({
     [team, players],
   )
 
-  // Whether this team (by club+number) has any games across phases — drives the
-  // single "Tous les matchs de cette équipe" link.
-  const hasGames = useMemo(
-    () => (team ? teamPhaseEntries(team, teams, phases, matchDays, games, { divisions }).length > 0 : false),
+  // The matches this team (club + number) has, across phases: they decide
+  // which doors « Calendrier » offers. The planning is this phase's alone.
+  const entries = useMemo(
+    () => (team ? teamPhaseEntries(team, teams, phases, matchDays, games, { divisions }) : []),
     [team, teams, phases, matchDays, games, divisions],
   )
+  const hasGames = entries.length > 0
+  const hasPhaseGames = entries.some((e) => e.teamId === team?.id && e.games.length > 0)
 
-  // Players available to join this team: active, same club, not on another team
-  // in the same phase, and admitted by the competition its division belongs to
-  // (#482, #498). An archived player already on the roster stays listed,
-  // otherwise the captain could not take them off it (#454) — and so does one
-  // the competition no longer admits, for the same reason: the roster is where
-  // the restriction belongs, but it never empties a squad already picked.
-  const eligiblePlayers = useMemo(() => {
-    if (!team) return []
-    const takenElsewhere = new Set(
-      teams
-        .filter((t) => t.phaseId === team.phaseId && t.id !== team.id)
-        .flatMap((t) => t.playerIds),
+  // The points of the phase this team plays in (#646) — a classement at the
+  // AGR. Nothing rather than a dash for whoever has none recorded.
+  const phase = phases.find((p) => p.id === team?.phaseId)
+  const rankingOf = (playerId: string) => {
+    const value = pointsFor(playerPhasePoints, team?.phaseId, playerId)
+    return value?.trim() ? formatRankingShort(value, phase ? federationOfPhase(phase) : undefined) : null
+  }
+
+  // --- L'équipe d'à côté (#868) --------------------------------------------
+  // The match screen's step (#552), along the club's teams of this phase: in
+  // place, so back still returns to the list. Not in a pane, whose list is
+  // right beside it.
+  const neighbours = useMemo(
+    () => (embedded ? null : teamNeighbours(id, { teams, divisions, competitions })),
+    [embedded, id, teams, divisions, competitions],
+  )
+  const swipe = usePagerSwipe((direction) => {
+    const next = direction === 1 ? neighbours?.nextId : neighbours?.previousId
+    if (next) router.setParams({ id: next })
+  })
+  // As on the match screen: a swipe to the right is « previous team » here,
+  // not the stack's own swipe-back.
+  const hasPager = neighbours !== null
+  useEffect(() => {
+    if (embedded) return
+    navigation.setOptions({ gestureEnabled: !hasPager, fullScreenGestureEnabled: !hasPager })
+  }, [navigation, embedded, hasPager])
+
+  // Who may join this team, the squad included so a captain can take somebody
+  // off it, and why the others are not listed (`rosterCandidates`). The season
+  // being played decides the category: it is a fact about a season (#482).
+  const { eligiblePlayers, leftOut } = useMemo(() => {
+    if (!team) return { eligiblePlayers: [], leftOut: null }
+    const candidates = rosterCandidates(
+      team,
+      withSeasonCategory(players, playerSeasonCategories, activeSeasonId(seasons)),
+      { teams, gameSelections, divisions, competitions, competitionGroups, memberGroups },
     )
-    const eligibility = teamEligibility([team], {
-      divisions,
-      competitions,
-      competitionGroups,
-      memberGroups,
-    })
-    // The season being played decides: a category is a fact about a season.
-    const seasonId = activeSeasonId(seasons)
-    const categoryIndex = seasonCategoryIndex(playerSeasonCategories)
-    return sortByName(
-      selectablePlayers(
-        players.filter(
-          (p) => p.clubId === team.clubId && !takenElsewhere.has(p.id)
-            && eligibility.mayField(team.id, {
-              id: p.id,
-              category: categoryFromIndex(categoryIndex, seasonId, p.id),
-            }),
-        ),
-        team.playerIds,
-      ),
-    )
-  }, [team, teams, players, divisions, competitions, competitionGroups, memberGroups,
+    return { eligiblePlayers: sortByName(candidates.offered), leftOut: candidates.leftOut }
+  }, [team, teams, players, gameSelections, divisions, competitions, competitionGroups, memberGroups,
       seasons, playerSeasonCategories])
 
   // Past a dozen licenciés this is the whole club to scroll through (#454).
@@ -229,7 +244,9 @@ export function TeamDetail({
 
   return (
     <Screen pane={embedded}>
-      <ScrollView contentContainerStyle={[styles.scroll, contentWidth()]}>
+      <View style={styles.pan} {...(embedded ? {} : swipe)}>
+      {/* Keyed on the team: a swipe lands at the top of the next one. */}
+      <ScrollView key={team.id} contentContainerStyle={[styles.scroll, contentWidth()]}>
 
         {/* Identity header — mirrors the player header: a round team-colour
             badge (the team number) on the left, where a player's avatar sits.
@@ -267,6 +284,8 @@ export function TeamDetail({
           )}
         </View>
 
+        {neighbours && <PagerPosition testID="team-dots" index={neighbours.index} total={neighbours.total} />}
+
         {/* Roster */}
         <View style={styles.sectionList}>
           <Text style={styles.sectionListTitle}>Joueurs ({members.length})</Text>
@@ -278,8 +297,9 @@ export function TeamDetail({
               onPress={() => setSelectedPlayer(p)}
             >
               <Text style={styles.playerName} numberOfLines={1}>{p.firstName} {p.lastName}</Text>
-              {unlicensed.has(p.id) && <LicenceTag />}
               {p.id === team.captainId && <Text style={styles.badge}>Cap.</Text>}
+              {unlicensed.has(p.id) && <LicenceTag />}
+              <Text style={styles.points}>{rankingOf(p.id)}</Text>
             </TouchableOpacity>
           ))}
           {members.length === 0 && (
@@ -294,14 +314,43 @@ export function TeamDetail({
           )}
         </View>
 
-        {/* Schedule */}
-        {(team.defaultDay || team.defaultTime) && (
+        {/* Schedule: when they play, then the phase as a planning and as a
+            list of matches (#868), which was at the very foot, under the
+            poule. A tablet has one screen for the two — the planning in
+            the pane beside the rail of matches — hence one button. */}
+        {((team.defaultDay && team.defaultTime) || hasGames) && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Calendrier</Text>
             {team.defaultDay && team.defaultTime && (
               <View style={styles.scheduleRow}>
                 <Ionicons name="time-outline" size={15} color={colors.textSecondary} />
                 <Text style={styles.infoText}>{team.defaultDay} {team.defaultTime}</Text>
+              </View>
+            )}
+            {hasGames && (
+              <View style={styles.doors}>
+                {!isTwoPane && hasPhaseGames && (
+                  <TouchableOpacity
+                    testID="team-planning"
+                    style={styles.door}
+                    onPress={() => setShowPlanning(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Planning de la phase"
+                  >
+                    <Ionicons name="grid-outline" size={16} color={colors.textSecondary} />
+                    <Text style={styles.doorText}>Planning</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  testID="team-games"
+                  style={styles.door}
+                  onPress={() => router.push({ pathname: '/team/phase-games', params: { teamId: team.id } })}
+                  accessibilityRole="button"
+                  accessibilityLabel={isTwoPane ? 'Planning & Matchs' : 'Tous les matchs de cette équipe'}
+                >
+                  <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
+                  <Text style={styles.doorText}>{isTwoPane ? 'Planning & Matchs' : 'Matchs'}</Text>
+                </TouchableOpacity>
               </View>
             )}
           </View>
@@ -327,26 +376,10 @@ export function TeamDetail({
         {/* Every rencontre of the poule, and who played (#865). */}
         {group ? <PoolRounds key={`rounds-${group.id}`} groupId={group.id} clubId={team.clubId} /> : null}
 
-        {/* All matches for this team (phase switcher lives on the target screen) */}
-        {hasGames && (
-          <TouchableOpacity
-            style={styles.gamesBtn}
-            onPress={() =>
-              router.push({
-                pathname: '/team/phase-games',
-                params: { teamId: team.id },
-              })
-            }
-          >
-            <View style={styles.gamesBtnLeft}>
-              <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
-              <Text style={styles.gamesBtnText}>Tous les matchs de cette équipe</Text>
-            </View>
-            <Text style={styles.gamesBtnChevron}>›</Text>
-          </TouchableOpacity>
-        )}
-
       </ScrollView>
+      </View>
+
+      {showPlanning && <PhaseAvailabilitySheet team={team} onClose={() => setShowPlanning(false)} />}
 
       {/* Player quick view */}
       {selectedPlayer && (
@@ -413,6 +446,9 @@ export function TeamDetail({
                   )}
                 </View>
               }
+              ListFooterComponent={leftOut
+                ? <Text testID="roster-left-out" style={styles.fieldHint}>{leftOut}</Text>
+                : null}
               ListEmptyComponent={
                 rosterQuery.trim() !== '' ? (
                   <Text style={styles.pickerEmpty}>
@@ -432,6 +468,7 @@ export function TeamDetail({
                     <Text style={[styles.playerName, selected && styles.pickerNameSelected]}>
                       {p.firstName} {p.lastName}
                     </Text>
+                    <Text style={styles.points}>{rankingOf(p.id)}</Text>
                     {selected ? (
                       <TouchableOpacity
                         onPress={() => toggleDraftCaptain(p.id)}
@@ -541,7 +578,7 @@ const styles = StyleSheet.create({
   playerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 8,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderTopWidth: 1,
@@ -611,22 +648,19 @@ const styles = StyleSheet.create({
   },
   addBtnText: { fontSize: 14, color: colors.accent, fontFamily: fonts.medium },
 
-  // Phase / games buttons
-  gamesBtn: {
-    marginHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+  // Holds the swipe for the whole screen, scroller included.
+  pan: { flex: 1 },
+  points: {
+    marginLeft: 'auto', fontSize: 13, color: colors.textSecondary, fontVariant: ['tabular-nums'],
   },
-  gamesBtnLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  gamesBtnText: { fontSize: 15, fontFamily: fonts.semiBold, color: colors.textPrimary },
-  gamesBtnChevron: { fontSize: 22, color: colors.textSecondary },
+
+  // « Planning » and « Matchs », side by side
+  doors: { flexDirection: 'row', gap: 8 },
+  door: {
+    flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    borderWidth: 1, borderColor: colors.border, borderRadius: 10,
+  },
+  doorText: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
 
   // Modal shared (roster picker)
   modalContainer: { flex: 1, backgroundColor: colors.bg },
@@ -682,7 +716,6 @@ const styles = StyleSheet.create({
   pickerCheck: { width: 20, fontSize: 14, color: colors.accent, fontFamily: fonts.bold },
   pickerNameSelected: { fontFamily: fonts.semiBold },
   captainBtn: {
-    marginLeft: 'auto',
     width: 24,
     height: 24,
     alignItems: 'center',

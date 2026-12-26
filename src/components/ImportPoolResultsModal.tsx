@@ -5,11 +5,11 @@ import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import {
   RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, mayImportPoolResults, missingGameLines, poolResultLines,
-  resultsSourceSubject, type MissingGameLine, type PoolResultLine, type ResultsSource,
+  resultsSourceSubject, resultsToConfirm, type MissingGameLine, type PoolResultLine, type ResultsSource,
 } from '@/lib/poolResults'
 import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
-import { sheetLineupsToWrite, type SheetLineupLine } from '@/lib/ffttGameSheet'
+import { isWholeSheet, sheetLineupsToConfirm, sheetLineupsToWrite, type SheetLineupLine } from '@/lib/ffttGameSheet'
 import { mayManageTeam } from '@/lib/teamAuthority'
 import type { Game } from '@/types'
 
@@ -55,6 +55,9 @@ type State =
  * results' rule again: an empty line-up is filled, a different one listed and
  * replaced only when asked, and a name no member of the club answers to is
  * said.
+ *
+ * What is imported is locked (#866) — what the source merely confirms too,
+ * which is why results and line-ups already right are written again.
  */
 export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   /** Who publishes these poules' results — one source for all of them. */
@@ -130,6 +133,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
       same: all.filter((l) => l.status === 'same'),
       unmatched: all.filter((l) => l.status === 'unmatched'),
       toWrite: sheetLineupsToWrite(all, replaceLineups),
+      toConfirm: sheetLineupsToConfirm(all),
     }
   }, [state, replaceLineups])
   const of = useMemo(() => {
@@ -139,6 +143,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
       differs: lines.filter((l) => l.status === 'differs'),
       same: lines.filter((l) => l.status === 'same'),
       misfit: lines.filter((l) => l.status === 'misfit'),
+      toConfirm: resultsToConfirm(lines),
     }
   }, [state])
   const toWrite = [...of.new, ...(replace ? of.differs : [])]
@@ -147,9 +152,11 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
     const results = toImport === 1 ? '1 résultat' : `${toImport} résultats`
     const n = lineups.toWrite.length
     const compositions = n === 1 ? '1 composition' : `${n} compositions`
+    if (toImport + n === 0) return 'Confirmer les données déjà conformes'
     return n === 0 ? `Importer ${results}` : toImport === 0 ? `Importer ${compositions}` : `Importer ${results} et ${compositions}`
   })()
-  const toApply = toImport + lineups.toWrite.length
+  const toConfirm = of.toConfirm.length + lineups.toConfirm.length
+  const toApply = toImport + lineups.toWrite.length + toConfirm
 
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
@@ -182,8 +189,10 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
 
   const apply = async () => {
     if (state.phase !== 'review') return
-    for (const line of toWrite) setGameScore(line.game.id, line.score)
-    for (const line of lineups.toWrite) setGameSelection(line.gameId, line.teamId, line.playedIds)
+    for (const line of [...toWrite, ...of.toConfirm]) setGameScore(line.game.id, line.score, true)
+    for (const line of [...lineups.toWrite, ...lineups.toConfirm]) {
+      setGameSelection(line.gameId, line.teamId, line.playedIds, isWholeSheet(line), line.letters)
+    }
     const written = toWrite.length
     const lineupsWritten = lineups.toWrite.length
     if (missing.length === 0) return setState({ phase: 'done', written, created: 0, lineups: lineupsWritten })
@@ -346,6 +355,12 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                   {lineups.same.length === 1
                     ? '1 composition déjà conforme à la feuille.'
                     : `${lineups.same.length} compositions déjà conformes aux feuilles.`}
+                </p>
+              )}
+
+              {toApply > 0 && (
+                <p className="text-slate-500">
+                  Une fois importés ou confirmés par {who}, un résultat et une composition ne se modifient plus à la main.
                 </p>
               )}
 

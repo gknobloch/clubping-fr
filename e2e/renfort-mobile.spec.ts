@@ -84,7 +84,16 @@ test.describe('Composition depuis un téléphone (#380, #382)', () => {
     // Exact: the club name is also a substring of the matchup line above.
     await expect(sheet.getByText('PPA Rixheim', { exact: true })).toBeVisible()
     await expect(sheet.getByText(/Joueurs \(\d+\)/)).toBeVisible()
-    await expect(sheet.getByText(/n'est pas enregistré/)).toBeVisible()
+
+    // The order is kept (#869): moved, closed, opened again.
+    const first = sheet.getByRole('listitem').first()
+    const before = await first.innerText()
+    await sheet.getByRole('button', { name: /^Descendre/ }).first().click()
+    const after = await first.innerText()
+    expect(after).not.toBe(before)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Feuille de match' }).click()
+    expect(await first.innerText()).toBe(after)
   })
 
   test('la feuille est ancrée en bas et tient à l’écran', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { formatRankingShort } from '@shared/lib/ranking'
 import {
   placeBestRanked, reservedLine, reservedLineNote, sheetLetters, sheetOrderRefusal, type SheetSide,
@@ -13,6 +13,7 @@ import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 
 export interface MatchSheetPlayer {
+  id: string
   firstName: string
   lastName: string
   license?: string
@@ -22,9 +23,12 @@ export interface MatchSheetPlayer {
 // Fixed row pitch — the drag maths convert finger travel into slot moves.
 const ROW_H = 60
 
-// Read-only "feuille de match" — club identity + the selected line-up with
-// licences and phase points, to help fill the official sheet on site.
-// Players can be reordered by dragging the handle (local only, not persisted).
+// The "feuille de match" — club identity + the selected line-up with licences
+// and phase points, to help fill the official sheet on site. The order and
+// the letters are the line-up's (#869): `onChange` saves each drag and each
+// change of letters, and is only given to whoever runs the team — anyone else
+// reads. An imported line-up (`locked`) has the official sheet's, which nobody
+// edits.
 // Letters and placement are the federation's (`@shared/lib/matchSheet`, #650):
 // at the AGR, four a side, the best ranked holds A or V, and a drag that
 // would put anyone else there springs back, saying why.
@@ -33,28 +37,35 @@ export function MatchSheet({
   clubName,
   affiliationNumber,
   players,
-  isHome = true,
+  side,
+  locked = false,
+  onChange,
   federationId,
   onClose,
 }: {
   matchup: string
   clubName: string
   affiliationNumber: string
+  /** In the sheet's order. */
   players: MatchSheetPlayer[]
-  /** Which side's letters the sheet opens on. */
-  isHome?: boolean
+  /** Whose letters: A… at home, …Z away. */
+  side: SheetSide
+  /** The official sheet's order and letters, imported. */
+  locked?: boolean
+  onChange?: (playerIds: string[], side: SheetSide) => void
   /** Whose ranking the values are: « 1731 pts », or « 45 » at the AGR (#646, #735). */
   federationId?: string
   onClose: () => void
 }) {
-  const byKey = useMemo(() => new Map(players.map((p, i) => [String(i), p])), [players])
-  const keyed = useMemo(() => players.map((p, i) => ({ key: String(i), points: p.points })), [players])
-  const placed = (keys: string[], side: SheetSide) =>
-    placeBestRanked(keys.map((k) => keyed[Number(k)]), federationId, side).map((p) => p.key)
-  const refusalOf = (keys: string[], side: SheetSide) =>
-    sheetOrderRefusal(keys.map((k) => keyed[Number(k)]), federationId, side)
-  const [side, setSide] = useState<SheetSide>(isHome ? 'home' : 'away')
-  const [order, setOrder] = useState<string[]>(() => placed(players.map((_, i) => String(i)), isHome ? 'home' : 'away'))
+  const editable = !locked && !!onChange
+  const byKey = new Map(players.map((p) => [p.id, p]))
+  const inOrder = (keys: string[]) => keys.flatMap((k) => byKey.get(k) ?? [])
+  const placed = (keys: string[], at: SheetSide) => placeBestRanked(inOrder(keys), federationId, at).map((p) => p.id)
+  const ids = players.map((p) => p.id)
+  // While a row is being dragged, the order under the finger; otherwise the
+  // line-up's own — the official sheet's as it is, its reserved line included.
+  const [dragOrder, setDragOrder] = useState<string[] | null>(null)
+  const order = dragOrder ?? (locked ? ids : placed(ids, side))
   const [dragKey, setDragKey] = useState<string | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
 
@@ -66,17 +77,25 @@ export function MatchSheet({
   const activeSet = side === 'home' ? homeSet : awaySet
   const reserved = reservedLine(federationId, n, side)
   const note = reservedLineNote(federationId, n)
-  const sideRef = useRef(side)
-  sideRef.current = side
   const changeSide = (next: SheetSide) => {
-    setSide(next)
-    setOrder((prev) => placed(prev, next))
+    if (next !== side) onChange?.(placed(order, next), next)
     setRefusal(null)
+  }
+  // A drop the federation refuses goes back where it started.
+  const drop = () => {
+    const why = sheetOrderRefusal(inOrder(orderRef.current), federationId, side)
+    setRefusal(why)
+    if (!why && orderRef.current.join() !== baseOrderRef.current.join()) onChange?.(orderRef.current, side)
+    setDragOrder(null)
+    setDragKey(null)
   }
 
   const orderRef = useRef(order)
   orderRef.current = order
   const baseOrderRef = useRef<string[]>([])
+  // The responders outlive a render, so they reach the latest `drop` through a ref.
+  const dropRef = useRef(drop)
+  dropRef.current = drop
   const pansRef = useRef<Record<string, PanResponderInstance>>({})
 
   function getPan(key: string): PanResponderInstance {
@@ -94,17 +113,12 @@ export function MatchSheet({
           const to = Math.max(0, Math.min(base.length - 1, from + Math.round(g.dy / ROW_H)))
           const next = base.filter((k) => k !== key)
           next.splice(to, 0, key)
-          setOrder(next)
+          orderRef.current = next
+          setDragOrder(next)
         },
-        // A drop the federation refuses goes back where it started.
-        onPanResponderRelease: () => {
-          const why = refusalOf(orderRef.current, sideRef.current)
-          setRefusal(why)
-          if (why) setOrder(baseOrderRef.current)
-          setDragKey(null)
-        },
+        onPanResponderRelease: () => dropRef.current(),
         onPanResponderTerminate: () => {
-          setOrder(baseOrderRef.current)
+          setDragOrder(null)
           setDragKey(null)
         },
       })
@@ -137,14 +151,22 @@ export function MatchSheet({
           {n > 0 && (
             <View style={s.toggle}>
               <TouchableOpacity
-                style={[s.toggleBtn, side === 'home' && s.toggleBtnActive]}
+                style={[s.toggleBtn, side === 'home' ? s.toggleBtnActive : !editable && s.toggleBtnOff]}
                 onPress={() => changeSide('home')}
+                disabled={!editable}
+                accessibilityRole="button"
+                accessibilityState={{ selected: side === 'home', disabled: !editable }}
+                testID="sheet-letters-home"
               >
                 <Text style={[s.toggleTxt, side === 'home' && s.toggleTxtActive]}>{homeSet.join('')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[s.toggleBtn, side === 'away' && s.toggleBtnActive]}
+                style={[s.toggleBtn, side === 'away' ? s.toggleBtnActive : !editable && s.toggleBtnOff]}
                 onPress={() => changeSide('away')}
+                disabled={!editable}
+                accessibilityRole="button"
+                accessibilityState={{ selected: side === 'away', disabled: !editable }}
+                testID="sheet-letters-away"
               >
                 <Text style={[s.toggleTxt, side === 'away' && s.toggleTxtActive]}>{awaySet.join('')}</Text>
               </TouchableOpacity>
@@ -153,12 +175,13 @@ export function MatchSheet({
         </View>
         {order.map((k, i) => {
           const p = byKey.get(k)!
-          const pan = getPan(k)
           return (
             <View key={k} style={[s.playerRow, dragKey === k && s.playerRowActive]}>
-              <View style={s.dragHandle} {...pan.panHandlers}>
-                <Ionicons name="reorder-three-outline" size={24} color={colors.textSecondary} />
-              </View>
+              {editable && (
+                <View style={s.dragHandle} {...getPan(k).panHandlers} testID={`sheet-drag-${k}`}>
+                  <Ionicons name="reorder-three-outline" size={24} color={colors.textSecondary} />
+                </View>
+              )}
               <Text style={[s.letter, i === reserved && s.letterReserved]}>{activeSet[i]}</Text>
               <View style={s.playerName}>
                 <Text style={s.firstName} numberOfLines={1}>{p.firstName}</Text>
@@ -173,10 +196,7 @@ export function MatchSheet({
         })}
         {order.length === 0 && <Text style={s.empty}>Aucun joueur sélectionné.</Text>}
         {refusal && <Text style={s.refusal} accessibilityRole="alert">{refusal}</Text>}
-        {note && order.length > 0 && <Text style={s.rule}>{note}</Text>}
-        {order.length > 0 && (
-          <Text style={s.note}>L&apos;ordre est indicatif et n&apos;est pas enregistré.</Text>
-        )}
+        {note && !locked && order.length > 0 && <Text style={s.rule}>{note}</Text>}
       </ScrollView>
 
       <TouchableOpacity testID="match-sheet-close" style={s.closeBtn} onPress={onClose}>
@@ -202,6 +222,7 @@ const s = StyleSheet.create({
     borderRadius: 8, overflow: 'hidden',
   },
   toggleBtn: { paddingHorizontal: 12, paddingVertical: 6 },
+  toggleBtnOff: { opacity: 0.4 },
   toggleBtnActive: { backgroundColor: colors.accent },
   toggleTxt: { fontSize: 13, fontFamily: fonts.bold, color: colors.textSecondary, letterSpacing: 1 },
   toggleTxtActive: { color: '#fff' },
@@ -225,7 +246,6 @@ const s = StyleSheet.create({
   license: { fontSize: 15, color: colors.textSecondary, fontVariant: ['tabular-nums'] },
   points: { fontSize: 16, fontFamily: fonts.bold, color: colors.textPrimary, minWidth: 64, textAlign: 'right' },
   empty: { fontSize: 15, color: colors.textSecondary, paddingTop: 8 },
-  note: { fontSize: 12, fontStyle: 'italic', color: colors.textSecondary, marginTop: 12 },
   closeBtn: {
     backgroundColor: colors.bg, borderRadius: 10, padding: 14, alignItems: 'center', marginTop: 20,
   },
