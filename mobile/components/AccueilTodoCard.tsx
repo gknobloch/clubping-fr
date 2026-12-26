@@ -25,7 +25,7 @@ export function AccueilTodoCard({ today }: { today: string }) {
   const { user } = useAuth()
   const {
     clubs, seasons, teams, phases, games, matchDays, groups, divisions,
-    gameSelections, gameAvailabilities, players, playerSeasonLicences, clubFirstSteps,
+    gameSelections, gameAvailabilities, players, playerSeasonLicences, clubFirstSteps, users,
   } = useAppData()
 
   const todos = useMemo(
@@ -39,10 +39,10 @@ export function AccueilTodoCard({ today }: { today: string }) {
             members: players,
             playerSeasonLicences,
             seasonId: activeSeasonId(seasons),
-            firstSteps: firstStepsLeft(viewerFirstSteps(user, { clubs, clubFirstSteps, players, teams, phases, games })),
+            firstSteps: firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, teams, phases, games })),
           })
         : [],
-    [user, today, teams, phases, games, matchDays, groups, divisions, gameSelections, gameAvailabilities, players, playerSeasonLicences, seasons, clubs, clubFirstSteps],
+    [user, today, teams, phases, games, matchDays, groups, divisions, gameSelections, gameAvailabilities, players, playerSeasonLicences, seasons, clubs, clubFirstSteps, users],
   )
   if (todos.length === 0) return null
 

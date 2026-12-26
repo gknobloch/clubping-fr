@@ -18,6 +18,7 @@ const TODAY = '2026-12-13'
 
 const mockAuth: { user: User | null } = { user: null }
 const mockData = {
+  users: [] as never[],
   clubs: [] as Club[],
   clubFirstSteps: [] as ClubFirstSteps[],
   seasons: [] as Season[],

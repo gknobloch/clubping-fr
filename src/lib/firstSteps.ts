@@ -7,7 +7,7 @@
 // teams — captains named as they are imported — and its calendar are in. What
 // the data says is read off the data; the two steps only a person can vouch for — the club's
 // details are right, the app has been shared — are marked by hand.
-import type { Club, ClubFirstSteps, Game, Phase, Player, Team } from '../types'
+import type { Club, ClubFirstSteps, Game, Phase, Player, Team, User } from '../types'
 import { AGR_FEDERATION_ID, clubFederationIds, FFTT_FEDERATION_ID } from './federations'
 
 export type FirstStepId = 'club' | 'members' | 'teams' | 'calendar' | 'share'
@@ -65,8 +65,8 @@ export function firstStepOrder(federationIds: readonly string[]): FirstStepId[] 
 export interface FirstStepsInput {
   state: ClubFirstSteps
   club: Club
-  /** The administrator reading them: one member who is not them is a list. */
-  viewerId: string
+  /** The club's administrators: the invitation made them, so they are no list of licensees. */
+  adminIds: readonly string[]
   players: ReadonlyArray<Pick<Player, 'id' | 'clubId' | 'status'>>
   teams: readonly Team[]
   phases: ReadonlyArray<Pick<Phase, 'id' | 'status'>>
@@ -89,7 +89,7 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
   const hasCalendar = teams.length > 0 && teams.every((t) => (matches.get(t.id) ?? 0) > 1)
   const done: Record<FirstStepId, boolean> = {
     club: state.checked,
-    members: input.players.some((p) => p.clubId === club.id && p.status === 'active' && p.id !== input.viewerId),
+    members: input.players.some((p) => p.clubId === club.id && p.status === 'active' && !input.adminIds.includes(p.id)),
     // Captains included: a team another club's calendar created is there before
     // this club has done anything, and has none.
     teams: teams.length > 0 && teams.every((t) => !!t.captainId) && (fftt || hasCalendar),
@@ -133,6 +133,7 @@ export function viewerFirstSteps(
   viewer: { id: string; role: string; clubId?: string | null } | null | undefined,
   data: {
     clubs: readonly Club[]
+    users: ReadonlyArray<Pick<User, 'id' | 'clubId' | 'role'>>
     clubFirstSteps?: readonly ClubFirstSteps[]
     players: FirstStepsInput['players']
     teams: readonly Team[]
@@ -144,5 +145,6 @@ export function viewerFirstSteps(
   const club = data.clubs.find((c) => c.id === viewer.clubId)
   const state = data.clubFirstSteps?.find((s) => s.clubId === viewer.clubId)
   if (!club || !state) return null
-  return { state, club, viewerId: viewer.id, players: data.players, teams: data.teams, phases: data.phases, games: data.games }
+  const adminIds = [viewer.id, ...data.users.filter((u) => u.clubId === club.id && u.role !== 'player').map((u) => u.id)]
+  return { state, club, adminIds, players: data.players, teams: data.teams, phases: data.phases, games: data.games }
 }

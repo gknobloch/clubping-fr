@@ -772,6 +772,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           id: p.id, clubId: p.clubId,
           ...(p.licenseNumber ? { licenseNumber: p.licenseNumber } : {}),
           ...(p.licences ? { licences: p.licences } : {}),
+          ...(p.transfer ? { transfer: p.transfer } : {}),
         })
       }
       for (const u of writes.updates) await write(`/players/${u.id}`, 'PATCH', u.patch)

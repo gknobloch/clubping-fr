@@ -29,9 +29,13 @@ import {
   importCandidates,
   listedMemberIds,
   personCandidates,
+  playerImportDone,
+  playerImportSummary,
   playerImportWrites,
   playersMissingFromFftt,
+  presumedLinks,
   sameClubNumber,
+  transferText,
   writableFields,
   type FfttLicence,
   type PlayerImportRow,
@@ -77,7 +81,7 @@ type Status =
   | { kind: 'empty' }
   | { kind: 'review' }
   | { kind: 'importing' }
-  | { kind: 'done'; created: number; updated: number }
+  | { kind: 'done'; text: string }
 
 /**
  * Where the deck on screen came from (#557).
@@ -195,16 +199,17 @@ export default function ImportPlayersScreen() {
     // match (#566). This argument was `[]` on both clients, which is why a
     // licensee already held under a wrong number was recreated beside himself.
     const candidates = importCandidates(users, club?.id ?? '', importFederation)
-    // People of other clubs, for another federation's list (#731).
+    // People of other clubs this federation does not know (#731, #852).
     const persons = personCandidates(users, clubs, club?.id ?? '', importFederation)
     const make = (links: ReadonlyMap<string, string>) => buildImportRows(
       licences, players, playerPhasePoints, phase?.id ?? '', candidates,
       importFederation ? [] : playerSeasonCategories, importFederation ? undefined : phase?.seasonId, links,
-      importFederation, persons,
+      importFederation, persons, { clubId: club?.id ?? '', clubs, users },
     )
     rebuild.current = make
-    setConfirmed(new Map())
-    setSelected(defaultImportSelection(seat(make(new Map()))))
+    const links = presumedLinks(make(new Map()))
+    setConfirmed(links)
+    setSelected(defaultImportSelection(seat(make(links))))
     setIndex(0)
     setScope(nextScope)
     setStatus({ kind: 'review' })
@@ -381,7 +386,7 @@ export default function ImportPlayersScreen() {
     [deck, selected, club?.id, phase?.id, phase?.seasonId, fromPdf, importFederation],
   )
 
-  const nothingPicked = writes.created + writes.updated === 0
+  const nothingPicked = writes.created + writes.joined + writes.updated === 0
 
   const move = (direction: -1 | 1) =>
     setIndex((i) => Math.min(deck.length - 1, Math.max(0, i + direction)))
@@ -420,14 +425,15 @@ export default function ImportPlayersScreen() {
    * the writing, and it costs one tap to back out of.
    */
   const confirmImport = () => {
-    Alert.alert('Importer ?', countLine(writes.created, writes.updated), [
+    const summary = playerImportSummary(deck, selected, importFederation?.shortName)
+      .map((l) => (l.detail ? `${l.text}\n${l.detail}` : l.text)).join('\n\n')
+    Alert.alert('Importer ?', summary, [
       { text: 'Annuler', style: 'cancel' },
       { text: 'Importer', onPress: () => { void runImport() } },
     ])
   }
 
   const runImport = async () => {
-    const { created, updated } = writes
     setStatus({ kind: 'importing' })
     try {
       await applyPlayerImport(writes)
@@ -438,7 +444,7 @@ export default function ImportPlayersScreen() {
           club.id, phase.seasonId, listedMemberIds(listing.current, clubPlayers, writes),
         ).catch(() => {})
       }
-      setStatus({ kind: 'done', created, updated })
+      setStatus({ kind: 'done', text: playerImportDone(writes) })
     } catch {
       // Say so and stay on the review: the ticks are still there, and the
       // member can try again. Claiming an import that never left the phone is
@@ -545,7 +551,7 @@ export default function ImportPlayersScreen() {
             <Ionicons name="checkmark-circle" size={32} color={colors.success} />
             <Text style={s.doneTitle}>Import terminé</Text>
             <Text style={s.doneBody}>
-              {countLine(status.created, status.updated)}
+              {status.text}
             </Text>
           </View>
           {missing.length > 0 && <MissingNote missing={missing} />}
@@ -732,20 +738,6 @@ export default function ImportPlayersScreen() {
 }
 
 /**
- * What the import amounts to, in words.
- *
- * Stated as a fact and never as a consequence: nothing is removed by an import
- * (`playersMissingFromFftt` is reported, never acted on), so a sentence about
- * what will "disappear" would be untrue — the same care #482 takes.
- */
-function countLine(created: number, updated: number): string {
-  const parts: string[] = []
-  if (created > 0) parts.push(created === 1 ? '1 licencié créé' : `${created} licenciés créés`)
-  if (updated > 0) parts.push(updated === 1 ? '1 mis à jour' : `${updated} mis à jour`)
-  return parts.length ? `${parts.join(' · ')}.` : 'Rien à écrire.'
-}
-
-/**
  * How to call this licensee: the name we already hold, falling back to FFTT's
  * for someone we do not know yet.
  *
@@ -755,9 +747,12 @@ function countLine(created: number, updated: number): string {
  * two. Same rule as the web's `PlayerImportPreview`.
  */
 function rowName(row: PlayerImportRow): string {
+  if (row.join) return row.join.name
   const held = (key: PlayerSyncField['key']) => row.fields.find((f) => f.key === key)?.current
   return `${held('firstName') ?? row.licence.firstName} ${held('lastName') ?? row.licence.lastName}`
 }
+
+const FROM_ANOTHER_CLUB = { label: 'Autre club', bg: '#e0f2fe', fg: '#075985' }
 
 const STATUS_BADGE: Record<'new' | 'changed', { label: string; bg: string; fg: string }> = {
   new: { label: 'Nouveau', bg: '#dcfce7', fg: '#166534' },
@@ -780,7 +775,7 @@ function LicenceCard({
   const fields = writableFields(row.fields)
   const taken = fields.filter((f) => selected.has(fieldKey(row.licence.licence, f.key)))
   const ignored = taken.length === 0
-  const badge = STATUS_BADGE[row.status === 'new' ? 'new' : 'changed']
+  const badge = row.join ? FROM_ANOTHER_CLUB : STATUS_BADGE[row.status === 'new' ? 'new' : 'changed']
 
   return (
     <View testID={`import-card-${row.licence.licence}`} style={[s.card, ignored && s.cardIgnored]}>
@@ -835,11 +830,16 @@ function LicenceCard({
           </TouchableOpacity>
         </View>
       )}
+      {row.join?.transfer && (
+        <View testID={`import-transfer-${row.licence.licence}`} style={s.linkBox}>
+          <Text style={s.linkNote}>{transferText(row.join, federationName ?? 'FFTT')}</Text>
+        </View>
+      )}
       {linked && (
         <View style={s.linkBox}>
           <Text style={s.linkNote}>
             {row.join
-              ? `Profil ajouté à ${row.join.name}, qui joue aussi à ${row.join.clubNames.join(', ')}.`
+              ? `Joue aussi à ${row.join.clubNames.join(', ')} : un profil ici, pour la même personne.`
               : 'Rattaché à un membre du club.'}
           </Text>
           <TouchableOpacity
@@ -847,7 +847,7 @@ function LicenceCard({
             style={s.linkBtn}
             onPress={() => onConfirmLink(row.licence.licence, null)}
           >
-            <Text style={s.linkBtnTxt}>Annuler le rattachement</Text>
+            <Text style={s.linkBtnTxt}>{row.join ? 'Ce n’est pas la même personne' : 'Annuler le rattachement'}</Text>
           </TouchableOpacity>
         </View>
       )}

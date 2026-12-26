@@ -66,6 +66,9 @@ test.describe('Importer depuis le site de l’AGR (#857)', () => {
     await page.getByRole('button', { name: 'Importer la liste AGR' }).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByText('3 licences')).toBeVisible()
+    const summary = dialog.getByRole('region', { name: 'Résumé de l’import' })
+    await expect(summary.getByText('2 nouveaux joueurs')).toBeVisible()
+    await expect(summary.getByText('1 joueur mis à jour')).toBeVisible()
     await dialog.getByRole('button', { name: 'Importer la sélection' }).click()
     await expect(dialog.getByText('2 joueurs créés · 1 mis à jour.')).toBeVisible()
   })
@@ -77,9 +80,13 @@ test.describe('Importer depuis le site de l’AGR (#857)', () => {
       await page.goto('/equipes')
       await page.getByRole('button', { name: 'Importer un calendrier' }).click()
       const dialog = page.getByRole('dialog')
-      const phase = dialog.getByRole('button', { name: 'Landser ASL 2 — phase 1' })
-      if (name === 'téléphone') expect((await phase.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-      await phase.click()
+      const phase = dialog.getByRole('checkbox', { name: 'Landser ASL 2, Promotion Honneur · Poule A — phase 1' })
+      if (name === 'téléphone') expect((await phase.locator('xpath=..').boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      // A phase nobody created here takes no calendar.
+      await expect(dialog.getByRole('checkbox', { name: 'Toutes les équipes — phase 2' })).toBeDisabled()
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await phase.check()
+      await dialog.getByRole('button', { name: 'Vérifier le calendrier' }).click()
       await expect(dialog.getByText('Promotion Honneur · Poule A · Phase 1')).toBeVisible()
       await expect(dialog.getByLabel('Capitaine — Landser ASL 2')).toHaveValue('greg')
       // Two published players the club has not imported yet: named, not dropped.
@@ -90,7 +97,37 @@ test.describe('Importer depuis le site de l’AGR (#857)', () => {
       expect(sent.schedule).toMatchObject({ division: 'Promotion Honneur', poolNumber: 1, captains: [{ number: 2, playerId: 'greg' }] })
       // On to the next team, without leaving.
       await dialog.getByRole('button', { name: 'Importer un autre calendrier' }).click()
-      await expect(dialog.getByRole('button', { name: 'Landser ASL 1 — phase 1' })).toBeVisible()
+      await expect(dialog.getByRole('checkbox', { name: 'Landser ASL 1, Excellence · Poule A — phase 1' })).toBeVisible()
+    })
+
+    test(`toutes les équipes d’une phase en une fois (#852) — ${name}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await signIn(page)
+      const divisions: unknown[] = []
+      await page.route('**/api/agr-directory', (r) => {
+        const ref = r.request().postDataJSON() as { page: string; division?: string }
+        const html = agrPage(ref)
+        return json(r, { html: ref.page === 'calendar' && ref.division === 'EXCELLENCE'
+          ? html.replace('PROMOTION HONNEUR', 'EXCELLENCE').replace(/LANDSER {2}ASL 2/g, 'LANDSER  ASL 1') : html })
+      })
+      await page.route('**/api/federation-schedules/import', (r) => {
+        divisions.push(r.request().postDataJSON().division)
+        return json(r, { ok: true, created: { division: true, group: true, clubs: 3, teams: 4, matchDays: 2, games: 4 }, updatedGames: 0 })
+      })
+      await page.goto('/equipes')
+      await page.getByRole('button', { name: 'Importer un calendrier' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByRole('checkbox', { name: 'Toutes les équipes — phase 1' }).check()
+      await dialog.getByRole('button', { name: 'Vérifier 2 calendriers' }).click()
+      const honneur = dialog.getByRole('region', { name: 'Promotion Honneur · Poule A · Phase 1' })
+      await expect(honneur.getByText('Prêt')).toBeVisible()
+      await expect(dialog.getByRole('region', { name: 'Excellence · Poule A · Phase 1' })).toBeVisible()
+      await honneur.getByRole('button', { name: 'Vérifier' }).click()
+      await expect(honneur.getByLabel('Capitaine — Landser ASL 2')).toBeVisible()
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await dialog.getByRole('button', { name: 'Importer 2 calendriers' }).click()
+      await expect(dialog.getByText(/Poule créée/)).toHaveCount(2)
+      expect(divisions.sort()).toEqual(['Excellence', 'Promotion Honneur'])
     })
   }
 
@@ -120,7 +157,8 @@ test.describe('Le Bas-Rhin (#858)', () => {
       await page.goto('/equipes')
       await page.getByRole('button', { name: 'Importer un calendrier' }).click()
       const dialog = page.getByRole('dialog')
-      await dialog.getByRole('button', { name: 'Bremmelbach Etoile 1 — phase 1' }).click()
+      await dialog.getByRole('checkbox', { name: 'Bremmelbach Etoile 1, Promotion Honneur · Poule A — phase 1' }).check()
+      await dialog.getByRole('button', { name: 'Vérifier le calendrier' }).click()
       await expect(dialog.getByText('Promotion Honneur · Poule A · Phase 1 · Haguenau - Wissembourg')).toBeVisible()
       await expect(dialog.getByLabel('Division')).toHaveValue('haguenau')
       await expect(dialog.getByLabel('Joueurs par rencontre').locator('option:checked')).toHaveText('4 (18 parties)')
@@ -138,10 +176,8 @@ test.describe('Le Bas-Rhin (#858)', () => {
     await page.goto('/equipes')
     await page.getByRole('button', { name: 'Importer un calendrier' }).click()
     const dialog = page.getByRole('dialog')
-    await dialog.getByRole('button', { name: 'Bremmelbach Etoile 1 — phase 1' }).click()
-    await expect(dialog.getByText(/« Championnat du Bas-Rhin » n’existe pas encore/)).toBeVisible()
-    await expect(dialog.getByLabel('Organisation')).toBeDisabled()
-    await expect(dialog.getByRole('button', { name: 'Importer', exact: true })).toBeDisabled()
+    await expect(dialog.getByText(/Non proposés : Promotion Honneur 1, Division I 2\. L’application n’a pas de « Championnat du Bas-Rhin »/)).toBeVisible()
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0)
     expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     expect(sent.schedule).toBeUndefined()
   })

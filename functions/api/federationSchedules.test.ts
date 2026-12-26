@@ -182,6 +182,19 @@ describe('importing an AGR calendar (#647)', () => {
     expect(d1.count('games')).toBe(28)
   })
 
+  // Two calendars reviewed together: the second still says « to create » of the
+  // clubs the first has just created (#852).
+  it('finds by its printed name a club the calendar before created', async () => {
+    const d1 = world()
+    const imp = await as(d1, 'landser-admin')
+    const body = payload(doc(PROM_HONNEUR_A_PHASE_1), 'phase-agr-27-1', { 'LANDSER ASL': LANDSER })
+    expect((await imp(body)).status).toBe(200)
+    const clubs = d1.count('clubs')
+    const again = await (await imp(body)).json() as { created: { clubs: number; teams: number; games: number } }
+    expect(again.created).toMatchObject({ clubs: 0, teams: 0, games: 0 })
+    expect(d1.count('clubs')).toBe(clubs)
+  })
+
   it('names the clubs it creates for people, and the ones still in capitals it finds again (#704)', async () => {
     const d1 = world()
     // Created by an earlier import, never renamed — and one an admin wrote.

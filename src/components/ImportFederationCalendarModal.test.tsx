@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { DataProvider } from '@/contexts/DataContext'
 import { mockFederations } from '@/mock/data'
 import type { Club, Competition, DataState, Division, Phase, Player, Season } from '@/types'
 import { PROM_HONNEUR_A_PHASE_1, PROM_HONNEUR_A_PHASE_2 } from '@/lib/__fixtures__/agrSchedules'
 import { agr67Page } from '@/lib/__fixtures__/agrBasRhin'
-import { agrPage } from '@/lib/__fixtures__/agrDirectory'
+import { AGR_CALENDAR, AGR_TEAMS, agrPage, teamTable } from '@/lib/__fixtures__/agrDirectory'
 
 // #647 — the review of an AGR calendar: phase, competition, and which club
 // each name is, before anything is written.
@@ -52,7 +52,7 @@ type Placed = Pick<DataState, 'groups' | 'teams' | 'matchDays' | 'games' | 'game
 const NOTHING: Placed = { groups: [], teams: [], matchDays: [], games: [], gameAvailabilities: [] }
 
 /** The API's relay of the AGR's site: silent unless a test makes it answer. */
-const relay = vi.fn<(ref: { page: string; championnat?: string; site?: string }) => string | null>()
+const relay = vi.fn<(ref: { page: string; championnat?: string; site?: string; phase?: string; division?: string }) => string | null>()
 beforeEach(() => {
   relay.mockReset().mockReturnValue(null)
   importSchedule.mockReset().mockResolvedValue({
@@ -88,6 +88,12 @@ function mount(viewerClubId?: string, divisions: Division[] = [], phaseList = ph
       <ImportFederationCalendarModal federationId="agr" viewerClubId={viewerClubId} onClose={() => {}} />
     </DataProvider>,
   )
+}
+
+/** Tick one of the club's calendars and open its review. */
+async function tickAndReview(name: string | RegExp) {
+  fireEvent.click(await screen.findByRole('checkbox', { name }))
+  fireEvent.click(screen.getByRole('button', { name: 'Vérifier le calendrier' }))
 }
 
 const clubSelect = (name: string) =>
@@ -215,21 +221,87 @@ describe('from the AGR’s site', () => {
   })
   const players = [member('greg', 'Gregory', 'Dupont', '351101'), member('lucas', 'Lucas', 'Martin', '1251100'), member('lou', 'Lou', 'Dubois')]
   const withPlayers: Placed = { ...NOTHING, players }
-  const pickPhase1 = async () => fireEvent.click(await screen.findByRole('button', { name: 'Landser ASL 2 — phase 1' }))
+  const pickPhase1 = () => tickAndReview('Landser ASL 2, Promotion Honneur · Poule A — phase 1')
   beforeEach(() => { relay.mockImplementation(agrPage) })
 
-  it('offers the club’s own teams first, then every poule, and says which are imported', async () => {
+  it('ticks the club’s own teams, a column a phase, and says which are imported (#852)', async () => {
     mount('landser', [{ id: 'd', phaseId: 'phase-agr-27-1', displayName: 'Excellence', rank: 1, playersPerGame: 4, isArchived: false, competitionId: 'c-haut' }], phases, {
       ...NOTHING, groups: [{ id: 'g', divisionId: 'd', number: 1, teamIds: [], isArchived: false }],
       matchDays: [{ id: 'md', groupId: 'g', number: 1, date: '2026-09-25' }],
       games: [{ id: 'x', matchDayId: 'md', homeTeamId: 'a', awayTeamId: 'b', date: '2026-09-25' }],
     })
-    expect(await screen.findByRole('button', { name: 'Landser ASL 1 — phase 1, déjà importée' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Landser ASL 2 — phase 1' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Landser ASL 2 — phase 2' })).toBeInTheDocument()
-    expect(within(screen.getByLabelText('Une autre poule')).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'Choisir une poule…', 'Excellence · Poule A — importée', 'Promotion Honneur · Poule A', 'Cadets · Poule A', 'Promotion Honneur · Poule A',
-    ])
+    const first = await screen.findByRole('checkbox', { name: 'Landser ASL 1, Excellence · Poule A — phase 1, déjà importée' })
+    const second = screen.getByRole('checkbox', { name: 'Landser ASL 2, Promotion Honneur · Poule A — phase 1' })
+    const returning = screen.getByRole('checkbox', { name: 'Landser ASL 2, Promotion Honneur · Poule A — phase 2' })
+    expect(screen.getByRole('button', { name: 'Vérifier le calendrier' })).toBeDisabled()
+    const all = screen.getByRole('checkbox', { name: 'Toutes les équipes — phase 1' })
+    fireEvent.click(all)
+    expect([first, second, returning].map((c) => (c as HTMLInputElement).checked)).toEqual([true, true, false])
+    fireEvent.click(first)
+    expect(all).not.toBeChecked()
+    expect((all as HTMLInputElement).indeterminate).toBe(true)
+    // A club builds the poules it plays in: no other is offered.
+    expect(screen.queryByLabelText('Une autre poule')).toBeNull()
+    expect(screen.queryByLabelText('Poule')).toBeNull()
+  })
+
+  it('leaves out the teams no championship can take, and says which (#852)', async () => {
+    relay.mockImplementation((ref) => (ref.page === 'teams' ? AGR_TEAMS + teamTable('LANDSER  ASL 1', '1100', 'JEUNES - CADETS - A') : agrPage(ref)))
+    mount('landser')
+    expect(await screen.findByText('Non proposé : Cadets 1. L’application n’a pas de « Championnat Jeunes du Haut-Rhin ».')).toBeInTheDocument()
+    expect(screen.getAllByRole('row')).toHaveLength(3)
+    expect(screen.queryByRole('checkbox', { name: /Cadets/ })).toBeNull()
+  })
+
+  it('does not offer a phase the app does not have', async () => {
+    mount('landser', [], phases.slice(0, 1))
+    expect(await screen.findByRole('checkbox', { name: 'Toutes les équipes — phase 2' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Landser ASL 2, Promotion Honneur · Poule A — phase 2' })).toBeDisabled()
+    expect(screen.getByText(/La phase 2 de l’AGR n’existe pas encore/)).toBeInTheDocument()
+  })
+
+  it('proposes one captain for one team, when the site names them for two', async () => {
+    relay.mockImplementation((ref) => (ref.page === 'calendar' && ref.division === 'EXCELLENCE'
+      ? AGR_CALENDAR.replace('PROMOTION HONNEUR', 'EXCELLENCE').replace(/LANDSER {2}ASL 2/g, 'LANDSER  ASL 1') : agrPage(ref)))
+    mount('landser', [], phases, withPlayers)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Toutes les équipes — phase 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Vérifier 2 calendriers' }))
+    const [first, second] = [await screen.findByRole('region', { name: /Excellence/ }), screen.getByRole('region', { name: /Honneur/ })]
+    expect(within(first).getByText(/capitaine Gregory Dupont/)).toBeInTheDocument()
+    expect(within(second).getByText(/capitaine à désigner/)).toBeInTheDocument()
+    // Taken off the first by hand, they are the second's.
+    fireEvent.click(within(first).getByRole('button', { name: 'Vérifier' }))
+    fireEvent.change(within(first).getByLabelText('Capitaine — Landser ASL 1'), { target: { value: '' } })
+    expect(within(second).getByText(/capitaine Gregory Dupont/)).toBeInTheDocument()
+  })
+
+  it('reviews several together and imports them one after the other', async () => {
+    // The phase 2 the site would print, where the fixture has one calendar.
+    relay.mockImplementation((ref) => (ref.page === 'calendar' && ref.phase === '3'
+      ? AGR_CALENDAR.replace('1&egrave;re Phase', '2&egrave;me Phase') : agrPage(ref)))
+    mount('landser', [], phases, withPlayers)
+    for (const n of [1, 2]) fireEvent.click(await screen.findByRole('checkbox', { name: `Landser ASL 2, Promotion Honneur · Poule A — phase ${n}` }))
+    fireEvent.click(screen.getByRole('button', { name: 'Vérifier 2 calendriers' }))
+    const phase1 = await screen.findByRole('region', { name: 'Promotion Honneur · Poule A · Phase 1' })
+    expect(within(phase1).getByText('Prêt')).toBeInTheDocument()
+    expect(within(phase1).getByText('Landser ASL 2 : capitaine Gregory Dupont, 1 titulaire')).toBeInTheDocument()
+    expect(within(phase1).queryByLabelText('Division')).toBeNull()
+    fireEvent.click(within(phase1).getByRole('button', { name: 'Vérifier' }))
+    fireEvent.change(within(phase1).getByLabelText('Joueurs par rencontre'), { target: { value: '3' } })
+    fireEvent.click(within(phase1).getByRole('button', { name: 'Replier' }))
+
+    // The second is refused: it stays, with the reason, and the first is in.
+    importSchedule.mockReset()
+      .mockResolvedValueOnce({ ok: true, summary: { created: { division: true, group: true, clubs: 1, teams: 4, matchDays: 2, games: 4 }, updatedGames: 0 } })
+      .mockResolvedValueOnce({ ok: false, message: 'Refusé.' })
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 2 calendriers' }))
+    expect(await screen.findByText('Refusé.')).toBeInTheDocument()
+    expect(importSchedule.mock.calls.map(([i]) => [i.phaseId, i.playersPerGame])).toEqual([['phase-agr-27-1', 3], ['phase-agr-27-2', 4]])
+    expect(await screen.findByRole('button', { name: 'Importer' })).toBeEnabled()
+    expect(screen.queryByRole('region', { name: /Phase 1/ })).toBeNull()
+    expect(screen.getByText('Promotion Honneur · Poule A · Phase 1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer' }))
+    expect(await screen.findByRole('button', { name: 'Importer un autre calendrier' })).toBeInTheDocument()
   })
 
   it('proposes the published captain and players, and sends each club’s number', async () => {
@@ -355,7 +427,7 @@ describe('from the AGR’s site, in the Bas-Rhin', () => {
     landser.affiliations = [{ federationId: 'agr', affiliationNumber: '670901', organizationId: 'agr-67' }]
     try {
       mount('landser')
-      fireEvent.click(await screen.findByRole('button', { name: /1 — phase 1/ }))
+      await tickAndReview(/Promotion Honneur · Poule A — phase 1/)
       expect(await screen.findByLabelText('ENT. SOULTZ S/F/BREMMELBACH')).toHaveValue('landser')
     } finally { landser.affiliations = was }
   })
@@ -368,36 +440,33 @@ describe('never another organisation’s championship', () => {
   const division = (over: Partial<Division>): Division =>
     ({ id: 'd', phaseId: 'phase-agr-27-1', displayName: 'Promotion Honneur', rank: 1, playersPerGame: 4, isArchived: false, competitionId: 'c-haut', organizationId: 'agr-68', ...over })
 
-  async function asBasRhinClub(divisions: Division[], placed: Placed) {
+  async function withBasRhinClub(divisions: Division[], placed: Placed, act: () => Promise<void>) {
     relay.mockImplementation((ref) => (ref.site === '67' ? agr67Page(ref) : agrPage(ref)))
     const landser = clubs.find((c) => c.id === 'landser')!
     const was = landser.affiliations
     landser.affiliations = [{ federationId: 'agr', affiliationNumber: '670901' }]
     try {
       mount('landser', divisions, phases, placed)
-      fireEvent.click(await screen.findByRole('button', { name: /1 — phase 1/ }))
-      await screen.findByText('Promotion Honneur · Poule A · Phase 1 · Haguenau - Wissembourg')
+      await act()
     } finally { landser.affiliations = was }
   }
 
-  it('waits for the Bas-Rhin’s when only the Haut-Rhin’s exists', async () => {
-    await asBasRhinClub([division({})], only('c-haut'))
-    expect(screen.getByLabelText('Compétition')).toHaveValue('')
-    expect(within(screen.getByLabelText('Compétition')).queryByText('Championnat du Haut-Rhin')).toBeNull()
-    expect(screen.getByText(/« Championnat du Bas-Rhin » n’existe pas encore/)).toBeInTheDocument()
-    // The Haut-Rhin's division of the same name is not offered either.
-    expect(within(screen.getByLabelText('Division')).getAllByRole('option')).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
-  })
-
-  it('knows a neutral name by the divisions already in it', async () => {
-    await asBasRhinClub([division({ competitionId: 'c-agr' })], only('c-agr'))
-    expect(screen.getByLabelText('Compétition')).toHaveValue('')
-    expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()
+  it('offers a club nothing while its own championship does not exist', async () => {
+    // Under a neutral name too: the divisions already in it say whose it is.
+    for (const [divisions, id] of [[[division({})], 'c-haut'], [[division({ competitionId: 'c-agr' })], 'c-agr']] as const) {
+      await withBasRhinClub([...divisions], only(id), async () => {
+        expect(await screen.findByText(/Non proposés : Promotion Honneur 1, Division I 2\. L’application n’a pas de « Championnat du Bas-Rhin »/)).toBeInTheDocument()
+        expect(screen.queryByRole('checkbox')).toBeNull()
+      })
+      cleanup()
+    }
   })
 
   it('does not double a division left in the wrong championship: it is put right first', async () => {
-    await asBasRhinClub([division({ organizationId: 'agr-67', sector: '4' })], only('c-haut', 'c-bas'))
+    await withBasRhinClub([division({ organizationId: 'agr-67', sector: '4' })], only('c-haut', 'c-bas'), async () => {
+      await tickAndReview(/Promotion Honneur · Poule A — phase 1/)
+      await screen.findByText('Promotion Honneur · Poule A · Phase 1 · Haguenau - Wissembourg')
+    })
     expect(screen.getByLabelText('Compétition')).toHaveValue('c-bas')
     expect(screen.getByText(/est rangée dans « Championnat du Haut-Rhin », le championnat d’une autre organisation/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Importer' })).toBeDisabled()

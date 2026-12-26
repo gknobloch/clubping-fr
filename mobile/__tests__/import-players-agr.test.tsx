@@ -118,8 +118,9 @@ describe('Import of an AGR list (#681)', () => {
   })
 })
 
-// #731 — Nicolas Bernard already plays the FFTT at Rixheim: the AGR list asks,
-// and a yes adds his Landser profile to that person instead of a second one.
+// #731, #852 — Nicolas Bernard already plays the FFTT at Rixheim: the AGR list
+// adds a Landser profile to that person instead of a second one, unless told
+// they are two.
 describe('A licensee of another club (#731)', () => {
   const rixheim = { id: 'rixheim', affiliationNumber: '06680011', displayName: 'Rixheim PPA', isArchived: false, addresses: [], channels: [] } as Club
   const nicolas = {
@@ -133,13 +134,14 @@ describe('A licensee of another club (#731)', () => {
   })
   afterEach(() => Object.assign(mockData, saved))
 
-  it('asks, and writes a profile on the person once confirmed', async () => {
+  it('writes a profile on the person, unless told they are two', async () => {
     mockRead.mockResolvedValue({ ok: true, lines: AGR_PLAYER_LIST })
     render(<ImportPlayersScreen />)
     fireEvent.press(await screen.findByTestId('import-pick-pdf'))
-    expect(await screen.findByText(/Nicolas Bernard joue déjà à Rixheim PPA/)).toBeTruthy()
+    expect(await screen.findByText(/Joue aussi à Rixheim PPA : un profil ici, pour la même personne/)).toBeTruthy()
+    fireEvent.press(screen.getByText('Ce n’est pas la même personne'))
+    expect(screen.getByText(/Nicolas Bernard joue déjà à Rixheim PPA/)).toBeTruthy()
     fireEvent.press(screen.getByTestId('import-link-351100'))
-    expect(screen.getByText(/Profil ajouté à Nicolas Bernard, qui joue aussi à Rixheim PPA/)).toBeTruthy()
 
     fireEvent.press(screen.getByTestId('import-apply'))
     const buttons = (Alert.alert as jest.Mock).mock.calls.at(-1)[2] as Array<{ text: string; onPress?: () => void }>

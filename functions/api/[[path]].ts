@@ -42,6 +42,8 @@ import {
 } from '../../src/lib/ffttSmartping'
 import { clubIdFromAffiliation, freeTeamId, gameIdFor, homeGameDate } from '../../src/lib/entityIds'
 import { clubIdForAffiliation } from '../../src/lib/federations'
+import { licenceOf } from '../../src/lib/licences'
+import { transferEffect } from '../../src/lib/licenceTransfer'
 import { pickByCompetition } from '../../src/lib/teamCompetition'
 import {
   championshipNameFor, competitionsForCalendar, divisionAdmits, knownAgrOrganization, misfiledDivision, misfiledMessage,
@@ -3665,6 +3667,29 @@ app.post('/federation-schedules/import', async (c) => {
     }
   }
 
+  // A name an earlier calendar of the same batch just wrote (#852): this one
+  // was reviewed before that club was created. Who may import is settled above,
+  // on what the review itself resolved.
+  const unnamed = input.clubs.filter((cl) => !cl.clubId).map((cl) => cl.name)
+  const byName = new Map<string, string>()
+  if (unnamed.length) {
+    const rows = await db.prepare(
+      `SELECT club_id, name, organization_id FROM club_federations
+        WHERE federation_id = ? AND name IN (${unnamed.map(() => '?').join(',')})`,
+    ).bind(input.federationId, ...unnamed).all<{ club_id: string; name: string; organization_id: string | null }>()
+    for (const r of rows.results) {
+      if (organizationId && r.organization_id && r.organization_id !== organizationId) continue
+      // Two clubs under one name: which, nobody said.
+      byName.set(r.name, byName.has(r.name) ? '' : r.club_id)
+    }
+  }
+  for (const cl of input.clubs) {
+    const holderId = !cl.clubId && byName.get(cl.name)
+    if (!holderId) continue
+    cl.clubId = holderId
+    resolvedIds.push(holderId)
+  }
+
   // Division: the one the review chose, else found by name — « Prom. HONNEUR »
   // is « Promotion Honneur » —, in the calendar's organisation and sector
   // (`matchAgrDivision`, #858), else created. Poule by (division, number).
@@ -6067,18 +6092,34 @@ app.patch('/players/:id', async (c) => {
  * belongs to the new club: which one, and the licences played there.
  *
  * Writing on the club that receives the profile, so `administers` of it
- * (#558); nothing is written on the source's club. The copy reads nothing the
- * payload does not already carry to the same caller.
+ * (#558); nothing is written on the source's club, but for `transfer` below.
+ * The copy reads nothing the payload does not already carry to the same caller.
+ *
+ * `transfer` names a federation (#852): its list, imported here, gives this
+ * club a licence the source still carries over there. One licence is one club,
+ * so both ends are written at once — the profile here, taken up again if the
+ * person had one, and what `transferEffect` says of the one they leave. It is
+ * the only write a club makes on another's member, so it is held to what the
+ * two rows say: the very licence, and a federation this club is in. The other
+ * club can always undo it.
  */
 const PROFILE_REFUSALS = {
   same_club: 'Ce licencié est déjà dans ce club.',
   already_in_club: 'Ce licencié a déjà un profil dans ce club.',
+  not_held: 'Cette licence n’est plus celle de ce licencié dans son autre club.',
 } as const
+
+/** The federations a club is in, as `clubFederationIds` reads them off the payload. */
+async function federationsOfClub(db: D1Database, clubId: string): Promise<string[]> {
+  const club = await db.prepare('SELECT affiliation_number FROM clubs WHERE id = ?').bind(clubId).first<{ affiliation_number: string | null }>()
+  const others = await db.prepare('SELECT federation_id FROM club_federations WHERE club_id = ?').bind(clubId).all<{ federation_id: string }>()
+  return [...(club?.affiliation_number?.trim() ? ['fftt'] : []), ...others.results.map((r) => r.federation_id)]
+}
 
 app.post('/players/:id/profiles', async (c) => {
   const db = c.env.DB
   const sourceId = c.req.param('id')
-  const d = await c.req.json<{ id?: unknown; clubId?: unknown; licenseNumber?: unknown; licences?: unknown }>()
+  const d = await c.req.json<{ id?: unknown; clubId?: unknown; licenseNumber?: unknown; licences?: unknown; transfer?: unknown }>()
   const clubId = typeof d.clubId === 'string' ? d.clubId : ''
   if (!clubId || !administers(managingViewer(c), clubId)) return c.json(notAllowed, 403)
 
@@ -6090,12 +6131,13 @@ app.post('/players/:id/profiles', async (c) => {
     c.json({ error: reason, message: PROFILE_REFUSALS[reason], ...(existingId ? { id: existingId } : {}) }, 409)
   if (source.club_id === clubId) return refuseProfile('same_club')
 
-  // The person's profile there already (#655) — a second click, say.
-  if (source.person_id) {
-    const own = await db.prepare('SELECT id FROM profiles WHERE club_id = ? AND person_id = ?')
-      .bind(clubId, source.person_id).first<{ id: string }>()
-    if (own) return refuseProfile('already_in_club', own.id)
-  }
+  // The person's profile there already (#655) — a second click, say. A
+  // transfer takes it up again: they are back, or played another federation here.
+  const transfer = typeof d.transfer === 'string' ? d.transfer : ''
+  const own = source.person_id
+    ? await db.prepare('SELECT id FROM profiles WHERE club_id = ? AND person_id = ? ORDER BY status').bind(clubId, source.person_id).first<{ id: string }>()
+    : null
+  if (own && !transfer) return refuseProfile('already_in_club', own.id)
   // Or the licence it would carry is already somebody's there (#733): « Ajouter
   // à un autre club » from Landser made a second Rixheim profile under the
   // FFTT number the first one held. Named, so the screen can open it.
@@ -6113,7 +6155,7 @@ app.post('/players/:id/profiles', async (c) => {
       `SELECT u.id, u.first_name, u.last_name FROM profiles u JOIN federation_licences f ON f.user_id = u.id
          WHERE u.club_id = ? AND u.status != 'archived' AND f.federation_id = ? AND f.number = ?`,
     ).bind(clubId, others[0].federationId, others[0].number).first<{ id: string; first_name: string | null; last_name: string | null }>())
-  if (holder) {
+  if (holder && holder.id !== own?.id) {
     const name = [holder.first_name, holder.last_name].filter(Boolean).join(' ')
     return c.json({
       error: 'licence_taken', id: holder.id,
@@ -6122,7 +6164,7 @@ app.post('/players/:id/profiles', async (c) => {
   }
   // Or a profile somebody made by hand with the same address: same name and
   // same address in that club is this person already (#640).
-  if (source.email) {
+  if (source.email && !own) {
     const existing = await db.prepare(
       `SELECT id FROM profiles WHERE club_id = ? AND email = ? COLLATE NOCASE
          AND first_name = ? COLLATE NOCASE AND last_name = ? COLLATE NOCASE`,
@@ -6134,10 +6176,19 @@ app.post('/players/:id/profiles', async (c) => {
   // files the classement under it in the same pass. Taken, it is refused
   // rather than overwritten.
   const wanted = typeof d.id === 'string' && /^[\w-]{1,80}$/.test(d.id) ? d.id : null
-  if (wanted && await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(wanted).first()) {
+  if (wanted && wanted !== own?.id && await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(wanted).first()) {
     return c.json({ error: 'id_taken' }, 409)
   }
-  const id = wanted ?? newId('player')
+  const id = own?.id ?? wanted ?? newId('player')
+  // What the transfer rests on, read again rather than believed.
+  const held = transfer ? (await db.prepare('SELECT federation_id, number FROM federation_licences WHERE user_id = ?')
+    .bind(source.id).all<{ federation_id: string; number: string }>()).results.map((r) => ({ federationId: r.federation_id, number: r.number })) : []
+  const moving = transfer === 'fftt' ? fftt : others.find((l) => l.federationId === transfer)?.number ?? ''
+  if (transfer) {
+    const carried = licenceOf({ licenseNumber: source.license_number ?? '', licences: held }, transfer)
+    if (!moving || carried !== moving) return refuseProfile('not_held')
+    if (!(await federationsOfClub(db, clubId)).includes(transfer)) return c.json({ error: 'unknown_federation' }, 400)
+  }
   const licenseNumber = typeof d.licenseNumber === 'string' ? d.licenseNumber.trim() : ''
   // The new profile belongs to the same PERSON (#655): that is the link, and
   // nothing is copied — the name and address are the person's. A source with
@@ -6150,6 +6201,29 @@ app.post('/players/:id/profiles', async (c) => {
       phone: source.phone, birthDate: source.birth_date, birthPlace: source.birth_place,
     })
     await db.prepare('UPDATE users SET person_id = ? WHERE id = ?').bind(personId, source.id).run()
+  }
+  if (transfer) {
+    const dropLicence = (userId: string) => (transfer === 'fftt'
+      ? db.prepare("UPDATE users SET license_number = '' WHERE id = ?").bind(userId)
+      : db.prepare('DELETE FROM federation_licences WHERE user_id = ? AND federation_id = ?').bind(userId, transfer))
+    const effect = source.status === 'archived' ? null
+      : transferEffect({ role: source.role, licenseNumber: source.license_number ?? '', licences: held },
+        await federationsOfClub(db, source.club_id ?? ''), transfer)
+    await db.batch([
+      own
+        ? db.prepare("UPDATE users SET is_player = 1, status = 'active' WHERE id = ?").bind(id)
+        : db.prepare(
+          `INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id)
+           VALUES (?, 'player', 1, '', 'active', ?, ?)`,
+        ).bind(id, clubId, personId),
+      dropLicence(id),
+      transfer === 'fftt'
+        ? db.prepare('UPDATE users SET license_number = ? WHERE id = ?').bind(moving, id)
+        : db.prepare('INSERT INTO federation_licences (user_id, federation_id, number) VALUES (?, ?, ?)').bind(id, transfer, moving),
+      ...(effect === 'archived' ? [db.prepare("UPDATE users SET status = 'archived' WHERE id = ?").bind(source.id)]
+        : effect === 'licence' ? [dropLicence(source.id)] : []),
+    ])
+    return c.json({ ok: true, id })
   }
   await db.prepare(
     `INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id)

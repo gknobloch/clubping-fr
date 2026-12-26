@@ -1,5 +1,5 @@
 import type { PlayerImportRow, PlayerSyncField } from '@/lib/ffttPlayers'
-import { fieldKey, writableFields } from '@/lib/ffttPlayers'
+import { fieldKey, transferText, writableFields } from '@/lib/ffttPlayers'
 
 /**
  * How to call this licensee on the row's own line: the name we already hold,
@@ -77,6 +77,8 @@ function LinkOffer({
   )
 }
 
+const FROM_ANOTHER_CLUB = { label: 'Autre club', className: 'bg-sky-100 text-sky-800' }
+
 const STATUS_BADGE: Record<PlayerImportRow['status'], { label: string; className: string }> = {
   new: { label: 'Nouveau', className: 'bg-green-100 text-green-800' },
   changed: { label: 'Modifié', className: 'bg-amber-100 text-amber-800' },
@@ -110,7 +112,7 @@ export function PlayerImportPreview({
     <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
       {rows.map((row) => {
         const fields = writableFields(row.fields)
-        const badge = STATUS_BADGE[row.status]
+        const badge = row.join ? FROM_ANOTHER_CLUB : STATUS_BADGE[row.status]
         const rowChecked = fields.length > 0 && fields.every((f) => selected.has(fieldKey(row.licence.licence, f.key)))
         const rowId = `import-player-${row.licence.licence}`
         const isLinked = confirmed.has(row.licence.licence)
@@ -137,17 +139,20 @@ export function PlayerImportPreview({
                 </label>
 
                 {row.link && <LinkOffer row={row} onConfirm={onConfirmLink} federationName={federationName} />}
+                {row.join?.transfer && (
+                  <p className="mt-1 text-sm text-slate-600">{transferText(row.join, federationName ?? 'FFTT')}</p>
+                )}
                 {isLinked && (
                   <p className="mt-1 text-sm text-slate-600">
                     {row.join
-                      ? `Profil ajouté à ${row.join.name}, qui joue aussi à ${row.join.clubNames.join(', ')}.`
+                      ? `Joue aussi à ${row.join.clubNames.join(', ')} : un profil ici, pour la même personne.`
                       : 'Rattaché à un membre du club.'}{' '}
                     <button
                       type="button"
                       onClick={() => onConfirmLink(row.licence.licence, null)}
                       className="font-medium text-accent-700 underline"
                     >
-                      Annuler
+                      {row.join ? 'Ce n’est pas la même personne' : 'Annuler'}
                     </button>
                   </p>
                 )}

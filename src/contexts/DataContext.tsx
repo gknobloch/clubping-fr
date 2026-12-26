@@ -81,7 +81,8 @@ import type { AgrScheduleJournee } from '@/lib/agrScheduleDocument'
 import { fetchFfttCurrentSeasonFromBrowser, fetchSmartpingFromBrowser, fetchTextFromBrowser } from '@/lib/ffttClient'
 import { parseSmartpingPools, smartpingPoolsUrl, type SmartpingPool } from '@/lib/ffttSmartping'
 import { clubIdFromAffiliation, freeTeamId, gameIdFor } from '@/lib/entityIds'
-import { clubIdForAffiliation } from '@/lib/federations'
+import { clubFederationIds, clubIdForAffiliation, FFTT_FEDERATION_ID } from '@/lib/federations'
+import { transferEffect } from '@/lib/licenceTransfer'
 import { clubTeamsFromDafunker, type FfttClubTeam } from '@/lib/ffttTeams'
 import { selectPoolForGroup, type FfttPool } from '@/lib/ffttGames'
 import {
@@ -614,6 +615,8 @@ export interface ProfileInClub {
   /** Its FFTT licence, when the receiving club is in the FFTT. */
   licenseNumber?: string
   licences?: FederationLicence[]
+  /** The federation whose licence leaves the source's club for this one (#852). */
+  transfer?: string
 }
 
 /** A delegate named, or why not — the API's sentence (#655). */
@@ -2413,7 +2416,24 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
           return { ok: false, message: 'Connexion indisponible. Réessayez plus tard.' }
         }
       }
-      // What the server copied, so the list shows it before the next fetch.
+      // What the server wrote, so the list shows it before the next fetch.
+      const { transfer } = profile
+      if (transfer) {
+        const dropped = <T extends Player | User>(m: T): T => (transfer === FFTT_FEDERATION_ID ? { ...m, licenseNumber: '' }
+          : { ...m, licences: (m.licences ?? []).filter((l) => l.federationId !== transfer) })
+        const club = clubs.find((c) => c.id === source.clubId)
+        const role = users.find((u) => u.id === source.id)?.role ?? 'player'
+        const effect = transferEffect({ ...source, role }, club ? clubFederationIds(club) : [], transfer)
+        const settle = <T extends Player | User>(prev: T[]) => prev.map((m): T => {
+          if (m.id === source.id && m.status !== 'archived') return effect === 'archived' ? { ...m, status: 'archived' } : dropped(m)
+          if (m.id !== id) return m
+          const back = dropped(m)
+          return { ...back, status: 'active', ...(transfer === FFTT_FEDERATION_ID ? { licenseNumber: profile.licenseNumber }
+            : { licences: [...(back.licences ?? []), ...(profile.licences ?? [])] }) }
+        })
+        setPlayers(settle)
+        setUsers(settle)
+      }
       const created: Player = {
         id, clubId: profile.clubId, status: 'active',
         // The same person (#655): that is what links the two profiles.
@@ -2426,11 +2446,14 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         ...(source.birthDate ? { birthDate: source.birthDate } : {}),
         ...(source.birthPlace ? { birthPlace: source.birthPlace } : {}),
       }
-      setPlayers((prev) => [...prev, created])
-      setUsers((prev) => [...prev, { ...created, role: 'player', isPlayer: true }])
+      // A transfer may take up a profile the person had here: settled above.
+      setPlayers((prev) => (prev.some((p) => p.id === id) ? prev : [...prev, created]))
+      setUsers((prev) => (prev.some((u) => u.id === id)
+        ? prev.map((u) => (u.id === id ? { ...u, isPlayer: true } : u))
+        : [...prev, { ...created, role: 'player', isPlayer: true }]))
       return { ok: true, id }
     },
-    [persist, players],
+    [persist, players, users, clubs],
   )
 
   // --- Delegation (#655) ---

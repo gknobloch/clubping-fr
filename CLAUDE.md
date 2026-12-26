@@ -1636,17 +1636,31 @@ invisible dans le diff comme dans la revue.
   (« Mêmes noms dans plusieurs clubs ») et sur la fiche, pour
   l'administrateur général. **Une question, jamais une fusion** : un père et
   son fils portent un même nom.
-- **L'import d'une liste d'une autre fédération le demande d'avance**
-  (`personCandidates`, dernier argument de `buildImportRows`) : après les
-  homonymes du club, une personne d'un autre club de même nom est proposée
-  (`link.on: 'person'`). Confirmée, la ligne écrit un **profil sur cette
-  personne** (`writes.profiles`, `POST /players/:sourceId/profiles`, qui
-  copie nom, adresse et téléphone côté serveur) — la personne garde son nom,
-  seuls la licence et le classement sont de la liste. L'id est frappé par
-  l'appelant, comme pour `POST /players`, pour que le classement s'y range
-  dans la même passe ; pris, il est refusé. Jamais pour une liste FFTT : une
-  licence FFTT est une personne dans un club, le même nom ailleurs est un
-  transfert ou un homonyme.
+- **L'import d'une liste réunit d'avance** (`personCandidates`,
+  `presumedLinks`, #852) : après les homonymes du club, une personne d'un autre
+  club, de même nom et connue de **l'autre fédération seulement**, est prise
+  pour la même (`link.presumed`) — FFTT vers AGR comme AGR vers FFTT. La ligne
+  écrit un **profil sur cette personne** (`writes.profiles`, `POST
+  /players/:sourceId/profiles`, qui copie nom, adresse et téléphone côté
+  serveur) ; la personne garde son nom, seuls la licence et le classement sont
+  de la liste. « Ce n'est pas la même personne » la rend à la création : un père
+  et son fils portent un même nom. Deux lignes du même nom, ou une personne qui
+  a déjà un autre numéro dans cette fédération, restent une question. L'id est
+  frappé par l'appelant, comme pour `POST /players` ; pris, il est refusé.
+- **Une licence qu'un autre club porte encore, c'est un joueur qui a changé de
+  club** (#852) : la liste de la fédération dit où il joue. Il reçoit un profil
+  ici, sur la même personne (ou reprend celui qu'il y avait), et **l'ancien est
+  archivé** — sauf s'il y joue encore dans une autre fédération, ou s'il
+  l'administre : alors il n'y perd que cette licence. `transferEffect`
+  (`src/lib/licenceTransfer.ts`) est la règle, web, app et API ; `transfer` sur
+  la même route, en un seul batch, refusé (`not_held`) si la source ne porte pas
+  exactement cette licence. L'API croit la liste que le navigateur a lue (la
+  FFTT bloque Cloudflare) : un administrateur de club peut donc archiver un
+  profil d'un autre club, que celui-ci peut réactiver.
+- **Un résumé avant d'importer** (`playerImportSummary`) : nouveaux, venus d'un
+  autre club — réunis, ou transférés avec ce que devient leur profil là-bas —,
+  mis à jour (points, catégorie…), déjà à jour, ignorés. Au-dessus du tableau
+  sur le web, dans la confirmation de l'app.
 
 - **Deux orthographes, une personne** (#733) : la FFTT écrit « Rambeau », l'AGR
   « Rambeaux », et aucune liste de noms identiques ne les rapprochera. Sur la
@@ -1684,17 +1698,26 @@ invisible dans le diff comme dans la revue.
 - **La liste des joueurs se lit à l'ouverture** du dialogue (et de l'écran de
   l'app). Un club se trouve par son numéro, sinon par son nom quand un seul
   correspond ; si le numéro de l'AGR n'est pas le nôtre, on le dit.
-- **« Importer un calendrier » s'ouvre sur les équipes du club**, un bouton par
-  phase publiée, coché si elle est déjà importée ; puis toutes les autres poules ;
-  puis le PDF. « Importer un autre calendrier » enchaîne.
+- **« Importer un calendrier » s'ouvre sur les équipes du club** (#852), une
+  case par équipe et par phase, « tout » en tête de colonne ; puis le PDF. Une
+  poule où le club n'est pas se choisit par l'administrateur général seul, qui
+  n'a pas d'équipes. **Une équipe qu'aucun championnat de l'application ne peut
+  prendre n'est pas proposée** (les jeunes, tant que leur compétition n'existe
+  pas), et une ligne dit laquelle manque ; une phase absente non plus.
+- **Plusieurs calendriers se vérifient ensemble et s'importent l'un après
+  l'autre** (`CalendarReview`, une carte chacun, ouverte d'elle-même quand il y
+  a quelque chose à décider). Un refus reste à l'écran avec sa raison, les
+  autres sont faits. Le second retrouve les clubs que le premier a créés par
+  leur nom imprimé — cherché **après** le contrôle des droits, qui se juge sur
+  ce que la revue a rattaché.
 - **Le capitaine et les titulaires publiés sont proposés**, par licence AGR,
   pour les équipes du club de l'administrateur seulement. `rosters` ne remplit
   qu'un effectif que personne n'a fait (vide, ou son capitaine seul), avec des
   membres du club qui ne jouent pas déjà dans une autre équipe du championnat —
   l'API le vérifie. Qui ne peut pas être repris est nommé.
 - **Un calendrier jeunes ne va jamais dans le championnat des adultes** : les
-  numéros s'y recoupent (#855). Sans compétition « jeunes », rien n'est choisi et
-  la revue le dit.
+  numéros s'y recoupent (#855). Sans compétition « jeunes », l'équipe n'est pas
+  proposée, et un PDF attend dans la revue.
 - **Chaque club du calendrier arrive avec son numéro AGR** : un blanc se
   remplit, un numéro déjà écrit ne bouge pas, un club créé prend l'id de #643, et
   un numéro que quelqu'un porte déjà désigne ce club, plutôt qu'un second.
@@ -2899,7 +2922,9 @@ invisible dans le diff comme dans la revue.
   (`firstStepOrder`). Le milieu se lit sur la donnée ; la fiche et le partage se
   disent — d'où `club_first_steps`, une ligne seulement pour un club entré par
   une invitation et sans administrateur. Pas de ligne, pas de premiers pas :
-  c'est le cas de tous les autres clubs. **Les équipes sont faites quand chacune
+  c'est le cas de tous les autres clubs. **Les licenciés sont faits quand le club
+  en a un qui n'est pas de ses administrateurs** : ceux-là sont venus par
+  l'invitation, pas par un import. **Les équipes sont faites quand chacune
   a son capitaine, le calendrier quand chacune a plus d'un match** : une équipe
   sans capitaine et un seul match sont ce que le calendrier d'un autre club
   laisse d'un adversaire. Tant qu'il en reste, une ligne en tête de « À faire »

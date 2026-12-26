@@ -6,7 +6,7 @@ const club = { id: 'c', displayName: 'Valmont TT', affiliationNumber: '06680901'
 const team = (o: Partial<Team> = {}) => ({ id: 't1', clubId: 'c', phaseId: 'p', number: 1, captainId: '', isArchived: false, ...o }) as Team
 const input = (o: Partial<FirstStepsInput> = {}): FirstStepsInput => ({
   state: { clubId: 'c', checked: false, shared: false, done: false },
-  club, viewerId: 'me', players: [], teams: [], phases: [{ id: 'p', status: 'active' } as Phase], games: [], ...o,
+  club, adminIds: ['me'], players: [], teams: [], phases: [{ id: 'p', status: 'active' } as Phase], games: [], ...o,
 })
 const done = (i: FirstStepsInput) => firstSteps(i).filter((s) => s.done).map((s) => s.id)
 
@@ -19,6 +19,8 @@ describe('the first steps of an invited club (#852)', () => {
     const me = { id: 'me', clubId: 'c', status: 'active' } as Player
     expect(done(input({ players: [me] }))).toEqual([])
     expect(done(input({ players: [me, { ...me, id: 'x' }] }))).toEqual(['members'])
+    // Invited together, two administrators are not an imported list (#852).
+    expect(done(input({ adminIds: ['me', 'x'], players: [me, { ...me, id: 'x' }] }))).toEqual([])
     // A team is imported once it has its captain, and its matches are another import.
     const captained = team({ captainId: 'x' })
     expect(done(input({ teams: [captained] }))).toEqual(['teams'])

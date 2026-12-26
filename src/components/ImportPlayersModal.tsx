@@ -3,6 +3,8 @@ import { nextId, useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { PlayerImportPreview } from '@/components/PlayerImportPreview'
+import { PlayerImportSummary } from '@/components/PlayerImportSummary'
+import { useImportedProfiles } from '@/lib/useImportedProfiles'
 import {
   buildImportRows,
   defaultImportSelection,
@@ -11,8 +13,11 @@ import {
   fetchClubLicencesFromBrowser,
   fetchFfttPlayerFromBrowser,
   listedMemberIds,
+  personCandidates,
+  playerImportDone,
   playerImportWrites,
   playersMissingFromFftt,
+  presumedLinks,
   sameClubNumber,
   writableFields,
   type FfttLicence,
@@ -29,7 +34,7 @@ type Status =
   /** The licence exists but belongs to another club. */
   | { kind: 'foreign_club'; clubName: string; clubNumber: string }
   | { kind: 'ready' }
-  | { kind: 'done'; created: number; updated: number }
+  | { kind: 'done'; text: string; failed: string[] }
 
 /**
  * FFTT player import for the Players admin page (#384): one licence at a time,
@@ -44,6 +49,7 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
     clubs, phases, players, users, playerPhasePoints, addPlayer, updatePlayer, setPlayerPhasePoints,
     playerSeasonCategories, setPlayerSeasonCategories, setClubSeasonLicences,
   } = useAppData()
+  const importProfiles = useImportedProfiles()
 
   const club = clubs.find((c) => c.id === clubId)
   const orderedPhases = useMemo(
@@ -81,13 +87,15 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
    * suggestion never once appeared.
    */
   const candidates = useMemo(() => importCandidates(users, clubId), [users, clubId])
+  /** People of other clubs the FFTT does not know yet: they play the AGR there (#852). */
+  const persons = useMemo(() => personCandidates(users, clubs, clubId), [users, clubs, clubId])
 
   /** The rows, rebuilt whenever a suggestion is accepted or withdrawn. */
   const build = (forLicences: FfttLicence[], links: Map<string, string>) =>
     // The category belongs to the season the chosen phase sits in (#482).
     buildImportRows(
       forLicences, players, playerPhasePoints, phaseId, candidates,
-      playerSeasonCategories, seasonId, links,
+      playerSeasonCategories, seasonId, links, undefined, persons, { clubId, clubs, users },
     )
 
   const rows = useMemo(
@@ -100,9 +108,10 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
   const showRows = (next: FfttLicence[], missingPlayers: Player[]) => {
     setClubWide(false)
     setLicences(next)
-    setConfirmed(new Map())
+    const links = presumedLinks(build(next, new Map()))
+    setConfirmed(links)
     setMissing(missingPlayers)
-    setSelected(defaultImportSelection(build(next, new Map())))
+    setSelected(defaultImportSelection(build(next, links)))
     setStatus({ kind: 'ready' })
   }
 
@@ -199,12 +208,17 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
 
   const selectedCount = selected.size
 
-  const applyImport = () => {
+  const [applying, setApplying] = useState(false)
+
+  const applyImport = async () => {
     // The same derivation the app's import runs (#555): what the ticks amount
     // to is decided in one place, and only the writing of it differs here.
     const writes = playerImportWrites(rows, selected, {
       clubId, phaseId, seasonId, newId: () => nextId('player'),
     })
+    setApplying(true)
+    const { refusedIds, failed } = await importProfiles(writes, rows)
+    setApplying(false)
     for (const c of writes.creates) {
       // Name and licence come from FFTT; everything else is ours to fill in
       // later, since FFTT states no e-mail and no phone.
@@ -220,16 +234,18 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
       })
     }
     for (const u of writes.updates) updatePlayer(u.id, u.patch)
-    setPlayerPhasePoints(writes.points)
-    setPlayerSeasonCategories(writes.categories)
+    setPlayerPhasePoints(writes.points.filter((p) => !refusedIds.has(p.playerId)))
+    setPlayerSeasonCategories(writes.categories.filter((p) => !refusedIds.has(p.playerId)))
     // Again, now that whoever this import creates exists.
     if (clubWide && seasonId) {
-      setClubSeasonLicences(clubId, seasonId, listedMemberIds(licences, clubPlayers, writes))
+      setClubSeasonLicences(clubId, seasonId, listedMemberIds(licences, clubPlayers, {
+        ...writes, profiles: writes.profiles.filter((p) => !refusedIds.has(p.id)),
+      }))
     }
     setLicences([])
     setConfirmed(new Map())
     setSelected(new Set())
-    setStatus({ kind: 'done', created: writes.created, updated: writes.updated })
+    setStatus({ kind: 'done', text: playerImportDone({ ...writes, joined: writes.joined - refusedIds.size }), failed })
   }
 
   const inputClass =
@@ -316,9 +332,13 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
           )}
           {status.kind === 'done' && (
             <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
-              {status.created} joueur{status.created > 1 ? 's' : ''} créé{status.created > 1 ? 's' : ''} ·{' '}
-              {status.updated} mis à jour.
+              {status.text}
             </div>
+          )}
+          {status.kind === 'done' && status.failed.length > 0 && (
+            <p role="alert" className="text-sm text-red-600">
+              Non ajouté{status.failed.length > 1 ? 's' : ''} : {status.failed.join(' ; ')}
+            </p>
           )}
 
           {rows.length > 0 && (
@@ -329,6 +349,7 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
                 </p>
                 <p className="text-sm text-slate-500">{selectedCount} champ{selectedCount > 1 ? 's' : ''} sélectionné{selectedCount > 1 ? 's' : ''}</p>
               </div>
+              <PlayerImportSummary rows={rows} selected={selected} />
               <div className="max-h-[45vh] overflow-y-auto">
                 <PlayerImportPreview
                   rows={rows}
@@ -354,8 +375,8 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
               )}
               <button
                 type="button"
-                onClick={applyImport}
-                disabled={selectedCount === 0}
+                onClick={() => void applyImport()}
+                disabled={selectedCount === 0 || applying}
                 className={`w-full ${PRIMARY_BUTTON_CLASS}`}
               >
                 Importer la sélection
