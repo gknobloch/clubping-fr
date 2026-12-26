@@ -61,6 +61,12 @@ describe('PhaseAvailabilitySection', () => {
     // Oui, then Sél.: Mougey is on one line-up of seven.
     expect(within(row).getByText('1/7')).toBeInTheDocument()
 
+    // On the line-up, the check replaces « OUI », whose tint stays.
+    const picked = within(row).getByLabelText('Oui, dans la composition')
+    expect(within(picked).getByLabelText('Sélectionné')).toBeInTheDocument()
+    expect(picked.textContent).toBe('')
+    expect(picked).toHaveClass('bg-green-50')
+
     const silent = screen.getByRole('rowheader', { name: /Heurtin/ }).closest('tr')!
     expect(within(silent).getAllByText('0/7')).toHaveLength(2)
     expect(within(silent).getAllByLabelText('Sans réponse')).toHaveLength(7)

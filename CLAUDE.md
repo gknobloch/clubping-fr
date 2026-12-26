@@ -901,6 +901,10 @@ invisible dans le diff comme dans la revue.
   boîte du `Svg`, sont les mêmes rayures à toute taille. Gris translucide,
   lisible sur les quatre fonds.
 - **Une cellule sans réponse est une boîte vide** : le tiret n'ajoutait rien.
+- **Dans la composition, la coche rouge de l'écran du match** (`LineupCheck`,
+  web et app) est au centre du cadre, à la place de OUI / PE / NON ; la teinte
+  de la réponse reste, et le libellé lu la dit toujours. Le badge d'un prêt et
+  les visages des renforts gardent leur place : ils disent qui et où.
 - La règle est `playersCommittedElsewhere`, celle que suit déjà le choix de la
   composition — jamais une seconde dérivation : les équipes du club **de la
   même phase** (un numéro de journée recommence à 1 à chaque phase).

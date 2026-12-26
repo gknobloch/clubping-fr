@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Avatar } from '@/components/Avatar'
+import { LineupCheck } from '@/components/Availability'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { LicenceBadge } from '@/components/LicenceBadge'
 import {
@@ -76,7 +77,12 @@ export function PhaseAvailabilitySection({
             everywhere. The frame is this grid's alone. */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
           <p className="flex items-center gap-1.5">
-            <span className="h-4 w-6 rounded bg-slate-50 ring-2 ring-inset ring-slate-800" aria-hidden="true" />
+            <span
+              className="flex h-5 w-7 items-center justify-center rounded bg-slate-50 ring-2 ring-inset ring-slate-800"
+              aria-hidden="true"
+            >
+              <span className="flex scale-75"><LineupCheck on /></span>
+            </span>
             Dans la composition
           </p>
           {/* Only when someone was lent, with the badge of a team they went to. */}
@@ -190,8 +196,10 @@ export function PhaseAvailabilitySection({
                         } ${cell.selected ? 'ring-2 ring-inset ring-slate-800' : ''}`}
                         aria-label={(v ? v.label : 'Sans réponse') + (cell.selected ? ', dans la composition' : '')}
                       >
-                        {/* No answer is an empty box: a dash said nothing more. */}
-                        {v?.short}
+                        {/* No answer is an empty box: a dash said nothing more.
+                            On the line-up, the check stands for the answer,
+                            which its tint still gives. */}
+                        {cell.selected ? <LineupCheck on /> : v?.short}
                       </span>
                     </td>
                   )

@@ -62,6 +62,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 - **La feuille de match garde son ordre.** L'ordre des joueurs et les lettres
   (ABCD ou WXYZ) sont enregistrés. Importer la feuille officielle les remet
   dans le bon ordre, puis les verrouille.
+- **Les sélectionnés, cochés dans le planning.** La coche rouge du match
+  marque chaque joueur de la composition ; la couleur garde sa réponse.
 - **Tous les matchs d'une équipe, d'un coup d'œil.** Une carte courte par
   match : la date, l'adversaire et le score.
 
