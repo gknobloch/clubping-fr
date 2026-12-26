@@ -1151,6 +1151,33 @@ invisible dans le diff comme dans la revue.
   minuit et 2 h. `src/lib/weeks.spec.ts` épingle une horloge française, sans
   quoi le défaut est invisible sur une CI en UTC.
 
+### Données personnelles : dans le club, pas au-delà (#870)
+- **Adresse, téléphone, naissance et numéros de licence se partagent au sein
+  d'un club, jamais d'un club à l'autre.** `personalDataVisibleTo`, dans
+  `GET /api/data`, est la règle : son club, soi-même sur tous ses profils
+  (`person_id`), tout pour l'administrateur général. Nom, club, équipes, dispos
+  et compositions restent à tous. **C'est le serveur qui retient** : un écran
+  qui n'affiche pas un champ l'a quand même reçu, et les apps installées lisent
+  la même réponse — d'où `phone` et `licenseNumber` vides plutôt qu'absents sur
+  un `Player`, qu'elles attendent.
+- **Un écran ne sait donc rien des adresses ni des licences d'un autre club** :
+  un blanc n'y veut pas dire « n'en a pas ». `addressOwner` ne prévient que
+  pour le club ; ailleurs, seule l'API sait (409 `address_taken`), et elle ne
+  nomme le titulaire qu'à qui partage un club avec lui (`sharesClubWith`).
+- **Une adresse attend donc l'API**, sur le web comme dans l'app :
+  `updatePlayer` rend la phrase du refus quand le patch porte `email`,
+  `createPlayer` de même pour un nouveau licencié, et le formulaire reste
+  ouvert pour la dire. Le reste demeure optimiste, et un e-mail inchangé n'est
+  pas envoyé.
+- « Ajouter à un autre club » rend les coordonnées dans sa réponse (`contact`) :
+  le licencié est maintenant du club. Une délégation montre l'adresse du
+  délégué à la personne elle-même, à l'administrateur du club seulement s'il
+  est du sien.
+- **Un import FFTT ne voit plus qu'une licence est tenue dans un autre club** :
+  le licencié se lit comme nouveau. Reconnaître un transfert demande au serveur.
+- La politique de confidentialité (`PrivacyPage`) dit la même règle : la
+  changer, c'est changer les deux.
+
 ### Fédérations (#643, suivi dans #642)
 - **Fédération → compétition → division → poule.** La FFTT et l'AGR (« AGR
   Tennis de Table » depuis 0076, #739 : le Haut-Rhin et le Bas-Rhin sont ses

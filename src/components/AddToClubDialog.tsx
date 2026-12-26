@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
@@ -27,6 +28,7 @@ export function AddToClubDialog({
   onClose: () => void
 }) {
   const navigate = useNavigate()
+  const { user } = useAuth()
   const { federations = [], addProfileInClub } = useAppData()
   const sortedClubs = [...clubs].sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'))
   const [clubId, setClubId] = useState(sortedClubs[0].id)
@@ -71,7 +73,9 @@ export function AddToClubDialog({
             : ''}
         </p>
         {/* The address is the whole link (#640): without one, nothing joins them. */}
-        {!player.email && (
+        {/* Only the general admin reads another club's addresses (#870): for a
+            club admin a blank says nothing about whether there is one. */}
+        {!player.email && user?.role === 'general_admin' && (
           <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
             Sans adresse e-mail, les deux profils ne seront pas reliés : ajoutez-en une
             pour qu’il passe de l’un à l’autre.

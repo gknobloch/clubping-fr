@@ -152,6 +152,29 @@ const lastSeenField = (r: UserRow, visible: (row: UserRow) => boolean) =>
   r.last_seen_at && visible(r) ? { lastSeenAt: new Date(r.last_seen_at).toISOString() } : {}
 
 /**
+ * Whose address, phone, birth and licence numbers `viewer` may read (#870).
+ *
+ * Personal data stays inside a club: its members read each other's, and nobody
+ * reads another club's. Everybody else is still a name, a club and a team —
+ * the sporting life every club reads about every other. A general admin sees
+ * everyone, and a person always sees themselves, whichever of their profiles
+ * they opened (#655). Asked here because `GET /api/data` is one payload for
+ * every client: a screen that does not print a field has still been sent it.
+ *
+ * A member with no club shares one with nobody. No viewer is the local hatch
+ * (#138), same reasoning as `lastSeenVisibleTo`.
+ */
+function personalDataVisibleTo(
+  viewer: UserRow | undefined,
+): (row: Pick<UserRow, 'id' | 'club_id' | 'person_id'>) => boolean {
+  if (!viewer || viewer.role === 'general_admin') return () => true
+  return (row) =>
+    row.id === viewer.id
+    || (!!viewer.club_id && row.club_id === viewer.club_id)
+    || (!!viewer.person_id && row.person_id === viewer.person_id)
+}
+
+/**
  * Which clubs' member groups `viewer` is sent (#602).
  *
  * A group is how a club sorts its own people — « Bureau », « Jeunes » — and not
@@ -364,6 +387,7 @@ async function authorityPlayer(db: D1Database, playerId: string): Promise<Author
 app.get('/data', async (c) => {
   const db = c.env.DB
   const canSeeLastSeen = lastSeenVisibleTo(c.get('user'))
+  const canSeePersonal = personalDataVisibleTo(c.get('user'))
   const [
     seasonsR, phasesR, divisionsR, clubsR, addressesR, channelsR,
     groupsR, teamsR, phasePointsR, seasonCategoriesR, seasonLicencesR, matchDaysR, gamesR,
@@ -560,12 +584,16 @@ app.get('/data', async (c) => {
     // Players are the projection of users where is_player = 1.
     players: usersR.results.filter(r => bool(r.is_player)).map(r => ({
       id: r.id, firstName: r.first_name ?? '', lastName: r.last_name ?? '',
-      licenseNumber: r.license_number ?? '', phone: r.phone,
-      licences: licencesByUser.get(r.id) ?? [],
+      // Always strings on a player: another club's read as blank (#870).
+      licenseNumber: '', phone: '', licences: [],
       ...(r.person_id ? { personId: r.person_id } : {}),
-      ...(r.email ? { email: r.email } : {}),
-      ...(r.birth_date ? { birthDate: r.birth_date } : {}),
-      ...(r.birth_place ? { birthPlace: r.birth_place } : {}),
+      ...(canSeePersonal(r) ? {
+        licenseNumber: r.license_number ?? '', phone: r.phone,
+        licences: licencesByUser.get(r.id) ?? [],
+        ...(r.email ? { email: r.email } : {}),
+        ...(r.birth_date ? { birthDate: r.birth_date } : {}),
+        ...(r.birth_place ? { birthPlace: r.birth_place } : {}),
+      } : {}),
       status: r.status, clubId: r.club_id ?? '',
       ...lastSeenField(r, canSeeLastSeen),
       ...(avatarUpdatedAt.has(r.id as string)
@@ -637,15 +665,17 @@ app.get('/data', async (c) => {
     })),
     users: usersR.results.map(r => ({
       id: r.id, role: r.role, isPlayer: bool(r.is_player),
-      ...(r.email ? { email: r.email } : {}),
       ...(r.first_name ? { firstName: r.first_name } : {}),
       ...(r.last_name ? { lastName: r.last_name } : {}),
-      ...(r.license_number ? { licenseNumber: r.license_number } : {}),
-      ...(licencesByUser.has(r.id) ? { licences: licencesByUser.get(r.id) } : {}),
       ...(r.person_id ? { personId: r.person_id } : {}),
-      ...(r.phone ? { phone: r.phone } : {}),
-      ...(r.birth_date ? { birthDate: r.birth_date } : {}),
-      ...(r.birth_place ? { birthPlace: r.birth_place } : {}),
+      ...(canSeePersonal(r) ? {
+        ...(r.email ? { email: r.email } : {}),
+        ...(r.license_number ? { licenseNumber: r.license_number } : {}),
+        ...(licencesByUser.has(r.id) ? { licences: licencesByUser.get(r.id) } : {}),
+        ...(r.phone ? { phone: r.phone } : {}),
+        ...(r.birth_date ? { birthDate: r.birth_date } : {}),
+        ...(r.birth_place ? { birthPlace: r.birth_place } : {}),
+      } : {}),
       ...(r.status ? { status: r.status } : {}),
       ...(r.club_id ? { clubId: r.club_id } : {}),
       ...lastSeenField(r, canSeeLastSeen),
@@ -5584,10 +5614,39 @@ async function addressOwnerIn(db: D1Database, email: string | null, exceptPerson
   ).bind(email, exceptPersonId ?? '').first<{ id: string; first_name: string | null; last_name: string | null }>()
 }
 
-const addressTaken = (owner: { first_name: string | null; last_name: string | null }) => ({
-  error: 'address_taken',
-  message: addressTakenMessage({ firstName: owner.first_name, lastName: owner.last_name }),
-}) as const
+/**
+ * The refusal, naming the owner only to someone who may read their address
+ * anyway (#870): typed at random, an address would otherwise say whose it is
+ * in any club.
+ */
+async function addressTaken(
+  c: { get: (k: 'user') => UserRow | undefined; env: { DB: D1Database } },
+  owner: { id: string; first_name: string | null; last_name: string | null },
+) {
+  const known = await sharesClubWith(c, [owner.id])
+  return {
+    error: 'address_taken',
+    message: addressTakenMessage(known(owner.id) ? { firstName: owner.first_name, lastName: owner.last_name } : null),
+  } as const
+}
+
+/** Of these people, those whose personal data the caller may read (#870). */
+async function sharesClubWith(
+  c: { get: (k: 'user') => UserRow | undefined; env: { DB: D1Database } },
+  personIds: string[],
+): Promise<(personId: string) => boolean> {
+  const viewer = c.get('user')
+  if (!viewer || viewer.role === 'general_admin') return () => true
+  const visible = new Set(viewer.person_id ? [viewer.person_id] : [])
+  if (viewer.club_id && personIds.length) {
+    const r = await c.env.DB.prepare(
+      `SELECT DISTINCT person_id FROM profiles
+        WHERE club_id = ? AND person_id IN (${personIds.map(() => '?').join(',')})`,
+    ).bind(viewer.club_id, ...personIds).all<{ person_id: string }>()
+    for (const row of r.results) visible.add(row.person_id)
+  }
+  return (personId) => visible.has(personId)
+}
 
 interface PersonFields {
   firstName: unknown
@@ -5630,7 +5689,7 @@ app.post('/players', async (c) => {
   // already exists goes through POST /players/:id/profiles instead. And a new
   // person cannot take another's address (4 bis).
   const owner = await addressOwnerIn(c.env.DB, emailOrNull(d.email), null)
-  if (owner) return c.json(addressTaken(owner), 409)
+  if (owner) return c.json(await addressTaken(c, owner), 409)
   const personId = personIdFor(d.id)
   await insertPerson(c.env.DB, personId, {
     firstName: d.firstName, lastName: d.lastName, email: emailOrNull(d.email),
@@ -5731,7 +5790,7 @@ app.patch('/players/:id', async (c) => {
   // it changes: a form sent back unchanged is not taking anything.
   if (personKeys.includes('email')) {
     const owner = await addressOwnerIn(db, emailOrNull(p.email), personId)
-    if (owner) return c.json(addressTaken(owner), 409)
+    if (owner) return c.json(await addressTaken(c, owner), 409)
   }
 
   const ps: string[] = [], pv: unknown[] = []
@@ -5770,8 +5829,9 @@ app.patch('/players/:id', async (c) => {
  * belongs to the new club: which one, and the licences played there.
  *
  * Writing on the club that receives the profile, so `administers` of it
- * (#558); nothing is written on the source's club. The copy reads nothing the
- * payload does not already carry to the same caller.
+ * (#558); nothing is written on the source's club. The answer carries the
+ * person's contact details, which the caller could not read in the other club
+ * (#870) and may now: they are a member of this one.
  */
 const PROFILE_REFUSALS = {
   same_club: 'Ce licencié est déjà dans ce club.',
@@ -5859,7 +5919,15 @@ app.post('/players/:id/profiles', async (c) => {
      VALUES (?, 'player', 1, ?, 'active', ?, ?)`,
   ).bind(id, licenseNumber, clubId, personId).run()
   await replaceLicences(db, id, d.licences)
-  return c.json({ ok: true, id })
+  return c.json({
+    ok: true, id,
+    contact: {
+      phone: source.phone ?? '',
+      ...(source.email ? { email: source.email } : {}),
+      ...(source.birth_date ? { birthDate: source.birth_date } : {}),
+      ...(source.birth_place ? { birthPlace: source.birth_place } : {}),
+    },
+  })
 })
 
 /**
@@ -5953,6 +6021,17 @@ async function administersPerson(c: DelegationContext, personId: string): Promis
 const managesDelegations = async (c: DelegationContext, personId: string) =>
   isGeneralAdmin(c) || sessionPersonId(c) === personId || await administersPerson(c, personId)
 
+/**
+ * How the other side of a delegation reads (#870). On their own list a person
+ * keeps the address: they typed it, or gave theirs. A club's administrator
+ * reads it only for a member of their club — a parent may play elsewhere.
+ */
+async function delegationPerson(c: DelegationContext, personId: string, others: string[]) {
+  const visible = sessionPersonId(c) === personId ? () => true : await sharesClubWith(c, others)
+  return (p: Parameters<typeof serializePerson>[0]) =>
+    serializePerson(visible(p.id) ? p : { ...p, email: null })
+}
+
 app.get('/people/:personId/delegations', async (c) => {
   const db = c.env.DB
   const personId = c.req.param('personId')
@@ -5967,10 +6046,8 @@ app.get('/people/:personId/delegations', async (c) => {
          JOIN people p ON p.id = d.person_id WHERE d.delegate_id = ? ORDER BY p.last_name, p.first_name`,
     ).bind(personId).all<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>(),
   ])
-  return c.json({
-    delegates: delegates.results.map(serializePerson),
-    represents: represents.results.map(serializePerson),
-  })
+  const shown = await delegationPerson(c, personId, [...delegates.results, ...represents.results].map((p) => p.id))
+  return c.json({ delegates: delegates.results.map(shown), represents: represents.results.map(shown) })
 })
 
 /**
@@ -6013,7 +6090,8 @@ app.post('/people/:personId/delegates', async (c) => {
   ).bind(personId, delegateId, Date.now()).run()
   const delegate = await db.prepare('SELECT id, first_name, last_name, email FROM people WHERE id = ?')
     .bind(delegateId).first<{ id: string; first_name: string | null; last_name: string | null; email: string | null }>()
-  return c.json({ ok: true, delegate: delegate ? serializePerson(delegate) : { id: delegateId } })
+  const shown = await delegationPerson(c, personId, [delegateId])
+  return c.json({ ok: true, delegate: delegate ? shown(delegate) : { id: delegateId } })
 })
 
 app.delete('/people/:personId/delegates/:delegateId', async (c) => {
@@ -6227,7 +6305,7 @@ app.post('/clubs/:clubId/admins', async (c) => {
   if (owner) {
     const same = (owner.first_name ?? '').trim().toLowerCase() === firstName.toLowerCase()
       && (owner.last_name ?? '').trim().toLowerCase() === lastName.toLowerCase()
-    return c.json(same ? refuse('email_taken') : addressTaken(owner), 409)
+    return c.json(same ? refuse('email_taken') : await addressTaken(c, owner), 409)
   }
 
   const personId = personIdFor(fresh.id)

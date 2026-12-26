@@ -21,7 +21,7 @@ describe('PrivacyPage', () => {
     for (const claim of [
       /nom, prénom/i,
       /date et lieu de naissance/i,
-      /licence FFTT/i,
+      /numéros de licence/i,
       /adresse e-mail/i,
       /téléphone/i,
       /Photo de profil/i,
@@ -51,6 +51,20 @@ describe('PrivacyPage', () => {
     expect(page).toMatch(/date de dernière connexion/i)
     expect(page).toMatch(/ni les écrans consultés, ni les actions effectuées/i)
     expect(page).toMatch(/visible que des personnes administrant votre club/i)
+  })
+
+  // #870 — what /api/data sends, said in words: the club, and nobody else.
+  it('says personal data is shared within the club and not with the others', () => {
+    render(<PrivacyPage />)
+    const page = document.body.textContent ?? ''
+
+    expect(page).toMatch(/membres de votre club ont accès à votre profil/i)
+    expect(page).toMatch(/Ni vos coordonnées, ni votre date et\s+votre lieu de naissance, ni vos numéros de licence/i)
+  })
+
+  it('declares the copy of the data kept on the device', () => {
+    render(<PrivacyPage />)
+    expect(document.body.textContent ?? '').toMatch(/copie\s+des données affichées/i)
   })
 
   it('states the absence of trackers, advertising and audience measurement', () => {

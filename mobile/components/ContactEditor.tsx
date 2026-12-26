@@ -106,8 +106,12 @@ export function ContactEditor({
    * rule keeps theirs until the general admin settles it.
    */
   addressOwner?: (email: string) => { firstName?: string; lastName?: string } | undefined
-  /** Appelé seulement s'il y a quelque chose à écrire. */
-  onSave: (patch: ContactPatch) => void
+  /**
+   * Appelé seulement s'il y a quelque chose à écrire. Rend la phrase d'un
+   * refus, ou rien : une adresse prise dans un autre club n'est connue que de
+   * l'API (#870), et le formulaire reste ouvert pour le dire.
+   */
+  onSave: (patch: ContactPatch) => Promise<string | null> | void
   onClose: () => void
 }) {
   const [was] = useState<Draft>(() => draftOf(subject))
@@ -115,10 +119,27 @@ export function ContactEditor({
   const emailChanged = draft.email.trim().toLowerCase() !== was.email.trim().toLowerCase()
   const owner = emailChanged && draft.email.trim() ? addressOwner?.(draft.email) : undefined
 
-  function submit() {
-    if (owner) return
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const blocked = !!owner || saving
+  const problem = owner ? addressTakenMessage(owner) : refusal
+
+  async function submit() {
+    if (blocked) return
     const patch = patchOf(draft, was, fields)
-    if (Object.keys(patch).length > 0) onSave(patch)
+    if (Object.keys(patch).length > 0) {
+      const answer = onSave(patch)
+      // Seule une adresse attend l'API : le reste se ferme aussitôt.
+      if (answer && 'email' in patch) {
+        setSaving(true)
+        const refused = await answer
+        setSaving(false)
+        if (refused) {
+          setRefusal(refused)
+          return
+        }
+      }
+    }
     onClose()
   }
 
@@ -144,12 +165,12 @@ export function ContactEditor({
             <Text style={styles.title}>{title}</Text>
             <TouchableOpacity
               onPress={submit}
-              disabled={!!owner}
+              disabled={blocked}
               hitSlop={8}
               testID="contact-edit-save"
-              accessibilityState={{ disabled: !!owner }}
+              accessibilityState={{ disabled: blocked }}
             >
-              <Text style={[styles.save, owner && styles.saveDisabled]}>Enregistrer</Text>
+              <Text style={[styles.save, blocked && styles.saveDisabled]}>Enregistrer</Text>
             </TouchableOpacity>
           </View>
 
@@ -163,16 +184,19 @@ export function ContactEditor({
                     style={styles.fieldInput}
                     testID={`contact-edit-${name}`}
                     value={draft[name]}
-                    onChangeText={(v) => setDraft((d) => ({ ...d, [name]: v }))}
+                    onChangeText={(v) => {
+                      if (name === 'email') setRefusal(null)
+                      setDraft((d) => ({ ...d, [name]: v }))
+                    }}
                     keyboardType={field.keyboardType ?? 'default'}
                     autoCapitalize={field.autoCapitalize ?? 'sentences'}
                     autoCorrect={false}
                     placeholder={field.placeholder}
                     placeholderTextColor={colors.textSecondary}
                   />
-                  {name === 'email' && owner ? (
+                  {name === 'email' && problem ? (
                     <Text style={styles.error} accessibilityRole="alert" testID="contact-edit-email-taken">
-                      {addressTakenMessage(owner)}
+                      {problem}
                     </Text>
                   ) : null}
                 </View>

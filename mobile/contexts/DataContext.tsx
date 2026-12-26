@@ -165,7 +165,13 @@ interface DataContextValue extends DataState {
   /** ISO timestamp of the last successful fetch, or null if never synced. */
   lastSyncedAt: string | null
   refresh: () => void
-  updatePlayer: (id: string, patch: PlayerProfilePatch) => Promise<void>
+  /**
+   * Optimistic, except for an address: the API alone knows whether somebody of
+   * another club uses it (#870), so a patch carrying `email` waits for its
+   * answer and changes nothing when refused. Resolves to the sentence to show,
+   * or null.
+   */
+  updatePlayer: (id: string, patch: PlayerProfilePatch) => Promise<string | null>
   updateTeam: (id: string, patch: TeamPatch) => void
   setAvailability: (
     playerId: string,
@@ -423,7 +429,23 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   }, [load])
 
   const updatePlayer = useCallback(
-    async (id: string, patch: PlayerProfilePatch) => {
+    async (id: string, patch: PlayerProfilePatch): Promise<string | null> => {
+      const awaited = 'email' in patch
+      if (awaited) {
+        try {
+          const res = await fetch(apiUrl(`/players/${id}`), {
+            method: 'PATCH',
+            headers: dataHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify(patch),
+          })
+          if (!res.ok) {
+            const refusal = (await res.json().catch(() => null)) as { message?: string } | null
+            return refusal?.message ?? "L'enregistrement a échoué."
+          }
+        } catch {
+          return 'Connexion indisponible. Réessayez plus tard.'
+        }
+      }
       // The API turns an empty e-mail into NULL and then omits the key, so the
       // optimistic row holds undefined rather than '' to match a reload (#315).
       const local = 'email' in patch && !patch.email ? { ...patch, email: undefined } : patch
@@ -431,13 +453,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         players: prev.players.map((p) => (p.id === id ? { ...p, ...local } : p)),
       }))
-      if (apiAvailable) {
+      if (apiAvailable && !awaited) {
         fetch(apiUrl(`/players/${id}`), {
           method: 'PATCH',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(patch),
         }).catch(() => {})
       }
+      return null
     },
     [apiAvailable],
   )

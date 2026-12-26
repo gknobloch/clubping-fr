@@ -37,8 +37,15 @@ export function addressOwner<M extends Member>(
 const nameOf = (m: { firstName?: string | null; lastName?: string | null }) =>
   [m.firstName, m.lastName].filter(Boolean).join(' ').trim() || 'un autre membre'
 
-/** What a form and the API say when an address is someone else's. */
-export function addressTakenMessage(owner: { firstName?: string | null; lastName?: string | null }): string {
+/**
+ * What a form and the API say when an address is someone else's — `null` for
+ * someone the reader shares no club with, who is not named (#870).
+ */
+export function addressTakenMessage(owner: { firstName?: string | null; lastName?: string | null } | null): string {
+  if (!owner) {
+    return 'Cette adresse est déjà celle d’une autre personne : une adresse ne sert qu’à une personne. '
+      + 'Indiquez-en une autre, ou laissez-la vide.'
+  }
   return `Cette adresse est déjà celle de ${nameOf(owner)} : une adresse ne sert qu’à une personne. `
     + `Laissez-la vide et faites de ${nameOf(owner)} un délégué, ou indiquez l’adresse de la personne elle-même.`
 }

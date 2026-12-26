@@ -27,9 +27,12 @@ const data = vi.hoisted(() => ({
   federations: [] as Federation[],
 }))
 vi.mock('@/contexts/DataContext', () => ({ useAppData: () => data }))
+const session = vi.hoisted(() => ({ role: 'general_admin' }))
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me', role: session.role } }) }))
 
 beforeEach(() => {
   data.federations = federations
+  session.role = 'general_admin'
   data.addProfileInClub.mockReset()
 })
 
@@ -70,5 +73,11 @@ describe('AddToClubDialog', () => {
   it('warns that a licensee without an address will not be linked', () => {
     renderDialog({ ...gilles, email: undefined })
     expect(screen.getByText(/ne seront pas reliés/)).toBeInTheDocument()
+  })
+
+  it('says nothing of it to a club admin, who does not read another club’s addresses (#870)', () => {
+    session.role = 'club_admin'
+    renderDialog({ ...gilles, email: undefined })
+    expect(screen.queryByText(/ne seront pas reliés/)).not.toBeInTheDocument()
   })
 })

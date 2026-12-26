@@ -23,7 +23,7 @@ import { CONTACT_EMAIL, CONTROLLER } from './legalContact'
  */
 
 /** Last substantive review of this text. Shown to the reader; update when the content changes. */
-const LAST_UPDATED = '17 août 2026'
+const LAST_UPDATED = '26 décembre 2026'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -66,7 +66,7 @@ export function PrivacyPage() {
             <p>L'application traite uniquement les données nécessaires à la vie du club :</p>
             <ul className="list-disc space-y-1 pl-5">
               <li>
-                <strong>Identité</strong> : nom, prénom, numéro de licence FFTT.
+                <strong>Identité</strong> : nom, prénom, numéros de licence (FFTT, AGR).
               </li>
               <li>
                 <strong>Date et lieu de naissance</strong> : facultatifs. Ils ne servent qu'à
@@ -114,10 +114,21 @@ export function PrivacyPage() {
 
           <Section title="Qui y a accès">
             <p>
-              Les membres de votre club voient les informations utiles à la vie sportive : nom,
-              prénom, photo de profil, équipes, disponibilités et résultats. Les données plus
-              sensibles — coordonnées, date et lieu de naissance, numéro de licence, date de
-              dernière connexion — ne sont accessibles qu'aux personnes administrant le club.
+              <strong>Les membres de votre club</strong> ont accès à votre profil : identité, photo,
+              coordonnées, date et lieu de naissance s'ils sont renseignés, numéros de licence.
+              La date de dernière connexion n'est visible que des personnes administrant votre
+              club.
+            </p>
+            <p>
+              <strong>Les membres des autres clubs</strong> ne voient que ce qui relève de la vie
+              sportive : nom, prénom, photo de profil, club, équipes, catégorie et classement,
+              disponibilités, compositions et résultats. Ni vos coordonnées, ni votre date et
+              votre lieu de naissance, ni vos numéros de licence ne leur sont communiqués.
+            </p>
+            <p>
+              Si vous jouez dans plusieurs clubs, chacun d'eux est l'un de vos clubs. L'administrateur
+              général de l'application a accès à l'ensemble des données, pour en assurer le
+              fonctionnement.
             </p>
             <p>
               Aucune donnée n'est transmise à un tiers à des fins commerciales. L'hébergement est
@@ -128,9 +139,10 @@ export function PrivacyPage() {
           <Section title="Traceurs et mesure d'audience">
             <p>
               L'application n'intègre aucun outil de mesure d'audience, aucune régie publicitaire
-              et aucun traceur tiers. Le seul élément conservé sur votre appareil est le jeton
-              nécessaire à votre session, sans lequel vous devriez vous reconnecter à chaque
-              ouverture.
+              et aucun traceur tiers. Votre appareil conserve le jeton nécessaire à votre
+              session, sans lequel vous devriez vous reconnecter à chaque ouverture, et une copie
+              des données affichées, pour que l'application reste consultable sans réseau. Cette
+              copie est effacée lorsque vous vous déconnectez.
             </p>
             <p>
               La date de dernière connexion mentionnée plus haut est enregistrée sur nos serveurs,
