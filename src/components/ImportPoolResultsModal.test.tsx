@@ -43,12 +43,12 @@ function Scores() {
     <>
       <ul aria-label="scores">
         {games.filter((g) => g.matchDayId.startsWith('md-g1-')).map((g) => (
-          <li key={g.id}>{`${g.id}:${g.homeScore ?? '-'}-${g.awayScore ?? '-'}`}</li>
+          <li key={g.id}>{`${g.id}:${g.homeScore ?? '-'}-${g.awayScore ?? '-'}${g.scoreImported ? '*' : ''}`}</li>
         ))}
       </ul>
       <ul aria-label="lineups">
         {gameSelections.filter((s) => s.teamId === 'team-1').map((s) => (
-          <li key={s.gameId}>{`${s.gameId}:${s.playerIds.join(',')}`}</li>
+          <li key={s.gameId}>{`${s.gameId}:${s.playerIds.join(',')}${s.imported ? '*' : ''}`}</li>
         ))}
       </ul>
     </>
@@ -109,6 +109,23 @@ describe('ImportPoolResultsModal (#804)', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Les remplacer par le score de la FFTT' }))
     fireEvent.click(screen.getByRole('button', { name: 'Importer 2 résultats' }))
     expect(scores()).toContain('g1-2:9-5')
+  })
+
+  // « * »: imported, hence locked.
+  it('locks what it writes and what it confirms, not a score left as typed (#866)', async () => {
+    stubDafunker(TOURS)
+    renderAs(clubAdmin)
+    fireEvent.click(await screen.findByRole('button', { name: 'Importer 1 résultat' }))
+    expect(scores()).toContain('g1-1:4-10*')
+    expect(scores()).toContain('g1-3:7-7*')
+    expect(scores()).not.toContain('g1-2:8-6*')
+  })
+
+  it('offers to confirm when everything already agrees (#866)', async () => {
+    stubDafunker([TOURS[2]])
+    renderAs(clubAdmin)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmer les données déjà conformes' }))
+    expect(scores()).toContain('g1-3:7-7*')
   })
 
   it('never writes a score the total cannot hold', async () => {
@@ -198,7 +215,7 @@ describe('ImportPoolResultsModal — compositions from the sheets (#844)', () =>
 
     fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat et 1 composition' }))
     expect(screen.getByRole('status')).toHaveTextContent('1 résultat importé. 1 composition remplie d’après la feuille de match.')
-    expect(lineupOf('g1-3')).toBe('p2-player-5,p2-player-3,p2-player-4,p2-player-1')
+    expect(lineupOf('g1-3')).toBe('p2-player-5,p2-player-3,p2-player-4,p2-player-1*')
     expect(lineupOf('g1-1')).toBe('p2-player-5,p2-player-1,p2-player-2,p2-player-3')
   })
 
@@ -242,7 +259,7 @@ describe('ImportPoolResultsModal — compositions from the AGR’s sheets (#846)
 
     fireEvent.click(screen.getByRole('button', { name: 'Importer 1 composition' }))
     expect(screen.getByRole('status')).toHaveTextContent('1 composition remplie d’après la feuille de match.')
-    expect(lineupOf('g1-3')).toBe('p2-player-5,p2-player-3,p2-player-4,p2-player-1')
+    expect(lineupOf('g1-3')).toBe('p2-player-5,p2-player-3,p2-player-4,p2-player-1*')
   })
 
   it('reads no sheet for a member who runs no team', async () => {

@@ -17,6 +17,8 @@ import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEve
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
 import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
+import { sameOrder } from '../../src/lib/importedResults'
+import { isSheetSide, type SheetSide } from '../../src/lib/matchSheet'
 import { holdsPublishedGame, placeMissingGame } from '../../src/lib/missingPoolGames'
 import { fetchAgrPageDirect, isAgrPoolRef } from '../../src/lib/agrResults'
 import { fetchAgrSheetDirect, isAgrSheetRef } from '../../src/lib/agrGameSheet'
@@ -621,7 +623,7 @@ app.get('/data', async (c) => {
       ...(r.source ? { source: r.source } : {}),
       // #793: both or neither, as the route writes them.
       ...(r.home_score != null && r.away_score != null
-        ? { homeScore: r.home_score, awayScore: r.away_score } : {}),
+        ? { homeScore: r.home_score, awayScore: r.away_score, ...(r.score_imported ? { scoreImported: true } : {}) } : {}),
     })),
     // (game_id, player_id) is the primary key since 0033 (#282) — no surrogate id.
     gameAvailabilities: availsR.results.map(r => ({
@@ -630,6 +632,8 @@ app.get('/data', async (c) => {
     })),
     gameSelections: selectionsR.results.map(r => ({
       gameId: r.game_id, teamId: r.team_id, playerIds: jsonParseIds(r.player_ids),
+      ...(r.imported ? { imported: true } : {}),
+      ...(isSheetSide(r.sheet_side) ? { sheetSide: r.sheet_side } : {}),
     })),
     users: usersR.results.map(r => ({
       id: r.id, role: r.role, isPlayer: bool(r.is_player),
@@ -7157,6 +7161,15 @@ app.patch('/games/:id', async (c) => {
   if ('matchDayId' in p) { s.push('match_day_id = ?'); v.push(p.matchDayId) }
   if ('homeTeamId' in p) { s.push('home_team_id = ?'); v.push(p.homeTeamId) }
   if ('awayTeamId' in p) { s.push('away_team_id = ?'); v.push(p.awayTeamId) }
+  // The two sides swapped: the result's points follow their teams (#793).
+  // Decided in the write itself, so a request sent twice swaps them once.
+  if (typeof p.homeTeamId === 'string' && typeof p.awayTeamId === 'string') {
+    const swapped = 'CASE WHEN home_team_id = ? AND away_team_id = ? THEN'
+    s.push(`home_score = ${swapped} away_score ELSE home_score END`)
+    v.push(p.awayTeamId, p.homeTeamId)
+    s.push(`away_score = ${swapped} home_score ELSE away_score END`)
+    v.push(p.awayTeamId, p.homeTeamId)
+  }
   if ('time' in p) { s.push('time = ?'); v.push(p.time ?? null) }
   if ('date' in p) { s.push('date = ?'); v.push(p.date ?? null) }
   // Changing a slot by hand is a decision, not an import (#294): mark it so no
@@ -7195,32 +7208,41 @@ app.patch('/games/:id', async (c) => {
  * `onlyIfEmpty` is a match sheet's score, saved as the sheet is opened (#865):
  * nobody was asked, so it only fills a blank. A result entered since that
  * screen loaded stays, and comes back with a 409 for the screen to show.
+ *
+ * `imported` says the score is the federation's (#866), kept only where the
+ * poule's results are published; a match sheet's always is. From then on a
+ * score typed by hand, or a clearing, is refused with a 409 carrying the one
+ * held — only another import replaces it.
  */
 app.post('/games/:id/score', async (c) => {
   const id = c.req.param('id')
-  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown; onlyIfEmpty?: unknown }>().catch(() => null)
+  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown; onlyIfEmpty?: unknown; imported?: unknown }>().catch(() => null)
   const clearing = b?.homeScore === null && b?.awayScore === null
   if (!b || (!clearing && !(isScoreValue(b.homeScore) && isScoreValue(b.awayScore)))) {
     return c.json({ error: 'invalid_params' }, 400)
   }
   const fixture = await c.env.DB.prepare(
     `SELECT m.group_id AS group_id, d.players_per_game AS players_per_game,
-            coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id
+            coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id,
+            g.home_score AS home_score, g.away_score AS away_score, g.score_imported AS score_imported
        FROM games g
        JOIN match_days m ON m.id = g.match_day_id
        LEFT JOIN groups gr ON gr.id = m.group_id
        LEFT JOIN divisions d ON d.id = gr.division_id
        LEFT JOIN competitions co ON co.id = d.competition_id
       WHERE g.id = ?`,
-  ).bind(id).first<{ group_id: string; players_per_game: number | null; federation_id: string; organization_id: string | null }>()
+  ).bind(id).first<{
+    group_id: string; players_per_game: number | null; federation_id: string; organization_id: string | null
+    home_score: number | null; away_score: number | null; score_imported: number
+  }>()
   if (!fixture) return c.json(notFound, 404)
+  const published = publishesPoolResults(fixture.federation_id, fixture.organization_id)
   const viewer = authorityViewer(c)
   if (viewer) {
     const teams = await fixtureTeams(c.env.DB, id)
     if (!teams.length) return c.json(notFound, 404)
     // The poule's teams, read only when the fixture's own sides do not
     // already admit the viewer — the common case costs no second query.
-    const published = publishesPoolResults(fixture.federation_id, fixture.organization_id)
     const poolTeams = published && !mayEnterPoolScore(viewer, teams, { teams: [], published })
       ? (await c.env.DB.prepare(
           'SELECT id, club_id, captain_id FROM teams WHERE group_id = ?',
@@ -7239,20 +7261,31 @@ app.post('/games/:id/score', async (c) => {
       return c.json({ error: 'score_total', total }, 400)
     }
   }
+  const imported = published && !clearing && (b.imported === true || b.onlyIfEmpty === true) ? 1 : 0
   if (b.onlyIfEmpty === true && !clearing) {
     // The condition is in the UPDATE, so two of them cannot both land.
     await c.env.DB.prepare(
-      'UPDATE games SET home_score = ?, away_score = ? WHERE id = ? AND home_score IS NULL AND away_score IS NULL',
-    ).bind(b.homeScore, b.awayScore, id).run()
-    const held = await c.env.DB.prepare('SELECT home_score, away_score FROM games WHERE id = ?')
-      .bind(id).first<{ home_score: number | null; away_score: number | null }>()
+      'UPDATE games SET home_score = ?, away_score = ?, score_imported = ? WHERE id = ? AND home_score IS NULL AND away_score IS NULL',
+    ).bind(b.homeScore, b.awayScore, imported, id).run()
+    const held = await c.env.DB.prepare('SELECT home_score, away_score, score_imported FROM games WHERE id = ?')
+      .bind(id).first<{ home_score: number | null; away_score: number | null; score_imported: number }>()
     if (held && (held.home_score !== b.homeScore || held.away_score !== b.awayScore)) {
-      return c.json({ error: 'has_score', homeScore: held.home_score, awayScore: held.away_score }, 409)
+      return c.json({
+        error: 'has_score', homeScore: held.home_score, awayScore: held.away_score, scoreImported: !!held.score_imported,
+      }, 409)
     }
     return c.json({ ok: true })
   }
-  await c.env.DB.prepare('UPDATE games SET home_score = ?, away_score = ? WHERE id = ?')
-    .bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, id).run()
+  if (fixture.score_imported && !imported) {
+    if (fixture.home_score === b.homeScore && fixture.away_score === b.awayScore) return c.json({ ok: true })
+    return c.json({
+      error: 'score_imported', homeScore: fixture.home_score, awayScore: fixture.away_score, scoreImported: true,
+    }, 409)
+  }
+  // The lock is in the UPDATE too: an import may land between the two.
+  await c.env.DB.prepare(
+    'UPDATE games SET home_score = ?, away_score = ?, score_imported = ? WHERE id = ? AND (score_imported = 0 OR ? = 1)',
+  ).bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, imported, id, imported).run()
   return c.json({ ok: true })
 })
 
@@ -7369,10 +7402,10 @@ app.post('/groups/:groupId/published-games', async (c) => {
       ...createdMatchDays.map((m) => db.prepare('INSERT OR IGNORE INTO match_days (id, group_id, number, date) VALUES (?, ?, ?, ?)')
         .bind(m.id, m.groupId, m.number, m.date)),
       ...createdGames.map((g) => db.prepare(
-        `INSERT OR IGNORE INTO games (id, match_day_id, home_team_id, away_team_id, time, date, game_id, source, home_score, away_score)
-         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO games (id, match_day_id, home_team_id, away_team_id, time, date, game_id, source, home_score, away_score, score_imported)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
       ).bind(g.id, g.matchDayId, g.homeTeamId, g.awayTeamId, g.date, g.gameId, g.source,
-        g.score?.home ?? null, g.score?.away ?? null)),
+        g.score?.home ?? null, g.score?.away ?? null, g.score ? 1 : 0)),
       ...touched.map((id) => matchDayDateRecomputeStmt(db, id)),
     ])
   }
@@ -7388,7 +7421,7 @@ app.post('/groups/:groupId/published-games', async (c) => {
       id: g.id, matchDayId: g.matchDayId, homeTeamId: g.homeTeamId, awayTeamId: g.awayTeamId,
       ...(g.date ? { date: g.date } : {}), ...(g.gameId ? { gameId: g.gameId } : {}),
       ...(g.source ? { source: g.source } : {}),
-      ...(g.score ? { homeScore: g.score.home, awayScore: g.score.away } : {}),
+      ...(g.score ? { homeScore: g.score.home, awayScore: g.score.away, scoreImported: true } : {}),
     })),
   })
 })
@@ -7514,25 +7547,77 @@ async function mayWriteLineUps(
   return teams.every((team) => team !== null && mayManageTeam(viewer, team))
 }
 
+interface LineUpWrite { gameId: string; teamId: string; playerIds?: string[]; sheetSide?: unknown }
+
+/** One line-up written, in the sheet's order, or removed when empty. */
+async function writeLineUp(db: D1Database, d: LineUpWrite, imported: 0 | 1) {
+  if (!d.playerIds?.length) {
+    await db.prepare('DELETE FROM game_selections WHERE game_id = ? AND team_id = ? AND imported = 0')
+      .bind(d.gameId, d.teamId).run()
+    return
+  }
+  // (game_id, team_id) is the primary key since 0033 (#282), so the old
+  // select-then-update-or-insert dance collapses into one upsert. An imported
+  // line-up only gives way to another import (#866). A write that names no
+  // letters — a line-up composed again — keeps the ones chosen (#869).
+  await db.prepare(
+    `INSERT INTO game_selections (game_id, team_id, player_ids, imported, sheet_side) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids, imported = excluded.imported,
+       sheet_side = coalesce(excluded.sheet_side, game_selections.sheet_side)
+      WHERE game_selections.imported = 0 OR excluded.imported = 1`
+  ).bind(d.gameId, d.teamId, jsonStr(d.playerIds), imported, isSheetSide(d.sheetSide) ? d.sheetSide : null).run()
+}
+
+/**
+ * The imported line-up `d` would change by hand (#866), or null — its order
+ * and its letters included, which are the official sheet's (#869).
+ */
+async function lockedLineUp(
+  db: D1Database, d: LineUpWrite,
+): Promise<{ playerIds: string[]; sheetSide?: SheetSide } | null> {
+  const held = await db.prepare('SELECT player_ids, imported, sheet_side FROM game_selections WHERE game_id = ? AND team_id = ?')
+    .bind(d.gameId, d.teamId).first<{ player_ids: string; imported: number; sheet_side: string | null }>()
+  if (!held?.imported) return null
+  const playerIds = jsonParseIds(held.player_ids)
+  const sheetSide = isSheetSide(held.sheet_side) ? held.sheet_side : undefined
+  const sameLetters = !isSheetSide(d.sheetSide) || d.sheetSide === sheetSide
+  return sameLetters && sameOrder(playerIds, d.playerIds ?? []) ? null : { playerIds, ...(sheetSide ? { sheetSide } : {}) }
+}
+
+/** Whether a game is of a poule whose results — hence sheets — are published. */
+async function isPublishedGame(db: D1Database, gameId: string): Promise<boolean> {
+  const row = await db.prepare(
+    `SELECT coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id
+       FROM games g
+       JOIN match_days m ON m.id = g.match_day_id
+       LEFT JOIN groups gr ON gr.id = m.group_id
+       LEFT JOIN divisions d ON d.id = gr.division_id
+       LEFT JOIN competitions co ON co.id = d.competition_id
+      WHERE g.id = ?`,
+  ).bind(gameId).first<{ federation_id: string; organization_id: string | null }>()
+  return !!row && publishesPoolResults(row.federation_id, row.organization_id)
+}
+
+/**
+ * Write a line-up. `imported` says it is the published match sheet's, every
+ * name known (#866): from then on a change by hand is refused, with a 409
+ * carrying the line-up held.
+ */
 app.post('/game-selections/set', async (c) => {
-  const d = await c.req.json()
+  const d = await c.req.json<LineUpWrite & { imported?: unknown }>()
   if (!(await mayWriteLineUps(c.env.DB, authorityViewer(c), [d.teamId]))) {
     return c.json(notAllowed, 403)
   }
-  if (!d.playerIds?.length) {
-    await c.env.DB.prepare('DELETE FROM game_selections WHERE game_id = ? AND team_id = ?')
-      .bind(d.gameId, d.teamId).run()
-  } else {
-    // (game_id, team_id) is the primary key since 0033 (#282), so the old
-    // select-then-update-or-insert dance collapses into one upsert.
-    await c.env.DB.prepare(
-      `INSERT INTO game_selections (game_id, team_id, player_ids) VALUES (?, ?, ?)
-       ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids`
-    ).bind(d.gameId, d.teamId, jsonStr(d.playerIds)).run()
+  const imported = d.imported === true && !!d.playerIds?.length && await isPublishedGame(c.env.DB, d.gameId)
+  if (!imported) {
+    const held = await lockedLineUp(c.env.DB, d)
+    if (held) return c.json({ error: 'lineup_imported', ...held }, 409)
   }
+  await writeLineUp(c.env.DB, d, imported ? 1 : 0)
   return c.json({ ok: true })
 })
 
+/** Line-ups composed by hand, all or nothing: one that is imported refuses them all (#866). */
 app.post('/game-selections/batch', async (c) => {
   const { updates } = await c.req.json() as { updates: Array<{ gameId: string; teamId: string; playerIds: string[] }> }
   const teamIds = updates.map((u) => u.teamId)
@@ -7540,16 +7625,9 @@ app.post('/game-selections/batch', async (c) => {
     return c.json(notAllowed, 403)
   }
   for (const d of updates) {
-    if (!d.playerIds?.length) {
-      await c.env.DB.prepare('DELETE FROM game_selections WHERE game_id = ? AND team_id = ?')
-        .bind(d.gameId, d.teamId).run()
-    } else {
-      await c.env.DB.prepare(
-        `INSERT INTO game_selections (game_id, team_id, player_ids) VALUES (?, ?, ?)
-         ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids`
-      ).bind(d.gameId, d.teamId, jsonStr(d.playerIds)).run()
-    }
+    if (await lockedLineUp(c.env.DB, d)) return c.json({ error: 'lineup_imported' }, 409)
   }
+  for (const d of updates) await writeLineUp(c.env.DB, d, 0)
   return c.json({ ok: true })
 })
 

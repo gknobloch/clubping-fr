@@ -27,7 +27,8 @@ import {
 } from '@/lib/federations'
 import { poolLabel, poolTitle } from '@/lib/poolLabel'
 import { compareTeamsByCompetition, pickByCompetition, teamCompetitionId, teamCompetitionTag } from '@/lib/teamCompetition'
-import { competitionGroupOf, competitionOfDivision, eligiblePlayers } from '@/lib/competitionEligibility'
+import { competitionOfDivision } from '@/lib/competitionEligibility'
+import { rosterCandidates } from '@/lib/rosterCandidates'
 import { activeSeasonId } from '@/lib/season'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import { licenceOf } from '@/lib/licences'
@@ -49,6 +50,7 @@ export function TeamsPage() {
     competitionGroups,
     memberGroups,
     federations,
+    gameSelections,
     updateTeam,
     moveTeamToGroup,
     addTeam,
@@ -251,23 +253,14 @@ export function TeamsPage() {
    */
   const teamCompetition = competitionOfDivision(form.divisionId, divisions, competitions)
 
-  /**
-   * Players available to add: in club, not already in this team, not in another
-   * team in the same phase, and admitted by the team's competition.
-   *
-   * The roster is where the restriction belongs, because everything else —
-   * availability, line-ups, the match sheet — derives from it. Someone already
-   * on the roster is left alone: a competition edited after the fact must not
-   * silently empty a squad.
-   */
-  const availablePlayersToAdd = sortByName(
-    eligiblePlayers(
-      playersInClub.filter((p) => !form.playerIds.includes(p.id) && !playerIdsInOtherTeams.has(p.id)),
-      teamCompetition,
-      // The club's group for that competition, if it set one (#604).
-      teamCompetition && competitionGroupOf(form.clubId, teamCompetition.id, competitionGroups, memberGroups),
-    ),
+  // Who may join the squad, and why the others are not offered: one team per
+  // phase, and the competition's own rule (`rosterCandidates`).
+  const { offered, leftOut } = rosterCandidates(
+    { id: editing?.id, clubId: form.clubId, phaseId: form.phaseId, divisionId: form.divisionId, playerIds: form.playerIds },
+    playersInClub,
+    { teams: allTeams, gameSelections, divisions, competitions, competitionGroups, memberGroups },
   )
+  const availablePlayersToAdd = sortByName(offered.filter((p) => !form.playerIds.includes(p.id)))
 
   // "Importer depuis la phase précédente" (#229 follow-up): only offered when
   // editing an existing team and the chronologically-previous phase has at
@@ -918,14 +911,10 @@ export function TeamsPage() {
                     </tbody>
                   </table>
                 </div>
-                {availablePlayersToAdd.length === 0 && teamCompetition && (
-                  // Saying why the picker is gone. Without this the form simply
-                  // offers nobody, and a club admin has no way to tell an empty
-                  // club from a competition that admits none of it (#482).
-                  <p className="mt-2 text-sm text-slate-500">
-                    Aucun autre licencié du club n'est éligible à {teamCompetition.displayName}.
-                  </p>
-                )}
+                {/* Saying why somebody is missing: without this, a club admin
+                    cannot tell an empty club from a competition reserved to a
+                    group (#482, #604). */}
+                {leftOut && <p className="mt-2 text-sm text-slate-500">{leftOut}</p>}
                 {availablePlayersToAdd.length > 0 && (
                   <div className="mt-2">
                     {/* A searchable sheet, not a dropdown: a club of fifty made

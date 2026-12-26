@@ -7,7 +7,8 @@ import { useAppData } from '@/contexts/DataContext'
 import {
   getTeamName,
 } from '@/utils/roles'
-import { AWAY_SLOT_NOTE, answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@shared/lib/teamAuthority'
+import { answerOverride, mayAnswerFor, mayManageTeam, maySwapGameSides } from '@shared/lib/teamAuthority'
+import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@shared/lib/importedResults'
 import { declinedPicks, declinedPicksWarning } from '@shared/lib/declinedPicks'
 import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
@@ -23,7 +24,6 @@ import { MatchSheet } from '@/components/MatchSheet'
 import { ShareGameSheet } from '@/components/ShareGameSheet'
 import { GameSlotSheet } from '@/components/GameSlotSheet'
 import { GameResult } from '@/components/GameResult'
-import { PlayedLineup } from '@/components/PlayedLineup'
 import { buildMatchEvent } from '@/utils/calendar'
 import { openMatchInCalendar } from '@/utils/addToCalendar'
 import { gameDate, gameTime, isSlotConfirmed, playersCommittedElsewhere } from '@/utils/matchdays'
@@ -182,10 +182,12 @@ export function MatchDetail({
   const teamName = getTeamName(team, clubs)
   const matchup = isHome ? `${teamName} – ${opponentName}` : `${opponentName} – ${teamName}`
 
-  const selection = gameSelections.find((s) => s.teamId === team.id && s.gameId === game.id)?.playerIds ?? []
+  const heldLineup = gameSelections.find((s) => s.teamId === team.id && s.gameId === game.id)
+  const selection = heldLineup?.playerIds ?? []
   const selectedPlayers = selection.map((pid) => playerMap.get(pid)).filter(Boolean) as Player[]
   const rosterIds = new Set(roster.map((p) => p.id))
-  const borrowedSelected = selectedPlayers.filter((p) => !rosterIds.has(p.id))
+  // By name like the squad above: the line-up's own order is the match sheet's (#869).
+  const borrowedSelected = sortByName(selectedPlayers.filter((p) => !rosterIds.has(p.id)))
 
   // Whose licence the federation has not listed this season (#488). Not a
   // filter: an unvalidated licence is usually a renewal in flight.
@@ -212,9 +214,9 @@ export function MatchDetail({
   )
 
   const canManage = !!(user && mayManageTeam(user, team))
-  const canMove = !!(user && mayMoveGame(user, homeTeam))
-  // The club admin reading an away match is the one who expects to move it.
-  const awaySlotNote = !canMove && user?.role === 'club_admin' && user.clubId === team.clubId
+  // Corrected by hand until the published sheet is imported (#866).
+  const lineupLocked = isLineupLocked(gameSelections, game.id, team.id)
+  const canEditGame = !!(user && maySwapGameSides(user, homeTeam, teams.find((t) => t.id === game.awayTeamId)))
   const thisGameDate = gameDate(game, matchDay)
   // The receiving club's time (#287): the game's own, else the home team's
   // default, and none at all when that club's playing day is unknown.
@@ -318,6 +320,48 @@ export function MatchDetail({
   const availabilities = (
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Disponibilités</Text>
+        {/* The line-up and the match sheet, above the answers they come from
+            (#868). An imported line-up is the federation's (#866): the button
+            stays, locked, for whoever would look for it. */}
+        <View style={styles.actions}>
+          {canManage && (
+            <TouchableOpacity
+              testID="match-compose"
+              style={[styles.action, lineupLocked && styles.actionLocked]}
+              onPress={() => setShowCompose(true)}
+              disabled={lineupLocked}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: lineupLocked }}
+              accessibilityLabel={lineupLocked
+                ? LINEUP_LOCKED_NOTE
+                : `Composer l'équipe, ${selection.length} sur ${playersPerGame}`}
+            >
+              <Ionicons
+                name={lineupLocked ? 'lock-closed-outline' : 'people-outline'}
+                size={16}
+                color={colors.textSecondary}
+              />
+              <Text style={[styles.actionTxt, lineupLocked && styles.actionTxtLocked]}>Composer</Text>
+              <Text style={[styles.composeCount, {
+                color: lineupLocked ? colors.textSecondary
+                  : selection.length >= playersPerGame && declined.length === 0 ? colors.success : colors.warning,
+              }]}>
+                {selection.length}/{playersPerGame}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {/* Read-only, for everyone — the whole row for who composes nothing. */}
+          <TouchableOpacity
+            testID="match-sheet-open"
+            style={styles.action}
+            onPress={() => setShowSheet(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Feuille de match"
+          >
+            <Ionicons name="document-text-outline" size={16} color={colors.textSecondary} />
+            <Text style={styles.actionTxt}>Feuille</Text>
+          </TouchableOpacity>
+        </View>
         {roster.map((p) => {
           const lockedTeam = !selection.includes(p.id) ? committed.get(p.id) : undefined
           if (lockedTeam !== undefined) {
@@ -383,28 +427,9 @@ export function MatchDetail({
   )
   const lineup = (
     <>
-      {/* Who played, from the FFTT's sheet (#807) — keyed on the game, so a
-          sheet read for one match does not follow a swipe to the next. */}
-      <PlayedLineup key={`played-${game.id}`} game={game} team={team} date={thisGameDate} />
-
-      {/* Compose (captain / club-admin) */}
-      {canManage && !gameDatePast && (
-        <TouchableOpacity testID="match-compose" style={styles.compose} onPress={() => setShowCompose(true)}>
-          <View style={styles.composeLeft}>
-            <Ionicons name="people-outline" size={16} color={colors.textSecondary} />
-            <Text style={styles.composeTxt}>Composer l'équipe</Text>
-          </View>
-          <View style={styles.composeRight}>
-            <Text style={[styles.composeCount, { color: selection.length >= playersPerGame && declined.length === 0 ? colors.success : colors.warning }]}>
-              {selection.length}/{playersPerGame}
-            </Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-          </View>
-        </TouchableOpacity>
-      )}
-
-      {/* The match's date and time (#861), for whoever may move it */}
-      {canMove && (
+      {/* The match's date and time (#861) for whoever may move it, and which
+          side receives, for either club */}
+      {canEditGame && (
         <TouchableOpacity
           testID="match-edit-slot"
           style={styles.compose}
@@ -418,15 +443,6 @@ export function MatchDetail({
           <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
         </TouchableOpacity>
       )}
-
-      {/* Feuille de match — read-only, for everyone */}
-      <TouchableOpacity testID="match-sheet-open" style={styles.compose} onPress={() => setShowSheet(true)}>
-        <View style={styles.composeLeft}>
-          <Ionicons name="document-text-outline" size={16} color={colors.textSecondary} />
-          <Text style={styles.composeTxt}>Feuille de match</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-      </TouchableOpacity>
 
       {/* Jump to the team's full phase view (roster + all matches).
           Absent dans un volet : c'est l'écran où l'on se trouve déjà, et
@@ -449,8 +465,6 @@ export function MatchDetail({
           <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
         </TouchableOpacity>
       )}
-
-      {awaySlotNote && <Text testID="match-away-slot" style={styles.note}>{AWAY_SLOT_NOTE}</Text>}
     </>
   )
 
@@ -468,7 +482,7 @@ export function MatchDetail({
         >
           {twoColumns ? (
             // Two columns on a tablet (#820): the match and who answered on
-            // the left, the line-up and its sheets on the right. One column
+            // the left, who played and the ways on to the right. One column
             // of 640 pt left half a landscape iPad empty, and a wider one
             // would only stretch each row — a name at one end, its answer at
             // the other.
@@ -482,7 +496,7 @@ export function MatchDetail({
         </ScrollView>
       </View>
 
-      {showCompose && (
+      {showCompose && !lineupLocked && (
         <CaptainSelectionSheet
           team={team}
           teamPlayers={roster}
@@ -528,11 +542,12 @@ export function MatchDetail({
         />
       )}
 
-      {movingGameId === game.id && canMove && (
+      {movingGameId === game.id && canEditGame && (
         <GameSlotSheet
           game={game}
           matchDay={matchDay}
           homeTeam={homeTeam}
+          awayTeam={teams.find((t) => t.id === game.awayTeamId)}
           seasonId={phases.find((p) => p.id === team.phaseId)?.seasonId}
           matchup={matchup}
           onClose={() => setMovingGameId(null)}
@@ -546,8 +561,8 @@ export function MatchDetail({
           team={team}
           teams={teams}
           clubs={clubs}
-          // No agenda gets the FFTT's guess (#429).
-          onAddToCalendar={slotConfirmed ? () => openMatchInCalendar(calendarEvent) : undefined}
+          // No agenda gets the FFTT's guess (#429), nor a match already played.
+          onAddToCalendar={slotConfirmed && !gameDatePast ? () => openMatchInCalendar(calendarEvent) : undefined}
           onClose={() => setSharing(false)}
         />
       )}
@@ -558,6 +573,7 @@ export function MatchDetail({
           .map((pid) => playerMap.get(pid))
           .filter(Boolean) as Player[])
           .map((p) => ({
+            id: p.id,
             firstName: p.firstName,
             lastName: p.lastName,
             // The licence of the federation this match is played in (#644).
@@ -572,7 +588,9 @@ export function MatchDetail({
             clubName={club?.displayName ?? ''}
             affiliationNumber={affiliationNumberIn(club, federationOfTeam(team, divisions, competitions))}
             players={sheetPlayers}
-            isHome={isHome}
+            side={heldLineup?.sheetSide ?? (isHome ? 'home' : 'away')}
+            locked={lineupLocked}
+            onChange={canManage ? (ids, side) => void setGameSelection(team.id, game.id, ids, false, side) : undefined}
             federationId={federationOfTeam(team, divisions, competitions)}
             onClose={() => setShowSheet(false)}
           />
@@ -591,7 +609,6 @@ const styles = StyleSheet.create({
   column: { flex: 1, minWidth: 0, gap: 12 },
   licenceWarning: { fontSize: 13, color: '#92400E' },
   declinedCard: { backgroundColor: '#FEF3C7', borderColor: '#FDE68A', gap: 6 },
-  note: { fontSize: 13, color: colors.textSecondary, paddingHorizontal: 2 },
   notFound: { padding: 24, color: colors.textSecondary, textAlign: 'center' },
 
   card: {
@@ -610,6 +627,14 @@ const styles = StyleSheet.create({
   },
   composeLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   composeTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
-  composeRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   composeCount: { fontSize: 14, fontFamily: fonts.bold },
+
+  actions: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  action: {
+    flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    paddingHorizontal: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 10,
+  },
+  actionLocked: { backgroundColor: colors.bg },
+  actionTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  actionTxtLocked: { color: colors.textSecondary },
 })

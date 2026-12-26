@@ -489,6 +489,8 @@ export interface Game {
    */
   homeScore?: number
   awayScore?: number
+  /** The result is the federation's, imported: no longer changed by hand (#866). */
+  scoreImported?: boolean
 }
 
 /** Per game, per team: which players are selected to play (captain/club admin). */
@@ -496,7 +498,16 @@ export interface GameSelection {
   /** Keyed on (gameId, teamId) — the table's primary key since 0033 (#282). */
   gameId: string
   teamId: string
+  /** In the match sheet's order, first letter first (#869). */
   playerIds: string[]
+  /** The published match sheet's, every name known: no longer changed by hand (#866). */
+  imported?: boolean
+  /**
+   * Whose letters the match sheet uses (#869): A… (`home`) or …Z / U… (`away`).
+   * Absent, the side the team plays on; at the FFTT the letters are drawn by
+   * lot, so the two may differ.
+   */
+  sheetSide?: 'home' | 'away'
 }
 
 /**

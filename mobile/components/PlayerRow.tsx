@@ -4,6 +4,7 @@ import { AVAIL, ALL_STATUSES } from '@/constants/availability'
 import type { AvailabilityStatus, Player } from '@shared/types'
 import { fonts } from '@/constants/typography'
 import { LicenceTag } from '@/components/LicenceTag'
+import { LineupCheck } from '@/components/LineupCheck'
 
 // A roster row: an optional "selected for the line-up" check, the player's
 // name, and the OUI/PE/NON availability pills (re-tapping the active one
@@ -45,7 +46,7 @@ export function PlayerRow({
   return (
     <View style={pr.row}>
       {selected ? (
-        <View style={pr.checkBadge}><Text style={pr.checkTxt}>✓</Text></View>
+        <LineupCheck />
       ) : (
         <View style={pr.checkPlaceholder} />
       )}
@@ -99,12 +100,7 @@ export function PlayerRow({
 
 const pr = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5 },
-  checkBadge: {
-    width: 18, height: 18, borderRadius: 9,
-    backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center',
-  },
   checkPlaceholder: { width: 18 },
-  checkTxt: { color: '#fff', fontSize: 10, fontFamily: fonts.bold },
   nameBtn: { flex: 1 },
   nameCell: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { flexShrink: 1, fontSize: 14, color: colors.textPrimary },

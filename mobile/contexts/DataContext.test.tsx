@@ -411,6 +411,14 @@ describe('DataProvider — moveGame', () => {
     expect(result.current.matchDays[0].date).toBe('2027-05-22')
   })
 
+  it('swaps the sides, the result with them, and marks no slot as set by hand', async () => {
+    const result = await ready()
+    await act(async () => { await result.current.setGameScore('g1', { home: 9, away: 5 }) })
+    await act(async () => { await result.current.moveGame('g1', { homeTeamId: 't2', awayTeamId: 't1' }) })
+    expect(result.current.games[0]).toMatchObject({ homeTeamId: 't2', awayTeamId: 't1', homeScore: 5, awayScore: 9 })
+    expect(result.current.games[0].source).not.toBe('manual')
+  })
+
   it.each([
     ['the server refuses', () => mockFetch.mockResolvedValue({ ok: false, status: 403, json: async () => ({}) })],
     ['there is no network', () => mockFetch.mockRejectedValue(new TypeError('Network request failed'))],

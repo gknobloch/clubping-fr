@@ -17,12 +17,13 @@ import { fetchAgrPublished, isAgrResultsGroup, type AgrFetchPage } from './agrRe
 import type { AgrSheetFetch } from './agrGameSheet'
 import { fetchAgrPlayedGame, fetchAgrSheetLineups, type AgrSheetFixture, type AgrSheetRefData } from './agrSheetLineups'
 import {
-  fetchPlayedGame as fetchFfttPlayedGame, fetchSheetLineups,
+  fetchPlayedGame as fetchFfttPlayedGame, confirmsLineup, fetchSheetLineups, isWholeSheet,
   type PlayedGameFetch, type SheetLineupData, type SheetLineupLine, type SheetPlayer,
 } from './ffttGameSheet'
 import { formatRanking } from './ranking'
 import { AGR_FEDERATION_ID } from './federations'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
+import { isScoreLocked } from './importedResults'
 import { formatScore, gameScore, gameScoreTotal, scoreFitsTotal, scoreTotalFor, type GameScore } from './gameScore'
 
 /** Who publishes a poule's results. */
@@ -219,11 +220,6 @@ export function sheetPlayerRanking(player: Pick<SheetPlayer, 'points' | 'ranking
   return player.ranking?.trim() ? formatRanking(player.ranking, AGR_FEDERATION_ID) : null
 }
 
-/** « Voir la feuille de la FFTT », « Voir la feuille de l'AGR ». */
-export function playedSheetLabel(source: ResultsSource): string {
-  return `Voir la feuille de ${RESULTS_SOURCE_ARTICLE[source]}`
-}
-
 /** What the sheet's fetch came to, in words — the web and the app say the same. */
 export function playedGameMessage(fetch: PlayedGameFetch, source: ResultsSource): string {
   const who = resultsSourceSubject(source)
@@ -316,6 +312,16 @@ export function missingGameLines(
   })
 }
 
+/**
+ * The results typed by hand that the source confirms (#866): an import writes
+ * them again as they are, which marks them imported — no longer typed over.
+ */
+export function resultsToConfirm<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'scoreImported'>>(
+  lines: PoolResultLine<G>[],
+): PoolResultLine<G>[] {
+  return lines.filter((l) => l.status === 'same' && !isScoreLocked(l.game))
+}
+
 export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore'>>(
   results: PoolGameResult[],
   games: G[],
@@ -368,7 +374,7 @@ export function fetchScoreLabel(source: ResultsSource): string {
 export function resultsFetchMessage(fetch: ResultsFetch, total: number | null, source: ResultsSource): string {
   const who = RESULTS_SOURCE_ARTICLE[source]
   switch (fetch.state) {
-    case 'found': return `Score publié par ${who} : ${formatScore(fetch.score)}. Vérifiez puis enregistrez.`
+    case 'found': return `Score publié par ${who} : ${formatScore(fetch.score)}. Une fois enregistré, il ne se modifiera plus à la main.`
     case 'misfit':
       return `${resultsSourceSubject(source)} publie ${formatScore(fetch.score)}, qui ne fait pas les ${total} parties de la division `
         + '(un forfait ?) : à saisir à la main.'
@@ -377,3 +383,112 @@ export function resultsFetchMessage(fetch: ResultsFetch, total: number | null, s
     default: return ''
   }
 }
+
+// ---------------------------------------------------------------------------
+// … and who played, with the score
+// ---------------------------------------------------------------------------
+
+/**
+ * The sides whose line-up a score import may also write: the viewer's own
+ * club's, as in a whole import (#844), and the team on screen — « Qui a joué »
+ * offers a general admin the same one. Never the club's across the table.
+ */
+export function mayImportLineup(
+  viewer: (AuthorityViewer & { clubId?: string }) | null | undefined,
+  team: (AuthorityTeam & Pick<Team, 'id' | 'isArchived'>) | undefined,
+  onScreenId: string,
+): boolean {
+  return !!viewer && !!team && !team.isArchived && mayManageTeam(viewer, team)
+    && (team.id === onScreenId || team.clubId === viewer.clubId)
+}
+
+/** What one game's import found: its score, and its sheet against our line-ups. */
+export interface GameImport {
+  result: ResultsFetch
+  lineups: SheetLineupLine[]
+  /** The score is published, but its sheet could not be read. */
+  sheetUnreachable: boolean
+}
+
+/**
+ * « Récupérer depuis… » for one game: the score (`fetchGameScore`), then the
+ * match sheet of that rencontre. No sheet is read for a score that is not
+ * typed in (`none`, `misfit`), and a sheet that fails never costs the score.
+ */
+export async function fetchGameImport(
+  game: Pick<Game, 'id'>,
+  groupId: string,
+  total: number | null,
+  fetchPublished: (groupIds: string[]) => Promise<PublishedPoolResults | null>,
+  fetchSheets: (published: PublishedPoolResults) => Promise<{ lines: SheetLineupLine[]; unreachable: number }>,
+): Promise<GameImport> {
+  const published = await fetchPublished([groupId])
+  const result = await fetchGameScore(game, groupId, total, async () => published?.results ?? null)
+  if (!published || result.state !== 'found') return { result, lineups: [], sheetUnreachable: false }
+  try {
+    const { lines, unreachable } = await fetchSheets({
+      ...published,
+      ffttFixtures: published.ffttFixtures.filter((f) => f.gameId === game.id),
+      agrFixtures: published.agrFixtures.filter((f) => f.gameId === game.id),
+    })
+    return { result, lineups: lines, sheetUnreachable: unreachable > 0 }
+  } catch {
+    return { result, lineups: [], sheetUnreachable: true }
+  }
+}
+
+export const SHEET_UNREACHABLE_NOTE = "La feuille de match n'a pas pu être lue : la composition ne change pas."
+
+/**
+ * Whether a different line-up may be replaced by the sheet: not one already
+ * imported by a sheet that no longer names everybody, which the API holds.
+ */
+export function lineupReplaceable(line: SheetLineupLine): boolean {
+  return line.status === 'differs' && (isWholeSheet(line) || !line.imported)
+}
+
+/**
+ * Whether replacing is proposed ticked. A wrong line-up is what the import is
+ * asked to put right — but not from a sheet with a name nobody answers to:
+ * the player it would drop may be that very name.
+ */
+export function replacesByDefault(line: SheetLineupLine): boolean {
+  return lineupReplaceable(line) && isWholeSheet(line)
+}
+
+/** The line-ups « Enregistrer » writes with the score; `replace` holds the teams whose box is ticked. */
+export function lineupsToSave(lines: SheetLineupLine[], replace: ReadonlySet<string>): SheetLineupLine[] {
+  return lines.filter((l) =>
+    l.status === 'new'
+    || (lineupReplaceable(l) && replace.has(l.teamId))
+    // Written again as it is: the sheet confirms it, hence imported (#866).
+    || confirmsLineup(l))
+}
+
+/** What the sheet says of one line-up, in sentences — the web and the app say the same. */
+export function sheetLineupMessage(line: SheetLineupLine, nameOf: (playerId: string) => string): string {
+  const names = (ids: string[]) => ids.map(nameOf).join(', ')
+  const said: string[] = []
+  switch (line.status) {
+    case 'new':
+      said.push("Composition remplie d'après la feuille.")
+      break
+    case 'same':
+      said.push('La composition correspond à la feuille de match.')
+      if (line.reorders) said.push('Les joueurs seront rangés dans son ordre.')
+      break
+    case 'unmatched':
+      said.push('Aucun joueur de la feuille reconnu au club : la composition ne change pas.')
+      break
+    case 'differs': {
+      const missing = line.playedIds.filter((id) => !line.current.includes(id))
+      const extra = line.current.filter((id) => !line.playedIds.includes(id))
+      said.push(`Attention : la composition ${line.imported ? 'déjà importée' : 'saisie à la main'} diffère de la feuille de match.`)
+      if (missing.length) said.push(`A joué sans y être : ${names(missing)}.`)
+      if (extra.length) said.push(`Y figure sans avoir joué : ${names(extra)}.`)
+    }
+  }
+  return said.join(' ')
+}
+
+export const REPLACE_LINEUP_LABEL = 'Remplacer par la composition de la feuille'

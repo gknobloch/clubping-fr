@@ -38,7 +38,7 @@ const mockData = {
   divisions: [] as Division[],
   groups: [] as Group[],
   gameAvailabilities: [] as { playerId: string; gameId: string; status: string }[],
-  gameSelections: [] as { teamId: string; gameId: string; playerIds: string[] }[],
+  gameSelections: [] as { teamId: string; gameId: string; playerIds: string[]; imported?: boolean }[],
   playerPhasePoints: [] as never[],
   // Per-season facts about a licensee (#482, #488) — none in these fixtures.
   seasons: [] as never[],
@@ -449,6 +449,21 @@ describe('la composition depuis la grille', () => {
     fireEvent.press(screen.getByTestId('compose-team-t1'))
 
     await waitFor(() => expect(setGameSelection).toHaveBeenCalledTimes(1))
+  })
+
+  it('reste fermé pour un joueur que nomme une feuille importée (#866)', () => {
+    mockData.gameSelections = [{ teamId: 't1', gameId: 'g1', playerIds: ['p1'], imported: true }]
+    openCompo()
+
+    expect(screen.queryByTestId('compose-none')).toBeNull()
+  })
+
+  it('n’offre plus une équipe dont la composition est importée (#866)', () => {
+    mockData.gameSelections = [{ teamId: 't1', gameId: 'g1', playerIds: ['p2'], imported: true }]
+    openCompo()
+
+    expect(screen.queryByTestId('compose-team-t1')).toBeNull()
+    expect(screen.getByTestId('compose-team-t2')).toBeTruthy()
   })
 
   it('reste fermé à qui ne compose pas', () => {

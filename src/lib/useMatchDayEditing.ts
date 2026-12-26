@@ -3,6 +3,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { isPlayerEligibleForTeam } from '@/lib/brulage'
 import { mayPlayBothInRound } from '@/lib/matchdays'
+import { isLineupLocked } from '@/lib/importedResults'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@/lib/teamAuthority'
 import type { AvailabilityStatus } from '@/types'
 
@@ -127,7 +128,7 @@ export function useMatchDayEditing(phaseId: string | null) {
     const updates: Array<{ gameId: string; teamId: string; playerIds: string[] }> = []
     for (const game of allDayGames) {
       for (const side of [game.homeTeamId, game.awayTeamId]) {
-        if (!mine.has(side) || keeps(side)) continue
+        if (!mine.has(side) || keeps(side) || isLineupLocked(gameSelections, game.id, side)) continue
         const ids = getGameSelectionPlayerIds(game.id, side).filter((id) => id !== playerId)
         if (teamId === side) ids.push(playerId)
         updates.push({ gameId: game.id, teamId: side, playerIds: ids })
@@ -150,7 +151,9 @@ export function useMatchDayEditing(phaseId: string | null) {
     if (matchDayId) {
       const correspondingMdIds = getCorrespondingMatchDayIds(matchDayId)
       const roundGames = games.filter((g) => correspondingMdIds.includes(g.matchDayId))
-      const teamsWithGame = new Set(roundGames.flatMap((g) => [g.homeTeamId, g.awayTeamId]))
+      // An imported line-up takes nobody else (#866).
+      const teamsWithGame = new Set(roundGames.flatMap((g) =>
+        [g.homeTeamId, g.awayTeamId].filter((side) => !isLineupLocked(gameSelections, g.id, side))))
       all = all.filter((tid) => teamsWithGame.has(tid))
     }
     if (playerId && matchDayId) {

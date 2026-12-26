@@ -3,7 +3,8 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
-import { ChevronRightIcon } from '@/components/icons'
+import { ChevronRightIcon, LockIcon } from '@/components/icons'
+import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@/lib/importedResults'
 import { useMatchDayEditing } from '@/lib/useMatchDayEditing'
 import { gameDate, gameTime, isProvisionalSlot, isSlotConfirmed, playersCommittedElsewhere } from '@/lib/matchdays'
 import { sortByName } from '@/lib/sortByName'
@@ -14,7 +15,6 @@ import { clubLicences } from '@/lib/seasonLicences'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import { ShareGameButton } from '@/components/ShareGameButton'
 import { GameResult } from '@/components/GameResult'
-import { PlayedLineup } from '@/components/PlayedLineup'
 import { MatchVenueLink } from '@/components/MatchVenueLink'
 import { getMatchVenue } from '@/lib/venue'
 import { MatchDate } from '@/components/MatchDate'
@@ -111,15 +111,14 @@ export function MatchDayDetailPage() {
   const opponentId = isHome ? game.awayTeamId : game.homeTeamId
   const playersPerGame = divisions.find((d) => d.id === team.divisionId)?.playersPerGame ?? 4
 
-  const selectedIds = gameSelections.find(
-    (s) => s.gameId === game.id && s.teamId === team.id
-  )?.playerIds ?? []
+  const lineup = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)
+  const selectedIds = lineup?.playerIds ?? []
 
   // Players picked for this team without being on its roster. They only appear
   // in the "Autres joueurs" matrix, which is desktop-only, so without this they
   // would silently vanish from the line-up on a phone (#306).
   const rosterIds = new Set(roster.map((p) => p.id))
-  const borrowed = players.filter((p) => selectedIds.includes(p.id) && !rosterIds.has(p.id))
+  const borrowed = sortByName(players.filter((p) => selectedIds.includes(p.id) && !rosterIds.has(p.id)))
   const availableCount = roster.filter((p) => getAvailability(game.id, p.id) === 'available').length
 
   // Club players outside the roster who are still eligible for this team this
@@ -202,7 +201,10 @@ export function MatchDayDetailPage() {
     month: 'long',
   })
 
-  const canEditSel = canEditGameSelection(team.id)
+  // Corrected by hand until the published sheet is imported (#866).
+  const lineupLocked = isLineupLocked(gameSelections, game.id, team.id)
+  const runsTeam = canEditGameSelection(team.id)
+  const canEditSel = runsTeam && !lineupLocked
   const compoOk = selectedIds.length === playersPerGame
   // Picked, yet answered « Non » (#816): still allowed — they may have
   // confirmed some other way — but never a green « Compo 4/4 » in silence.
@@ -374,15 +376,22 @@ export function MatchDayDetailPage() {
         )}
       </div>
 
-      {/* Who played, from the FFTT's sheet (#807) — once the match is played,
-          in an FFTT poule; nothing at all otherwise, card included. */}
-      <div className="rounded-xl border border-slate-200 bg-white px-4 pb-4 empty:hidden [&>section]:mt-4">
-        <PlayedLineup key={game.id} game={game} team={team} date={date} />
-      </div>
-
       {/* Shortcuts, in the native app's order. "Feuille de match" is app-only
           for now and is deliberately absent rather than stubbed. */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        {runsTeam && lineupLocked && (
+          // Locked rather than gone, as in the app (#868): the lock says why.
+          <div
+            className="flex min-h-11 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 text-slate-500"
+            title={LINEUP_LOCKED_NOTE}
+          >
+            <span className="font-medium">Composer l'équipe<span className="sr-only"> — {LINEUP_LOCKED_NOTE}</span></span>
+            <span className="flex shrink-0 items-center gap-2">
+              <span className="text-sm font-semibold">{selectedIds.length}/{playersPerGame}</span>
+              <LockIcon className="h-4 w-4" />
+            </span>
+          </div>
+        )}
         {canEditSel && (
           <button
             type="button"
@@ -421,13 +430,15 @@ export function MatchDayDetailPage() {
           clubName={clubs.find((c) => c.id === team.clubId)?.displayName ?? ''}
           affiliationNumber={affiliationNumberIn(clubs.find((c) => c.id === team.clubId), federationOfTeam(team, divisions, competitions))}
           players={lineUp}
-          isHome={isHome}
+          side={lineup?.sheetSide ?? (isHome ? 'home' : 'away')}
+          locked={lineupLocked}
+          onChange={canEditSel ? (ids, side) => setGameSelection(game.id, team.id, ids, false, side) : undefined}
           federationId={federationOfTeam(team, divisions, competitions)}
           onClose={() => setShowingSheet(false)}
         />
       )}
 
-      {composing && (
+      {composing && canEditSel && (
         <SelectionSheet
           teamLabel={getTeamLabel(team.id)}
           playersPerGame={playersPerGame}

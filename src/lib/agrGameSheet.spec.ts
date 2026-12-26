@@ -189,7 +189,8 @@ describe('fetchAgrSheetLineups', () => {
     expect(unreachable).toBe(0)
     expect(lines).toEqual([{
       gameId: 'game-1', teamId: 'landser-1', playedIds: ['m-muller', 'm-faure', 'm-girard'],
-      current: [], unknown: [], status: 'new',
+      // Landser visits, and the sheet prints it on the right: U, V, W (#869).
+      current: [], unknown: [], status: 'new', letters: 'away', reorders: false,
     }])
     expect(fetch).toHaveBeenCalledWith(null)
     expect(fetch).toHaveBeenCalledWith(baldersheimLandser)

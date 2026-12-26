@@ -7,17 +7,14 @@ import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useAppData } from '@/contexts/DataContext'
 import { getTeamName } from '@/utils/roles'
-import { poolBadge } from '@shared/lib/poolLabel'
 import { teamPhaseEntries } from '@shared/lib/teamPhases'
-import { gameDate, gameTime, isSlotConfirmed } from '@/utils/matchdays'
+import { gameDate, shortDate } from '@/utils/matchdays'
 import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
 import { Switcher } from '@/components/Switcher'
-import { MatchHeader } from '@/components/MatchHeader'
-import { GameResult } from '@/components/GameResult'
+import { CompactGameCard } from '@/components/CompactGameCard'
 import { useOpenPlayer, useOpenTeam } from '@/utils/openFiche'
 import { PhaseAvailabilityPanel, PhaseAvailabilitySheet } from '@/components/PhaseAvailabilitySheet'
-import type { Player } from '@shared/types'
 import { LIST_PANE_WIDTH, useLayout } from '@/constants/layout'
 import { usePaneSelection } from '@/utils/paneSelection'
 import { MatchDetail } from '@/components/MatchDetail'
@@ -38,18 +35,9 @@ import { fonts } from '@/constants/typography'
 /** Ce que le rail sélectionne quand ce n'est pas un match : le planning. */
 const PLANNING = 'planning'
 
-/** «sam. 5 sept.» — tout ce qu'une entrée de rail a la place de dire. */
-function shortDate(iso: string): string {
-  return new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  })
-}
-
 export default function PhaseGamesScreen() {
   const { teamId } = useLocalSearchParams<{ teamId: string }>()
-  const { teams, players, clubs, phases, divisions, competitions = [], groups, matchDays, games, gameSelections } = useAppData()
+  const { teams, clubs, phases, divisions, matchDays, games } = useAppData()
   const navigation = useNavigation()
   const router = useRouter()
   const openTeam = useOpenTeam()
@@ -107,12 +95,6 @@ export default function PhaseGamesScreen() {
   // planning tout seul, et retrouve le match au retour.
   const selectedGame = teamGames.find((g) => g.id === selectedId)
 
-  const teamSelections = useMemo(
-    () => (team ? gameSelections.filter((s) => s.teamId === team.id) : []),
-    [gameSelections, team],
-  )
-
-  // Club teams in the same phase (for brûlage computation)
   const totalGames = teamGames.length
 
   if (!baseTeam) {
@@ -131,30 +113,31 @@ export default function PhaseGamesScreen() {
     />
   ) : null
 
-  /** Toute la phase, joueurs × journées (#623) — dispos et compositions. */
-  const planningLink = team && totalGames > 0 ? (
-    <TouchableOpacity
-      testID="team-phase-planning"
-      style={styles.linkRow}
-      onPress={() => setShowPlanning(true)}
-    >
-      <View style={styles.linkLeft}>
-        <Ionicons name="grid-outline" size={16} color={colors.textSecondary} />
-        <Text style={styles.linkText}>Planning de la phase</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-    </TouchableOpacity>
-  ) : null
-
-  /** Jamais un cul-de-sac : la fiche de l'équipe est à un geste. */
-  const teamLink = team ? (
-    <TouchableOpacity style={styles.linkRow} onPress={() => openTeam(team.id)}>
-      <View style={styles.linkLeft}>
+  /** Jamais un cul-de-sac : la fiche de l'équipe, et toute la phase, joueurs × journées (#623). */
+  const doors = team ? (
+    <View style={styles.doors}>
+      <TouchableOpacity
+        testID="phase-team-link"
+        style={styles.door}
+        onPress={() => openTeam(team.id)}
+        accessibilityRole="button"
+      >
         <Ionicons name="people-outline" size={16} color={colors.textSecondary} />
-        <Text style={styles.linkText}>Voir la fiche équipe</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-    </TouchableOpacity>
+        <Text style={styles.doorText}>Fiche équipe</Text>
+      </TouchableOpacity>
+      {totalGames > 0 && (
+        <TouchableOpacity
+          testID="team-phase-planning"
+          style={styles.door}
+          onPress={() => setShowPlanning(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Planning de la phase"
+        >
+          <Ionicons name="grid-outline" size={16} color={colors.textSecondary} />
+          <Text style={styles.doorText}>Planning</Text>
+        </TouchableOpacity>
+      )}
+    </View>
   ) : null
 
   const planning = showPlanning && team && (
@@ -259,64 +242,23 @@ export default function PhaseGamesScreen() {
     <Screen>
       <ScrollView contentContainerStyle={[styles.scroll, contentWidth()]}>
         {switcher}
-        {planningLink}
-        {teamLink}
+        {doors}
 
-        {/* Games list — tappable cards aligned with Journées / Mes matchs. */}
         <Text style={styles.listLabel}>Matchs ({totalGames})</Text>
-        {teamGames.map((g) => {
-          const md = g.matchDay
-          if (!md || !team) return null
-          const isHome = g.homeTeamId === team.id
-          const oppTeam = teams.find((t) => t.id === (isHome ? g.awayTeamId : g.homeTeamId))
-          const oppName = oppTeam ? getTeamName(oppTeam, clubs) : '—'
-
-          const sel = teamSelections.find((s) => s.gameId === g.id)
-          const gamePlayers = (sel?.playerIds ?? [])
-            .map((pid) => players.find((p) => p.id === pid))
-            .filter(Boolean) as Player[]
-
-          return (
-            <TouchableOpacity
-              key={g.id}
-              style={styles.matchCard}
-              activeOpacity={0.7}
-              // This list is the team axis the match screen pages along
-              // (#552) — same order, same games.
-              onPress={() =>
-                router.push({
-                  pathname: '/match/[id]',
-                  params: { id: g.id, teamId: team.id, from: 'team' },
-                })
-              }
-            >
-              <View style={styles.matchCardBody}>
-                <MatchHeader
-                  matchDayNumber={md.number}
-                  divisionLabel={divisions.find((d) => d.id === team.divisionId)?.displayName}
-                  poolLabel={poolBadge(team, groups, { divisions, competitions })}
-                  teamColor={team.color}
-                  teamNumber={team.number}
-                  isHome={isHome}
-                  teamName={getTeamName(team, clubs)}
-                  opponentName={oppName}
-                  matchDayDate={gameDate(g, md)}
-                  time={gameTime(g, md, teams.find((t) => t.id === g.homeTeamId)) || undefined}
-                  confirmed={isSlotConfirmed(g, md, teams.find((t) => t.id === g.homeTeamId))}
-                  result={<GameResult game={g} teamId={team.id} date={gameDate(g, md)} />}
-                />
-                {gamePlayers.length > 0 && (
-                  <View style={styles.gamePlayers}>
-                    {gamePlayers.map((p) => (
-                      <Text key={p.id} style={styles.gamePlayer}>{p.firstName} {p.lastName}</Text>
-                    ))}
-                  </View>
-                )}
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
-            </TouchableOpacity>
-          )
-        })}
+        {team && teamGames.map((g) => g.matchDay && (
+          <CompactGameCard
+            key={g.id}
+            game={g}
+            matchDay={g.matchDay}
+            team={team}
+            // This list is the team axis the match screen pages along (#552)
+            // — same order, same games.
+            onPress={() => router.push({
+              pathname: '/match/[id]',
+              params: { id: g.id, teamId: team.id, from: 'team' },
+            })}
+          />
+        ))}
         {totalGames === 0 && <Text style={styles.empty}>Aucun match trouvé.</Text>}
 
       </ScrollView>
@@ -368,34 +310,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4, marginTop: 4,
   },
 
-  // Tappable match card — mirrors the Mes matchs / Journées card.
-  matchCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 14,
+  doors: { flexDirection: 'row', gap: 8 },
+  door: {
+    flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 8,
   },
-  matchCardBody: { flex: 1, gap: 8 },
-
-  gamePlayers: {
-    flexDirection: 'row', flexWrap: 'wrap', gap: 6,
-  },
-  gamePlayer: {
-    fontSize: 12, color: colors.textSecondary,
-    backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border,
-    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, overflow: 'hidden',
-  },
-
-  // Footer link to the team's own page — mirrors the match-detail row style.
-  linkRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border,
-    borderRadius: 12, paddingHorizontal: 16, paddingVertical: 14,
-  },
-  linkLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  linkText: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  doorText: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
 })

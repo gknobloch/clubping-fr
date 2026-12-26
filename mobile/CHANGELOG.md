@@ -29,7 +29,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 - **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
   administrateur de club change le créneau d'un match à domicile, sans passer
-  par le site.
+  par le site. Il peut aussi inverser la rencontre, à domicile comme à
+  l'extérieur, quand les deux clubs échangent.
 - **Toutes les rencontres de la poule.** Sur la fiche d'une équipe, sous le
   classement, les matchs des autres équipes aussi, journée par journée, avec leur date.
   Touchez une rencontre jouée pour voir sa feuille : qui a joué, et le
@@ -37,8 +38,34 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 - **Le score arrive avec la feuille.** Ouvrez la feuille d'un match sans
   résultat : son score s'affiche, et s'enregistre pour tout le monde si vous
   dirigez une équipe de la poule.
-- **Qui a battu qui.** Sur l'écran d'un match joué, la feuille détaille aussi
-  chaque partie et son vainqueur.
+- **Corriger la composition après le match.** Le capitaine et
+  l'administrateur du club peuvent la reprendre une fois le match joué,
+  jusqu'à l'import de la feuille officielle.
+- **La composition arrive avec le score.** En récupérant un résultat depuis
+  la FFTT ou l'AGR, la feuille de match remplit une composition vide et
+  corrige celle qui ne dit pas qui a joué, après vous l'avoir montrée.
+- **Un résultat officiel ne se modifie plus.** Une fois importés, le score et
+  la composition sont verrouillés. Et si l'import contredit ce que vous aviez
+  saisi, l'app vous prévient avant de le remplacer.
+- **La fiche d'une équipe, plus directe.** Les points de chaque joueur, le
+  planning et les matchs dès la section Calendrier, et un balayage pour passer
+  d'une équipe du club à l'autre.
+- **Composer et Feuille au-dessus des disponibilités.** Sur l'écran d'un
+  match, les deux boutons sont côte à côte, sans avoir à descendre.
+- **Un match joué, un seul bouton.** « Récupérer depuis la FFTT » (ou l'AGR)
+  est maintenant sous le résultat, en haut du match : le score et la
+  composition arrivent ensemble. Chaque joueur est
+  listé avec son équipe, et celui qui n'en a aucune peut rejoindre l'effectif
+  d'une case. La feuille détaillée se lit dans les rencontres de la poule.
+- **Modifier l'équipe explique ses absents.** Sous la liste, l'app dit combien
+  de licenciés ne sont pas proposés, et pourquoi.
+- **La feuille de match garde son ordre.** L'ordre des joueurs et les lettres
+  (ABCD ou WXYZ) sont enregistrés. Importer la feuille officielle les remet
+  dans le bon ordre, puis les verrouille.
+- **Les sélectionnés, cochés dans le planning.** La coche rouge du match
+  marque chaque joueur de la composition ; la couleur garde sa réponse.
+- **Tous les matchs d'une équipe, d'un coup d'œil.** Une carte courte par
+  match : la date, l'adversaire et le score.
 
 ## 1.12.0 — 16 décembre 2026
 

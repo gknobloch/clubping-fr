@@ -5,6 +5,7 @@ import { AVAIL } from '@/constants/availability'
 import { fonts } from '@/constants/typography'
 import { LicenceTag } from '@/components/LicenceTag'
 import { Avatar } from '@/components/Avatar'
+import { LineupCheck } from '@/components/LineupCheck'
 import { TeamColorBadge } from '@/components/TeamColorBadge'
 import Svg, { Line } from 'react-native-svg'
 import {
@@ -218,8 +219,10 @@ export function PhaseAvailabilityTable({
                         (a ? a.label : 'Sans réponse') + (cell.selected ? ', dans la composition' : '')
                       }
                     >
-                      {/* No answer is an empty box: a dash said nothing more. */}
-                      {a && <Text style={[s.cellText, { color: a.color }]}>{a.short}</Text>}
+                      {/* No answer is an empty box: a dash said nothing more.
+                          On the line-up, the check stands for the answer,
+                          which its tint still gives. */}
+                      {cell.selected ? <LineupCheck /> : a && <Text style={[s.cellText, { color: a.color }]}>{a.short}</Text>}
                     </View>
                   </View>
                 )
@@ -486,7 +489,7 @@ export function LentKey({ team }: { team: Pick<Team, 'number' | 'color'> }) {
 export function CompositionKey() {
   return (
     <View style={s.key} testID="phase-composition-key">
-      <View style={[s.keySwatch, s.cellEmpty, s.cellSelected]} />
+      <View style={[s.keySwatch, s.keySwatchCentred, s.cellEmpty, s.cellSelected]}><LineupCheck size={10} /></View>
       <Text style={s.keyText} numberOfLines={1}>Dans la composition</Text>
     </View>
   )

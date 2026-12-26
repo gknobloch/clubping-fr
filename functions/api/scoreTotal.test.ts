@@ -60,7 +60,7 @@ describe('POST /games/:id/score — the total (#801), on a migrated D1', () => {
     expect((await w.post(8, 6, { onlyIfEmpty: true })).status).toBe(200)
     const res = await w.post(9, 5, { onlyIfEmpty: true })
     expect(res.status).toBe(409)
-    expect(await res.json()).toEqual({ error: 'has_score', homeScore: 8, awayScore: 6 })
+    expect(await res.json()).toEqual({ error: 'has_score', homeScore: 8, awayScore: 6, scoreImported: true })
     expect(w.stored()).toEqual({ home_score: 8, away_score: 6 })
   })
 

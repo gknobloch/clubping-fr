@@ -12,6 +12,7 @@ import { useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { getTeamName } from '@/utils/roles'
+import { isLineupLocked } from '@shared/lib/importedResults'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@shared/lib/teamAuthority'
 import { colors } from '@/constants/colors'
 import { useLayout } from '@/constants/layout'
@@ -368,7 +369,7 @@ export default function HomeScreen() {
                           selectedCount={h.selectedCount}
                           declinedCount={getSelectedForGame(myActiveTeam.id, h.game.id)
                             .filter((pid) => getAvailability(pid, h.game.id) === 'unavailable').length}
-                          isCaptain={isCaptain}
+                          isCaptain={isCaptain && !isLineupLocked(gameSelections, h.game.id, myActiveTeam.id)}
                           wide={splitCard}
                           team={{
                             roster,

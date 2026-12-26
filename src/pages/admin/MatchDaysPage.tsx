@@ -33,7 +33,8 @@ import { pointsFor } from '@/lib/phasePoints'
 import { activeSeasonId } from '@/lib/season'
 import { categoryFromIndex, seasonCategoryIndex } from '@/lib/seasonCategories'
 import { teamEligibility } from '@/lib/competitionEligibility'
-import { AWAY_SLOT_NOTE, answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@/lib/teamAuthority'
+import { isLineupLocked } from '@/lib/importedResults'
+import { answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame, maySwapGameSides } from '@/lib/teamAuthority'
 import { unlicensedIds } from '@/lib/seasonLicences'
 import { declinedPickQuestion } from '@/lib/declinedPicks'
 import { useConfirm } from '@/components/useConfirm'
@@ -496,7 +497,9 @@ export function MatchDaysPage() {
       // Only include teams that actually have a game on this round
       const correspondingMdIds = getCorrespondingMatchDayIds(matchDayId)
       const roundGames = games.filter((g) => correspondingMdIds.includes(g.matchDayId))
-      const teamsWithGame = new Set(roundGames.flatMap((g) => [g.homeTeamId, g.awayTeamId]))
+      // An imported line-up takes nobody else (#866).
+      const teamsWithGame = new Set(roundGames.flatMap((g) =>
+        [g.homeTeamId, g.awayTeamId].filter((side) => !isLineupLocked(gameSelections, g.id, side))))
       all = all.filter((tid) => teamsWithGame.has(tid))
     }
     if (playerId && matchDayId) {
@@ -599,6 +602,16 @@ export function MatchDaysPage() {
   }
 
   /**
+   * Whether an imported line-up names this player that round (#866): the sheet
+   * says where they played, so the picker has nothing left to change.
+   */
+  const isPickLocked = (matchDayId: string, playerId: string): boolean => {
+    const roundIds = getCorrespondingMatchDayIds(matchDayId)
+    return games.some((g) => roundIds.includes(g.matchDayId) && [g.homeTeamId, g.awayTeamId].some((side) =>
+      isLineupLocked(gameSelections, g.id, side) && getGameSelectionPlayerIds(g.id, side).includes(playerId)))
+  }
+
+  /**
    * Set which team this player is selected for on this match-day round.
    * Player can only be in one team's selection per round: we update all games across
    * corresponding match-days (same number, all groups) in one batch.
@@ -619,7 +632,7 @@ export function MatchDaysPage() {
     const updates: Array<{ gameId: string; teamId: string; playerIds: string[] }> = []
     for (const game of allDayGames) {
       for (const side of [game.homeTeamId, game.awayTeamId]) {
-        if (!mine.has(side)) continue
+        if (!mine.has(side) || isLineupLocked(gameSelections, game.id, side)) continue
         const ids = getGameSelectionPlayerIds(game.id, side).filter((id) => id !== playerId)
         if (teamId === side) ids.push(playerId)
         updates.push({ gameId: game.id, teamId: side, playerIds: ids })
@@ -770,6 +783,12 @@ export function MatchDaysPage() {
 
   const closeGameEditModal = () => setGameEditModal(null)
 
+  // The date, the time and the opponent belong to whoever receives (#294) — as
+  // the form now says, so they open once « Domicile » is chosen.
+  const canMoveEditedGame = !!user && !!gameEditModal && mayMoveGame(
+    user, teams.find((t) => t.id === (gameEditForm.isHome ? gameEditModal.teamId : gameEditForm.opponentTeamId)),
+  )
+
   const handleSaveGameEdit = () => {
     if (!gameEditModal) return
     const { teamId, matchDayId } = gameEditModal
@@ -788,12 +807,17 @@ export function MatchDaysPage() {
       return
     }
     if (game) {
-      updateGame(game.id, {
-        homeTeamId,
-        awayTeamId,
-        time: gameEditForm.time || undefined,
-        date: gameEditForm.date || undefined,
-      })
+      // Still away: neither the slot nor the opponent is ours to write.
+      if (canMoveEditedGame) {
+        updateGame(game.id, {
+          homeTeamId,
+          awayTeamId,
+          time: gameEditForm.time || undefined,
+          date: gameEditForm.date || undefined,
+        })
+      } else if (homeTeamId === game.awayTeamId && awayTeamId === game.homeTeamId) {
+        updateGame(game.id, { homeTeamId, awayTeamId })
+      }
     } else {
       addGame({
         matchDayId,
@@ -1337,9 +1361,14 @@ export function MatchDaysPage() {
                           const isHome = game ? game.homeTeamId === team.id : false
                           // An away fixture is played at the opponent's venue
                           // on their day, so its slot is not this club's to
-                          // set (#294). A general admin manages every club and
-                          // keeps both; a club admin only gets its home games.
-                          const canEditSlot = !!user && mayMoveGame(user, game ? teams.find((t) => t.id === game.homeTeamId) : undefined)
+                          // set (#294): there, a club admin may only say the
+                          // match now takes place at home, which the form keeps
+                          // to. Creating one stays a general admin's.
+                          const canEditSlot = !!user && maySwapGameSides(
+                            user,
+                            game ? teams.find((t) => t.id === game.homeTeamId) : undefined,
+                            game ? teams.find((t) => t.id === game.awayTeamId) : undefined,
+                          )
                           // A match opens its window, for everyone (#793): the
                           // same one as the accueil and the team page — result,
                           // availabilities, line-up — with « Modifier le match »
@@ -1570,7 +1599,7 @@ export function MatchDaysPage() {
                                       —
                                     </td>
                                     <td className="border-l border-slate-100 px-2 py-1.5">
-                                      {canEditSel && myClubTeamsInPhase.length > 0 ? (
+                                      {canEditSel && !isPickLocked(md.id, player.id) && myClubTeamsInPhase.length > 0 ? (
                                         <TeamSelect
                                           value={selectedTeamId}
                                           onChange={(v) =>
@@ -1619,7 +1648,7 @@ export function MatchDaysPage() {
                                     )}
                                   </td>
                                   <td key={`${md.id}-sel`} className="border-l border-slate-100 px-2 py-1.5">
-                                    {canEditSel && myClubTeamsInPhase.length > 0 ? (
+                                    {canEditSel && !isPickLocked(md.id, player.id) && myClubTeamsInPhase.length > 0 ? (
                                       <TeamSelect
                                         value={selectedTeamId}
                                         onChange={(v) =>
@@ -1904,7 +1933,7 @@ export function MatchDaysPage() {
                               —
                             </td>
                             <td className="border-l border-slate-100 px-2 py-1.5">
-                              {canEditSel && myClubTeamsInPhase.length > 0 ? (
+                              {canEditSel && !isPickLocked(md.id, player.id) && myClubTeamsInPhase.length > 0 ? (
                                 <TeamSelect
                                   value={selectedTeamId}
                                   onChange={(v) =>
@@ -2027,11 +2056,6 @@ export function MatchDaysPage() {
           teamId={quickGame.teamId}
           onClose={() => setQuickGame(null)}
           fromMatrix
-          // The hint the header used to carry as a tooltip: a club admin
-          // reading an away match is the one who expects to move it (#294).
-          editNote={isAdmin && !quickGame.canEditSlot
-            ? AWAY_SLOT_NOTE
-            : undefined}
           onEdit={quickGame.canEditSlot ? () => {
             const { teamId, matchDayId } = quickGame
             setQuickGame(null)
@@ -2068,12 +2092,13 @@ export function MatchDaysPage() {
                 </label>
                 <input
                   id="game-edit-date"
+                  disabled={!canMoveEditedGame}
                   type="date"
                   value={gameEditForm.date}
                   onChange={(e) =>
                     setGameEditForm((f) => ({ ...f, date: e.target.value }))
                   }
-                  className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                  className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>
               <div>
@@ -2082,13 +2107,14 @@ export function MatchDaysPage() {
                 </label>
                 <input
                   id="game-edit-time"
+                  disabled={!canMoveEditedGame}
                   type="text"
                   placeholder="20h00"
                   value={gameEditForm.time}
                   onChange={(e) =>
                     setGameEditForm((f) => ({ ...f, time: e.target.value }))
                   }
-                  className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                  className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>
               <div>
@@ -2130,11 +2156,12 @@ export function MatchDaysPage() {
                 </label>
                 <select
                   id="game-edit-opponent"
+                  disabled={!canMoveEditedGame}
                   value={gameEditForm.opponentTeamId}
                   onChange={(e) =>
                     setGameEditForm((f) => ({ ...f, opponentTeamId: e.target.value }))
                   }
-                  className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                  className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   <option value="">—</option>
                   {gameEditOpponentOptions.map((t) => (

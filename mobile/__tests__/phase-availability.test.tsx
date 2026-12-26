@@ -100,6 +100,12 @@ it('donne le ratio de chaque joueur sur toute la phase', () => {
   expect(screen.getByText('J7')).toBeTruthy()
   expect(screen.getByTestId('phase-cell-p1-g3').props.accessibilityLabel).toBe('Peut-être')
   expect(screen.getByTestId('phase-cell-p1-g1').props.accessibilityLabel).toBe('Oui, dans la composition')
+  // Dans la composition, la coche remplace le « OUI », dont la teinte reste.
+  const picked = screen.getByTestId('phase-cell-p1-g1')
+  expect(within(picked).getByText('✓')).toBeTruthy()
+  expect(within(picked).queryByText('OUI')).toBeNull()
+  expect(StyleSheet.flatten(picked.props.style).backgroundColor).toBe(AVAIL.available.bg)
+  expect(within(screen.getByTestId('phase-cell-p1-g3')).queryByText('✓')).toBeNull()
   expect(screen.getByTestId('phase-cell-p2-g1').props.accessibilityLabel).toBe('Sans réponse')
   // Une boîte vide : le tiret ne disait rien de plus.
   expect(within(screen.getByTestId('phase-cell-p2-g1')).queryByText('—')).toBeNull()

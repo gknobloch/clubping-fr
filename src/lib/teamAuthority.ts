@@ -77,9 +77,19 @@ export function mayMoveGame(
   return viewer.role === 'club_admin' && !!viewer.clubId && viewer.clubId === homeTeam?.clubId
 }
 
-/** Why a club administrator is not offered « Modifier le match » away. */
-export const AWAY_SLOT_NOTE =
-  'Match à l’extérieur : la date et l’heure sont fixées par le club recevant.'
+/**
+ * Who may say a match changed sides — the clubs swapped the two legs, or one
+ * always receives: either club's administrator, since an exchange turns as many
+ * away matches into home ones as the reverse. Its date and time still belong to
+ * whoever receives (`mayMoveGame`), hence to them once it is swapped.
+ */
+export function maySwapGameSides(
+  viewer: AuthorityViewer,
+  homeTeam: Pick<AuthorityTeam, 'clubId'> | undefined,
+  awayTeam: Pick<AuthorityTeam, 'clubId'> | undefined,
+): boolean {
+  return mayMoveGame(viewer, homeTeam) || mayMoveGame(viewer, awayTeam)
+}
 
 /**
  * Whether `viewer` may set `player`'s availability for a game `team` is playing
