@@ -41,6 +41,8 @@ test('Rencontres de la poule : une journée à la fois, et la feuille d’une re
   const games = pool.getByRole('list', { name: 'Parties' })
   await expect(games.getByRole('listitem')).toHaveCount(5)
   await expect(games.getByRole('listitem').first()).toContainText('DUPONT Jean-Sebastien (gagné)')
+  // The match had no result: its sheet brings it (#865).
+  await expect(pool.getByRole('button', { name: /Etival 1.*4.*Rixheim 1.*10/ })).toBeVisible()
   // Nothing sticks out of a phone's width.
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
 })

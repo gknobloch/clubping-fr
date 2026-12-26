@@ -85,6 +85,14 @@ describe('PlayedLineup (#807)', () => {
     expect(rows[2]).toHaveTextContent(/^C TroisLOTZ Enzo \(gagné\)✓$/)
   })
 
+  it('brings the score of a match that has none (#865)', async () => {
+    stubDafunker([PLAYED], SHEET)
+    renderAs(mate)
+    expect(screen.queryByText('4 – 10')).toBeNull()
+    fireEvent.click(within(section()).getByRole('button', { name: 'Voir la feuille de la FFTT' }))
+    expect(await screen.findByText('4 – 10')).toBeInTheDocument()
+  })
+
   it('says how the sheet differs from the line-up, and lets the captain take it', async () => {
     stubDafunker([PLAYED], SHEET)
     renderAs(captain)

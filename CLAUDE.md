@@ -750,6 +750,17 @@ invisible dans le diff comme dans la revue.
   Rien d'autre sur la ligne : pas de « résultat à venir », l'absence de score
   le dit. Un
   jour inconnu se dit « semaine du … », jamais comme une date (#287).
+- **Ouvrir une feuille apporte le score qui manquait**, ici comme dans « Qui a
+  joué » : la feuille affichait « Recevant · 8 » sous une rencontre sans
+  résultat. `sheetScoreFill` (`poolResults.ts`) est la règle, celle de l'import
+  (#804) : un blanc se remplit, un résultat ne se remplace jamais, un score hors
+  total n'est pas écrit. **Enregistré pour tous si le membre peut importer**
+  (`mayImportPoolResults`) ; pour les autres, sur leur écran seulement
+  (`fillGameScore`, `save`). Personne n'ayant rien demandé, l'API ne remplit
+  qu'un blanc elle aussi (`onlyIfEmpty`, dans l'`UPDATE`) : un score saisi
+  entre-temps reste, et revient (409) s'afficher. Pas de bouton « importer » :
+  savoir si le résultat est publié demande déjà la feuille. La composition,
+  elle, ne se reprend toujours que sur demande.
 - **Plus de liste « Matchs » au bas de la fiche équipe du web** : une journée
   du planning ouvre le match, et la poule les date. L'app garde « Tous les
   matchs », un écran à lui.

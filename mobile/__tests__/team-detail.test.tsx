@@ -35,6 +35,7 @@ const mockData = {
   memberGroups: [] as { id: string; clubId: string; displayName: string; memberIds: string[] }[],
   updateTeam,
   setGameScore: jest.fn(),
+  fillGameScore: jest.fn(),
   setGameSelection: jest.fn(),
   createPublishedGames: jest.fn(async (lines: unknown[]) => lines.length),
 }
@@ -384,7 +385,8 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(card.queryByText(/résultat à venir/i)).toBeNull()
     fireEvent.press(screen.getByTestId('pool-game-gm2'))
     await waitFor(() => expect(screen.getByTestId('pool-sheet-home')).toBeTruthy())
-    // The sheet prints Kembs first; Mulhouse receives.
+    // It had no result: the sheet brings it. The sheet prints Kembs first; Mulhouse receives.
+    expect(mockData.fillGameScore).toHaveBeenCalledWith('gm2', { home: 6, away: 8 }, expect.any(Boolean))
     expect(within(screen.getByTestId('pool-sheet-home')).getByText('DEUX Bruno')).toBeTruthy()
     expect(within(screen.getByTestId('pool-sheet-away')).getByText('UN Alain')).toBeTruthy()
     expect(screen.getByLabelText('DEUX Bruno contre UN Alain, gagné par UN Alain')).toBeTruthy()

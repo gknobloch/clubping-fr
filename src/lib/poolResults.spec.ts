@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   fetchGameScore, fetchPlayedGameFrom, fetchPoolResults, fetchScoreLabel, mayImportPoolResults, playedGameMessage,
   playedSheetLabel, poolResultLines, resultsFetchMessage, resultsGroupOf, resultsSourceOf, sheetLicenceFederation,
-  sheetPlayerRanking,
+  sheetPlayerRanking, sheetScoreFill,
 } from './poolResults'
 import { publishesPoolResults } from './gameScore'
 
@@ -50,6 +50,34 @@ describe('mayImportPoolResults', () => {
     expect(mayImportPoolResults(captain, { id: 'g', divisionId: 'd-br' }, data)).toBe(false)
     expect(mayImportPoolResults({ id: 'x', role: 'player', clubId: 'c1' }, { id: 'g', divisionId: 'd-hr' }, data)).toBe(false)
     expect(mayImportPoolResults(null, { id: 'g', divisionId: 'd-hr' }, data)).toBe(false)
+  })
+})
+
+describe('sheetScoreFill (#865)', () => {
+  const side = (score: number | null) => ({ teamName: '', score, players: [] })
+  const read = (home: number | null, away: number | null) =>
+    ({ state: 'found' as const, played: { home: side(home), away: side(away), parties: [] } })
+  const data = {
+    competitions: sources.competitions,
+    divisions: sources.divisions.map((d) => ({ ...d, playersPerGame: 4 })),
+    groups: [{ id: 'g', divisionId: '234142' }],
+    matchDays: [{ id: 'md', groupId: 'g' }],
+    teams: [{ id: 't', clubId: 'c1', captainId: 'cap', groupId: 'g', isArchived: false }],
+  }
+  const captain = { id: 'cap', role: 'player' as const, clubId: 'c1' }
+  const blank = { matchDayId: 'md' }
+
+  it('fills a blank: saved by whoever may import, seen by anyone else', () => {
+    expect(sheetScoreFill(blank, read(8, 6), captain, data)).toEqual({ score: { home: 8, away: 6 }, save: true })
+    expect(sheetScoreFill(blank, read(8, 6), { ...captain, id: 'x' }, data)).toEqual({ score: { home: 8, away: 6 }, save: false })
+    expect(sheetScoreFill(blank, read(8, 6), null, data)?.save).toBe(false)
+  })
+
+  it('never replaces a result, nor fills a forfeit or a sheet without a score', () => {
+    expect(sheetScoreFill({ ...blank, homeScore: 9, awayScore: 5 }, read(8, 6), captain, data)).toBeNull()
+    expect(sheetScoreFill(blank, read(5, 0), captain, data)).toBeNull()
+    expect(sheetScoreFill(blank, read(8, null), captain, data)).toBeNull()
+    expect(sheetScoreFill(blank, { state: 'not_played' }, captain, data)).toBeNull()
   })
 })
 

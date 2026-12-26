@@ -7,7 +7,7 @@ import {
   checkLineup, matchSheetPlayers, type PlayedGameFetch, type PlayedPartie, type PlayedSide, type SheetPlayerMatch,
 } from '@/lib/ffttGameSheet'
 import {
-  playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking,
+  playedGameMessage, playedSheetLabel, resultsGroupOf, sheetLicenceFederation, sheetPlayerRanking, sheetScoreFill,
 } from '@/lib/poolResults'
 import { mayManageTeam } from '@/lib/teamAuthority'
 import { todayIso } from '@/lib/weeks'
@@ -29,6 +29,7 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   const { user } = useAuth()
   const {
     divisions, competitions, matchDays, groups, players, gameSelections, setGameSelection, fetchPlayedGame,
+    teams, fillGameScore,
   } = useAppData()
   const [fetch, setFetch] = useState<PlayedGameFetch | 'idle' | 'loading'>('idle')
   const [updated, setUpdated] = useState(false)
@@ -37,9 +38,16 @@ export function PlayedLineup({ game, team, date }: { game: Game; team: Team; dat
   // A civil date against a civil date (#561).
   if (!where || date > todayIso()) return null
 
+  // A sheet read for a game with no result brings its score along (#865).
+  const fill = (fetched: PlayedGameFetch) => {
+    const found = sheetScoreFill(game, fetched, user, { matchDays, groups, divisions, competitions, teams })
+    if (found) fillGameScore(game.id, found.score, found.save)
+  }
   const open = async () => {
     setFetch('loading')
-    setFetch(await fetchPlayedGame(game, where))
+    const fetched = await fetchPlayedGame(game, where)
+    setFetch(fetched)
+    fill(fetched)
   }
 
   const selection = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)?.playerIds ?? []

@@ -34,6 +34,9 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   classement, les matchs des autres équipes aussi, journée par journée, avec leur date.
   Touchez une rencontre jouée pour voir sa feuille : qui a joué, et le
   vainqueur de chaque partie. À la FFTT comme à l'AGR du Haut-Rhin.
+- **Le score arrive avec la feuille.** Ouvrez la feuille d'un match sans
+  résultat : son score s'affiche, et s'enregistre pour tout le monde si vous
+  dirigez une équipe de la poule.
 - **Qui a battu qui.** Sur l'écran d'un match joué, la feuille détaille aussi
   chaque partie et son vainqueur.
 

@@ -40,7 +40,7 @@ import type {
   User,
 } from '@shared/types'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
-import { withScore, type GameScore } from '@shared/lib/gameScore'
+import { gameScore, withScore, type GameScore } from '@shared/lib/gameScore'
 import type { MissingGameLine } from '@shared/lib/poolResults'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
@@ -178,6 +178,12 @@ interface DataContextValue extends DataState {
   ) => Promise<void>
   /** Enter a match's result (#793), or clear it with `null`. Captain or club admin of either side. */
   setGameScore: (gameId: string, score: GameScore | null) => Promise<void>
+  /**
+   * Fill the blank result of a game from the match sheet just opened
+   * (`sheetScoreFill`, #865). Never replaces one. Saved for everyone only with
+   * `save`; without it the score is on this screen alone, until a refresh.
+   */
+  fillGameScore: (gameId: string, score: GameScore, save: boolean) => Promise<void>
   /**
    * Move a match (#861): its date and its time. Awaited, and refused offline:
    * a member told « enregistré » about a date nobody else will see turns up on
@@ -569,6 +575,30 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             score ? { homeScore: score.home, awayScore: score.away } : { homeScore: null, awayScore: null },
           ),
         }).catch(() => {})
+      }
+    },
+    [apiAvailable],
+  )
+
+  const fillGameScore = useCallback(
+    async (gameId: string, score: GameScore, save: boolean) => {
+      const put = (value: GameScore, replace: boolean) => setState((prev) => ({
+        ...prev,
+        games: prev.games.map((g) => (g.id === gameId && (replace || !gameScore(g)) ? withScore(g, value) : g)),
+      }))
+      put(score, false)
+      if (!apiAvailable || !save) return
+      try {
+        const res = await fetch(apiUrl(`/games/${encodeURIComponent(gameId)}/score`), {
+          method: 'POST',
+          headers: dataHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ homeScore: score.home, awayScore: score.away, onlyIfEmpty: true }),
+        })
+        // Somebody entered a result since this screen loaded: theirs stands.
+        const held = res.status === 409 ? gameScore(await res.json()) : null
+        if (held) put(held, true)
+      } catch {
+        // As for a typed score: the next opening of the sheet tries again.
       }
     },
     [apiAvailable],
@@ -1129,6 +1159,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       clearAvailability,
       setGameSelection,
       setGameScore,
+      fillGameScore,
       moveGame,
       createPublishedGames,
       setAvatar,
@@ -1156,7 +1187,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       state, loading, refreshing, error, stale, lastSyncedAt, refresh, updatePlayer, updateTeam,
-      setAvailability, clearAvailability, setGameSelection, setGameScore, moveGame, createPublishedGames, setAvatar, removeAvatar,
+      setAvailability, clearAvailability, setGameSelection, setGameScore, fillGameScore, moveGame, createPublishedGames, setAvatar, removeAvatar,
       setClubSeasonLicences, applyPlayerImport,
       addMemberGroup, renameMemberGroup, deleteMemberGroup, setMemberGroupMembers, setGroupsOfMember,
       setCompetitionGroup, addClubChannel, updateClubChannel, deleteClubChannel,

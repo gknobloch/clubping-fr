@@ -34,7 +34,7 @@ const games: Game[] = [
   { id: 'g1-x', matchDayId: 'md-g1-1', homeTeamId: 'opp-etival-1', awayTeamId: 'opp-rosenau-1', homeScore: 8, awayScore: 6 },
 ]
 
-function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation: 'fftt' | 'agr' = 'fftt') {
+function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation: 'fftt' | 'agr' = 'fftt', held = games) {
   // The same poule, played in the AGR's Haut-Rhin (#831).
   const divisions = federation === 'agr'
     ? mockDivisions.map((d) => d.id === '198609' ? { ...d, competitionId: 'c-agr', organizationId: 'agr-68' } : d)
@@ -52,7 +52,7 @@ function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
-        games, gameAvailabilities: mockGameAvailabilities,
+        games: held, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
         <PoolRounds groupId={groupId} clubId={CLUB} />
@@ -105,6 +105,18 @@ describe('PoolRounds (#865)', () => {
     fireEvent.click(within(section()).getByRole('button', { name: OTHERS }))
     expect(within(section()).getByRole('list', { name: 'Parties' })).toBeInTheDocument()
     expect(fetchMock.mock.calls).toHaveLength(calls)
+  })
+
+  it('brings the score of a rencontre that has none, once its sheet is read', async () => {
+    stubDafunker([tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['8', '6'])], sheet(
+      { team: 'ROSENAU TT 1', score: 6, players: ['UN Alain'] },
+      { team: 'ETIVAL 1', score: 8, players: ['DEUX Bruno'] },
+    ))
+    renderAs(mate, 'group-1', 'fftt', games.map((g) => (g.id === 'g1-x' ? { ...g, homeScore: undefined, awayScore: undefined } : g)))
+    toFirstRound()
+    expect(within(section()).queryByRole('button', { name: OTHERS })).toBeNull()
+    fireEvent.click(within(section()).getByRole('button', { name: /Etival 1.*Rosenau 1/ }))
+    expect(await within(section()).findByRole('button', { name: OTHERS })).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('reads the AGR’s sheet in a poule of the Haut-Rhin', async () => {

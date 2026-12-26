@@ -43,6 +43,7 @@ const mockData = {
   clearAvailability: jest.fn(),
   setGameSelection: jest.fn(),
   setGameScore: jest.fn(),
+  fillGameScore: jest.fn(),
   moveGame: jest.fn(),
 }
 
@@ -551,6 +552,24 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     expect(mockData.setGameSelection.mock.calls[0][2]).toHaveLength(2)
     expect(screen.getByText('Composition mise à jour d’après la feuille.')).toBeTruthy()
     expect(screen.queryByTestId('played-update')).toBeNull()
+  })
+
+  it('saves the score of a match that has none, and leaves one that has (#865)', async () => {
+    mockData.fillGameScore.mockClear()
+    dafunker()
+    const { unmount } = render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    // The sheet prints the visitor first; ours is home first.
+    await waitFor(() => expect(mockData.fillGameScore).toHaveBeenCalledWith('g1', { home: 9, away: 5 }, true))
+    unmount()
+    mockData.fillGameScore.mockClear()
+    const games = mockData.games
+    mockData.games = games.map((g) => ({ ...g, homeScore: 8, awayScore: 6 })) as never
+    render(<MatchDetailScreen />)
+    fireEvent.press(screen.getByTestId('played-fetch'))
+    await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
+    expect(mockData.fillGameScore).not.toHaveBeenCalled()
+    mockData.games = games
   })
 
   it('offers no update to a teammate', async () => {

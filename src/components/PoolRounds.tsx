@@ -5,7 +5,7 @@ import { PhaseSwitchButton } from '@/components/icons'
 import { PartiesList, SheetSideList } from '@/components/PlayedLineup'
 import type { PlayedGame, PlayedGameFetch } from '@/lib/ffttGameSheet'
 import { formatMatchDayRange } from '@/lib/matchdays'
-import { mayImportPoolResults, playedGameMessage, resultsSourceOf } from '@/lib/poolResults'
+import { mayImportPoolResults, playedGameMessage, resultsSourceOf, sheetScoreFill } from '@/lib/poolResults'
 import { missingRoundGames, poolGameWhen, poolRounds, type PoolRoundGame } from '@/lib/poolRounds'
 import { getTeamName } from '@/lib/teamName'
 import type { Game } from '@/types'
@@ -22,7 +22,7 @@ import type { Game } from '@/types'
  */
 export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: string }) {
   const { user } = useAuth()
-  const { groups, divisions, competitions, matchDays, games, teams, clubs, fetchPlayedGame } = useAppData()
+  const { groups, divisions, competitions, matchDays, games, teams, clubs, fetchPlayedGame, fillGameScore } = useAppData()
   const { rounds, active } = useMemo(
     () => poolRounds(groupId, { groups, matchDays, games, teams }),
     [groupId, groups, matchDays, games, teams],
@@ -41,15 +41,22 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
     round.missing, mayImportPoolResults(user, group, { teams, divisions, competitions }))
   const teamOf = (id: string) => teams.find((t) => t.id === id)
 
+  // A sheet read for a game with no result brings its score along (#865).
+  const fill = (game: Game, fetched: PlayedGameFetch) => {
+    const found = sheetScoreFill(game, fetched, user, { matchDays, groups, divisions, competitions, teams })
+    if (found) fillGameScore(game.id, found.score, found.save)
+  }
   const toggle = async (game: Game) => {
     if (open === game.id) return setOpen(null)
     setOpen(game.id)
     const known = sheets[game.id]
     // Anything but a sheet is asked again: it may be there by now.
-    if (!source || known === 'loading' || known?.state === 'found') return
+    if (!source || known === 'loading') return
+    if (known?.state === 'found') return fill(game, known)
     setSheets((s) => ({ ...s, [game.id]: 'loading' }))
     const fetched = await fetchPlayedGame(game, { groupId, source })
     setSheets((s) => ({ ...s, [game.id]: fetched }))
+    fill(game, fetched)
   }
   const go = (to: number) => {
     setChosen(rounds[to].number)
