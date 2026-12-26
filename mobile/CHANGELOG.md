@@ -51,8 +51,16 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   d'une équipe du club à l'autre.
 - **Composer et Feuille au-dessus des disponibilités.** Sur l'écran d'un
   match, les deux boutons sont côte à côte, sans avoir à descendre.
-- **Qui a battu qui.** Sur l'écran d'un match joué, la feuille détaille aussi
-  chaque partie et son vainqueur.
+- **Un match joué, un seul bouton.** « Récupérer depuis la FFTT » (ou l'AGR)
+  est maintenant sous le résultat, en haut du match : le score et la
+  composition arrivent ensemble. Un joueur qui n'est dans aucune équipe peut
+  rejoindre l'effectif au passage, si vous cochez son nom. La feuille détaillée
+  se lit dans les rencontres de la poule.
+- **La feuille de match garde son ordre.** L'ordre des joueurs et les lettres
+  (ABCD ou WXYZ) sont enregistrés. Importer la feuille officielle les remet
+  dans le bon ordre, puis les verrouille.
+- **Tous les matchs d'une équipe, d'un coup d'œil.** Une carte courte par
+  match : la date, l'adversaire et le score.
 
 ## 1.12.0 — 16 décembre 2026
 

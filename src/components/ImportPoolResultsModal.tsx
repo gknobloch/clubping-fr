@@ -191,7 +191,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
     if (state.phase !== 'review') return
     for (const line of [...toWrite, ...of.toConfirm]) setGameScore(line.game.id, line.score, true)
     for (const line of [...lineups.toWrite, ...lineups.toConfirm]) {
-      setGameSelection(line.gameId, line.teamId, line.playedIds, isWholeSheet(line))
+      setGameSelection(line.gameId, line.teamId, line.playedIds, isWholeSheet(line), line.letters)
     }
     const written = toWrite.length
     const lineupsWritten = lineups.toWrite.length

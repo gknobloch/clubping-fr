@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
@@ -8,7 +8,8 @@ import {
   formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@/lib/gameScore'
-import { SCORE_LOCKED_NOTE, isScoreLocked, typedScoreWarning } from '@/lib/importedResults'
+import { SCORE_LOCKED_NOTE, isLineupLocked, isScoreLocked, typedScoreWarning } from '@/lib/importedResults'
+import { SQUAD_SUGGESTION_TITLE, squadSuggestionLabel, squadSuggestions, squadsToSave, type SquadSuggestion } from '@/lib/squadSuggestions'
 import { isWholeSheet } from '@/lib/ffttGameSheet'
 import {
   REPLACE_LINEUP_LABEL, RESULTS_SOURCE_ARTICLE, SHEET_UNREACHABLE_NOTE, fetchGameImport, fetchScoreLabel, lineupReplaceable,
@@ -110,8 +111,8 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
   dialogZ?: 30 | 40 | 50
 }) {
   const { user } = useAuth()
-  const { teams } = useAppData()
-  const [entering, setEntering] = useState(false)
+  const { teams, matchDays, groups, divisions, competitions, gameSelections } = useAppData()
+  const [entering, setEntering] = useState<false | 'type' | 'fetch'>(false)
   const score = gameScore(game)
   const side = game.homeTeamId === teamId ? 'home' : 'away'
   const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
@@ -125,14 +126,33 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
   if (!score && !played) return null
 
   const dialog = entering ? (
-    <GameScoreDialog game={game} teamId={teamId} z={dialogZ} onClose={() => setEntering(false)} />
+    <GameScoreDialog
+      game={game} teamId={teamId} z={dialogZ} fetchOnOpen={entering === 'fetch'}
+      onClose={() => setEntering(false)}
+    />
+  ) : null
+
+  // The published result and its sheet, one press from the header (#869) —
+  // until both are imported, when there is nothing left to bring.
+  const published = large && runs && played ? resultsGroupOf(game, { matchDays, groups, divisions, competitions }) : null
+  const settled = isScoreLocked(game) && isLineupLocked(gameSelections, game.id, teamId)
+  const fetchButton = published && !settled ? (
+    <button
+      type="button"
+      className={`${BASE_BUTTON_CLASS} mt-1 w-full gap-2 text-accent-600 hover:bg-accent-50`}
+      onClick={() => setEntering('fetch')}
+    >
+      <DownloadIcon className="h-4 w-4" />
+      {fetchScoreLabel(published.source)}
+    </button>
   ) : null
 
   if (score) {
     return (
       <>
-        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering(true) : undefined} />
+        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering('type') : undefined} />
         {large && runs && !canEdit && <p className="mt-1 text-xs text-slate-500">{SCORE_LOCKED_NOTE}</p>}
+        {fetchButton}
         {dialog}
       </>
     )
@@ -142,7 +162,7 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
     <>
       <button
         type="button"
-        onClick={() => setEntering(true)}
+        onClick={() => setEntering('type')}
         className={large
           ? 'flex min-h-[52px] w-full items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-dashed border-accent-500 bg-accent-50 font-semibold text-accent-600 hover:bg-accent-100'
           : `${BASE_BUTTON_CLASS} border-[1.5px] border-accent-500 text-accent-600 hover:bg-accent-50`}
@@ -150,6 +170,7 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
         <PlusIcon className="h-4 w-4" />
         {large ? 'Saisir le résultat' : 'Saisir le score'}
       </button>
+      {fetchButton}
       {dialog}
     </>
   )
@@ -178,18 +199,21 @@ function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
  * nothing is saved until « Enregistrer », so an imported result is checked
  * like a typed one. The match sheet comes with it: an empty line-up is filled
  * by the same « Enregistrer », a different one said and replaced unless its
- * box is unticked.
+ * box is unticked, and whoever played without being in any team is offered to
+ * the squad, one box each (#869). `fetchOnOpen` is the match header's
+ * « Récupérer depuis… »: the same dialog, already reading.
  */
-export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
+export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onClose }: {
   game: Game
   teamId: string
   z?: 30 | 40 | 50
+  fetchOnOpen?: boolean
   onClose: () => void
 }) {
   const { user } = useAuth()
   const {
-    teams, clubs, matchDays, groups, divisions, competitions, players, setGameScore, setGameSelection,
-    fetchPublishedPoolResults, fetchPoolSheetLineups,
+    teams, clubs, matchDays, groups, divisions, competitions, players, setGameScore, setGameSelection, updateTeam,
+    seasons, playerSeasonCategories, competitionGroups, memberGroups, fetchPublishedPoolResults, fetchPoolSheetLineups,
   } = useAppData()
   const titleId = useId()
   const score = gameScore(game)
@@ -199,10 +223,15 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
   const [refused, setRefused] = useState(false)
   const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  // Opened to complete a line-up under an imported result: read, not typed.
+  const locked = isScoreLocked(game)
   const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
   const [warning, setWarning] = useState<string | null>(null)
   const [sheet, setSheet] = useState<Pick<GameImport, 'lineups' | 'sheetUnreachable'>>({ lineups: [], sheetUnreachable: false })
   const [replace, setReplace] = useState<ReadonlySet<string>>(new Set())
+  // Who played and is in no team (#869): one box each, unticked.
+  const [suggestions, setSuggestions] = useState<SquadSuggestion[]>([])
+  const [join, setJoin] = useState<ReadonlySet<string>>(new Set())
   const h = parseScoreField(home)
   const a = parseScoreField(away)
 
@@ -242,15 +271,28 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
     if (result.state === 'found') {
       // What was entered by hand, before the fields take the published score (#866).
       const typed = h !== null && a !== null ? { home: h, away: a } : score
-      setWarning(typedScoreWarning(typed, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
+      if (!locked) setWarning(typedScoreWarning(typed, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
     }
     setSheet({ lineups, sheetUnreachable })
     setReplace(new Set(lineups.filter(replacesByDefault).map((l) => l.teamId)))
+    setSuggestions(squadSuggestions(lineups, {
+      teams, seasons, playerSeasonCategories, divisions, competitions, competitionGroups, memberGroups,
+    }))
+    setJoin(new Set())
     setFetched(result)
   }
+
+  const fetchedOnOpen = useRef(false)
+  useEffect(() => {
+    if (!fetchOnOpen || fetchedOnOpen.current) return
+    fetchedOnOpen.current = true
+    void fetchPublished()
+    // Once, on opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const save = () => {
     const typed = h !== null && a !== null ? { home: h, away: a } : null
@@ -263,9 +305,13 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
     }
     // Saved as published, it is imported (#866); changed since, it is typed.
     const imported = fetched.state === 'found' && fetched.score.home === pair.home && fetched.score.away === pair.away
-    setGameScore(game.id, pair, imported)
+    // An imported result only gives way to another import.
+    if (imported || !locked) setGameScore(game.id, pair, imported)
     for (const line of lineupsToSave(sheet.lineups, replace)) {
-      setGameSelection(game.id, line.teamId, line.playedIds, isWholeSheet(line))
+      setGameSelection(game.id, line.teamId, line.playedIds, isWholeSheet(line), line.letters)
+    }
+    for (const squad of squadsToSave(suggestions.filter((s) => join.has(s.playerId)), teams)) {
+      updateTeam(squad.teamId, { playerIds: squad.playerIds })
     }
     onClose()
   }
@@ -308,7 +354,8 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
                   inputMode="numeric"
                   autoComplete="off"
                   maxLength={2}
-                  autoFocus={row.side === 'home'}
+                  autoFocus={row.side === 'home' && !fetchOnOpen}
+                  readOnly={locked}
                   value={row.value}
                   onFocus={(e) => e.target.select()}
                   onChange={(e) => {
@@ -364,6 +411,21 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
                 )}
               </div>
             ))}
+            {suggestions.length > 0 && (
+              <fieldset className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700">
+                <legend className="px-1 text-xs font-semibold text-slate-500">{SQUAD_SUGGESTION_TITLE}</legend>
+                {suggestions.map((s) => (
+                  <label key={s.playerId} className="flex min-h-[44px] items-center gap-2 md:min-h-[32px]">
+                    <input
+                      type="checkbox"
+                      checked={join.has(s.playerId)}
+                      onChange={() => setJoin((prev) => toggled(prev, s.playerId))}
+                    />
+                    {squadSuggestionLabel(playerName(s.playerId), teams.find((t) => t.id === s.teamId)?.number)}
+                  </label>
+                ))}
+              </fieldset>
+            )}
           </div>
         )}
 
@@ -376,7 +438,7 @@ export function GameScoreDialog({ game, teamId, z = 30, onClose }: {
         )}
 
         <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-          {score && (
+          {score && !locked && (
             <button
               type="button"
               className={`${BASE_BUTTON_CLASS} mr-auto text-red-700 hover:bg-red-50`}

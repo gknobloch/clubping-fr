@@ -77,10 +77,6 @@ export function mayMoveGame(
   return viewer.role === 'club_admin' && !!viewer.clubId && viewer.clubId === homeTeam?.clubId
 }
 
-/** Why a club administrator is not offered « Modifier le match » away. */
-export const AWAY_SLOT_NOTE =
-  'Match à l’extérieur : la date et l’heure sont fixées par le club recevant.'
-
 /**
  * Whether `viewer` may set `player`'s availability for a game `team` is playing
  * (#462): the player themselves, their captain, or their club's administrator —

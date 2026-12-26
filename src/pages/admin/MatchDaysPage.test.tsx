@@ -410,13 +410,12 @@ describe('MatchDaysPage — the match window from a header (#793)', () => {
     expect(screen.getByRole('heading', { name: 'Modifier le match' })).toBeInTheDocument()
   })
 
-  it('opens it on an away match too, without editing, and says why', () => {
+  it('opens it on an away match too, without editing', () => {
     renderWith()
     fireEvent.click(header(6, 'Moussey 1'))
     const dialog = screen.getByRole('dialog', { name: 'Détails du match' })
     expect(within(dialog).getByRole('heading', { name: /Moussey 1/ })).toBeInTheDocument()
     expect(within(dialog).queryByRole('button', { name: 'Modifier le match' })).toBeNull()
-    expect(within(dialog).getByText(/fixées par le club recevant/)).toBeInTheDocument()
   })
 })
 

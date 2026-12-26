@@ -93,6 +93,7 @@ import type { AgrPoolRef } from '@/lib/agrResults'
 import type { AgrSheetRef } from '@/lib/agrGameSheet'
 import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
+import type { SheetSide } from '@/lib/matchSheet'
 import { gameScore, withScore, type GameScore } from '@/lib/gameScore'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
@@ -837,7 +838,7 @@ interface DataContextValue extends DataState {
   staleSince: string | null
   getGameSelectionPlayerIds: (gameId: string, teamId: string) => string[]
   /** `imported` when it is the published sheet's, every name known (#866). */
-  setGameSelection: (gameId: string, teamId: string, playerIds: string[], imported?: boolean) => void
+  setGameSelection: (gameId: string, teamId: string, playerIds: string[], imported?: boolean, sheetSide?: SheetSide) => void
   setGameSelectionBatch: (
     updates: Array<{ gameId: string; teamId: string; playerIds: string[] }>
   ) => void
@@ -2928,19 +2929,30 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     )
   }, [gameSelections])
 
-  const setGameSelection = useCallback((gameId: string, teamId: string, playerIds: string[], imported = false) => {
-    const put = (ids: string[], locked: boolean) => setGameSelections((prev) => {
-      const rest = prev.filter((s) => !(s.gameId === gameId && s.teamId === teamId))
-      return ids.length === 0 ? rest : [...rest, { gameId, teamId, playerIds: ids, ...(locked ? { imported: true } : {}) }]
+  const setGameSelection = useCallback((
+    gameId: string, teamId: string, playerIds: string[], imported = false, sheetSide?: SheetSide,
+  ) => {
+    // The letters survive a line-up composed again (#869), as in the API.
+    const put = (ids: string[], locked: boolean, letters?: SheetSide) => setGameSelections((prev) => {
+      const held = prev.find((s) => s.gameId === gameId && s.teamId === teamId)
+      const rest = prev.filter((s) => s !== held)
+      const side = letters ?? held?.sheetSide
+      return ids.length === 0 ? rest : [...rest, {
+        gameId, teamId, playerIds: ids, ...(locked ? { imported: true } : {}), ...(side ? { sheetSide: side } : {}),
+      }]
     })
-    put(playerIds, imported)
+    put(playerIds, imported, sheetSide)
     if (!persist) return
     void api('/game-selections/set', {
       method: 'POST',
-      body: JSON.stringify({ gameId, teamId, playerIds, ...(imported ? { imported: true } : {}) }),
+      body: JSON.stringify({
+        gameId, teamId, playerIds, ...(imported ? { imported: true } : {}), ...(sheetSide ? { sheetSide } : {}),
+      }),
     }).then(async (res) => {
       // Imported since this page loaded (#866): the sheet's stands.
-      if (res?.status === 409) put((await res.json()).playerIds ?? [], true)
+      if (res?.status !== 409) return
+      const held = await res.json()
+      put(held.playerIds ?? [], true, held.sheetSide)
     }).catch(console.error)
   }, [persist])
 

@@ -4,7 +4,8 @@
 //
 // A played match is corrected by hand until its published result or match
 // sheet is imported. From then on it is the federation's: nobody edits it, a
-// general admin included, and only another import replaces it. A sheet with a
+// general admin included — the order of the sheet and its letters too (#869) —
+// and only another import replaces it. A sheet with a
 // name no member answers to fills the line-up without locking it — somebody
 // has to complete it.
 import type { Game, GameSelection } from '../types'
@@ -24,10 +25,9 @@ export function isLineupLocked(
   return selections.some((s) => s.gameId === gameId && s.teamId === teamId && !!s.imported)
 }
 
-/** The same players, in any order. */
-export function sameLineup(a: string[], b: string[]): boolean {
-  const names = new Set(a)
-  return names.size === new Set(b).size && b.every((id) => names.has(id))
+/** The same players on the same lines: an order is the match sheet's (#869). */
+export function sameOrder(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i])
 }
 
 export const SCORE_LOCKED_NOTE = 'Résultat officiel importé : il ne se modifie plus à la main.'

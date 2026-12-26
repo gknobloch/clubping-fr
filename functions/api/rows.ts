@@ -293,6 +293,8 @@ export interface GameSelectionRow {
   player_ids: string
   /** 1 when the line-up is the published sheet's (#866). */
   imported: number
+  /** 'home' | 'away': whose letters its match sheet uses; NULL when nobody said (#869). */
+  sheet_side: string | null
 }
 
 export interface UserRow {

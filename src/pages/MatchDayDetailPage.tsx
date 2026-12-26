@@ -15,7 +15,6 @@ import { clubLicences } from '@/lib/seasonLicences'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import { ShareGameButton } from '@/components/ShareGameButton'
 import { GameResult } from '@/components/GameResult'
-import { PlayedLineup } from '@/components/PlayedLineup'
 import { MatchVenueLink } from '@/components/MatchVenueLink'
 import { getMatchVenue } from '@/lib/venue'
 import { MatchDate } from '@/components/MatchDate'
@@ -112,9 +111,8 @@ export function MatchDayDetailPage() {
   const opponentId = isHome ? game.awayTeamId : game.homeTeamId
   const playersPerGame = divisions.find((d) => d.id === team.divisionId)?.playersPerGame ?? 4
 
-  const selectedIds = gameSelections.find(
-    (s) => s.gameId === game.id && s.teamId === team.id
-  )?.playerIds ?? []
+  const lineup = gameSelections.find((s) => s.gameId === game.id && s.teamId === team.id)
+  const selectedIds = lineup?.playerIds ?? []
 
   // Players picked for this team without being on its roster. They only appear
   // in the "Autres joueurs" matrix, which is desktop-only, so without this they
@@ -378,12 +376,6 @@ export function MatchDayDetailPage() {
         )}
       </div>
 
-      {/* Who played, from the FFTT's sheet (#807) — once the match is played,
-          in an FFTT poule; nothing at all otherwise, card included. */}
-      <div className="rounded-xl border border-slate-200 bg-white px-4 pb-4 empty:hidden [&>section]:mt-4">
-        <PlayedLineup key={game.id} game={game} team={team} date={date} />
-      </div>
-
       {/* Shortcuts, in the native app's order. "Feuille de match" is app-only
           for now and is deliberately absent rather than stubbed. */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -428,7 +420,9 @@ export function MatchDayDetailPage() {
           clubName={clubs.find((c) => c.id === team.clubId)?.displayName ?? ''}
           affiliationNumber={affiliationNumberIn(clubs.find((c) => c.id === team.clubId), federationOfTeam(team, divisions, competitions))}
           players={lineUp}
-          isHome={isHome}
+          side={lineup?.sheetSide ?? (isHome ? 'home' : 'away')}
+          locked={lineupLocked}
+          onChange={canEditSel ? (ids, side) => setGameSelection(game.id, team.id, ids, false, side) : undefined}
           federationId={federationOfTeam(team, divisions, competitions)}
           onClose={() => setShowingSheet(false)}
         />

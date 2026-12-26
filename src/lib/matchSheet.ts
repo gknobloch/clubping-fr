@@ -12,11 +12,20 @@
 // AGR allows ties) plays A at home and V away: the SECOND line away, not the
 // first. Three a side (Division 2), the order is free.
 //
-// The sheet is an aid for copying onto paper; nothing here is written. What
-// it must not do is let a captain copy a placement the AGR refuses.
+// The order is the line-up's own (`GameSelection.playerIds`), and the letters
+// are kept with it (`sheetSide`, #869): whoever runs the team sets them, until
+// the official sheet is imported and says both. What it must not do is let a
+// captain copy a placement the AGR refuses.
 import { compareRanking } from './ranking'
 
 export type SheetSide = 'home' | 'away'
+
+export function isSheetSide(v: unknown): v is SheetSide {
+  return v === 'home' || v === 'away'
+}
+
+/** What a locked sheet says under its players (#869). */
+export const SHEET_LOCKED_NOTE = 'Ordre et lettres de la feuille officielle importée.'
 
 interface SheetRule {
   /** The away side's first letter; undefined ends the set at Z (the FFTT). */

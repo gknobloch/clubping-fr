@@ -169,11 +169,10 @@ describe('GameQuickView — opened from the Journées matrix (#793)', () => {
     expect(onEdit).toHaveBeenCalledOnce()
   })
 
-  it('without it, keeps only « Fermer » and says why', () => {
-    renderFromMatrix({ editNote: 'Match à l’extérieur.' })
+  it('without it, keeps only « Fermer »', () => {
+    renderFromMatrix({})
     expect(detailLinks()).toHaveLength(0)
     expect(screen.queryByRole('button', { name: 'Modifier le match' })).toBeNull()
-    expect(screen.getByText('Match à l’extérieur.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Fermer' })).toBeInTheDocument()
   })
 })

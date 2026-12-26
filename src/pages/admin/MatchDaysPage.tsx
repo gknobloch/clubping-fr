@@ -34,7 +34,7 @@ import { activeSeasonId } from '@/lib/season'
 import { categoryFromIndex, seasonCategoryIndex } from '@/lib/seasonCategories'
 import { teamEligibility } from '@/lib/competitionEligibility'
 import { isLineupLocked } from '@/lib/importedResults'
-import { AWAY_SLOT_NOTE, answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@/lib/teamAuthority'
+import { answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@/lib/teamAuthority'
 import { unlicensedIds } from '@/lib/seasonLicences'
 import { declinedPickQuestion } from '@/lib/declinedPicks'
 import { useConfirm } from '@/components/useConfirm'
@@ -2040,11 +2040,6 @@ export function MatchDaysPage() {
           teamId={quickGame.teamId}
           onClose={() => setQuickGame(null)}
           fromMatrix
-          // The hint the header used to carry as a tooltip: a club admin
-          // reading an away match is the one who expects to move it (#294).
-          editNote={isAdmin && !quickGame.canEditSlot
-            ? AWAY_SLOT_NOTE
-            : undefined}
           onEdit={quickGame.canEditSlot ? () => {
             const { teamId, matchDayId } = quickGame
             setQuickGame(null)

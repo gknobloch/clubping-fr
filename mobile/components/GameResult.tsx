@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ScrollView, View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Svg, { Path } from 'react-native-svg'
@@ -15,7 +15,8 @@ import {
   scoreFitsTotal, type GameOutcome, type GameScore,
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
-import { SCORE_LOCKED_NOTE, isScoreLocked, typedScoreWarning } from '@shared/lib/importedResults'
+import { SCORE_LOCKED_NOTE, isLineupLocked, isScoreLocked, typedScoreWarning } from '@shared/lib/importedResults'
+import { SQUAD_SUGGESTION_TITLE, squadSuggestionLabel, squadSuggestions, squadsToSave, type SquadSuggestion } from '@shared/lib/squadSuggestions'
 import { isWholeSheet } from '@shared/lib/ffttGameSheet'
 import {
   REPLACE_LINEUP_LABEL, RESULTS_SOURCE_ARTICLE, SHEET_UNREACHABLE_NOTE, fetchGameImport, fetchPoolSheetLineups,
@@ -124,8 +125,8 @@ export function GameResult({ game, teamId, date, large = false }: {
   large?: boolean
 }) {
   const { user } = useAuth()
-  const { teams } = useAppData()
-  const [entering, setEntering] = useState(false)
+  const { teams, matchDays, groups, divisions, competitions, gameSelections } = useAppData()
+  const [entering, setEntering] = useState<false | 'type' | 'fetch'>(false)
   const score = gameScore(game)
   const side = game.homeTeamId === teamId ? 'home' : 'away'
   const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
@@ -138,14 +139,33 @@ export function GameResult({ game, teamId, date, large = false }: {
   if (!score && !played) return null
 
   const sheet = entering ? (
-    <GameScoreSheet game={game} teamId={teamId} onClose={() => setEntering(false)} />
+    <GameScoreSheet
+      game={game} teamId={teamId} fetchOnOpen={entering === 'fetch'} onClose={() => setEntering(false)}
+    />
+  ) : null
+
+  // The published result and its sheet, one press from the header (#869) —
+  // until both are imported, when there is nothing left to bring.
+  const published = large && runs && played ? resultsGroupOf(game, { matchDays, groups, divisions, competitions }) : null
+  const settled = isScoreLocked(game) && isLineupLocked(gameSelections, game.id, teamId)
+  const fetchButton = published && !settled ? (
+    <TouchableOpacity
+      style={styles.fetchLarge}
+      onPress={() => setEntering('fetch')}
+      accessibilityRole="button"
+      testID="header-fetch"
+    >
+      <Ionicons name="cloud-download-outline" size={18} color={colors.accent} />
+      <Text style={styles.ffttTxt}>{fetchScoreLabel(published.source)}</Text>
+    </TouchableOpacity>
   ) : null
 
   if (score) {
     return (
       <>
-        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering(true) : undefined} />
+        <ScoreLine score={score} side={side} large={large} onEdit={large && canEdit ? () => setEntering('type') : undefined} />
         {large && runs && !canEdit ? <Text style={styles.locked} testID="score-locked">{SCORE_LOCKED_NOTE}</Text> : null}
+        {fetchButton}
         {sheet}
       </>
     )
@@ -157,7 +177,7 @@ export function GameResult({ game, teamId, date, large = false }: {
     <>
       <TouchableOpacity
         style={large ? styles.enterLarge : styles.enter}
-        onPress={() => setEntering(true)}
+        onPress={() => setEntering('type')}
         accessibilityRole="button"
         testID="enter-score"
       >
@@ -166,6 +186,7 @@ export function GameResult({ game, teamId, date, large = false }: {
           {large ? 'Saisir le résultat' : 'Saisir le score'}
         </Text>
       </TouchableOpacity>
+      {fetchButton}
       {sheet}
     </>
   )
@@ -188,25 +209,35 @@ function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
  * or « … depuis l'AGR » (#831) fills both fields with the published score,
  * fetched from the phone; nothing is saved until « Enregistrer ». The match
  * sheet comes with it: an empty line-up is filled by the same press, a
- * different one said and replaced unless its box is unticked.
+ * different one said and replaced unless its box is unticked, and whoever
+ * played without being in any team is offered to the squad, one box each
+ * (#869). `fetchOnOpen` is the match header's « Récupérer depuis… »: the same
+ * sheet, already reading.
  * (The `score-fftt` test ids predate the AGR, and name the control.)
  */
-export function GameScoreSheet({ game, teamId, onClose }: {
+export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
   game: Game
   teamId: string
+  fetchOnOpen?: boolean
   onClose: () => void
 }) {
   const { user } = useAuth()
   const {
     teams, clubs, matchDays, groups, divisions, competitions, games, players, gameSelections, setGameScore, setGameSelection,
+    updateTeam, seasons, playerSeasonCategories, competitionGroups, memberGroups,
   } = useAppData()
   const score = gameScore(game)
   const total = gameScoreTotal(game, { matchDays, groups, divisions })
   const published = resultsGroupOf(game, { matchDays, groups, divisions, competitions })
+  // Opened to complete a line-up under an imported result: read, not typed.
+  const locked = isScoreLocked(game)
   const [fetched, setFetched] = useState<ResultsFetch>({ state: 'idle' })
   const [warning, setWarning] = useState<string | null>(null)
   const [sheet, setSheet] = useState<Pick<GameImport, 'lineups' | 'sheetUnreachable'>>({ lineups: [], sheetUnreachable: false })
   const [replace, setReplace] = useState<ReadonlySet<string>>(new Set())
+  // Who played and is in no team (#869): one box each, unticked.
+  const [suggestions, setSuggestions] = useState<SquadSuggestion[]>([])
+  const [join, setJoin] = useState<ReadonlySet<string>>(new Set())
   const [home, setHome] = useState(score ? String(score.home) : '')
   const [away, setAway] = useState(score ? String(score.away) : '')
   // Typed `null | TextInput`: the source tests split files on the JSX tag.
@@ -267,7 +298,7 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     if (result.state === 'found') {
       // What was entered by hand, before the fields take the published score (#866).
       const typed = h !== null && a !== null ? { home: h, away: a } : score
-      setWarning(typedScoreWarning(typed, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
+      if (!locked) setWarning(typedScoreWarning(typed, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
@@ -275,8 +306,21 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     }
     setSheet({ lineups, sheetUnreachable })
     setReplace(new Set(lineups.filter(replacesByDefault).map((l) => l.teamId)))
+    setSuggestions(squadSuggestions(lineups, {
+      teams, seasons, playerSeasonCategories, divisions, competitions, competitionGroups, memberGroups,
+    }))
+    setJoin(new Set())
     setFetched(result)
   }
+
+  const fetchedOnOpen = useRef(false)
+  useEffect(() => {
+    if (!fetchOnOpen || fetchedOnOpen.current) return
+    fetchedOnOpen.current = true
+    void fetchPublished()
+    // Once, on opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Pressing « Enregistrer » straight from a field leaves it too, without the
   // field hearing of it: the side typed last decides, as on leaving it.
@@ -291,10 +335,14 @@ export function GameScoreSheet({ game, teamId, onClose }: {
     }
     // Saved as published, it is imported (#866); changed since, it is typed.
     const imported = fetched.state === 'found' && fetched.score.home === pair.home && fetched.score.away === pair.away
-    void setGameScore(game.id, pair, imported)
+    // An imported result only gives way to another import.
+    if (imported || !locked) void setGameScore(game.id, pair, imported)
     for (const line of lineupsToSave(sheet.lineups, replace)) {
       // The app's setter takes the team first.
-      void setGameSelection(line.teamId, game.id, line.playedIds, isWholeSheet(line))
+      void setGameSelection(line.teamId, game.id, line.playedIds, isWholeSheet(line), line.letters)
+    }
+    for (const squad of squadsToSave(suggestions.filter((s) => join.has(s.playerId)), teams)) {
+      updateTeam(squad.teamId, { playerIds: squad.playerIds })
     }
     onClose()
   }
@@ -348,7 +396,8 @@ export function GameScoreSheet({ game, teamId, onClose }: {
                 returnKeyType={row.side === 'home' ? 'next' : 'done'}
                 maxLength={2}
                 selectTextOnFocus
-                autoFocus={row.side === 'home' && !score}
+                autoFocus={row.side === 'home' && !score && !fetchOnOpen}
+                editable={!locked}
                 accessibilityLabel={`Points de ${name}`}
                 testID={`score-${row.side}`}
               />
@@ -408,6 +457,29 @@ export function GameScoreSheet({ game, teamId, onClose }: {
               </View>
             )
           })}
+          {suggestions.length > 0 ? (
+            <View style={styles.squad} testID="score-squad">
+              <Text style={styles.lineupTeam}>{SQUAD_SUGGESTION_TITLE}</Text>
+              {suggestions.map((s) => {
+                const ticked = join.has(s.playerId)
+                return (
+                  <TouchableOpacity
+                    key={s.playerId}
+                    style={styles.replace}
+                    onPress={() => setJoin((prev) => toggled(prev, s.playerId))}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: ticked }}
+                    testID={`score-squad-${s.playerId}`}
+                  >
+                    <Ionicons name={ticked ? 'checkbox' : 'square-outline'} size={22} color={ticked ? colors.accent : colors.textSecondary} />
+                    <Text style={styles.squadTxt}>
+                      {squadSuggestionLabel(playerName(s.playerId), teams.find((t) => t.id === s.teamId)?.number)}
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -422,7 +494,7 @@ export function GameScoreSheet({ game, teamId, onClose }: {
         </View>
       ) : null}
 
-      {score ? (
+      {score && !locked ? (
         <TouchableOpacity
           style={styles.clear}
           onPress={() => {
@@ -509,6 +581,11 @@ const styles = StyleSheet.create({
   lineupWarningTxt: { fontSize: 14, color: colors.warningText },
   replace: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   replaceTxt: { flex: 1, fontSize: 14, fontFamily: fonts.semiBold, color: colors.warningText },
+  squad: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingTop: 9, paddingHorizontal: 12, marginTop: 8 },
+  squadTxt: { flex: 1, fontSize: 14, color: colors.textPrimary },
+  fetchLarge: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, marginTop: 4,
+  },
   clear: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, marginBottom: 4 },
   clearTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.danger },
 })

@@ -319,6 +319,12 @@ invisible dans le diff comme dans la revue.
 - **Planning et Matchs sont dans « Calendrier »**, plus au pied de la fiche,
   sous la poule. Sur une tablette, un seul bouton : « Tous les matchs » y
   porte déjà le planning dans son volet.
+- **Un match de « Tous les matchs » tient en deux lignes sur un téléphone**
+  (#869, `CompactGameCard`) : journée et date, adversaire, puis le score — ou
+  l'heure d'un match à venir. Ni division, ni poule, ni badge d'équipe : ce
+  sont ceux de toute la liste. Ni joueurs : le planning les montre, pour tous
+  les matchs à la fois. Cette liste-là seulement ; Journées et « Mes matchs »
+  gardent `MatchHeader`.
 - **Les points de l'effectif sont ceux de la phase de l'équipe**
   (`formatRankingShort` : le classement à l'AGR), sur la fiche et dans
   « Modifier l'équipe ». Rien pour qui n'en a pas.
@@ -332,7 +338,7 @@ invisible dans le diff comme dans la revue.
   l'adversaire, qui reçoit et la création restent sur le web.
 - `mayMoveGame` (`src/lib/teamAuthority.ts`) est la règle, web et app :
   administrateur général, ou administrateur du club **recevant**. À
-  l'extérieur, un administrateur de club lit pourquoi (`AWAY_SLOT_NOTE`).
+  l'extérieur, rien n'est offert, et rien ne l'explique (#869).
 - **Le calendrier ne sort pas de la saison** (`seasonBounds`), et un match
   enregistré hors de la sienne s'ouvre sur la bonne année, en le disant (#859).
 - **Attendu, pas optimiste** (`moveGame`), et refusé hors connexion. Une date
@@ -664,12 +670,19 @@ invisible dans le diff comme dans la revue.
   choix d'équipe, et cette équipe n'est plus proposée aux autres.
 
 ### Qui a joué (#807)
-- **La feuille de la rencontre, lue à la demande** : « Voir la feuille de la
-  FFTT » (section « Qui a joué ») sur l'écran du match et dans sa fenêtre
-  (`GameQuickView`) sur le web, sur l'écran du match dans l'app
-  (`PlayedLineup` des deux côtés). Chaque côté, ses joueurs, leurs points et
-  leurs simples gagnés, puis la feuille **contre la composition** de l'équipe
-  à l'écran.
+- **Plus de section « Qui a joué » sur l'écran du match** (#869) : « Récupérer
+  depuis la FFTT / l'AGR » est dans l'**en-tête**, sous le résultat
+  (`GameResult`, `large`, web et app), et ouvre la saisie du score déjà en
+  train de lire (`fetchOnOpen`). Offert à qui dirige l'une des équipes, une
+  fois le match joué, jusqu'à ce que score **et** composition soient importés ;
+  sous un score importé, les champs ne se tapent plus. La feuille elle-même se
+  lit dans « Rencontres de la poule » (#865), pour tout membre.
+- **Un joueur de la feuille dans aucune équipe est proposé à l'effectif**
+  (`squadSuggestions`, `src/lib/squadSuggestions.ts`) : une case chacun,
+  **décochée** — jouer une fois ne fait pas entrer dans une équipe. Jamais qui
+  est dans une autre équipe du club de la même phase (un renfort), ni qui la
+  compétition refuse (#482, #604). L'import d'un match seulement, pas celui
+  d'une poule entière.
 - `xml_chp_renc.php?renc_id=` (dafunker, depuis le navigateur ou le téléphone,
   comme #804) ; le `renc_id` vient du rapprochement de l'import des résultats
   (`matchFfttFixtures`, qui rend aussi les rencontres sans score).
@@ -683,11 +696,11 @@ invisible dans le diff comme dans la revue.
   du club de l'équipe, la composition et l'effectif d'abord
   (`matchSheetPlayers`). Personne : « à ajouter à la main ». Plusieurs :
   « à choisir à la main » — un homonyme reste une question (#566).
-- **« Mettre la composition à jour » réécrit la composition d'après la
-  feuille**, pour qui dirige l'équipe (`mayManageTeam`), et seulement sur ce
-  geste : le brûlage compte les compositions (#651), donc la feuille est ce
-  qui doit y être. Les noms non rapprochés n'y entrent pas — la phrase le dit.
-  Une feuille dont chaque nom est reconnu verrouille la composition (#866).
+- **La composition s'écrit d'après la feuille avec « Enregistrer »** (#866),
+  pour qui dirige l'équipe : le brûlage compte les compositions (#651), donc la
+  feuille est ce qui doit y être. Les noms non rapprochés n'y entrent pas — la
+  phrase le dit. Une feuille dont chaque nom est reconnu verrouille la
+  composition.
 - Rien avant le jour du match, rien hors d'une poule dont les résultats sont
   publiés (`resultsGroupOf` : la FFTT, ou l'AGR du Haut-Rhin, ci-dessous). Attention à l'ordre des arguments :
   `setGameSelection(gameId, teamId, …)` sur le web, `(teamId, gameId, …)` dans
@@ -727,13 +740,11 @@ invisible dans le diff comme dans la revue.
   qu'il renvoie est celui que l'AGR vient de lui rendre, **jamais un venu du
   navigateur** : ce serait poster une ligne PHP de notre choix à `unserialize`
   chez eux. L'app lit le site directement (`fetchAgrSheetDirect`).
-- **Sur l'écran du match aussi** (#848) : « Voir la feuille de l'AGR »,
-  la même section, la même revue. `fetchPlayedGameFrom` (`poolResults.ts`)
-  demande la feuille à la source de la poule — `fetchAgrPlayedGame` retrouve
-  la rencontre dans le menu comme l'import —, `playedGameMessage` et
-  `playedSheetLabel` disent laquelle, et une ligne porte le classement AGR là
-  où la FFTT imprime des points (`sheetPlayerRanking`). Le web passe par le
-  relais, l'app lit le site.
+- **Une feuille à la demande** (#848) : `fetchPlayedGameFrom`
+  (`poolResults.ts`) la demande à la source de la poule, `playedGameMessage`
+  dit laquelle n'a rien, et une ligne porte le classement AGR là où la FFTT
+  imprime des points (`sheetPlayerRanking`). Le web passe par le relais, l'app
+  lit le site. C'est « Rencontres de la poule » (#865) qui s'en sert.
 
 ### Classement d'une poule (#806)
 - **Calculé à partir des scores en base, pas lu chez la FFTT** : il dit
@@ -800,16 +811,15 @@ invisible dans le diff comme dans la revue.
   source de la poule (`fetchPlayedGameFrom`, #807, #848) : les joueurs, puis
   chaque partie et son vainqueur (`PlayedGame.parties`, dans notre ordre,
   recevant d'abord). Sans source — l'AGR du Bas-Rhin —, la liste seule.
-- **Qui a battu qui** : `PartiesList` (`PlayedLineup.tsx`, web et app) est la
-  même liste ici et dans « Qui a joué » du match ; le vainqueur est coché en
-  plus d'être en gras, le gras seul passant inaperçu.
+- **Qui a battu qui** : `PartiesList` (`GameSheet.tsx`, web et app) ; le
+  vainqueur est coché en plus d'être en gras, le gras seul passant inaperçu.
 - **Chaque rencontre porte sa date**, jouée ou non (`poolGameWhen`) : l'en-tête
   de la journée n'en donne que l'étendue, chaque club recevant à son jour.
   Rien d'autre sur la ligne : pas de « résultat à venir », l'absence de score
   le dit. Un
   jour inconnu se dit « semaine du … », jamais comme une date (#287).
-- **Ouvrir une feuille apporte le score qui manquait**, ici comme dans « Qui a
-  joué » : la feuille affichait « Recevant · 8 » sous une rencontre sans
+- **Ouvrir une feuille apporte le score qui manquait**, avant même un import :
+  la feuille affichait « Recevant · 8 » sous une rencontre sans
   résultat. `sheetScoreFill` (`poolResults.ts`) est la règle, celle de l'import
   (#804) : un blanc se remplit, un résultat ne se remplace jamais, un score hors
   total n'est pas écrit. **Enregistré pour tous si le membre peut importer**
@@ -897,7 +907,7 @@ invisible dans le diff comme dans la revue.
   (`team/phase-games`), pas depuis la fiche équipe : le planning parle des
   matchs, et c'est là que l'accueil mène un capitaine. L'écran n'y liste plus
   l'effectif avec ses comptes — la colonne « Sél. » du planning en était la
-  même chose ; il garde deux entrées, le planning et « Voir la fiche équipe »,
+  même chose ; il garde deux boutons côte à côte, « Fiche équipe » et « Planning » (#869),
   puis les matchs. Un téléphone couché fait ~400 pt de haut ;
   l'en-tête de l'app, la barre d'onglets et un sélecteur de phase en
   prenaient ~150, et six joueurs + les deux totaux ne tenaient plus. La
@@ -916,7 +926,7 @@ invisible dans le diff comme dans la revue.
   dans le volet (`PhaseAvailabilityPanel`, `inline`, largeur mesurée). Une
   journée s'y ouvre à côté du rail, comme son entrée ; un nom ouvre la fiche
   du licencié (`useOpenPlayer`).
-- **Pas de rangée « Voir la fiche équipe » dans ce volet** : le nom de
+- **Pas de « Fiche équipe » dans ce volet** : le nom de
   l'équipe, en tête du planning, y mène. Le retour n'en tient pas lieu — on
   arrive aussi sur « Tous les matchs » depuis l'écran d'un match, donc depuis
   l'accueil sans être passé par la fiche.
@@ -1745,6 +1755,18 @@ invisible dans le diff comme dans la revue.
   mettrait quelqu'un d'autre (`sheetOrderRefusal`, la phrase dit pourquoi ;
   dans l'app, la ligne glissée revient à sa place), et changer de côté l'y
   replace. À trois, et sans aucun classement connu, l'ordre est libre.
+- **L'ordre et les lettres sont enregistrés** (#869) : l'ordre est celui de
+  `GameSelection.playerIds`, les lettres `sheetSide` (`game_selections.
+  sheet_side`, 0082 ; absent = le côté où l'on joue). Une colonne à part parce
+  qu'à la FFTT les lettres se tirent au sort : une équipe qui reçoit peut être
+  W X Y Z. Chaque déplacement s'enregistre, par qui dirige l'équipe ; les
+  autres lisent. Une composition refaite garde ses lettres (`coalesce`).
+- **L'import les corrige et les verrouille** : `PlayedSide.letters` est le côté
+  imprimé (A = `home`, quel que soit le recevant), et une composition juste
+  mais dans un autre ordre (`reorders`) est réécrite dans celui de la feuille.
+  Importée, elle se lit telle quelle — sans même la ligne réservée au mieux
+  classé, ce qui a été joué l'ayant été — et l'API refuse un autre ordre ou
+  d'autres lettres comme d'autres joueurs (`sameOrder`).
 - **Le N° club est celui de la fédération du match** (`affiliationNumberIn`) :
   Kembs est 06680140 à la FFTT et 680021 à l'AGR.
 

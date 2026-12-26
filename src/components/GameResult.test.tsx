@@ -8,6 +8,7 @@ import {
   mockUsers, mockCompetitions,
 } from '@/mock/data'
 import type { Game, GameSelection } from '@/types'
+import { agrSheet, stubAgr } from '@/test/agrResultsFixture'
 import { ETIVAL_1, RIXHEIM_1, sheet, stubDafunker, tour } from '@/test/ffttResultsFixture'
 
 // #793 — entering a match's result from the match window.
@@ -27,7 +28,9 @@ const captain = { id: 'p2-player-2', role: 'player', isPlayer: true, clubId: CLU
 const mate = { id: 'p2-player-3', role: 'player', isPlayer: true, clubId: CLUB }
 const clubAdmin = { id: 'admin', role: 'club_admin', isPlayer: false, clubId: CLUB }
 
-function renderAs(user: Record<string, unknown>, games: Game[] = mockGames, gameSelections: GameSelection[] = mockGameSelections) {
+type InitialData = NonNullable<Parameters<typeof DataProvider>[0]['initialData']>
+
+function renderAs(user: Record<string, unknown>, games: Game[] = mockGames, gameSelections: GameSelection[] = mockGameSelections, over: Partial<InitialData> = {}) {
   authState.user = user
   return render(
     <MemoryRouter>
@@ -39,7 +42,7 @@ function renderAs(user: Record<string, unknown>, games: Game[] = mockGames, game
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
         games, gameAvailabilities: mockGameAvailabilities,
-        gameSelections, users: mockUsers,
+        gameSelections, users: mockUsers, ...over,
       }}>
         <GameQuickView gameId={GAME_ID} teamId={TEAM_ID} onClose={() => {}} />
       </DataProvider>
@@ -249,5 +252,82 @@ describe('GameScoreDialog — the line-up with the score', () => {
     await fetchScore()
     expect(within(dialog()).getByRole('alert')).toHaveTextContent('Non reconnu au club : INCONNU Paul')
     expect(within(dialog()).getByRole('checkbox')).not.toBeChecked()
+  })
+})
+
+// #869 — the published result one press from the match's header, and with it
+// whoever played without being in a team.
+describe('GameResult — « Récupérer depuis… » in the header', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const PLAYED = tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['4', '10'])
+  // Rixheim visits, and drew the A side.
+  const SHEET = sheet(
+    { team: 'RIXHEIM PPA 1', score: 10, players: ['CANAQUE Gregory', 'COLLE Quentin', 'LOTZ Enzo', 'LACH Stephane'] },
+    { team: 'ETIVAL 1', score: 4, players: ['A Un', 'B Deux', 'C Trois', 'D Quatre'] },
+  )
+  const header = (name = 'Récupérer depuis la FFTT') => screen.queryByRole('button', { name })
+  const save = () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+
+  it('opens the dialog already reading, then leaves once both are imported', async () => {
+    stubDafunker([PLAYED], SHEET)
+    renderAs(captain)
+    fireEvent.click(header()!)
+    expect(await within(dialog()).findByText(/Score publié par la FFTT : 4 – 10/)).toBeInTheDocument()
+    save()
+    expect(screen.getByText('4 – 10')).toBeInTheDocument()
+    expect(header()).toBeNull()
+    expect(screen.queryByRole('button', { name: /modifier le résultat/ })).toBeNull()
+  })
+
+  it('stays for the line-up under an imported score, which nobody types over', async () => {
+    stubDafunker([PLAYED], SHEET)
+    renderAs(captain, withScore.map((g) => (g.id === GAME_ID ? { ...g, scoreImported: true } : g)))
+    expect(screen.queryByRole('button', { name: /modifier le résultat/ })).toBeNull()
+    fireEvent.click(header()!)
+    await within(dialog()).findByText(/Score publié/)
+    for (const field of within(dialog()).getAllByRole('textbox')) expect(field).toHaveAttribute('readonly')
+    expect(within(dialog()).queryByRole('button', { name: 'Effacer le résultat' })).toBeNull()
+    save()
+    expect(header()).toBeNull()
+  })
+
+  it('is not offered to a team-mate', () => {
+    renderAs(mate)
+    expect(header()).toBeNull()
+  })
+
+  it('offers each player in no team to the squad, unticked', async () => {
+    stubDafunker([PLAYED], SHEET)
+    const lotz = mockPlayers.find((p) => p.lastName === 'Lotz' && p.firstName === 'Enzo')!
+    const teams = mockTeams.map((t) => ({ ...t, playerIds: t.playerIds.filter((id) => id !== lotz.id) }))
+    renderAs(captain, mockGames, mockGameSelections, { teams })
+    fireEvent.click(header()!)
+    const box = await within(dialog()).findByRole('checkbox', { name: "Ajouter Enzo Lotz à l'équipe 1" })
+    expect(box).not.toBeChecked()
+    expect(within(dialog()).getAllByRole('checkbox', { name: /^Ajouter/ })).toHaveLength(1)
+    fireEvent.click(box)
+    save()
+    // In the squad, he has a line of availabilities of his own.
+    expect(screen.getAllByText(/Lotz/).length).toBeGreaterThan(0)
+  })
+
+  it('reads the AGR’s sheet through our relay, a player found by his AGR licence (#848)', async () => {
+    const fetchMock = stubAgr([{ round: 1, rencontre: '961-968', home: 'Etival 1', away: 'Rixheim ppa 1', score: [4, 10] }], {
+      '961-968': agrSheet(
+        { team: 'RIXHEIM PPA 1', players: [['COLLE QUENTIN', '900002'], ['CANAQUE GREGORY', ''], ['LOTS ENZO', '900004'], ['LACH STEPHANE', '900003']] },
+        { team: 'ETIVAL 1', players: [['UN ALAIN', '900101'], ['DEUX BRUNO', '900102']] },
+      ),
+    })
+    renderAs(captain, mockGames, mockGameSelections, {
+      divisions: mockDivisions.map((d) => (d.id === '198609' ? { ...d, competitionId: 'c-agr', organizationId: 'agr-68' } : d)),
+      competitions: [...mockCompetitions, { id: 'c-agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 9, isArchived: false }],
+      players: mockPlayers.map((p) => (p.id === 'p2-player-4' ? { ...p, licences: [{ federationId: 'agr', number: '900004' }] } : p)),
+    })
+    fireEvent.click(header("Récupérer depuis l'AGR")!)
+    const alert = await within(dialog()).findByRole('alert')
+    expect(alert).toHaveTextContent('A joué sans y être : Enzo Lotz.')
+    expect(alert).toHaveTextContent('Y figure sans avoir joué : Joris Szulc.')
+    expect(fetchMock.mock.calls.every(([url]) => String(url).startsWith('/api/agr-'))).toBe(true)
   })
 })

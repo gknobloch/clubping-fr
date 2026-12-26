@@ -7,7 +7,7 @@ import { useAppData } from '@/contexts/DataContext'
 import {
   getTeamName,
 } from '@/utils/roles'
-import { AWAY_SLOT_NOTE, answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@shared/lib/teamAuthority'
+import { answerOverride, mayAnswerFor, mayManageTeam, mayMoveGame } from '@shared/lib/teamAuthority'
 import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@shared/lib/importedResults'
 import { declinedPicks, declinedPicksWarning } from '@shared/lib/declinedPicks'
 import { colors } from '@/constants/colors'
@@ -24,7 +24,6 @@ import { MatchSheet } from '@/components/MatchSheet'
 import { ShareGameSheet } from '@/components/ShareGameSheet'
 import { GameSlotSheet } from '@/components/GameSlotSheet'
 import { GameResult } from '@/components/GameResult'
-import { PlayedLineup } from '@/components/PlayedLineup'
 import { buildMatchEvent } from '@/utils/calendar'
 import { openMatchInCalendar } from '@/utils/addToCalendar'
 import { gameDate, gameTime, isSlotConfirmed, playersCommittedElsewhere } from '@/utils/matchdays'
@@ -183,7 +182,8 @@ export function MatchDetail({
   const teamName = getTeamName(team, clubs)
   const matchup = isHome ? `${teamName} – ${opponentName}` : `${opponentName} – ${teamName}`
 
-  const selection = gameSelections.find((s) => s.teamId === team.id && s.gameId === game.id)?.playerIds ?? []
+  const heldLineup = gameSelections.find((s) => s.teamId === team.id && s.gameId === game.id)
+  const selection = heldLineup?.playerIds ?? []
   const selectedPlayers = selection.map((pid) => playerMap.get(pid)).filter(Boolean) as Player[]
   const rosterIds = new Set(roster.map((p) => p.id))
   const borrowedSelected = selectedPlayers.filter((p) => !rosterIds.has(p.id))
@@ -216,8 +216,6 @@ export function MatchDetail({
   // Corrected by hand until the published sheet is imported (#866).
   const lineupLocked = isLineupLocked(gameSelections, game.id, team.id)
   const canMove = !!(user && mayMoveGame(user, homeTeam))
-  // The club admin reading an away match is the one who expects to move it.
-  const awaySlotNote = !canMove && user?.role === 'club_admin' && user.clubId === team.clubId
   const thisGameDate = gameDate(game, matchDay)
   // The receiving club's time (#287): the game's own, else the home team's
   // default, and none at all when that club's playing day is unknown.
@@ -428,10 +426,6 @@ export function MatchDetail({
   )
   const lineup = (
     <>
-      {/* Who played, from the FFTT's sheet (#807) — keyed on the game, so a
-          sheet read for one match does not follow a swipe to the next. */}
-      <PlayedLineup key={`played-${game.id}`} game={game} team={team} date={thisGameDate} />
-
       {/* The match's date and time (#861), for whoever may move it */}
       {canMove && (
         <TouchableOpacity
@@ -469,8 +463,6 @@ export function MatchDetail({
           <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
         </TouchableOpacity>
       )}
-
-      {awaySlotNote && <Text testID="match-away-slot" style={styles.note}>{AWAY_SLOT_NOTE}</Text>}
     </>
   )
 
@@ -578,6 +570,7 @@ export function MatchDetail({
           .map((pid) => playerMap.get(pid))
           .filter(Boolean) as Player[])
           .map((p) => ({
+            id: p.id,
             firstName: p.firstName,
             lastName: p.lastName,
             // The licence of the federation this match is played in (#644).
@@ -592,7 +585,9 @@ export function MatchDetail({
             clubName={club?.displayName ?? ''}
             affiliationNumber={affiliationNumberIn(club, federationOfTeam(team, divisions, competitions))}
             players={sheetPlayers}
-            isHome={isHome}
+            side={heldLineup?.sheetSide ?? (isHome ? 'home' : 'away')}
+            locked={lineupLocked}
+            onChange={canManage ? (ids, side) => void setGameSelection(team.id, game.id, ids, false, side) : undefined}
             federationId={federationOfTeam(team, divisions, competitions)}
             onClose={() => setShowSheet(false)}
           />
@@ -611,7 +606,6 @@ const styles = StyleSheet.create({
   column: { flex: 1, minWidth: 0, gap: 12 },
   licenceWarning: { fontSize: 13, color: '#92400E' },
   declinedCard: { backgroundColor: '#FEF3C7', borderColor: '#FDE68A', gap: 6 },
-  note: { fontSize: 13, color: colors.textSecondary, paddingHorizontal: 2 },
   notFound: { padding: 24, color: colors.textSecondary, textAlign: 'center' },
 
   card: {

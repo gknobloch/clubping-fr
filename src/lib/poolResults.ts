@@ -17,7 +17,7 @@ import { fetchAgrPublished, isAgrResultsGroup, type AgrFetchPage } from './agrRe
 import type { AgrSheetFetch } from './agrGameSheet'
 import { fetchAgrPlayedGame, fetchAgrSheetLineups, type AgrSheetFixture, type AgrSheetRefData } from './agrSheetLineups'
 import {
-  fetchPlayedGame as fetchFfttPlayedGame, fetchSheetLineups, isWholeSheet,
+  fetchPlayedGame as fetchFfttPlayedGame, confirmsLineup, fetchSheetLineups, isWholeSheet,
   type PlayedGameFetch, type SheetLineupData, type SheetLineupLine, type SheetPlayer,
 } from './ffttGameSheet'
 import { formatRanking } from './ranking'
@@ -220,11 +220,6 @@ export function sheetPlayerRanking(player: Pick<SheetPlayer, 'points' | 'ranking
   return player.ranking?.trim() ? formatRanking(player.ranking, AGR_FEDERATION_ID) : null
 }
 
-/** « Voir la feuille de la FFTT », « Voir la feuille de l'AGR ». */
-export function playedSheetLabel(source: ResultsSource): string {
-  return `Voir la feuille de ${RESULTS_SOURCE_ARTICLE[source]}`
-}
-
 /** What the sheet's fetch came to, in words — the web and the app say the same. */
 export function playedGameMessage(fetch: PlayedGameFetch, source: ResultsSource): string {
   const who = resultsSourceSubject(source)
@@ -263,24 +258,6 @@ export function sheetScoreFill(
   if (!scoreFitsTotal(score, gameScoreTotal(game, data))) return null
   const groupId = data.matchDays.find((m) => m.id === game.matchDayId)?.groupId
   return { score, save: mayImportPoolResults(viewer, data.groups.find((g) => g.id === groupId), data) }
-}
-
-/**
- * A sheet's score against the different one already entered (#866): both, for
- * the screen to warn and offer the sheet's — or null when they agree, either
- * is missing, or the division's total cannot hold the sheet's (#801).
- */
-export function sheetScoreConflict(
-  game: Pick<Game, 'matchDayId' | 'homeScore' | 'awayScore'>,
-  fetch: PlayedGameFetch,
-  data: Parameters<typeof gameScoreTotal>[1],
-): { stored: GameScore; sheet: GameScore } | null {
-  const stored = gameScore(game)
-  if (fetch.state !== 'found' || !stored) return null
-  const { home: { score: home }, away: { score: away } } = fetch.played
-  if (home === null || away === null || (home === stored.home && away === stored.away)) return null
-  const sheet = { home, away }
-  return scoreFitsTotal(sheet, gameScoreTotal(game, data)) ? { stored, sheet } : null
 }
 
 // ---------------------------------------------------------------------------
@@ -485,7 +462,7 @@ export function lineupsToSave(lines: SheetLineupLine[], replace: ReadonlySet<str
     l.status === 'new'
     || (lineupReplaceable(l) && replace.has(l.teamId))
     // Written again as it is: the sheet confirms it, hence imported (#866).
-    || (l.status === 'same' && !l.imported && isWholeSheet(l)))
+    || confirmsLineup(l))
 }
 
 /** What the sheet says of one line-up, in sentences — the web and the app say the same. */
@@ -498,6 +475,7 @@ export function sheetLineupMessage(line: SheetLineupLine, nameOf: (playerId: str
       break
     case 'same':
       said.push('La composition correspond à la feuille de match.')
+      if (line.reorders) said.push('Les joueurs seront rangés dans son ordre.')
       break
     case 'unmatched':
       said.push('Aucun joueur de la feuille reconnu au club : la composition ne change pas.')

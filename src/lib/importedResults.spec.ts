@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLineupLocked, isScoreLocked, sameLineup, typedScoreWarning } from './importedResults'
+import { isLineupLocked, isScoreLocked, sameOrder, typedScoreWarning } from './importedResults'
 
 describe('what an import locks (#866)', () => {
   it('locks an imported result, not a typed one nor a blank', () => {
@@ -15,10 +15,10 @@ describe('what an import locks (#866)', () => {
     expect(isLineupLocked(selections, 'g2', 't1')).toBe(false)
   })
 
-  it('compares line-ups whatever their order', () => {
-    expect(sameLineup(['a', 'b'], ['b', 'a'])).toBe(true)
-    expect(sameLineup(['a', 'b'], ['a'])).toBe(false)
-    expect(sameLineup(['a', 'b'], ['a', 'c'])).toBe(false)
+  it('tells the same players on other lines apart (#869)', () => {
+    expect(sameOrder(['a', 'b'], ['a', 'b'])).toBe(true)
+    expect(sameOrder(['a', 'b'], ['b', 'a'])).toBe(false)
+    expect(sameOrder(['a', 'b'], ['a'])).toBe(false)
   })
 
   it('warns only when the published score contradicts the typed one', () => {

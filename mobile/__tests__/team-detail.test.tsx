@@ -559,7 +559,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
       await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
         .toBe('1 résultat importé. 1 composition remplie d’après la feuille de match. ' +
           '1 nom des feuilles n’est pas reconnu au club : à compléter sur l’écran du match.'))
-      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], false)
+      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], false, 'away')
       const sheetsRead = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('xml_chp_renc.php'))
       expect(sheetsRead).toEqual([expect.stringContaining('renc_id=6490001')])
     })
@@ -574,7 +574,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
         .toBe('J1 · Rixheim PPA 3 – Mulhouse TT 6 : composition Bo Martin, feuille Bo Martin, Lou Dubois')
 
       fireEvent.press(screen.getByTestId('pool-standings-replace-lineups'))
-      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], false)
+      expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], false, 'away')
       expect(screen.queryByTestId('pool-standings-lineup-differs')).toBeNull()
       expect(screen.getByTestId('pool-standings-import-status').props.children)
         .toContain('1 composition remplacée par la feuille de match.')
@@ -671,7 +671,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
         fireEvent.press(screen.getByTestId('pool-standings-import'))
         await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
           .toBe('1 composition remplie d’après la feuille de match.'))
-        expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], true)
+        expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'gm1', ['p1', 'p2'], true, 'away')
         expect(fetchMock.mock.calls.every(([url]) => url.startsWith('https://agr-tt.fr/agrtt68/'))).toBe(true)
         expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('consultation.php'))).toHaveLength(3)
       })
@@ -730,7 +730,7 @@ describe('Fiche équipe — points, calendrier, équipe voisine (#868)', () => {
     setWindowSize(TABLET_SMALL)
     render(<TeamDetailScreen />)
     expect(screen.queryByTestId('team-planning')).toBeNull()
-    expect(screen.getByText('Planning et matchs')).toBeTruthy()
+    expect(screen.getByText('Planning & Matchs')).toBeTruthy()
   })
 
   it('offers neither without a match', () => {

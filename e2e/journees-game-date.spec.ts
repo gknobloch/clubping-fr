@@ -48,11 +48,11 @@ test.describe('Journées — provenance and who may reschedule', () => {
     await page.keyboard.press('Escape')
 
     // J6 and J7 are away (opp-moussey-1 / opp-anould-2 are the home clubs):
-    // the window opens, without « Modifier le match », and says why.
+    // the window opens, without « Modifier le match ».
     for (const opponent of ['Moussey 1', 'Anould 2']) {
       await page.getByRole('button').filter({ hasText: opponent }).filter({ visible: true }).first().click()
       const away = page.getByRole('dialog', { name: 'Détails du match' })
-      await expect(away.getByText('fixées par le club recevant')).toBeVisible()
+      await expect(away).toBeVisible()
       await expect(away.getByRole('button', { name: 'Modifier le match' })).toHaveCount(0)
       await away.getByRole('button', { name: 'Fermer' }).click()
     }

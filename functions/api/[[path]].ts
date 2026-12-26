@@ -17,7 +17,8 @@ import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEve
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
 import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor } from '../../src/lib/gameScore'
-import { sameLineup } from '../../src/lib/importedResults'
+import { sameOrder } from '../../src/lib/importedResults'
+import { isSheetSide, type SheetSide } from '../../src/lib/matchSheet'
 import { holdsPublishedGame, placeMissingGame } from '../../src/lib/missingPoolGames'
 import { fetchAgrPageDirect, isAgrPoolRef } from '../../src/lib/agrResults'
 import { fetchAgrSheetDirect, isAgrSheetRef } from '../../src/lib/agrGameSheet'
@@ -632,6 +633,7 @@ app.get('/data', async (c) => {
     gameSelections: selectionsR.results.map(r => ({
       gameId: r.game_id, teamId: r.team_id, playerIds: jsonParseIds(r.player_ids),
       ...(r.imported ? { imported: true } : {}),
+      ...(isSheetSide(r.sheet_side) ? { sheetSide: r.sheet_side } : {}),
     })),
     users: usersR.results.map(r => ({
       id: r.id, role: r.role, isPlayer: bool(r.is_player),
@@ -7536,8 +7538,10 @@ async function mayWriteLineUps(
   return teams.every((team) => team !== null && mayManageTeam(viewer, team))
 }
 
-/** One line-up written, or removed when empty. */
-async function writeLineUp(db: D1Database, d: { gameId: string; teamId: string; playerIds?: string[] }, imported: 0 | 1) {
+interface LineUpWrite { gameId: string; teamId: string; playerIds?: string[]; sheetSide?: unknown }
+
+/** One line-up written, in the sheet's order, or removed when empty. */
+async function writeLineUp(db: D1Database, d: LineUpWrite, imported: 0 | 1) {
   if (!d.playerIds?.length) {
     await db.prepare('DELETE FROM game_selections WHERE game_id = ? AND team_id = ? AND imported = 0')
       .bind(d.gameId, d.teamId).run()
@@ -7545,23 +7549,30 @@ async function writeLineUp(db: D1Database, d: { gameId: string; teamId: string; 
   }
   // (game_id, team_id) is the primary key since 0033 (#282), so the old
   // select-then-update-or-insert dance collapses into one upsert. An imported
-  // line-up only gives way to another import (#866).
+  // line-up only gives way to another import (#866). A write that names no
+  // letters — a line-up composed again — keeps the ones chosen (#869).
   await db.prepare(
-    `INSERT INTO game_selections (game_id, team_id, player_ids, imported) VALUES (?, ?, ?, ?)
-     ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids, imported = excluded.imported
+    `INSERT INTO game_selections (game_id, team_id, player_ids, imported, sheet_side) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids, imported = excluded.imported,
+       sheet_side = coalesce(excluded.sheet_side, game_selections.sheet_side)
       WHERE game_selections.imported = 0 OR excluded.imported = 1`
-  ).bind(d.gameId, d.teamId, jsonStr(d.playerIds), imported).run()
+  ).bind(d.gameId, d.teamId, jsonStr(d.playerIds), imported, isSheetSide(d.sheetSide) ? d.sheetSide : null).run()
 }
 
-/** The imported line-up `d` would change by hand (#866), or null. */
+/**
+ * The imported line-up `d` would change by hand (#866), or null — its order
+ * and its letters included, which are the official sheet's (#869).
+ */
 async function lockedLineUp(
-  db: D1Database, d: { gameId: string; teamId: string; playerIds?: string[] },
-): Promise<string[] | null> {
-  const held = await db.prepare('SELECT player_ids, imported FROM game_selections WHERE game_id = ? AND team_id = ?')
-    .bind(d.gameId, d.teamId).first<{ player_ids: string; imported: number }>()
+  db: D1Database, d: LineUpWrite,
+): Promise<{ playerIds: string[]; sheetSide?: SheetSide } | null> {
+  const held = await db.prepare('SELECT player_ids, imported, sheet_side FROM game_selections WHERE game_id = ? AND team_id = ?')
+    .bind(d.gameId, d.teamId).first<{ player_ids: string; imported: number; sheet_side: string | null }>()
   if (!held?.imported) return null
-  const ids = jsonParseIds(held.player_ids)
-  return sameLineup(ids, d.playerIds ?? []) ? null : ids
+  const playerIds = jsonParseIds(held.player_ids)
+  const sheetSide = isSheetSide(held.sheet_side) ? held.sheet_side : undefined
+  const sameLetters = !isSheetSide(d.sheetSide) || d.sheetSide === sheetSide
+  return sameLetters && sameOrder(playerIds, d.playerIds ?? []) ? null : { playerIds, ...(sheetSide ? { sheetSide } : {}) }
 }
 
 /** Whether a game is of a poule whose results — hence sheets — are published. */
@@ -7584,14 +7595,14 @@ async function isPublishedGame(db: D1Database, gameId: string): Promise<boolean>
  * carrying the line-up held.
  */
 app.post('/game-selections/set', async (c) => {
-  const d = await c.req.json<{ gameId: string; teamId: string; playerIds?: string[]; imported?: unknown }>()
+  const d = await c.req.json<LineUpWrite & { imported?: unknown }>()
   if (!(await mayWriteLineUps(c.env.DB, authorityViewer(c), [d.teamId]))) {
     return c.json(notAllowed, 403)
   }
   const imported = d.imported === true && !!d.playerIds?.length && await isPublishedGame(c.env.DB, d.gameId)
   if (!imported) {
     const held = await lockedLineUp(c.env.DB, d)
-    if (held) return c.json({ error: 'lineup_imported', playerIds: held }, 409)
+    if (held) return c.json({ error: 'lineup_imported', ...held }, 409)
   }
   await writeLineUp(c.env.DB, d, imported ? 1 : 0)
   return c.json({ ok: true })

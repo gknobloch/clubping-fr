@@ -41,6 +41,7 @@ import type {
 } from '@shared/types'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
 import { gameScore, withScore, type GameScore } from '@shared/lib/gameScore'
+import type { SheetSide } from '@shared/lib/matchSheet'
 import type { MissingGameLine } from '@shared/lib/poolResults'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
@@ -177,6 +178,8 @@ interface DataContextValue extends DataState {
     playerIds: string[],
     /** The published sheet's, every name known (#866). */
     imported?: boolean,
+    /** Whose letters the match sheet uses (#869); omitted, they stay as they are. */
+    sheetSide?: SheetSide,
   ) => Promise<void>
   /**
    * Enter a match's result (#793), or clear it with `null`. Captain or club
@@ -527,12 +530,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const setGameSelection = useCallback(
-    async (teamId: string, gameId: string, playerIds: string[], imported = false) => {
+    async (teamId: string, gameId: string, playerIds: string[], imported = false, sheetSide?: SheetSide) => {
       // Always generate an ID; the server uses it only when creating a new record
       // (existing records are updated by their DB id).
       const id = `sel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 
-      const put = (ids: string[], locked: boolean) => setState((prev) => {
+      const put = (ids: string[], locked: boolean, letters?: SheetSide) => setState((prev) => {
         const existing = prev.gameSelections.find(
           (s) => s.teamId === teamId && s.gameId === gameId,
         )
@@ -541,7 +544,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             ...prev,
             gameSelections: prev.gameSelections.map((s) =>
               s.teamId === teamId && s.gameId === gameId
-                ? { ...s, playerIds: ids, imported: locked }
+                // The letters survive a line-up composed again (#869), as in the API.
+                ? { ...s, playerIds: ids, imported: locked, sheetSide: letters ?? s.sheetSide }
                 : s,
             ),
           }
@@ -550,20 +554,24 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           gameSelections: [
             ...prev.gameSelections,
-            { id, teamId, gameId, playerIds: ids, imported: locked },
+            { id, teamId, gameId, playerIds: ids, imported: locked, sheetSide: letters },
           ],
         }
       })
-      put(playerIds, imported)
+      put(playerIds, imported, sheetSide)
 
       if (apiAvailable) {
         fetch(apiUrl('/game-selections/set'), {
           method: 'POST',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ id, teamId, gameId, playerIds, ...(imported ? { imported: true } : {}) }),
+          body: JSON.stringify({
+            id, teamId, gameId, playerIds, ...(imported ? { imported: true } : {}), ...(sheetSide ? { sheetSide } : {}),
+          }),
         }).then(async (res) => {
           // Imported since this screen loaded (#866): the sheet's stands.
-          if (res.status === 409) put((await res.json()).playerIds ?? [], true)
+          if (res.status !== 409) return
+          const held = await res.json()
+          put(held.playerIds ?? [], true, held.sheetSide)
         }).catch(() => {})
       }
     },

@@ -42,6 +42,8 @@ const mockData = {
   setAvailability: jest.fn(),
   clearAvailability: jest.fn(),
   setGameSelection: jest.fn(),
+  updateTeam: jest.fn(),
+  memberGroups: [],
   setGameScore: jest.fn(),
   fillGameScore: jest.fn(),
   moveGame: jest.fn(),
@@ -498,9 +500,9 @@ describe("Détail d'un match — récupérer le résultat de la FFTT", () => {
   })
 })
 
-// #807 — who played, read from the FFTT's sheet of the rencontre, checked
-// against the line-up; the captain may take the sheet as the line-up.
-describe("Détail d'un match — qui a joué (#807)", () => {
+// #869 — « Récupérer depuis la FFTT » in the header: the score, and the
+// line-up from the rencontre's sheet (#807).
+describe("Détail d'un match — récupérer le résultat et la composition", () => {
   const realFetch = global.fetch
   const tour =
     '<tour><libelle>Poule 1 - tour n°1 du 20/09/2025</libelle>' +
@@ -546,27 +548,9 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     mockData.gameSelections = []
   })
 
-  it('shows both sides, home first, and the line-up against the sheet', async () => {
-    dafunker()
-    render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
-    expect(within(screen.getByTestId('played-home')).getByText('RIXHEIM PPA 4')).toBeTruthy()
-    expect(within(screen.getByTestId('played-home')).getByText('LOTZ Enzo')).toBeTruthy()
-    expect(within(screen.getByTestId('played-away')).getByText('DUPONT Luc')).toBeTruthy()
-    const status = within(screen.getByTestId('played-status'))
-    expect(status.getByText('A joué sans être dans la composition : Enzo Lotz.')).toBeTruthy()
-    expect(status.getByText('Dans la composition sans avoir joué : Bo Martin.')).toBeTruthy()
-    expect(status.getByText(/Personne au club sous ce nom : INCONNU Paul/)).toBeTruthy()
-    // Who won against whom, in our order though the sheet prints the visitor first.
-    expect(within(screen.getByTestId('played-parties'))
-      .getByLabelText('COLLE Ana contre DUPONT Luc, gagné par COLLE Ana')).toBeTruthy()
-  })
-
-  // The score's own import brings the sheet along.
+  // One press: the sheet opens already reading.
   const importScore = async () => {
-    fireEvent.press(screen.getByText('Saisir le résultat'))
-    fireEvent.press(screen.getByTestId('score-fftt'))
+    fireEvent.press(screen.getByTestId('header-fetch'))
     await waitFor(() => expect(screen.getByTestId('score-fftt-status')).toBeTruthy())
   }
 
@@ -579,7 +563,7 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     expect(mockData.setGameSelection).not.toHaveBeenCalled()
     fireEvent.press(screen.getByTestId('score-save'))
     // Paul Inconnu is nobody's: filled, not locked.
-    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], false)
+    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], false, 'away')
   })
 
   it('warns of a different line-up, and replaces it with the score when ticked', async () => {
@@ -593,50 +577,49 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     fireEvent.press(box())
     expect(box().props.accessibilityState.checked).toBe(true)
     fireEvent.press(screen.getByTestId('score-save'))
-    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], false)
+    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], false, 'away')
   })
 
-  it('lets the captain take the sheet as the line-up', async () => {
+  it('offers each player in no team to the squad, one box each, unticked', async () => {
+    mockData.updateTeam.mockClear()
     dafunker()
     render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-update')).toBeTruthy())
-    fireEvent.press(screen.getByTestId('played-update'))
-    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', expect.arrayContaining(['p2', 'p3']), false)
-    expect(mockData.setGameSelection.mock.calls[0][2]).toHaveLength(2)
-    expect(screen.getByText('Composition mise à jour d’après la feuille.')).toBeTruthy()
-    expect(screen.queryByTestId('played-update')).toBeNull()
+    await importScore()
+    // Ana is in the squad already; Enzo is in none.
+    expect(screen.queryByTestId('score-squad-p2')).toBeNull()
+    const box = () => screen.getByTestId('score-squad-p3')
+    expect(screen.getByText("Ajouter Enzo Lotz à l'équipe 4")).toBeTruthy()
+    expect(box().props.accessibilityState.checked).toBe(false)
+    fireEvent.press(box())
+    fireEvent.press(screen.getByTestId('score-save'))
+    expect(mockData.updateTeam).toHaveBeenCalledWith('t1', { playerIds: ['p1', 'p2', 'p3'] })
   })
 
-  it('saves the score of a match that has none, and leaves one that has (#865)', async () => {
-    mockData.fillGameScore.mockClear()
+  it('leaves the squads alone unless asked, and a player of another team out of it', async () => {
+    mockData.updateTeam.mockClear()
+    mockData.teams = [...mockData.teams, { ...team, id: 't9', number: 9, playerIds: ['p3'] }]
+    dafunker()
+    render(<MatchDetailScreen />)
+    await importScore()
+    expect(screen.queryByTestId('score-squad')).toBeNull()
+    fireEvent.press(screen.getByTestId('score-save'))
+    expect(mockData.updateTeam).not.toHaveBeenCalled()
+  })
+
+  it('stays for the line-up under an imported score, read-only, and leaves once both are', async () => {
+    const games = mockData.games
+    mockData.setGameScore.mockClear()
+    mockData.games = [{ ...game, homeScore: 9, awayScore: 5, scoreImported: true }]
     dafunker()
     const { unmount } = render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    // The sheet prints the visitor first; ours is home first.
-    await waitFor(() => expect(mockData.fillGameScore).toHaveBeenCalledWith('g1', { home: 9, away: 5 }, true))
+    await importScore()
+    expect(screen.getByTestId('score-home').props.editable).toBe(false)
+    expect(screen.queryByTestId('score-clear')).toBeNull()
     unmount()
-    mockData.fillGameScore.mockClear()
-    const games = mockData.games
-    mockData.games = games.map((g) => ({ ...g, homeScore: 8, awayScore: 6 })) as never
+    mockData.gameSelections = [{ gameId: 'g1', teamId: 't1', playerIds: ['p1', 'p2'], imported: true }] as never
     render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
-    expect(mockData.fillGameScore).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('header-fetch')).toBeNull()
     mockData.games = games
-  })
-
-  it('warns when the sheet contradicts the score typed by hand, and replaces it on request (#866)', async () => {
-    mockData.setGameScore.mockClear()
-    mockData.games = [{ ...game, homeScore: 8, awayScore: 6 }]
-    dafunker()
-    render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-score-differs')).toBeTruthy())
-    expect(screen.getByText('Attention : le résultat saisi à la main est 8 – 6, la FFTT publie 9 – 5.')).toBeTruthy()
-    expect(mockData.setGameScore).not.toHaveBeenCalled()
-    fireEvent.press(screen.getByTestId('played-score-replace'))
-    expect(mockData.setGameScore).toHaveBeenCalledWith('g1', { home: 9, away: 5 }, true)
   })
 
   it('lets the captain correct the line-up of a played match, until its sheet is imported (#866)', () => {
@@ -654,109 +637,17 @@ describe("Détail d'un match — qui a joué (#807)", () => {
     expect(screen.queryByTestId('selection-cancel')).toBeNull()
   })
 
-  it('offers no update to a teammate', async () => {
+  it('is not offered to a teammate', () => {
     mockAuth.user = { ...ana, role: 'player', isPlayer: true }
-    dafunker()
     render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
-    expect(screen.queryByTestId('played-update')).toBeNull()
-  })
-
-  it('says when the sheet is not published, or the FFTT does not answer', async () => {
-    dafunker(true, false)
-    const { unmount } = render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-status').props.children)
-      .toBe("La FFTT n'a pas encore publié la feuille de cette rencontre."))
-    unmount()
-    dafunker(false)
-    render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-status').props.children)
-      .toContain('La FFTT ne répond pas'))
+    expect(screen.queryByTestId('header-fetch')).toBeNull()
   })
 
   it('is not offered outside an FFTT poule', () => {
     mockData.divisions = [{ id: 'd1', phaseId: 'ph1', displayName: 'GE 5', rank: 5, playersPerGame: 4, isArchived: false }]
     mockData.groups = [{ id: 'grp1', divisionId: 'd1', number: 1, teamIds: ['t1', 't2'], isArchived: false }]
     render(<MatchDetailScreen />)
-    expect(screen.queryByTestId('played-fetch')).toBeNull()
-  })
-})
-
-// #848 — the same, from the AGR's sheet, read straight from the phone: the
-// consultation menu, the selection, then the sheet.
-describe("Détail d'un match — qui a joué, à l'AGR (#848)", () => {
-  const realFetch = global.fetch
-  // The division names no phase: the menu's « 999 », both phases.
-  const sheetMenu = '<a onClick="document.form_selection.secteur.value=\'99\';document.form_selection.phase.value=\'999\';' +
-    'document.form_selection.championnat.value=\'MESSIEURS\';document.form_selection.division.value=\'GE 5\';' +
-    'document.form_selection.poule.value=\'A\';document.form_selection.journee.value=\'1\';' +
-    'document.form_selection.rencontre.value=\'10-20\';document.form_selection.submit();">Rixheim ppa 4 contre Mulhouse tt 6</a>'
-  const selection = '<form method="post" name="a_afficher"><input type="hidden" name="tableau_infos_du_match" value="a%3A1%3A%7B%7D" />' +
-    '<input type="hidden" name="match" value="10_20;RIXHEIM PPA 4_MULHOUSE TT 6" />' +
-    '<input type="hidden" name="MATCH_A_CONSULTER" value="OUI" /></form>'
-  const row = (l: string, a: string, al: string, r: string, b: string, bl: string) =>
-    `<tr id="lettres_joueurs"><td>${l}</td><td>${a}</td><td>50</td><td>${al}</td><td></td><td>${r}</td><td>${b}</td><td>45</td><td>${bl}</td></tr>`
-  // Mulhouse on the left; the AGR spells Ana otherwise, and prints her AGR licence.
-  const gameSheet = '<td id="titre_equipes">EQUIPE : MULHOUSE TT 6</td><td id="titre_equipes">EQUIPE : RIXHEIM PPA 4</td>' +
-    row('A', 'DUPONT LUC', '700101', 'U', 'COLLE ANNA', '700002') +
-    row('B', 'DURAND MAX', '700102', 'V', 'LOTZ ENZO', '700003')
-  let fetchMock: jest.Mock
-  const ana: Player = { ...player, id: 'p2', firstName: 'Ana', lastName: 'Colle', licences: [{ federationId: 'agr', number: '700002' }] }
-  const enzo: Player = { ...player, id: 'p3', firstName: 'Enzo', lastName: 'Lotz' }
-
-  beforeEach(() => {
-    mockData.setGameSelection.mockClear()
-    mockData.divisions = [{
-      id: 'd1', phaseId: 'ph1', displayName: 'GE 5', rank: 5, playersPerGame: 4, isArchived: false,
-      competitionId: 'c-agr', organizationId: 'agr-68',
-    }]
-    mockData.competitions = [{ id: 'c-agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 9, isArchived: false }] as never
-    mockData.players = [player, ana, enzo]
-    mockData.gameSelections = [{ gameId: 'g1', teamId: 't1', playerIds: ['p1', 'p2'] }] as never
-  })
-  afterEach(() => {
-    global.fetch = realFetch
-    mockData.gameSelections = []
-    mockData.competitions = []
-  })
-
-  const site = (published = true) => {
-    fetchMock = jest.fn(async (_url: string, init?: { body?: string }) => {
-      const body = !init?.body ? sheetMenu : init.body.includes('MATCH_A_CONSULTER') ? (published ? gameSheet : '') : selection
-      return { ok: true, text: async () => body }
-    })
-    global.fetch = fetchMock as never
-  }
-
-  it('shows both sides, home first, a player found by her AGR licence, and lets the captain take the sheet', async () => {
-    site()
-    render(<MatchDetailScreen />)
-    expect(screen.getByText("Voir la feuille de l'AGR")).toBeTruthy()
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-lineup')).toBeTruthy())
-    const home = within(screen.getByTestId('played-home'))
-    expect(home.getByText('RIXHEIM PPA 4')).toBeTruthy()
-    expect(home.getByText('COLLE ANNA')).toBeTruthy()
-    expect(home.getAllByText(/Classement 45/)).toHaveLength(2)
-    expect(within(screen.getByTestId('played-away')).getByText('DUPONT LUC')).toBeTruthy()
-    const status = within(screen.getByTestId('played-status'))
-    expect(status.getByText('A joué sans être dans la composition : Enzo Lotz.')).toBeTruthy()
-    expect(status.getByText('Dans la composition sans avoir joué : Bo Martin.')).toBeTruthy()
-    expect(fetchMock.mock.calls.every(([url]) => url.endsWith('RESULTATS-Championnat_consultation.php'))).toBe(true)
-
-    fireEvent.press(screen.getByTestId('played-update'))
-    expect(mockData.setGameSelection).toHaveBeenCalledWith('t1', 'g1', ['p2', 'p3'], true)
-  })
-
-  it('says when the AGR has no sheet yet', async () => {
-    site(false)
-    render(<MatchDetailScreen />)
-    fireEvent.press(screen.getByTestId('played-fetch'))
-    await waitFor(() => expect(screen.getByTestId('played-status').props.children)
-      .toBe("L'AGR n'a pas encore publié la feuille de cette rencontre."))
+    expect(screen.queryByTestId('header-fetch')).toBeNull()
   })
 })
 
@@ -855,17 +746,15 @@ describe("Détail d'un match — modifier le match", () => {
     expect(mockData.moveGame).toHaveBeenCalledWith('g1', { date: '2025-09-19', time: '20h00' })
   })
 
-  it('tells a club admin why an away match is not theirs to move', () => {
+  it('does not offer a club admin an away match', () => {
     mockData.games = [{ ...game, homeTeamId: 't2', awayTeamId: 't1' }]
     render(<MatchDetailScreen />)
     expect(screen.queryByTestId('match-edit-slot')).toBeNull()
-    expect(screen.getByTestId('match-away-slot')).toBeTruthy()
   })
 
-  it('offers nothing to the captain, nor the note', () => {
+  it('offers nothing to the captain', () => {
     mockAuth.user = { ...player, role: 'player', isPlayer: true }
     render(<MatchDetailScreen />)
     expect(screen.queryByTestId('match-edit-slot')).toBeNull()
-    expect(screen.queryByTestId('match-away-slot')).toBeNull()
   })
 })

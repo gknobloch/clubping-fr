@@ -35,11 +35,12 @@ async function world(federation: 'fftt' | 'agr' = 'fftt') {
   return {
     score: (homeScore: number | null, awayScore: number | null, imported = false, as = 'cap') =>
       send('/games/gm1/score', { homeScore, awayScore, imported }, as),
-    lineup: (playerIds: string[], imported = false, as = 'cap') =>
-      send('/game-selections/set', { gameId: 'gm1', teamId: 't1', playerIds, imported }, as),
+    lineup: (playerIds: string[], imported = false, as = 'cap', sheetSide?: string) =>
+      send('/game-selections/set', { gameId: 'gm1', teamId: 't1', playerIds, imported, sheetSide }, as),
     batch: (playerIds: string[]) =>
       send('/game-selections/batch', { updates: [{ gameId: 'gm1', teamId: 't1', playerIds }] }),
     storedScore: () => d1.rows("SELECT home_score, away_score, score_imported FROM games WHERE id = 'gm1'")[0],
+    sheetSide: () => (d1.rows('SELECT sheet_side FROM game_selections')[0] as { sheet_side: string | null }).sheet_side,
     storedLineup: () => d1.rows('SELECT player_ids, imported FROM game_selections')[0],
   }
 }
@@ -85,8 +86,9 @@ describe('an imported line-up (#866), on a migrated D1', () => {
     expect((await w.lineup([], false, 'ga')).status).toBe(409)
     expect((await w.batch(['b'])).status).toBe(409)
     expect((await w.batch([])).status).toBe(409)
-    // The same players in another order change nothing.
-    expect((await w.lineup(['c', 'a'])).status).toBe(200)
+    // The same line-up is no change; another order is one (#869).
+    expect((await w.lineup(['a', 'c'])).status).toBe(200)
+    expect((await w.lineup(['c', 'a'])).status).toBe(409)
     expect(w.storedLineup()).toEqual({ player_ids: '["a","c"]', imported: 1 })
   })
 
@@ -102,5 +104,30 @@ describe('an imported line-up (#866), on a migrated D1', () => {
     await w.lineup(['a'], true)
     expect((await w.lineup(['b'])).status).toBe(200)
     expect(w.storedLineup()).toEqual({ player_ids: '["b"]', imported: 0 })
+  })
+})
+
+describe('a line-up’s order and letters (#869), on a migrated D1', () => {
+  it('are kept, and the letters survive a line-up composed again', async () => {
+    const w = await world()
+    await w.lineup(['b', 'a'], false, 'cap', 'away')
+    expect(w.storedLineup()).toEqual({ player_ids: '["b","a"]', imported: 0 })
+    expect(w.sheetSide()).toBe('away')
+    await w.lineup(['b', 'c'])
+    expect(w.sheetSide()).toBe('away')
+    await w.batch(['c'])
+    expect(w.sheetSide()).toBe('away')
+    await w.lineup(['c'], false, 'cap', 'nord')
+    expect(w.sheetSide()).toBe('away')
+  })
+
+  it('are the official sheet’s once imported', async () => {
+    const w = await world()
+    await w.lineup(['a', 'b'], false, 'cap', 'away')
+    expect((await w.lineup(['b', 'a'], true, 'cap', 'home')).status).toBe(200)
+    const res = await w.lineup(['b', 'a'], false, 'cap', 'away')
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'lineup_imported', playerIds: ['b', 'a'], sheetSide: 'home' })
+    expect(w.sheetSide()).toBe('home')
   })
 })

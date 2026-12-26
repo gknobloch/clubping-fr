@@ -53,16 +53,15 @@ test.describe('Journées — Résultats FFTT (#804)', () => {
     await expect(dialog.getByRole('status')).toHaveText('1 résultat importé.')
   })
 
-  test('reads who played from the sheet, and takes it as the line-up (#807)', async ({ page }) => {
+  test('brings the result and the line-up from the match’s header (#869)', async ({ page }) => {
     await page.goto('/journees/g1-1?equipe=team-1')
-    const played = page.getByRole('region', { name: 'Qui a joué' })
-    await played.getByRole('button', { name: 'Voir la feuille de la FFTT' }).click()
-
-    await expect(played.getByText('LOTZ Enzo')).toBeVisible()
-    await expect(played.getByText(/A joué sans être dans la composition/)).toBeVisible()
-    await expect(played.getByText(/Personne au club sous ce nom : INCONNU Paul/)).toBeVisible()
-
-    await played.getByRole('button', { name: 'Mettre la composition à jour' }).click()
-    await expect(played.getByText('Composition mise à jour d’après la feuille.')).toBeVisible()
+    await page.getByRole('button', { name: 'Récupérer depuis la FFTT' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Résultat du match' })
+    await expect(dialog.getByText(/Score publié par la FFTT/)).toBeVisible()
+    await expect(dialog.getByText(/A joué sans y être/)).toBeVisible()
+    await expect(dialog.getByText(/INCONNU Paul/)).toBeVisible()
+    await dialog.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(page.getByText('4 – 10').first()).toBeVisible()
   })
 })

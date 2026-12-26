@@ -114,7 +114,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
       published, { groups, divisions, matchDays, games, teams, clubs, players, gameSelections }, manages, RESULTS_FETCHERS)
     const filled = sheets.lines.filter((l) => l.status === 'new')
     for (const line of [...filled, ...sheetLineupsToConfirm(sheets.lines)]) {
-      void setGameSelection(line.teamId, line.gameId, line.playedIds, isWholeSheet(line))
+      void setGameSelection(line.teamId, line.gameId, line.playedIds, isWholeSheet(line), line.letters)
     }
     setFetch({
       state: 'done', written: fresh.length, created,
@@ -130,7 +130,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   const replaceDifferingLineups = () => {
     if (fetch.state !== 'done') return
     for (const line of fetch.lineupDiffers) {
-      void setGameSelection(line.teamId, line.gameId, line.playedIds, isWholeSheet(line))
+      void setGameSelection(line.teamId, line.gameId, line.playedIds, isWholeSheet(line), line.letters)
     }
     setFetch({ ...fetch, lineupDiffers: [], lineupsReplaced: fetch.lineupsReplaced + fetch.lineupDiffers.length })
   }

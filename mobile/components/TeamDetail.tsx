@@ -370,10 +370,10 @@ export function TeamDetail({
                   style={styles.door}
                   onPress={() => router.push({ pathname: '/team/phase-games', params: { teamId: team.id } })}
                   accessibilityRole="button"
-                  accessibilityLabel={isTwoPane ? 'Planning et matchs' : 'Tous les matchs de cette équipe'}
+                  accessibilityLabel={isTwoPane ? 'Planning & Matchs' : 'Tous les matchs de cette équipe'}
                 >
                   <Ionicons name="calendar-outline" size={16} color={colors.textSecondary} />
-                  <Text style={styles.doorText}>{isTwoPane ? 'Planning et matchs' : 'Matchs'}</Text>
+                  <Text style={styles.doorText}>{isTwoPane ? 'Planning & Matchs' : 'Matchs'}</Text>
                 </TouchableOpacity>
               </View>
             )}

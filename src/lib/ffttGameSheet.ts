@@ -21,7 +21,9 @@
 import type { Club, Division, Game, Group, MatchDay, Player, Team } from '../types'
 import { parseFlatXmlRecords } from './ffttPlayers'
 import { licenceOf } from './licences'
-import type { FfttGameSheet, SheetGame, SheetPlayer, SheetSide } from './gameSheetTypes'
+import { sameOrder } from './importedResults'
+import type { SheetSide } from './matchSheet'
+import type { FfttGameSheet, SheetGame, SheetPlayer, SheetSide as PrintedSide } from './gameSheetTypes'
 import { fetchFfttResultFixtures, ffttResultsTargets, matchFfttFixtures, type FfttResultFixture } from './ffttResults'
 
 const SHEET_URL = 'https://fftt.dafunker.com/v1/proxy/xml_chp_renc.php'
@@ -35,7 +37,7 @@ export function dafunkerGameSheetUrl(rencId: string): string {
 // Parsing
 // ---------------------------------------------------------------------------
 
-export type { FfttGameSheet, SheetGame, SheetPlayer, SheetSide } from './gameSheetTypes'
+export type { FfttGameSheet, SheetGame, SheetPlayer } from './gameSheetTypes'
 
 /** The scanner does not know CDATA; dafunker wraps some leaves in it. */
 function unwrapCdata(xml: string): string {
@@ -70,8 +72,8 @@ export function parseFfttGameSheet(xml: string): FfttGameSheet | null {
   const clean = unwrapCdata(xml)
   const result = parseFlatXmlRecords(clean, 'resultat')[0]
   if (!result) return null
-  const a: SheetSide = { teamName: tidy(result.equa), score: count(result.resa), players: [] }
-  const b: SheetSide = { teamName: tidy(result.equb), score: count(result.resb), players: [] }
+  const a: PrintedSide = { teamName: tidy(result.equa), score: count(result.resa), players: [] }
+  const b: PrintedSide = { teamName: tidy(result.equb), score: count(result.resb), players: [] }
   for (const row of parseFlatXmlRecords(clean, 'joueur')) {
     const nameA = tidy(row.xja)
     const nameB = tidy(row.xjb)
@@ -102,7 +104,10 @@ export interface PlayedPlayer extends SheetPlayer {
 export interface PlayedSide {
   teamName: string
   score: number | null
+  /** In the order of their letters. */
   players: PlayedPlayer[]
+  /** Whose letters they play under: the sheet's A side is `home`, whoever receives (#869). */
+  letters: SheetSide
 }
 
 /** One game of the rencontre, in our order: a single (one name a side) or a double. */
@@ -124,10 +129,11 @@ export interface PlayedGame {
 const teamKey = (name: string) =>
   name.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()
 
-function played(side: SheetSide, games: SheetGame[], letter: 'a' | 'b'): PlayedSide {
+function played(side: PrintedSide, games: SheetGame[], letter: 'a' | 'b'): PlayedSide {
   return {
     teamName: side.teamName,
     score: side.score,
+    letters: letter === 'a' ? 'home' : 'away',
     players: side.players.map((p) => {
       const singles = games.filter((g) => g[letter].length === 1 && g[letter][0] === p.name)
       return { ...p, singles: singles.length, wins: singles.filter((g) => g.winner === letter).length }
@@ -363,13 +369,17 @@ export interface SheetLineupLine {
   status: SheetLineupStatus
   /** The line-up we hold already came from a sheet (#866). */
   imported?: boolean
+  /** The letters the sheet gives this side (#869). */
+  letters: SheetSide
+  /** The same players, on other lines or under other letters than the sheet's (#869). */
+  reorders: boolean
 }
 
 export interface SheetLineupData {
   games: Pick<Game, 'id' | 'homeTeamId' | 'awayTeamId'>[]
   teams: Pick<Team, 'id' | 'clubId' | 'playerIds'>[]
   players: (SheetMember & Pick<Player, 'clubId'>)[]
-  gameSelections: { gameId: string; teamId: string; playerIds: string[]; imported?: boolean }[]
+  gameSelections: { gameId: string; teamId: string; playerIds: string[]; imported?: boolean; sheetSide?: SheetSide }[]
 }
 
 /** A sheet, oriented on one of our games. */
@@ -389,7 +399,7 @@ export function sheetLineupLines(
   return sheets.flatMap(({ gameId, played: sides, licenceFederation }) => {
     const game = data.games.find((g) => g.id === gameId)
     if (!game) return []
-    return ([[game.homeTeamId, sides.home], [game.awayTeamId, sides.away]] as const).flatMap(([teamId, side]) => {
+    return ([[game.homeTeamId, sides.home, 'home'], [game.awayTeamId, sides.away, 'away']] as const).flatMap(([teamId, side, at]) => {
       const team = data.teams.find((t) => t.id === teamId)
       if (!team || !manages(team.id)) return []
       const held = data.gameSelections.find((s) => s.gameId === gameId && s.teamId === teamId)
@@ -409,6 +419,9 @@ export function sheetLineupLines(
             : 'differs'
       return [{
         gameId, teamId, playedIds: check.playedIds, current, unknown: check.unknown, status,
+        letters: side.letters,
+        reorders: status === 'same' && check.unknown.length === 0
+          && (!sameOrder(current, check.playedIds) || (held?.sheetSide ?? at) !== side.letters),
         ...(held?.imported ? { imported: true } : {}),
       }]
     })
@@ -448,7 +461,15 @@ export function isWholeSheet(line: Pick<SheetLineupLine, 'unknown'>): boolean {
   return line.unknown.length === 0
 }
 
-/** The hand-made line-ups a whole sheet confirms: written again as they are, to mark them imported. */
+/**
+ * The line-ups a whole sheet confirms: written again, in its order and under
+ * its letters (#869), to mark them imported — and one already imported only
+ * when the sheet now says another order.
+ */
 export function sheetLineupsToConfirm(lines: SheetLineupLine[]): SheetLineupLine[] {
-  return lines.filter((l) => l.status === 'same' && !l.imported && isWholeSheet(l))
+  return lines.filter(confirmsLineup)
+}
+
+export function confirmsLineup(line: SheetLineupLine): boolean {
+  return line.status === 'same' && isWholeSheet(line) && (!line.imported || line.reorders)
 }

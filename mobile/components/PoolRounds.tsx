@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { PartiesList, SideList } from '@/components/PlayedLineup'
+import { PartiesList, SideList } from '@/components/GameSheet'
 import { Switcher } from '@/components/Switcher'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   fetchGameImport, fetchGameScore, fetchPlayedGameFrom, lineupsToSave, mayImportLineup, replacesByDefault, fetchPoolResults, fetchScoreLabel, mayImportPoolResults, playedGameMessage,
-  playedSheetLabel, poolResultLines, resultsFetchMessage, resultsGroupOf, resultsSourceOf, sheetLicenceFederation,
-  sheetPlayerRanking, sheetScoreConflict, sheetScoreFill, resultsToConfirm,
+  poolResultLines, resultsFetchMessage, resultsGroupOf, resultsSourceOf, sheetLicenceFederation,
+  sheetPlayerRanking, sheetScoreFill, resultsToConfirm,
 } from './poolResults'
 import type { SheetLineupLine } from './ffttGameSheet'
 import { publishesPoolResults } from './gameScore'
@@ -55,7 +55,7 @@ describe('mayImportPoolResults', () => {
 })
 
 describe('sheetScoreFill (#865)', () => {
-  const side = (score: number | null) => ({ teamName: '', score, players: [] })
+  const side = (score: number | null) => ({ teamName: '', score, letters: 'home' as const, players: [] })
   const read = (home: number | null, away: number | null) =>
     ({ state: 'found' as const, played: { home: side(home), away: side(away), parties: [] } })
   const data = {
@@ -147,8 +147,6 @@ describe('« Récupérer depuis… »', () => {
 
 describe('« Qui a joué » at either source (#848)', () => {
   it('names its source', () => {
-    expect(playedSheetLabel('fftt')).toBe('Voir la feuille de la FFTT')
-    expect(playedSheetLabel('agr')).toBe("Voir la feuille de l'AGR")
     expect(playedGameMessage({ state: 'not_played' }, 'fftt')).toBe("La FFTT n'a pas encore publié la feuille de cette rencontre.")
     expect(playedGameMessage({ state: 'unreachable' }, 'agr')).toBe("L'AGR ne répond pas. Réessayez plus tard.")
     expect(playedGameMessage({ state: 'not_found' }, 'agr')).toBe("L'AGR ne connaît pas cette rencontre.")
@@ -177,28 +175,6 @@ describe('« Qui a joué » at either source (#848)', () => {
 })
 
 describe('what an import finds entered by hand (#866)', () => {
-  const data = {
-    matchDays: [{ id: 'md', groupId: 'g' }],
-    groups: [{ id: 'g', divisionId: 'd' }],
-    divisions: [{ id: 'd', playersPerGame: 4 }],
-  }
-  const sheetAt = (home: number | null, away: number | null) =>
-    ({ state: 'found', played: { home: { score: home }, away: { score: away } } }) as never
-  const typed = { matchDayId: 'md', homeScore: 8, awayScore: 6 }
-
-  it('gives both scores when the sheet contradicts ours', () => {
-    expect(sheetScoreConflict(typed, sheetAt(9, 5), data as never))
-      .toEqual({ stored: { home: 8, away: 6 }, sheet: { home: 9, away: 5 } })
-  })
-
-  it('says nothing when they agree, when one is missing, or for a score off the total', () => {
-    expect(sheetScoreConflict(typed, sheetAt(8, 6), data as never)).toBeNull()
-    expect(sheetScoreConflict({ matchDayId: 'md' }, sheetAt(9, 5), data as never)).toBeNull()
-    expect(sheetScoreConflict(typed, sheetAt(null, null), data as never)).toBeNull()
-    expect(sheetScoreConflict(typed, sheetAt(14, 5), data as never)).toBeNull()
-    expect(sheetScoreConflict(typed, { state: 'not_played' }, data as never)).toBeNull()
-  })
-
   it('confirms the results typed right, once', () => {
     const line = (id: string, status: string, scoreImported?: boolean) =>
       ({ status, game: { id, homeScore: 8, awayScore: 6, scoreImported }, score: { home: 8, away: 6 } }) as never
@@ -209,7 +185,7 @@ describe('what an import finds entered by hand (#866)', () => {
 
 describe('the line-up with the score', () => {
   const line = (over: Partial<SheetLineupLine>): SheetLineupLine =>
-    ({ gameId: 'g', teamId: 't', playedIds: ['a', 'b'], current: ['a', 'c'], unknown: [], status: 'differs', ...over })
+    ({ gameId: 'g', teamId: 't', playedIds: ['a', 'b'], current: ['a', 'c'], unknown: [], status: 'differs', letters: 'home', reorders: false, ...over })
   const unknown = [{ name: 'X', points: null, playerId: null, ambiguous: false }] as unknown as SheetLineupLine['unknown']
   const ticked = new Set(['t'])
   const none = new Set<string>()
@@ -220,6 +196,8 @@ describe('the line-up with the score', () => {
     expect(lineupsToSave([line({})], ticked)).toHaveLength(1)
     expect(lineupsToSave([line({ status: 'same' })], none)).toHaveLength(1)
     expect(lineupsToSave([line({ status: 'same', imported: true })], none)).toHaveLength(0)
+    // … unless the sheet now says another order (#869).
+    expect(lineupsToSave([line({ status: 'same', imported: true, reorders: true })], none)).toHaveLength(1)
     expect(lineupsToSave([line({ status: 'unmatched' })], ticked)).toHaveLength(0)
   })
 

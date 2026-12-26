@@ -227,6 +227,13 @@ describe('sheet line-ups of an import (#844)', () => {
     const [sheetOf] = (await fetchGameSheets([{ gameId: 'g', fixture, flipped: false }], fetchText)).sheets
     const [same] = sheetLineupLines([sheetOf], data(['roux', 'dupont', 'bernard']), ours)
     expect(same.status).toBe('same')
+    // The same three, not on the sheet's lines (#869): written in its order.
+    expect(same.reorders).toBe(true)
+    expect(same.playedIds).toEqual(['dupont', 'bernard', 'roux'])
+    const [ordered] = sheetLineupLines([sheetOf], data(['dupont', 'bernard', 'roux']), ours)
+    // Illzach receives, and the sheet prints it on the B side: its letters are the away ones.
+    expect(ordered.letters).toBe('away')
+    expect(ordered.reorders).toBe(true)
     const [differs] = sheetLineupLines([sheetOf], data(['dupont', 'bernard', 'other']), ours)
     expect(differs.status).toBe('differs')
     expect(sheetLineupsToWrite([differs], false)).toEqual([])
@@ -256,9 +263,10 @@ describe('line-ups a sheet confirms (#866)', () => {
   it('confirms a hand-made line-up once, and never one with a name nobody knows', () => {
     const lines = [
       line('hand'), line('done', { imported: true }), line('other', { status: 'differs' }),
+      line('moved', { imported: true, reorders: true }),
       line('stranger', { unknown: [{ name: 'INCONNU Paul' }] }),
     ]
-    expect(sheetLineupsToConfirm(lines).map((l) => l.gameId)).toEqual(['hand'])
-    expect(isWholeSheet(lines[3])).toBe(false)
+    expect(sheetLineupsToConfirm(lines).map((l) => l.gameId)).toEqual(['hand', 'moved'])
+    expect(isWholeSheet(lines[4])).toBe(false)
   })
 })
