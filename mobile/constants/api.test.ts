@@ -46,8 +46,8 @@ it.each([
 
 it.each([
   // A PR preview: the anonymised database, and dev login (#296, #313).
-  'https://pr-451.clubping-fr.pages.dev',
-  'https://pr-451.clubping-fr.pages.dev/',
+  'https://pr-451.clubping-fr-dev.pages.dev',
+  'https://pr-451.clubping-fr-dev.pages.dev/',
   // A local wrangler dev server, on either host form.
   'http://localhost:8788',
   'http://127.0.0.1:8788',
@@ -57,7 +57,7 @@ it.each([
 })
 
 it('builds API urls under /api', () => {
-  expect(loadFor('https://pr-451.clubping-fr.pages.dev').apiUrl('/auth/dev/users')).toBe(
-    'https://pr-451.clubping-fr.pages.dev/api/auth/dev/users',
+  expect(loadFor('https://pr-451.clubping-fr-dev.pages.dev').apiUrl('/auth/dev/users')).toBe(
+    'https://pr-451.clubping-fr-dev.pages.dev/api/auth/dev/users',
   )
 })

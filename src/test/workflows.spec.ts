@@ -251,6 +251,45 @@ describe('workflows — database targets (#296, #313)', () => {
   })
 })
 
+// #871 — D1's free quota is per Cloudflare account, and previews sharing
+// production's took its database down until midnight UTC. A single secret from
+// the wrong pair undoes the split without failing anything visible.
+describe('Cloudflare accounts — previews never share production’s (#871)', () => {
+  const secretsOf = (name: string) =>
+    [...read(name).matchAll(/secrets\.(\w*CLOUDFLARE\w*)/g)].map((m) => m[1])
+
+  it('deploys, migrates and cleans up previews with the dev account only', () => {
+    const secrets = secretsOf('preview.yml')
+    expect(secrets.length).toBeGreaterThan(0)
+    for (const secret of secrets) expect(secret).toMatch(/^CLUBPING_FR_DEV_CLOUDFLARE_/)
+    expect(read('preview.yml')).toContain('--project-name=clubping-fr-dev ')
+    expect(read('preview.yml')).toContain('PROJECT="clubping-fr-dev"')
+  })
+
+  it.each(['deploy.yml', 'cron-worker.yml', 'store-versions.yml'])('%s uses production’s only', (name) => {
+    const secrets = secretsOf(name)
+    expect(secrets.length).toBeGreaterThan(0)
+    for (const secret of secrets) expect(secret).toMatch(/^CLUBPING_FR_CLOUDFLARE_/)
+  })
+
+  it('names a real preview database, and not production’s', () => {
+    // Red until the dev account's database id is filled in, on purpose: merged
+    // without it, every preview deploy fails.
+    const toml = readFileSync(resolve(process.cwd(), 'wrangler.toml'), 'utf8')
+    const ids = [...toml.matchAll(/^database_id = "([^"]*)"/gm)].map((m) => m[1])
+    expect(ids).toHaveLength(2)
+    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+    expect(ids[1]).not.toBe(ids[0])
+  })
+
+  it('writes the dev database with the dev account’s token', () => {
+    const script = readFileSync(resolve(process.cwd(), 'scripts/refresh-dev-db.sh'), 'utf8')
+    const calls = script.split('\n').filter((line) => line.includes('"$DEV_DB" --remote'))
+    expect(calls.length).toBeGreaterThan(0)
+    for (const call of calls) expect(call).toContain('dev_wrangler ')
+  })
+})
+
 // #495 — the daily push sweep authenticates with a shared secret rather than a
 // session, because it is called by a scheduled workflow with nobody at the
 // keyboard. Two things have to stay true about that secret, and neither is

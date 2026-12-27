@@ -1,6 +1,6 @@
 -- Anonymise the preview database after a refresh from production (#313).
 --
--- Previews are deployed to pr-<N>.clubping-fr.pages.dev, which is guessable and
+-- Previews are deployed to pr-<N>.clubping-fr-dev.pages.dev, which is guessable and
 -- publicly reachable even though the repo is private. Once dev login ("sign in
 -- as anyone, no password") is enabled there, anything left in this database is
 -- effectively public — so real member data must not survive the refresh.

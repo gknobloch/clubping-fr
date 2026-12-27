@@ -3470,6 +3470,21 @@ invisible dans le diff comme dans la revue.
 - Déployé par `cron-worker.yml`, à part de `deploy.yml` : un jeton Cloudflare
   sans droit sur les Workers ne doit pas empêcher le site de partir.
 
+### Deux comptes Cloudflare (#871)
+- **Le quota gratuit de D1 est par compte** (5 M de lignes lues par jour, remis
+  à zéro à minuit UTC). Production et préversions en partageaient un : dépassé,
+  la base de production cesse de répondre pour tout le monde.
+- **Les préversions ont leur compte** : projet Pages et base `clubping-fr-dev`,
+  secrets GitHub `CLUBPING_FR_DEV_CLOUDFLARE_…`, adresses
+  `pr-N.clubping-fr-dev.pages.dev`. La production garde le sien, avec son DNS
+  et le Worker cron. `workflows.spec.ts` tient les deux paires séparées.
+- `db:refresh:dev` lit la production avec un compte et n'écrit qu'avec l'autre ;
+  sans les variables du compte dev il s'arrête, plutôt que de retomber sur la
+  connexion ambiante.
+- **La branche de production du projet dev est `main`, où rien ne se déploie** :
+  wrangler applique `[env.preview]` à toute autre branche, et la configuration
+  de production à celle-là.
+
 ### Demander un avis sur les stores (#781)
 - **Deux formes, et ce sont les règles des stores qui tranchent.** Sur iOS,
   la demande **native** (`expo-store-review`, `SKStoreReviewController`) : la
