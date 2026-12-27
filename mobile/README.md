@@ -76,7 +76,7 @@ EXPO_PUBLIC_API_URL=http://localhost:8788
 ### Testing a pull request (#452)
 
 A PR's preview deployment is the same backend the web PR is reviewed on: the
-anonymised `clubping-fr-dev` database, with dev login enabled. Point the app at
+anonymised `dev-clubping-fr` database, with dev login enabled. Point the app at
 it by PR number — no `.env` to edit, and nothing to remember to undo:
 
 ```bash

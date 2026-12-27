@@ -242,7 +242,7 @@ describe('workflows — migrations fail loudly (#312)', () => {
 describe('workflows — database targets (#296, #313)', () => {
   it('runs preview migrations against the dev database, never production', () => {
     const preview = read('preview.yml')
-    expect(preview).toContain('clubping-fr-dev')
+    expect(preview).toContain('dev-clubping-fr')
     expect(preview).not.toContain('clubping-fr-prod')
   })
 
@@ -251,9 +251,9 @@ describe('workflows — database targets (#296, #313)', () => {
   })
 })
 
-// #871 — D1's free quota is per Cloudflare account, and previews sharing
-// production's took its database down until midnight UTC. A single secret from
-// the wrong pair undoes the split without failing anything visible.
+// #871 — D1's free quota is per Cloudflare account, and one shared with
+// previews can take production's database down until midnight UTC. A single
+// secret from the wrong pair undoes the split without failing anything visible.
 describe('Cloudflare accounts — previews never share production’s (#871)', () => {
   const secretsOf = (name: string) =>
     [...read(name).matchAll(/secrets\.(\w*CLOUDFLARE\w*)/g)].map((m) => m[1])

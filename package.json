@@ -7,7 +7,7 @@
     "dev": "vite",
     "dev:full": "npm run build && npx wrangler pages dev",
     "db:migrate:local": "wrangler d1 migrations apply clubping-fr-prod --local",
-    "db:migrate:remote": "CLOUDFLARE_API_TOKEN=$CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID=$CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID wrangler d1 migrations apply clubping-fr-dev --remote --env preview",
+    "db:migrate:remote": "CLOUDFLARE_API_TOKEN=$CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID=$CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID wrangler d1 migrations apply dev-clubping-fr --remote --env preview",
     "db:seed:local": "wrangler d1 execute clubping-fr-prod --local --file=seed.sql",
     "typecheck": "tsc -b && tsc -p tsconfig.functions.json && tsc -p tsconfig.functions.test.json",
     "build": "npm run typecheck && vite build",

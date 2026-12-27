@@ -3474,8 +3474,8 @@ invisible dans le diff comme dans la revue.
 - **Le quota gratuit de D1 est par compte** (5 M de lignes lues par jour, remis
   à zéro à minuit UTC). Production et préversions en partageaient un : dépassé,
   la base de production cesse de répondre pour tout le monde.
-- **Les préversions ont leur compte** : projet Pages `dev-clubping-fr`, base
-  `clubping-fr-dev`, secrets GitHub `CLUBPING_FR_DEV_CLOUDFLARE_…`, adresses
+- **Les préversions ont leur compte** : projet Pages et base
+  `dev-clubping-fr`, secrets GitHub `CLUBPING_FR_DEV_CLOUDFLARE_…`, adresses
   `pr-N.dev-clubping-fr.pages.dev`. La production garde le sien, avec son DNS
   et le Worker cron. `workflows.spec.ts` tient les deux paires séparées.
 - `db:refresh:dev` lit la production avec un compte et n'écrit qu'avec l'autre ;

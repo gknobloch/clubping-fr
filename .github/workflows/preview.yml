@@ -141,16 +141,16 @@ jobs:
         env:
           npm_config_registry: 'https://registry.npmjs.org/'
       - name: Run D1 migrations (preview database)
-        # Previews run against clubping-fr-dev, never production (#296), and
+        # Previews run against dev-clubping-fr, never production (#296), and
         # migrate it first — so a schema-changing PR is actually exercisable on
         # its preview, and the production deploy is no longer the first real
         # execution of a migration.
         #
         # Same native migration system as deploy.yml (#312), so a broken
         # migration now fails HERE, on the PR, rather than sailing through to
-        # the production deploy. --env preview because clubping-fr-dev is
+        # the production deploy. --env preview because dev-clubping-fr is
         # declared under [env.preview.d1_databases] in wrangler.toml.
-        run: npx wrangler d1 migrations apply clubping-fr-dev --remote --env preview
+        run: npx wrangler d1 migrations apply dev-clubping-fr --remote --env preview
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID }}
@@ -163,7 +163,7 @@ jobs:
           # the dev login disappears — testing a PR meant waiting for a real
           # Resend code (#313). This restores it for previews ONLY.
           #
-          # Safe only because clubping-fr-dev is anonymised on refresh
+          # Safe only because dev-clubping-fr is anonymised on refresh
           # (scripts/anonymise-dev-db.sql): preview URLs are guessable and
           # publicly reachable, so "sign in as anyone" there would otherwise
           # hand out real member data.

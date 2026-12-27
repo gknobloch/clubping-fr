@@ -2,7 +2,7 @@
  * Which backend the app thinks it is talking to (#452).
  *
  * The distinction that matters is production vs everything else: a `pr-N.`
- * preview runs on the anonymised clubping-fr-dev database with dev login
+ * preview runs on the anonymised dev-clubping-fr database with dev login
  * enabled, and used to be lumped in with production by a substring match —
  * which left it holding the right data with no way to sign in.
  *

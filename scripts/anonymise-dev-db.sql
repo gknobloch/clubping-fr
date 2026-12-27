@@ -5,8 +5,8 @@
 -- as anyone, no password") is enabled there, anything left in this database is
 -- effectively public — so real member data must not survive the refresh.
 --
--- Run ONLY against clubping-fr-dev. refresh-dev-db.sh refuses any target whose
--- name does not end in `-dev`.
+-- Run ONLY against dev-clubping-fr. refresh-dev-db.sh refuses any target whose
+-- name does not start with `dev-`.
 --
 -- What is deliberately KEPT: ids, club membership, roles, status, points,
 -- teams, groups, games, availabilities. That is the structure and volume that
