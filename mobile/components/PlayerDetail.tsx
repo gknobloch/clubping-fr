@@ -156,7 +156,7 @@ export function PlayerDetail({
   const unlicensed = !!player && clubLicences(
     playerSeasonLicences,
     activeSeason?.id,
-    players.filter((p) => p.clubId === player.clubId).map((p) => p.id),
+    players.filter((p) => p.clubId === player.clubId),
   ).statusOf(player.id) === 'missing'
 
   // The pushed screen names itself after the licencié. In a pane there is no

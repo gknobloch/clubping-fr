@@ -12,7 +12,7 @@ import { AGR_FEDERATION_ID, clubAffiliations } from '@/lib/federations'
 
 /** One imported calendar: what was created, and what is still to come. */
 function Outcome({ outcome: { summary, awaitsPhase2 }, phase }: { outcome: CalendarOutcome; phase?: number }) {
-  const { created, updatedGames, moved, returnLeg } = summary
+  const { created, updatedGames, moved, folded, returnLeg } = summary
   return (
     <div className="space-y-1">
       <p>
@@ -27,7 +27,13 @@ function Outcome({ outcome: { summary, awaitsPhase2 }, phase }: { outcome: Calen
           {moved.games ? `, avec ${moved.games} rencontre(s)` : ''}.
         </p>
       ) : null}
-      {!created.teams && !created.games && !updatedGames && (
+      {folded?.teams ? (
+        <p>
+          {folded.teams} équipe(s) en double réunie(s)
+          {folded.games ? `, et ${folded.games} rencontre(s) en double` : ''} : rien de ce qui était saisi n’est perdu.
+        </p>
+      ) : null}
+      {!created.teams && !created.games && !updatedGames && !folded?.teams && (
         <p className="text-slate-500">Rien de nouveau : ce calendrier était déjà importé.</p>
       )}
       {returnLeg ? (

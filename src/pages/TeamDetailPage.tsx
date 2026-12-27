@@ -18,6 +18,7 @@ import {
   phaseAvailabilityGrid,
   playersRequired,
 } from '@/lib/phaseAvailability'
+import { federationOfTeam } from '@/lib/licences'
 import { unlicensedIds } from '@/lib/seasonLicences'
 import { activeSeasonId } from '@/lib/season'
 import { poolTitle } from '@/lib/poolLabel'
@@ -88,8 +89,10 @@ export function TeamDetailPage() {
         playerSeasonLicences,
         activeSeasonId(seasons),
         players.filter((p) => p.clubId === team?.clubId),
+        // The listing is the FFTT's: it says nothing under an AGR team.
+        federationOfTeam(team, divisions, competitions),
       ),
-    [playerSeasonLicences, seasons, players, team?.clubId],
+    [playerSeasonLicences, seasons, players, team, divisions, competitions],
   )
 
   if (!baseTeam || !team) {

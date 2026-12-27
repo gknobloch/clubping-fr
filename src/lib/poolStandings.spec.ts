@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agrMatchPoints, hasStandings, poolStandings, standingsFederationOf, teamsWithStandings } from './poolStandings'
+import { agrMatchPoints, firstLegOf, hasStandings, poolStandings, standingsFederationOf, standingsNote, teamsWithStandings } from './poolStandings'
 import { parseAgrResultsPage } from './agrResults'
 import { EXCELLENCE_A_PHASE_1, PROM_HONNEUR_A_PHASE_1 } from './__fixtures__/agrResultsPages'
 
@@ -280,5 +280,62 @@ describe('teamsWithStandings', () => {
       { id: 'none', number: 5, groupId: '', isArchived: false },
     ]
     expect(teamsWithStandings(teams, data).map((t) => t.id)).toEqual(['a', 'b'])
+  })
+})
+
+// #852 — phase 2 as phase 1 reversed goes on from it; anything else does not.
+describe('a return leg’s standings', () => {
+  const clubs = ['A', 'B', 'C']
+  const base = {
+    phases: [
+      { id: 'p1', seasonId: '27', name: 'Phase 1', federationId: 'agr' }, { id: 'p2', seasonId: '27', name: 'Phase 2', federationId: 'agr' },
+      { id: 'f1', seasonId: '27', name: 'Phase 1' }, { id: 'f2', seasonId: '27', name: 'Phase 2' },
+    ],
+    competitions: [{ id: 'agr', federationId: 'agr' }, { id: 'fftt', federationId: 'fftt' }],
+    divisions: [
+      { id: 'd1', phaseId: 'p1', displayName: 'Prom. EXCELLENCE', competitionId: 'agr', organizationId: 'agr-67' },
+      { id: 'd2', phaseId: 'p2', displayName: 'Promotion Excellence', competitionId: 'agr', organizationId: 'agr-67' },
+    ],
+    groups: [
+      { id: 'g1', divisionId: 'd1', teamIds: ['A1', 'B1', 'C1'] },
+      { id: 'g2', divisionId: 'd2', teamIds: ['C2', 'A2', 'B2'] },
+    ],
+    teams: [1, 2].flatMap((p) => clubs.map((c) => ({ id: `${c}${p}`, clubId: c, number: 1 }))),
+  }
+  const matchDays = [
+    { id: 'j1', groupId: 'g1', date: '2026-09-20' }, { id: 'j8', groupId: 'g2', date: '2027-01-08' },
+  ]
+  const first = game('j1', 'A1', 'B1', [12, 8])
+  const back = game('j8', 'B2', 'A2', [16, 4])
+
+  it('starts from where phase 1 ended, whose own stay as they were', () => {
+    const data = { groups: base.groups, matchDays, games: [first, back] }
+    const leg = firstLegOf('g2', base)
+    expect(leg?.groupId).toBe('g1')
+    const s = poolStandings('g2', data, '2027-01-31', 'agr', leg)
+    // B: 2 then 5; A: 4 then 1. C has played nothing and is listed.
+    expect(s.rows.map((r) => [r.teamId, r.points, r.played, r.partiesFor])).toEqual([['B2', 7, 2, 24], ['A2', 5, 2, 16], ['C2', 0, 0, 0]])
+    expect(firstLegOf('g1', base)).toBeNull()
+    expect(poolStandings('g1', data, '2027-01-31', 'agr').rows.map((r) => [r.teamId, r.points])).toEqual([['A1', 4], ['B1', 2], ['C1', 0]])
+  })
+
+  it('follows a phase-1 result that comes in late, and says so meanwhile', () => {
+    const leg = firstLegOf('g2', base)
+    const late = { ...first, homeScore: undefined, awayScore: undefined }
+    const before = poolStandings('g2', { groups: base.groups, matchDays, games: [late] }, '2027-01-02', 'agr', leg)
+    expect(before.missing).toBe(1)
+    expect(standingsNote(before.missing, 'agr', leg)).toMatch(/^Phase retour : le classement continue celui de la phase 1\. 1 rencontre jouée/)
+    expect(poolStandings('g2', { groups: base.groups, matchDays, games: [first] }, '2027-01-02', 'agr', leg).rows[0])
+      .toMatchObject({ teamId: 'A2', points: 4 })
+  })
+
+  it('is a poule of its own with another club, another division, or at the FFTT', () => {
+    expect(firstLegOf('g2', { ...base, teams: base.teams.map((t) => (t.id === 'C2' ? { ...t, clubId: 'D' } : t)) })).toBeNull()
+    expect(firstLegOf('g2', { ...base, teams: base.teams.map((t) => (t.id === 'C2' ? { ...t, number: 2 } : t)) })).toBeNull()
+    expect(firstLegOf('g2', { ...base, divisions: [base.divisions[0], { ...base.divisions[1], displayName: 'Excellence' }] })).toBeNull()
+    expect(firstLegOf('g2', { ...base, divisions: [{ ...base.divisions[0], organizationId: 'agr-68' }, base.divisions[1]] })).toBeNull()
+    expect(firstLegOf('g2', {
+      ...base, divisions: base.divisions.map((d, i) => ({ ...d, competitionId: 'fftt', phaseId: i ? 'f2' : 'f1' })),
+    })).toBeNull()
   })
 })

@@ -5,7 +5,7 @@ import { ImportPoolResultsModal } from '@/components/ImportPoolResultsModal'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { DownloadIcon } from '@/components/icons'
 import { RESULTS_SOURCE_NAME, mayImportPoolResults, resultsSourceOf } from '@/lib/poolResults'
-import { poolStandings, standingsFederationOf, standingsPointsNote } from '@/lib/poolStandings'
+import { firstLegOf, poolStandings, standingsFederationOf, standingsNote } from '@/lib/poolStandings'
 import { poolTitle } from '@/lib/poolLabel'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
@@ -29,19 +29,29 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
   heading?: string
 }) {
   const { user } = useAuth()
-  const { groups, divisions, competitions, matchDays, games, teams, clubs } = useAppData()
+  const { groups, divisions, competitions, phases, matchDays, games, teams, clubs } = useAppData()
   const [importing, setImporting] = useState(false)
   const group = groups.find((g) => g.id === groupId)
   const federation = standingsFederationOf(group, { divisions, competitions })
+  // A return leg goes on from phase 1 (#852).
+  const firstLeg = useMemo(
+    () => firstLegOf(groupId, { groups, divisions, competitions, phases, teams }),
+    [groupId, groups, divisions, competitions, phases, teams],
+  )
   const standings = useMemo(
-    () => poolStandings(groupId, { groups, matchDays, games }, todayIso(), federation ?? undefined),
-    [groupId, groups, matchDays, games, federation],
+    () => poolStandings(groupId, { groups, matchDays, games }, todayIso(), federation ?? undefined, firstLeg),
+    [groupId, groups, matchDays, games, federation, firstLeg],
   )
   if (!group || !federation || standings.rows.length === 0) return null
 
   const title = heading ?? `Classement · ${poolTitle(group, { divisions, competitions })}`
   const source = resultsSourceOf(group, { divisions, competitions })
   const mayImport = !!source && mayImportPoolResults(user, group, { teams, divisions, competitions })
+  // Its phase-1 results too, which these standings count.
+  const firstGroup = groups.find((g) => g.id === firstLeg?.groupId)
+  const importIds = [
+    ...(firstGroup && mayImportPoolResults(user, firstGroup, { teams, divisions, competitions }) ? [firstGroup.id] : []), groupId,
+  ]
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
@@ -103,14 +113,12 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
         </table>
       </div>
       <p className="px-5 py-3 text-xs text-slate-500">
-        {standings.missing > 0
-          ? `${standings.missing === 1 ? '1 rencontre jouée n’a' : `${standings.missing} rencontres jouées n’ont`} pas encore de résultat : le classement ne ${standings.missing === 1 ? 'la' : 'les'} compte pas.`
-          : standingsPointsNote(federation)}
+        {standingsNote(standings.missing, federation, firstLeg)}
       </p>
       {importing && source && (
         <ImportPoolResultsModal
           source={source}
-          groupIds={[groupId]}
+          groupIds={importIds}
           context={title}
           onClose={() => setImporting(false)}
         />

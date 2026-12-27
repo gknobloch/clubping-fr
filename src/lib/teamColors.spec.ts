@@ -10,15 +10,21 @@ describe('the colour of a team an import creates (#852)', () => {
     expect(new Set(teams.map((t) => t.color)).size).toBe(TEAM_COLORS.length)
     expect(TEAM_COLORS).toContain(newTeamColor(team(13), teams))
   })
-  it('counts a team without a colour as the red it is drawn in', () => {
-    expect(newTeamColor(team(2), [team(1)])).not.toBe(DEFAULT_TEAM_COLOR)
+  it('gives a number its usual colour, whatever phase is imported first', () => {
+    expect(newTeamColor(team(1), [])).toBe(DEFAULT_TEAM_COLOR)
+    expect(newTeamColor(team(2), [team(1)])).toBe(TEAM_COLORS[1])
+    // Phase 1's team 1, still without a colour, does not take red from phase 2's.
+    expect(newTeamColor(team(1, { phaseId: 'p2' }), [team(1), team(2, { phaseId: 'p2' })])).toBe(DEFAULT_TEAM_COLOR)
   })
   it('keeps the colour the team wore in the phase before', () => {
     const before = [team(2, { phaseId: 'p0', color: '#123456' })]
     expect(newTeamColor(team(2), before)).toBe('#123456')
-    // Another championship's team 2 is another team (#855); and a colour taken is taken.
-    expect(newTeamColor(team(2, { competitionId: 'youth' }), before)).toBe(DEFAULT_TEAM_COLOR)
-    expect(newTeamColor(team(2), [...before, team(1, { color: '#123456' })])).toBe(DEFAULT_TEAM_COLOR)
+    // Another championship's team 2 wears it too, but its own comes first (#855).
+    expect(newTeamColor(team(2, { competitionId: 'agr' }), before)).toBe('#123456')
+    const both = [team(2, { phaseId: 'p0', competitionId: 'agr', color: '#654321' }), ...before]
+    expect(newTeamColor(team(2, { competitionId: 'agr' }), both)).toBe('#654321')
+    // A colour another number of the phase wears is taken.
+    expect(newTeamColor(team(2), [...before, team(1, { color: '#123456' })])).toBe(TEAM_COLORS[1])
   })
   it('stays readable under a white number', () => {
     const channel = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)

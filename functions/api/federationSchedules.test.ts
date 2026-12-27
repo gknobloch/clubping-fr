@@ -473,6 +473,84 @@ describe('a calendar stays in its own championship (#852)', () => {
     expect(await (await ga(sent)).json()).toMatchObject({ divisionId: 'd-misfiled' })
   })
 
+  it('never fills a poule with another division’s teams of the same clubs and numbers', async () => {
+    // A division filed in the wrong championship, doubled in the right one, then
+    // put right: two « Promotion Honneur », each with its own Landser 1.
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-other', 'Championnat Vétérans', 'agr')")
+    const landser = await as(d1, 'landser-admin')
+    expect((await landser(body())).status).toBe(200)
+    d1.exec("UPDATE divisions SET competition_id = 'c-other', organization_id = NULL")
+    const second = await (await landser(body())).json() as { divisionId: string }
+    d1.exec("UPDATE divisions SET competition_id = 'c-haut', organization_id = 'agr-68'")
+    expect(d1.count('teams')).toBe(16)
+    const again = await landser(body({ divisionId: second.divisionId, moveTeams: true }))
+    expect(await again.json()).toMatchObject({ created: { teams: 0, games: 0 }, moved: { teams: 0, games: 0 } })
+    for (const g of d1.rows<{ id: string; team_ids: string }>('SELECT id, team_ids FROM groups')) {
+      expect(JSON.parse(g.team_ids)).toHaveLength(8)
+      expect(d1.count(`teams WHERE group_id = '${g.id}'`)).toBe(8)
+    }
+    expect(d1.count('games')).toBe(56)
+  })
+
+  it('makes one again of teams an earlier import doubled in the poule, keeping what was entered', async () => {
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-other', 'Championnat Vétérans', 'agr')")
+    const landser = await as(d1, 'landser-admin')
+    const first = await (await landser(body())).json() as { groupId: string }
+    d1.exec("UPDATE divisions SET competition_id = 'c-other', organization_id = NULL")
+    const second = await (await landser(body())).json() as { groupId: string }
+    d1.exec("UPDATE divisions SET competition_id = 'c-haut', organization_id = 'agr-68'")
+    // What the import used to do: the first poule's teams and matches, moved in beside the second's.
+    d1.exec(`UPDATE games SET match_day_id = (SELECT b.id FROM match_days a JOIN match_days b ON b.number = a.number AND b.group_id = '${second.groupId}'
+       WHERE a.id = games.match_day_id) WHERE match_day_id IN (SELECT id FROM match_days WHERE group_id = '${first.groupId}')`)
+    d1.exec(`UPDATE teams SET group_id = '${second.groupId}'`)
+    d1.exec(`UPDATE groups SET team_ids = (SELECT json_group_array(id) FROM teams) WHERE id = '${second.groupId}'`)
+    d1.exec(`UPDATE groups SET team_ids = '[]' WHERE id = '${first.groupId}'`)
+
+    // One row has the captain and the score, the other the line-up and an answer.
+    const mine = d1.rows<{ id: string }>(`SELECT id FROM teams WHERE club_id = '${LANDSER}' ORDER BY length(id)`)
+    expect(mine).toHaveLength(2)
+    const j1 = mine.map((t) => d1.rows<{ id: string }>(
+      `SELECT g.id FROM games g JOIN match_days m ON m.id = g.match_day_id WHERE m.number = 1 AND '${t.id}' IN (g.home_team_id, g.away_team_id)`)[0].id)
+    d1.exec(`UPDATE teams SET captain_id = 'landser-admin', player_ids = '["landser-admin"]' WHERE id = '${mine[0].id}'`)
+    d1.exec(`UPDATE games SET home_score = 8, away_score = 6 WHERE id = '${j1[0]}'`)
+    d1.exec(`INSERT INTO game_selections (game_id, team_id, player_ids) VALUES ('${j1[0]}', '${mine[0].id}', '[]'), ('${j1[1]}', '${mine[1].id}', '["landser-admin"]')`)
+    d1.exec(`INSERT INTO game_availabilities (game_id, player_id, status) VALUES ('${j1[1]}', 'landser-admin', 'available')`)
+
+    const again = await (await landser(body({ divisionId: undefined }))).json() as { groupId: string }
+    expect(again).toMatchObject({ groupId: second.groupId, folded: { teams: 8, games: 28 }, created: { teams: 0, games: 0 }, moved: { teams: 0 } })
+    expect(d1.count('teams')).toBe(8)
+    expect(d1.count('games')).toBe(28)
+    expect(JSON.parse(d1.rows<{ team_ids: string }>(`SELECT team_ids FROM groups WHERE id = '${second.groupId}'`)[0].team_ids)).toHaveLength(8)
+    expect(d1.rows(`SELECT id, captain_id FROM teams WHERE club_id = '${LANDSER}'`)).toEqual([{ id: mine[0].id, captain_id: 'landser-admin' }])
+    expect(d1.rows('SELECT game_id, team_id, player_ids FROM game_selections')).toEqual([{ game_id: j1[0], team_id: mine[0].id, player_ids: '["landser-admin"]' }])
+    expect(d1.rows('SELECT game_id FROM game_availabilities')).toEqual([{ game_id: j1[0] }])
+    expect(d1.count('games WHERE home_score = 8 AND away_score = 6')).toBe(1)
+    // Put right once.
+    expect(await (await landser(body())).json()).toMatchObject({ folded: { teams: 0, games: 0 }, created: { teams: 0, games: 0 } })
+  })
+
+  it('corrects how a division is played from its site, unless a score says it was played so', async () => {
+    const d1 = regions()
+    d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-bas', 'Championnat du Bas-Rhin', 'agr')")
+    const ga = await as(d1, 'ga')
+    const excellence = (extra: Record<string, unknown> = {}) =>
+      body({ organizationId: 'agr-67', competitionId: 'c-bas', division: 'PROMOTION EXCELLENCE', playersPerGame: 6, ...extra })
+    const format = () => d1.rows<{ n: number }>('SELECT players_per_game AS n FROM divisions')[0].n
+    expect((await ga(excellence())).status).toBe(200)
+    d1.exec('UPDATE divisions SET players_per_game = 4')
+    // Not the format the site plays it in: nobody's to change here.
+    await ga(excellence({ playersPerGame: 3 }))
+    expect(format()).toBe(4)
+    await ga(excellence())
+    expect(format()).toBe(6)
+    d1.exec('UPDATE divisions SET players_per_game = 4')
+    d1.exec('UPDATE games SET home_score = 8, away_score = 6 WHERE id = (SELECT min(id) FROM games)')
+    await ga(excellence())
+    expect(format()).toBe(4)
+  })
+
   it('holds a club admin to what the calendar says: its phase, their organisation, the clubs its numbers are', async () => {
     const d1 = regions()
     d1.exec("INSERT INTO competitions (id, display_name, federation_id) VALUES ('c-bas', 'Championnat du Bas-Rhin', 'agr')")

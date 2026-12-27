@@ -140,6 +140,8 @@ export default function JourneesScreen() {
       playerSeasonLicences,
       activeSeasonId(seasons),
       players.filter((p) => p.clubId === user?.clubId),
+      // Each row then says it only under an FFTT team.
+      FFTT_FEDERATION_ID,
     ),
     [playerSeasonLicences, seasons, players, user?.clubId],
   )

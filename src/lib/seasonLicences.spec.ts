@@ -11,7 +11,8 @@ const rows: PlayerSeasonLicence[] = [
   { seasonId: '26', playerId: 'p2' },
   { seasonId: '27', playerId: 'p3' },
 ]
-const CLUB = ['p1', 'p2', 'p3']
+const IDS = ['p1', 'p2', 'p3']
+const CLUB = IDS.map((id) => ({ id }))
 
 describe('clubLicences', () => {
   it('says who the federation listed, and who it did not', () => {
@@ -26,11 +27,11 @@ describe('clubLicences', () => {
     const { imported, statusOf, missing } = clubLicences([], '26', CLUB)
     expect(imported).toBe(false)
     expect(statusOf('p1')).toBe('unknown')
-    expect(missing(CLUB)).toEqual([])
+    expect(missing(IDS)).toEqual([])
   })
 
   it('reads only its own club — another club having imported proves nothing', () => {
-    const otherClub = clubLicences(rows, '26', ['p9'])
+    const otherClub = clubLicences(rows, '26', [{ id: 'p9' }])
     expect(otherClub.imported).toBe(false)
     expect(otherClub.statusOf('p9')).toBe('unknown')
   })
@@ -56,6 +57,15 @@ describe('unlicensedIds', () => {
 
   it('is the set a list of names needs', () => {
     expect(unlicensedIds(rows, '26', club)).toEqual(new Set(['p3']))
+  })
+
+  // #852 — the listing is the FFTT's. An AGR licence is a licence.
+  it('does not say « sans licence » of a member another federation licensed', () => {
+    const both = [{ id: 'p1' }, { id: 'p2' }, { id: 'p3', licences: [{ federationId: 'agr', number: '680001' }] }, { id: 'p4' }]
+    expect(unlicensedIds(rows, '26', both)).toEqual(new Set(['p4']))
+    // Under an FFTT team it is the FFTT's that counts; under an AGR one, nothing is said.
+    expect(unlicensedIds(rows, '26', both, 'fftt')).toEqual(new Set(['p3', 'p4']))
+    expect(unlicensedIds(rows, '26', both, 'agr')).toEqual(new Set())
   })
 
   it('is empty for a club that has never imported — not "everyone"', () => {

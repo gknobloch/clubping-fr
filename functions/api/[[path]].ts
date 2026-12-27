@@ -17,7 +17,7 @@ import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEve
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
 import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor, forfeitOf, type GameScore } from '../../src/lib/gameScore'
-import { isAgrSite, matchAgrDivision } from '../../src/lib/agrSites'
+import { agrFormatOf, agrSiteOf, isAgrSite, matchAgrDivision } from '../../src/lib/agrSites'
 import { sameOrder } from '../../src/lib/importedResults'
 import { isSheetSide, type SheetSide } from '../../src/lib/matchSheet'
 import { holdsPublishedGame, placeMissingGame } from '../../src/lib/missingPoolGames'
@@ -46,11 +46,12 @@ import { clubIdFromAffiliation, freeTeamId, gameIdFor, homeGameDate } from '../.
 import { clubIdForAffiliation } from '../../src/lib/federations'
 import { licenceOf } from '../../src/lib/licences'
 import { transferEffect } from '../../src/lib/licenceTransfer'
-import { pickByCompetition } from '../../src/lib/teamCompetition'
+import { pickByCompetition, pickTeamOfPoule } from '../../src/lib/teamCompetition'
 import {
   championshipNameFor, competitionsForCalendar, divisionAdmits, knownAgrOrganization, misfiledDivision, misfiledMessage,
 } from '../../src/lib/calendarChampionship'
 import { newTeamColor, type ColoredTeam } from '../../src/lib/teamColors'
+import { foldDoubledTeams } from './doubledTeams'
 import { dateInSeason } from '../../src/lib/seasonDates'
 import { FFTT_PHASES, ffttPhaseIdForName, localPhaseId, phaseIdFor, phaseOrderKey } from '../../src/lib/ffttPhases'
 import { type FfttClubTeam } from '../../src/lib/ffttTeams'
@@ -3698,8 +3699,12 @@ app.post('/federation-schedules/import', async (c) => {
   // Division: the one the review chose, else found by name — « Prom. HONNEUR »
   // is « Promotion Honneur » —, in the calendar's organisation and sector
   // (`matchAgrDivision`, #858), else created. Poule by (division, number).
-  const divisions = await db.prepare('SELECT id, display_name, rank, organization_id, sector, competition_id FROM divisions WHERE phase_id = ? AND is_archived = 0')
-    .bind(input.phaseId).all<PlacedDivisionRow>()
+  // Of two that match, the one whose poule holds teams (#852): the other is
+  // what a first import into the wrong championship left behind, empty.
+  const divisions = await db.prepare(
+    `SELECT id, display_name, rank, organization_id, sector, competition_id FROM divisions WHERE phase_id = ? AND is_archived = 0
+      ORDER BY EXISTS (SELECT 1 FROM teams t JOIN groups g ON g.id = t.group_id WHERE g.division_id = divisions.id AND g.number = ?) DESC, rowid`,
+  ).bind(input.phaseId, input.poolNumber).all<PlacedDivisionRow>()
   const place = { competitionId: input.competitionId, organizationId, sector: input.sector ?? null }
   let existingDivision: PlacedDivisionRow | undefined
   if (input.divisionId) {
@@ -3742,11 +3747,26 @@ app.post('/federation-schedules/import', async (c) => {
     if (input.sector) {
       stmts.push(db.prepare('UPDATE divisions SET sector = ? WHERE id = ? AND sector IS NULL').bind(input.sector, divisionId))
     }
+    // And how it is played, where the calendar's site says so and nothing
+    // contradicts it (#852): at four a side instead of six, every result of
+    // the division reads as impossible and is never written. One that already
+    // holds a score was played as it is recorded, and stays.
+    const site = agrSiteOf(organizationId)
+    const known = site && agrFormatOf(site, input.sector, input.championship ?? '', input.division)
+    if (known && known.playersPerGame === input.playersPerGame && (known.scoreTotal ?? null) === (input.scoreTotal ?? null)) {
+      stmts.push(db.prepare(
+        `UPDATE divisions SET players_per_game = ?1, score_total = ?2 WHERE id = ?3 AND NOT EXISTS (
+           SELECT 1 FROM games JOIN match_days m ON m.id = games.match_day_id JOIN groups g ON g.id = m.group_id
+            WHERE g.division_id = ?3 AND games.home_score IS NOT NULL)`,
+      ).bind(known.playersPerGame, known.scoreTotal ?? null, divisionId))
+    }
   }
-  const group = existingDivision
-    ? await db.prepare('SELECT id, team_ids FROM groups WHERE division_id = ? AND number = ?')
-      .bind(divisionId, input.poolNumber).first<{ id: string; team_ids: string }>()
-    : null
+  const pouleHere = () => db.prepare('SELECT id, team_ids FROM groups WHERE division_id = ? AND number = ?')
+    .bind(divisionId, input.poolNumber).first<{ id: string; team_ids: string }>()
+  let group = existingDivision ? await pouleHere() : null
+  // A poule an earlier import left with its teams twice is put right first.
+  const folded = group ? await foldDoubledTeams(db, group.id) : { teams: 0, games: 0 }
+  if (folded.teams) group = await pouleHere()
   const groupId = group?.id ?? newId('group')
   const teamIds = new Set(group ? jsonParseIds(group.team_ids) : [])
   const note = input.notes.length ? input.notes.join('\n') : null
@@ -3816,9 +3836,12 @@ app.post('/federation-schedules/import', async (c) => {
   }
   let createdTeams = 0
   for (const [k, sd] of sides) {
-    const existing = pickByCompetition(
-      existingTeams.results.filter((t) => t.club_id === sd.clubId && t.number === sd.number),
-      input.competitionId,
+    // This poule's own team before any other of that number (#852): two
+    // divisions of one championship may each have it, and taking the other
+    // one's moved it here beside the first.
+    const existing = pickTeamOfPoule(
+      existingTeams.results.filter((t) => t.club_id === sd.clubId && t.number === sd.number).map((t) => ({ ...t, groupId: t.group_id })),
+      input.competitionId, group?.id,
     )
     const id = existing?.id
       ?? freeTeamId((taken) => phaseTeamIds.has(taken), sd.clubId, input.phaseId, sd.number, input.competitionId)
@@ -4031,6 +4054,7 @@ app.post('/federation-schedules/import', async (c) => {
     created: { division: !existingDivision, group: !group, clubs: createdClubs.length, teams: createdTeams, matchDays: createdMatchDays, games: createdGames },
     updatedGames,
     moved: { teams: leaving.length, games: movedGames },
+    folded,
   })
 })
 
@@ -4212,18 +4236,18 @@ async function mirrorReturnLeg(db: D1Database, groupId: string): Promise<MirrorR
   // Within the division's competition: a club numbers its teams per
   // championship (#855).
   const phase2Teams = await db.prepare(
-    `SELECT t.id, t.club_id, t.number, d.competition_id AS competitionId
+    `SELECT t.id, t.club_id, t.number, t.group_id AS groupId, d.competition_id AS competitionId
        FROM teams t LEFT JOIN groups g ON g.id = t.group_id LEFT JOIN divisions d ON d.id = g.division_id
       WHERE t.phase_id = ?`,
-  ).bind(next.id).all<{ id: string; club_id: string; number: number; competitionId: string | null }>()
+  ).bind(next.id).all<{ id: string; club_id: string; number: number; groupId: string; competitionId: string | null }>()
   const phase2Ids = new Set(phase2Teams.results.map((t) => t.id))
   const teamOf = new Map<string, string>()
   const team2Ids = new Set(existingGroup ? jsonParseIds(existingGroup.team_ids) : [])
   let createdTeams = 0
   for (const t of sourceTeams) {
-    const existing = pickByCompetition(
+    const existing = pickTeamOfPoule(
       phase2Teams.results.filter((p) => p.club_id === t.club_id && p.number === t.number),
-      division.competition_id,
+      division.competition_id, existingGroup?.id,
     )
     const id = existing?.id
       ?? freeTeamId((taken) => phase2Ids.has(taken), t.club_id, next.id, t.number, division.competition_id)

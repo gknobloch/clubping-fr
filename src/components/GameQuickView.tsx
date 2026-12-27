@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { activeSeasonId } from '@/lib/season'
+import { federationOfTeam } from '@/lib/licences'
 import { unlicensedIds } from '@/lib/seasonLicences'
 import { LicenceBadge } from '@/components/LicenceBadge'
 import { useAppData } from '@/contexts/DataContext'
@@ -94,6 +95,7 @@ export function GameQuickView({
     playerSeasonLicences,
     activeSeasonId(seasons),
     players.filter((p) => p.clubId === team?.clubId),
+    federationOfTeam(team, divisions, competitions),
   )
 
   const rosterIds = new Set(roster.map((p) => p.id))

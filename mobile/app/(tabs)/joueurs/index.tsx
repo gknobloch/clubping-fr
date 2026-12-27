@@ -125,7 +125,7 @@ export default function JoueursScreen() {
       licences = clubLicences(
         playerSeasonLicences,
         seasonId,
-        clubPlayers.filter((m) => m.clubId === p.clubId).map((m) => m.id),
+        clubPlayers.filter((m) => m.clubId === p.clubId),
       )
       licencesByClub.set(p.clubId, licences)
     }

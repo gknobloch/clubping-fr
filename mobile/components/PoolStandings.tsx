@@ -14,7 +14,7 @@ import {
   poolResultLines, resultsSourceOf, resultsSourceSubject, resultsToConfirm, type PoolResultLine,
 } from '@shared/lib/poolResults'
 import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
-import { poolStandings, standingsFederationOf, standingsPointsNote } from '@shared/lib/poolStandings'
+import { firstLegOf, poolStandings, standingsFederationOf, standingsNote } from '@shared/lib/poolStandings'
 import { poolTitle } from '@shared/lib/poolLabel'
 import { isWholeSheet, sheetLineupsToConfirm, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
@@ -71,7 +71,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 }) {
   const { user } = useAuth()
   const {
-    groups, divisions, competitions, matchDays, games, teams, clubs, players, gameSelections,
+    groups, divisions, competitions, phases, matchDays, games, teams, clubs, players, gameSelections,
     setGameScore, createPublishedGames, setGameSelection,
   } = useAppData()
   const [fetch, setFetch] = useState<Import>({ state: 'idle' })
@@ -79,14 +79,24 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   const showRecord = width >= STANDINGS_RECORD_MIN_WIDTH
   const group = groups.find((g) => g.id === groupId)
   const federation = standingsFederationOf(group, { divisions, competitions })
+  // A return leg goes on from phase 1 (#852).
+  const firstLeg = useMemo(
+    () => firstLegOf(groupId, { groups, divisions, competitions, phases, teams }),
+    [groupId, groups, divisions, competitions, phases, teams],
+  )
   const standings = useMemo(
-    () => poolStandings(groupId, { groups, matchDays, games }, todayIso(), federation ?? undefined),
-    [groupId, groups, matchDays, games, federation],
+    () => poolStandings(groupId, { groups, matchDays, games }, todayIso(), federation ?? undefined, firstLeg),
+    [groupId, groups, matchDays, games, federation, firstLeg],
   )
   if (!group || !federation || standings.rows.length === 0) return null
 
   const source = resultsSourceOf(group, { divisions, competitions })
   const mayImport = !!source && mayImportPoolResults(user, group, { teams, divisions, competitions })
+  // Its phase-1 results too, which these standings count.
+  const firstGroup = groups.find((g) => g.id === firstLeg?.groupId)
+  const importIds = [
+    ...(firstGroup && mayImportPoolResults(user, firstGroup, { teams, divisions, competitions }) ? [firstGroup.id] : []), groupId,
+  ]
   const who = source ? RESULTS_SOURCE_ARTICLE[source] : ''
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
@@ -96,7 +106,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   const importResults = async () => {
     setFetch({ state: 'loading', step: 'results' })
     const published = await fetchPublishedPoolResults(
-      [groupId], { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
+      importIds, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
     if (!published) return setFetch({ state: 'unreachable' })
     const lines = poolResultLines(published.results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
     const fresh = lines.filter((l) => l.status === 'new')
@@ -153,9 +163,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 
   const fixtureOf = (game: Game) => `${nameOf(game.homeTeamId)} – ${nameOf(game.awayTeamId)}`
 
-  const note = standings.missing > 0
-    ? `${standings.missing === 1 ? '1 rencontre jouée n’a' : `${standings.missing} rencontres jouées n’ont`} pas encore de résultat : le classement ne ${standings.missing === 1 ? 'la' : 'les'} compte pas.`
-    : standingsPointsNote(federation)
+  const note = standingsNote(standings.missing, federation, firstLeg)
 
   const importStatus = fetch.state === 'unreachable'
     ? `${source ? resultsSourceSubject(source) : ''} ne répond pas. Réessayez plus tard.`

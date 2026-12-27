@@ -17,7 +17,7 @@ import { MatchHeader } from '@/components/MatchHeader'
 import { GamePager } from '@/components/GamePager'
 import { usePagerSwipe } from '@/components/Pager'
 import { PlayerRow } from '@/components/PlayerRow'
-import { clubLicences } from '@shared/lib/seasonLicences'
+import { unlicensedIds } from '@shared/lib/seasonLicences'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
 import { CaptainSelectionSheet } from '@/components/CaptainSelectionSheet'
 import { MatchSheet } from '@/components/MatchSheet'
@@ -193,15 +193,13 @@ export function MatchDetail({
   // filter: an unvalidated licence is usually a renewal in flight.
   // Not memoised: this sits past the screen's early returns, where a hook may
   // not go, and it is one pass over the club.
-  const unlicensed = (() => {
-    const clubIds = allClubPlayers.map((p) => p.id)
-    const { statusOf } = clubLicences(
-      playerSeasonLicences,
-      activeSeasonId(seasons),
-      clubIds,
-    )
-    return new Set(clubIds.filter((playerId) => statusOf(playerId) === 'missing'))
-  })()
+  // Said under an FFTT team only: the listing is the FFTT's.
+  const unlicensed = unlicensedIds(
+    playerSeasonLicences,
+    activeSeasonId(seasons),
+    allClubPlayers,
+    federationOfTeam(team, divisions, competitions),
+  )
 
   const pickedUnlicensed = allClubPlayers
     .filter((p) => selection.includes(p.id) && unlicensed.has(p.id))

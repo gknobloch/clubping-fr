@@ -470,7 +470,10 @@ describe('from the AGR’s site, in the Bas-Rhin', () => {
     fireEvent.change(await screen.findByLabelText('Organisation'), { target: { value: '67' } })
     await choose('4|MESSIEURS|1|PROMOTION HONNEUR|A')
     expect(await screen.findByText(/elle prendra celui du calendrier, Haguenau - Wissembourg/)).toBeInTheDocument()
-    expect(screen.getByText(/enregistrée à 4 joueurs et 14 parties par rencontre.*si c’est 4 joueurs et 18 parties/)).toBeInTheDocument()
+    expect(screen.getByText(/enregistrée à 4 joueurs et 14 parties par rencontre : l’import la passera à 4 joueurs et 18 parties\./)).toBeInTheDocument()
+    // Another format than the site's is the admin's own idea: said, not written.
+    fireEvent.change(screen.getByLabelText('Joueurs par rencontre'), { target: { value: '3' } })
+    expect(screen.getByText(/l’import ne la change pas : si c’est 3 joueurs/)).toBeInTheDocument()
   })
 
   it('creates one beside a poule A of other clubs', async () => {

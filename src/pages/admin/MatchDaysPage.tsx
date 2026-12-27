@@ -361,6 +361,8 @@ export function MatchDaysPage() {
       playerSeasonLicences,
       activeSeasonId(seasons),
       players.filter((p) => p.clubId === userClubId),
+      // Each row then says it only under an FFTT team (`LicenceLine`).
+      FFTT_FEDERATION_ID,
     ),
     [playerSeasonLicences, seasons, players, userClubId],
   )

@@ -429,7 +429,7 @@ describe('the teams import, across championships', () => {
   })
 
   // #852 — the review names each team's captain, and a colour comes with it.
-  it('creates a team with its captain on its roster, and a colour of its own', async () => {
+  it('creates a team with its captain on its roster, and the colour of its number', async () => {
     const w = await rixheim()
     addMember(w.d1.exec, { id: 'cap', firstName: 'Léa', email: 'cap@example.fr', clubId: 'rix' })
     addMember(w.d1.exec, { id: 'stranger', firstName: 'Hugo', email: 'hugo@example.fr' })
@@ -443,7 +443,9 @@ describe('the teams import, across championships', () => {
     const rows = w.d1.rows<{ captain_id: string; player_ids: string; color: string }>(
       "SELECT captain_id, player_ids, color FROM teams WHERE team_id IN ('54939', '54968') ORDER BY number")
     expect(rows.map((r) => [r.captain_id, r.player_ids])).toEqual([['cap', '["cap"]'], ['', '[]']])
-    expect(new Set([DEFAULT_TEAM_COLOR, ...rows.map((r) => r.color)]).size).toBe(3)
+    // One number, one colour: youth 1 wears senior 1's, youth 4 another.
+    expect(rows[0].color).toBe(DEFAULT_TEAM_COLOR)
+    expect(rows[1].color).not.toBe(DEFAULT_TEAM_COLOR)
   })
 
   it('sets up a team another club’s calendar had created', async () => {

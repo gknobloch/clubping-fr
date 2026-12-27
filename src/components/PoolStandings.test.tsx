@@ -120,3 +120,43 @@ describe('PoolStandings in an AGR poule of the Haut-Rhin (#831)', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/agr-results', expect.objectContaining({ method: 'POST' }))
   })
 })
+
+// #852 — phase 2 as phase 1 reversed: its standings go on from phase 1's, and
+// its import reads phase 1's results too.
+describe('PoolStandings of a return leg (#852)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('starts from where phase 1 ended, whose own stay as they are', () => {
+    const poule = mockGroups.find((g) => g.id === 'group-1')!
+    const division = mockDivisions.find((d) => d.id === poule.divisionId)!
+    const inPhase1 = mockTeams.filter((t) => poule.teamIds.includes(t.id))
+    const back = inPhase1.map((t) => ({ ...t, id: `${t.id}-r`, phaseId: 'agr-2', divisionId: 'd-r', groupId: 'group-r' }))
+    authState.user = clubAdmin
+    render(
+      <MemoryRouter>
+        <DataProvider initialData={{
+          divisions: [
+            ...mockDivisions.map((d) => (d.id === division.id ? { ...d, phaseId: 'agr-1', competitionId: 'c-agr', organizationId: 'agr-68' } : d)),
+            { ...division, id: 'd-r', phaseId: 'agr-2', competitionId: 'c-agr', organizationId: 'agr-68' },
+          ],
+          clubs: mockClubs, seasons: mockSeasons,
+          phases: [1, 2].map((n) => ({ ...mockPhases[0], id: `agr-${n}`, name: `Phase ${n}`, federationId: 'agr' })),
+          competitions: [{ id: 'c-agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 9, isArchived: false }],
+          competitionGroups: [], federations: [],
+          groups: [...mockGroups, { ...poule, id: 'group-r', divisionId: 'd-r', teamIds: back.map((t) => t.id) }],
+          teams: [...mockTeams, ...back], players: mockPlayers,
+          playerSeasonCategories: [], playerSeasonLicences: [], memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
+          playerPhasePoints: [], matchDays: [...mockMatchDays, { id: 'md-r', groupId: 'group-r', number: 8, date: '2026-01-10' }],
+          games: [...games, { id: 'g-r', matchDayId: 'md-r', homeTeamId: 'team-1-r', awayTeamId: 'opp-etival-1-r', homeScore: 12, awayScore: 2 }],
+          gameAvailabilities: [], gameSelections: [], users: mockUsers,
+        }}>
+          <PoolStandings groupId="group-r" highlightTeamId="team-1-r" clubId={CLUB} />
+        </DataProvider>
+      </MemoryRouter>,
+    )
+    // Seven points and two matches at the end of phase 1, five more since.
+    expect(rows()[0]).toHaveTextContent(/^1.*PPA Rixheim 1.*12.*3/)
+    expect(rows()).toHaveLength(8)
+    expect(screen.getByText(/^Phase retour : le classement continue celui de la phase 1\./)).toBeInTheDocument()
+  })
+})

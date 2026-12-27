@@ -13,6 +13,7 @@ import {
   phaseAvailabilityGrid,
   playersRequired,
 } from '@shared/lib/phaseAvailability'
+import { federationOfTeam } from '@shared/lib/licences'
 import { unlicensedIds } from '@shared/lib/seasonLicences'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
@@ -114,7 +115,7 @@ export function PhaseAvailabilityPanel({
 }) {
   const {
     teams, players, clubs, phases, groups, divisions, matchDays, games,
-    gameAvailabilities, gameSelections, seasons, playerSeasonLicences,
+    gameAvailabilities, gameSelections, seasons, playerSeasonLicences, competitions,
   } = useAppData()
   const insets = useSafeAreaInsets()
   const { width, isTablet, isLandscape } = useLayout()
@@ -149,8 +150,10 @@ export function PhaseAvailabilityPanel({
         playerSeasonLicences,
         activeSeasonId(seasons),
         players.filter((p) => p.clubId === team.clubId),
+        // The listing is the FFTT's: it says nothing under an AGR team.
+        federationOfTeam(team, divisions, competitions),
       ),
-    [playerSeasonLicences, seasons, players, team.clubId],
+    [playerSeasonLicences, seasons, players, team, divisions, competitions],
   )
 
   const compact = !isTablet

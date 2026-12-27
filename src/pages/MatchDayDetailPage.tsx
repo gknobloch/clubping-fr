@@ -11,7 +11,7 @@ import { sortByName } from '@/lib/sortByName'
 import { pointsFor } from '@/lib/phasePoints'
 import { competitionGroupOf, competitionOfDivision, eligiblePlayers } from '@/lib/competitionEligibility'
 import { activeSeasonId } from '@/lib/season'
-import { clubLicences } from '@/lib/seasonLicences'
+import { unlicensedIds } from '@/lib/seasonLicences'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import { ShareGameButton } from '@/components/ShareGameButton'
 import { GameResult } from '@/components/GameResult'
@@ -151,11 +151,13 @@ export function MatchDayDetailPage() {
   // says so beside the name rather than removing them from it.
   // Not memoised: this sits past the component's early returns, where a hook
   // may not go, and it is one pass over the club.
-  const unlicensed = (() => {
-    const clubIds = players.filter((p) => p.clubId === team.clubId).map((p) => p.id)
-    const { statusOf } = clubLicences(playerSeasonLicences, activeSeasonId(seasons), clubIds)
-    return new Set(clubIds.filter((id) => statusOf(id) === 'missing'))
-  })()
+  // Said under an FFTT team only: the listing is the FFTT's.
+  const unlicensed = unlicensedIds(
+    playerSeasonLicences,
+    activeSeasonId(seasons),
+    players.filter((p) => p.clubId === team.clubId),
+    federationOfTeam(team, divisions, competitions),
+  )
 
   const pickedUnlicensed = players
     .filter((p) => selectedIds.includes(p.id) && unlicensed.has(p.id))

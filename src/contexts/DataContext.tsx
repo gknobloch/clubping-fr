@@ -512,6 +512,8 @@ export interface FederationScheduleImportSummary {
   updatedGames: number
   /** Teams taken out of another poule of the phase, and their fixtures there removed (#763). */
   moved?: { teams: number; games: number }
+  /** Teams the poule held twice, made one again, and their matches (#852). */
+  folded?: { teams: number; games: number }
   /** The return leg built into phase 2 alongside (#649), when phase 2 exists. */
   returnLeg?: ReturnLegCreated
   /** The calendar's clubs with no address, to be filled from what their federation publishes (#857). */

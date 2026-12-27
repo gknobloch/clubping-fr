@@ -6,7 +6,7 @@
 // something one screen fixes, and the card shows nothing at all when the list
 // is empty: « Rien à faire » would be a card that is always there.
 import type {
-  Division, Game, GameAvailability, GameSelection, Group, MatchDay, Phase, PlayerSeasonLicence, Team,
+  Division, Game, GameAvailability, GameSelection, Group, MatchDay, Phase, PlayerSeasonLicence, Team, Player,
 } from '../types'
 import { declinedPicks } from './declinedPicks'
 import { gameScore } from './gameScore'
@@ -80,6 +80,8 @@ export interface AccueilMember {
   clubId: string
   status: string
   lastSeenAt?: string
+  /** Outside the FFTT (#644): held, a member is not « sans licence ». */
+  licences?: Player['licences']
 }
 
 export interface AccueilTodoInput {
@@ -203,7 +205,7 @@ export function accueilTodos(input: AccueilTodoInput): AccueilTodo[] {
   // would read as « never signed in ».
   if (viewer.role === 'club_admin' && viewer.clubId) {
     const roster = input.members.filter((m) => m.clubId === viewer.clubId && m.status === 'active')
-    const { statusOf } = clubLicences(input.playerSeasonLicences, input.seasonId, roster.map((m) => m.id))
+    const { statusOf } = clubLicences(input.playerSeasonLicences, input.seasonId, roster)
     const missing = roster.filter((m) => statusOf(m.id) === 'missing').length
     if (missing > 0) club.push({ kind: 'licence', count: missing })
     const never = roster.filter((m) => !hasVisited(m.lastSeenAt)).length

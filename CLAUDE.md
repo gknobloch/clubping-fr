@@ -597,9 +597,15 @@ invisible dans le diff comme dans la revue.
   plus récente » seule ouvrait une phase retour préparée d'avance (#649), dont
   les rencontres sans date comptent comme jouées : Landser 2 montrait la
   phase 2, vide, classement et « Résultats AGR » compris, en pleine phase 1.
-- **Le classement cumulé des deux phases** (« Phases 1+2 », résultats doublés
-  pour une équipe qui a changé de poule) n'est pas fait : chaque phase a le
-  sien.
+- **Une phase retour continue le classement de la phase 1** (#852,
+  `firstLegOf`) : mêmes division, championnat, organisation et secteur, et
+  exactement les mêmes équipes (club et numéro). La phase 1 garde son
+  classement tel qu'elle s'est terminée ; celui de la phase 2 en part. **Compté
+  sur les rencontres des deux phases, jamais recopié** : un résultat de la phase
+  1 importé en retard fait donc bouger les deux, et « Résultats AGR » en phase 2
+  lit aussi la phase 1. Lu sur les équipes et non sur `secondPhase`. Un seul
+  club, ou une division, qui change : deux poules à part — toujours le cas à la
+  FFTT.
 
 ### Les rencontres que le calendrier n'a pas (#840)
 - **Importer les résultats importe aussi les rencontres manquantes.** Un
@@ -1228,6 +1234,9 @@ invisible dans le diff comme dans la revue.
 - **« Sans licence » (#488) n'est dit que sous une équipe FFTT** : c'est la
   liste de la FFTT, qui ne dit rien d'une équipe AGR — même pour Kembs, dont
   l'import FFTT a bien tourné.
+  **Ailleurs — la liste des Joueurs, la fiche, « À faire » —, qui a une licence
+  d'une autre fédération n'est pas « sans licence »** (#852). `unlicensedIds` et
+  `clubLicences` prennent la fédération de l'équipe quand l'écran en a une.
 - **Les licences voyagent avec `POST` / `PATCH /players`**, en
   remplacement, sous les gardes de #558 ; jamais depuis « Mon compte » — le
   champ n'est pas dans `OWN_PROFILE_FIELDS`, une licence décidant où l'on
@@ -1632,6 +1641,16 @@ invisible dans le diff comme dans la revue.
   leur poule et ce qui part avec elles ; l'API refuse sans `moveTeams` (409
   `teams_elsewhere`). Un administrateur de club ne déplace que les équipes de
   son club et celles d'un club sans administrateur (la règle de #613).
+- **L'équipe de la poule d'abord** (`pickTeamOfPoule`, #852) : une division
+  rangée d'abord dans le mauvais championnat laisse deux « Promotion
+  Excellence », chacune avec son équipe 1. L'import prenait celle de l'autre
+  division et l'amenait ici, à côté de la première : chaque club deux fois au
+  classement, chaque rencontre deux fois dans la liste. De deux divisions du même
+  nom, c'est aussi celle dont la poule a des équipes qui l'emporte.
+- **Réimporter le calendrier réunit les équipes en double** (`foldDoubledTeams`,
+  `functions/api/doubledTeams.ts`) : dans une poule, un club et un numéro sont
+  une seule équipe. Effectif, capitaine, réponses, compositions et scores sont
+  gardés, d'où qu'ils viennent.
 - Une phase retour déjà recopiée (#649) depuis la mauvaise poule n'est pas
   déplacée : ses équipes ont leurs propres ids, dans la phase 2.
 
@@ -1854,8 +1873,11 @@ invisible dans le diff comme dans la revue.
 - **Le format dépend aussi du secteur** (`agrFormatOf`, relevé sur les deux
   sites) : 3, 4 ou 6 joueurs, et une Promotion Honneur de Haguenau -
   Wissembourg à 4 joueurs et **18 parties**, d'où `divisions.score_total`, qui
-  l'emporte sur `SCORE_TOTALS` (`scoreTotalFor`). La revue le propose ; l'import
-  ne change pas une division qui existe, et le dit.
+  l'emporte sur `SCORE_TOTALS` (`scoreTotalFor`). La revue le propose. Une
+  division déjà là prend le format de son site tant qu'aucun score n'y est
+  enregistré (#852) : rangée à 4 au lieu de 6, elle refusait chacun de ses
+  résultats comme hors total. Avec un score, ou un autre format choisi dans la
+  revue, l'import n'y touche pas et le dit.
 - **Une entente n'est pas un club** : la page de l'équipe nomme les deux
   (« engagée à travers l'ENTENTE : … »), le calendrier l'entente seule. Elle est
   rangée sous le club qui importe, son nom n'est jamais retenu comme celui du
@@ -3090,9 +3112,11 @@ invisible dans le diff comme dans la revue.
   calendrier AGR pour les équipes de son propre club) : le capitaine s'y choisit
   (`CaptainSelect`, premier de l'effectif, facultatif ; l'API n'admet qu'un
   membre du club), et une couleur vient avec (`newTeamColor`,
-  `src/lib/teamColors.ts`) : celle de la même équipe dans une autre phase, sinon
-  la première que le club n'a pas dans celle-ci. Pas un tirage au sort, qui
-  donnerait deux fois la même.
+  `src/lib/teamColors.ts`) : **un numéro, une couleur** — celle de la même
+  équipe dans une autre phase, sinon du même numéro dans un autre championnat,
+  sinon celle que ce numéro a toujours. Une équipe sans couleur ne compte pour
+  rien : lue comme rouge, celle de la phase 1 faisait de l'équipe 1 de la phase 2
+  une bleue. 0085 a remis d'accord les phases d'une même saison.
 - **Une équipe connue comme adversaire seulement est « À compléter »**, plus
   « Déjà présente » : ni salle, ni capitaine, ni effectif, elle vient du
   calendrier d'un autre club, et l'import de son propre club la règle. Une

@@ -1,7 +1,8 @@
 // Shared by the web (@/lib/poolStandings), the app (@shared/lib/poolStandings)
 // and nothing else: keep it free of any browser/RN deps.
-import type { Competition, Division, Game, Group, MatchDay, Team } from '../types'
-import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID, federationOfDivision } from './federations'
+import type { Competition, Division, Game, Group, MatchDay, Phase, Team } from '../types'
+import { divisionNameKey } from './divisionNames'
+import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID, federationOfDivision, federationOfPhase } from './federations'
 import { isAgrResultsGroup } from './agrResults'
 import type { GameScore } from './gameScore'
 
@@ -41,6 +42,13 @@ import type { GameScore } from './gameScore'
 // standings say so (« 14 - F », 5 and 0). The score alone would give the side
 // at fault the point of a defeat, so the game says which side it is
 // (`Game.forfeit`).
+//
+// A return leg goes on from its first one (#852). Where the AGR plays phase 2
+// as phase 1 reversed — the same division, the same teams —, phase 2's
+// standings start from where phase 1 ended: they count both phases'
+// rencontres (`firstLegOf`), and phase 1's stay its own. Counted, not copied:
+// a phase-1 result imported late moves phase 2 too. New poules in phase 2 —
+// always, at the FFTT — start from nothing.
 // ---------------------------------------------------------------------------
 
 export const FFTT_MATCH_POINTS = { win: 3, draw: 2, loss: 1 } as const
@@ -129,6 +137,68 @@ export function teamsWithStandings<T extends Pick<Team, 'number' | 'groupId' | '
   return teams
     .filter((t) => !t.isArchived && hasStandings(data.groups.find((g) => g.id === t.groupId), data))
     .sort((a, b) => a.number - b.number)
+}
+
+/** The phase-1 poule a return leg goes on from. */
+export interface FirstLeg {
+  groupId: string
+  /** Each of its teams, and the same one in phase 2. */
+  teams: ReadonlyMap<string, string>
+}
+
+const phaseNumber = (p: Pick<Phase, 'name'>) => Number(/(\d+)/.exec(p.name)?.[1])
+
+/**
+ * The poule of the phase before that this one is the return leg of: the same
+ * division — name, championship, organisation, sector — and exactly the same
+ * teams, by club and number. Null when phase 2 is a poule of its own: another
+ * division, one other club, or the FFTT, which always draws again.
+ *
+ * Read off the teams, not off `Division.secondPhase`: what the calendars show
+ * settles it, whatever was expected in August.
+ */
+export function firstLegOf(groupId: string, data: {
+  groups: Pick<Group, 'id' | 'divisionId' | 'teamIds'>[]
+  divisions: Pick<Division, 'id' | 'phaseId' | 'displayName' | 'competitionId' | 'organizationId' | 'sector'>[]
+  competitions: Pick<Competition, 'id' | 'federationId'>[]
+  phases: Pick<Phase, 'id' | 'seasonId' | 'name' | 'federationId'>[]
+  teams: Pick<Team, 'id' | 'clubId' | 'number'>[]
+}): FirstLeg | null {
+  const group = data.groups.find((g) => g.id === groupId)
+  const division = data.divisions.find((d) => d.id === group?.divisionId)
+  const phase = data.phases.find((p) => p.id === division?.phaseId)
+  if (!group || !division || !phase || federationOfDivision(division, data.competitions) === FFTT_FEDERATION_ID) return null
+  const before = data.phases.find((p) => p.seasonId === phase.seasonId
+    && federationOfPhase(p) === federationOfPhase(phase) && phaseNumber(p) === phaseNumber(phase) - 1)
+  if (!before) return null
+
+  const alike = (a?: string | null, b?: string | null) => !a || !b || a === b
+  const nameKey = divisionNameKey(division.displayName)
+  const divisionIds = new Set(data.divisions.filter((d) => d.phaseId === before.id && divisionNameKey(d.displayName) === nameKey
+    && alike(d.competitionId, division.competitionId) && alike(d.organizationId, division.organizationId)
+    && alike(d.sector, division.sector)).map((d) => d.id))
+  const teamById = new Map(data.teams.map((t) => [t.id, t]))
+  const sides = (ids: readonly string[]) => ids.flatMap((id) => {
+    const t = teamById.get(id)
+    return t ? [[`${t.clubId}|${t.number}`, id] as const] : []
+  })
+  const here = new Map(sides(group.teamIds))
+  if (here.size === 0) return null
+  for (const g of data.groups) {
+    if (!divisionIds.has(g.divisionId)) continue
+    const there = sides(g.teamIds)
+    if (new Set(there.map(([key]) => key)).size !== here.size || !there.every(([key]) => here.has(key))) continue
+    return { groupId: g.id, teams: new Map(there.map(([key, id]) => [id, here.get(key)!])) }
+  }
+  return null
+}
+
+/** The line under a standings table: what it does not count, or how it counts. */
+export function standingsNote(missing: number, federationId: string, firstLeg: FirstLeg | null): string {
+  const counted = missing === 0 ? standingsPointsNote(federationId)
+    : missing === 1 ? '1 rencontre jouée n’a pas encore de résultat : le classement ne la compte pas.'
+      : `${missing} rencontres jouées n’ont pas encore de résultat : le classement ne les compte pas.`
+  return firstLeg ? `Phase retour : le classement continue celui de la phase 1. ${counted}` : counted
 }
 
 type Scored = { home: string; away: string; hs: number; as: number; forfeit?: GameScore['forfeit'] }
@@ -238,22 +308,27 @@ function breakTie(tied: string[], scored: Scored[], overall: Map<string, Tallied
  * The standings of a poule: its teams (the poule's composition, `teamIds` —
  * #422), what its scored fixtures give them under its federation's rules
  * (`standingsFederationOf`; the FFTT's by default), and how many fixtures
- * played by `today` still have no score.
+ * played by `today` still have no score. With a `firstLeg`, both phases' count.
  */
 export function poolStandings(
   groupId: string,
   data: StandingData,
   today: string,
   federationId: string = FFTT_FEDERATION_ID,
+  /** The first leg these standings go on from (`firstLegOf`). */
+  firstLeg: FirstLeg | null = null,
 ): PoolStandings {
   const rules = federationId === AGR_FEDERATION_ID ? AGR_RULES : FFTT_RULES
   const group = data.groups.find((g) => g.id === groupId)
   if (!group) return { rows: [], missing: 0 }
-  const days = new Map(data.matchDays.filter((m) => m.groupId === groupId).map((m) => [m.id, m]))
+  const days = new Map(data.matchDays
+    .filter((m) => m.groupId === groupId || (!!firstLeg && m.groupId === firstLeg.groupId)).map((m) => [m.id, m]))
+  /** A phase-1 team counts as itself in phase 2. */
+  const now = (teamId: string) => firstLeg?.teams.get(teamId) ?? teamId
   const fixtures = data.games.filter((g) => days.has(g.matchDayId))
   const scored: Scored[] = fixtures
     .filter((g) => g.homeScore != null && g.awayScore != null)
-    .map((g) => ({ home: g.homeTeamId, away: g.awayTeamId, hs: g.homeScore!, as: g.awayScore!, forfeit: g.forfeit }))
+    .map((g) => ({ home: now(g.homeTeamId), away: now(g.awayTeamId), hs: g.homeScore!, as: g.awayScore!, forfeit: g.forfeit }))
   const missing = fixtures.filter((g) => {
     if (g.homeScore != null && g.awayScore != null) return false
     const date = g.date ?? days.get(g.matchDayId)?.date

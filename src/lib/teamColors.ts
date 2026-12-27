@@ -22,17 +22,24 @@ export interface ColoredTeam {
 }
 
 /**
- * The colour of a team being created: the one the same team wears in another
- * phase, else the first the club does not use in this one. `clubTeams` is the
- * club's own teams, every phase, oldest first. Not a random draw: twelve teams
- * would collide long before the colours run out.
+ * The colour of a team being created. Teams of the same number wear the same
+ * one: what the same team wears in another phase, else what the club's other
+ * championship gave that number, else the colour that number always gets. A
+ * colour an other number of this phase already wears is passed over, so a list
+ * still tells them apart. `clubTeams` is the club's own teams, every phase,
+ * oldest first.
+ *
+ * A team without a colour counts for nothing here: it is drawn in red, but an
+ * opponent an import has just met is about to get its own, and reading it as
+ * red gave phase 2's team 1 another colour than phase 1's.
  */
 export function newTeamColor(team: Omit<ColoredTeam, 'color'>, clubTeams: readonly ColoredTeam[]): string {
-  const used = new Set(clubTeams.filter((t) => t.phaseId === team.phaseId)
-    .map((t) => (t.color || DEFAULT_TEAM_COLOR).toLowerCase()))
-  const [last] = clubTeams.filter((t) => t.phaseId !== team.phaseId && t.number === team.number && !!t.color
-    && sameCompetition(t.competitionId, team.competitionId)).slice(-1)
-  const before = last?.color
-  if (before && !used.has(before.toLowerCase())) return before
-  return TEAM_COLORS.find((c) => !used.has(c)) ?? TEAM_COLORS[Math.max(0, team.number - 1) % TEAM_COLORS.length]
+  const colored = clubTeams.filter((t) => !!t.color)
+  const used = new Set(colored.filter((t) => t.phaseId === team.phaseId && t.number !== team.number)
+    .map((t) => t.color!.toLowerCase()))
+  const alike = colored.filter((t) => t.number === team.number)
+  const own = alike.filter((t) => t.phaseId !== team.phaseId && sameCompetition(t.competitionId, team.competitionId)).slice(-1)[0]
+  const usual = TEAM_COLORS[Math.max(0, team.number - 1) % TEAM_COLORS.length]
+  const wanted = [own?.color, alike[alike.length - 1]?.color, usual]
+  return wanted.find((c): c is string => !!c && !used.has(c.toLowerCase())) ?? TEAM_COLORS.find((c) => !used.has(c)) ?? usual
 }

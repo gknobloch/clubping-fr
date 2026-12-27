@@ -20,6 +20,7 @@ import {
 } from '@shared/lib/playerSearch'
 import { colors } from '@/constants/colors'
 import { LicenceTag } from '@/components/LicenceTag'
+import { federationOfTeam } from '@shared/lib/licences'
 import { unlicensedIds } from '@shared/lib/seasonLicences'
 import { withSeasonCategory } from '@shared/lib/seasonCategories'
 import { rosterCandidates } from '@shared/lib/rosterCandidates'
@@ -99,8 +100,10 @@ export function TeamDetail({
       playerSeasonLicences,
       activeSeasonId(seasons),
       players.filter((p) => p.clubId === team?.clubId),
+      // The listing is the FFTT's: it says nothing under an AGR team.
+      federationOfTeam(team, divisions, competitions),
     ),
-    [playerSeasonLicences, seasons, players, team?.clubId],
+    [playerSeasonLicences, seasons, players, team, divisions, competitions],
   )
 
   const members = useMemo(

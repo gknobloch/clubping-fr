@@ -1,6 +1,6 @@
 import { forwardRef, useId, useImperativeHandle, useLayoutEffect, useMemo, useState } from 'react'
 import { scoreTotalFor } from '@/lib/gameScore'
-import type { Club, Competition } from '@/types'
+import type { Club, Competition, Division } from '@/types'
 import { useAppData, type FederationScheduleImportSummary } from '@/contexts/DataContext'
 import { CaptainSelect } from '@/components/CaptainSelect'
 import type { PickedCalendar } from '@/components/AgrCalendarPicker'
@@ -24,7 +24,7 @@ import { orderPhases } from '@/lib/phases'
 import { poolTitle } from '@/lib/poolLabel'
 import { calendarSides } from '@/lib/calendarPairs'
 import { teamsLeavingTheirPoule } from '@/lib/scheduleTeamMoves'
-import { pickByCompetition, teamCompetitionId } from '@/lib/teamCompetition'
+import { pickByCompetition, pickTeamOfPoule, teamCompetitionId } from '@/lib/teamCompetition'
 import { useTeamRecruits } from '@/lib/useTeamRecruits'
 
 const SELECT_CLASS =
@@ -116,6 +116,12 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
   const both = legs.length > 1
   const federation = federations.find((f) => f.id === federationId)
 
+  /** Of two divisions of one name, the one whose poule holds teams — the API's order too (#852). */
+  const playedFirst = (list: Division[], poolNumber: number) => {
+    const holds = (d: Division) => groups.some((g) => g.divisionId === d.id && g.number === poolNumber && teams.some((t) => t.groupId === g.id))
+    return [...list.filter(holds), ...list.filter((d) => !holds(d))]
+  }
+
   const fedPhases = useMemo(() => orderPhases(phasesOfFederation(phases, federationId)), [phases, federationId])
   const fedCompetitions = useMemo(
     () => competitions.filter((c) => c.federationId === federationId && !c.isArchived),
@@ -140,7 +146,7 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
   // own — it has no poule of that number, or one with clubs of the calendar.
   const matchedDivision = (
     pid: string, parsed: AgrScheduleDocument, orgId: string, compId: string, ids: Record<string, string>,
-  ) => matchAgrDivision(parsed.division, { organizationId: orgId, sector: agrSectorCode(parsed.sector) }, divisionsOf(pid, parsed, orgId, compId), (d) => {
+  ) => matchAgrDivision(parsed.division, { organizationId: orgId, sector: agrSectorCode(parsed.sector) }, playedFirst(divisionsOf(pid, parsed, orgId, compId), parsed.poolNumber), (d) => {
     const poule = groups.find((g) => g.divisionId === d.id && g.number === parsed.poolNumber)
     const named = new Set(Object.values(ids).filter(Boolean))
     return !poule || teams.some((t) => t.groupId === poule.id && named.has(t.clubId))
@@ -206,6 +212,13 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
       secondPhase: newGroupsAfter ? 'new_groups' as const : division?.secondPhase ?? (doc.notes.some((n) => /\bretour\b/i.test(n)) ? 'return_leg' as const : '' as const),
     }
   })
+  /** The API's rule: the site's own format, on a division with no score played otherwise. */
+  const correctsFormat = (division: { id: string }) => {
+    if (!agrSiteOf(organizationId) || formatKey(format) !== formatKey(formatFor(organizationId, doc))) return false
+    const pouleIds = new Set(groups.filter((g) => g.divisionId === division.id).map((g) => g.id))
+    const dayIds = new Set(matchDays.filter((m) => pouleIds.has(m.groupId)).map((m) => m.id))
+    return !games.some((g) => dayIds.has(g.matchDayId) && g.homeScore != null)
+  }
   const [phaseIds, setPhaseIds] = useState<Record<string, string>>(start.phaseIds)
   /** The division each phase's poule goes in: one of the phase's, or '' to create it under the calendar's name. */
   const [divisionIds, setDivisionIds] = useState<Record<string, string>>(start.divisionIds)
@@ -310,8 +323,8 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
     if (!phaseId) return []
     const targetDivisionId = divisionIds[l.key]
       || matchAgrDivision(l.doc.division, { organizationId, sector: agrSectorCode(l.doc.sector) },
-        divisions.filter((d) => d.phaseId === phaseId && !d.isArchived
-          && divisionAdmits(d, { competitionId, organizationId, sector: agrSectorCode(l.doc.sector) })))?.id
+        playedFirst(divisions.filter((d) => d.phaseId === phaseId && !d.isArchived
+          && divisionAdmits(d, { competitionId, organizationId, sector: agrSectorCode(l.doc.sector) })), l.doc.poolNumber))?.id
     const target = targetDivisionId
       ? groups.find((g) => g.divisionId === targetDivisionId && g.number === l.doc.poolNumber)?.id ?? null
       : null
@@ -320,8 +333,8 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
       .map((sd) => ({ clubId: clubIds[sd.club], number: sd.number }))
     // Of this championship only: the club's youth 1 is not its senior 1 (#855).
     const inPhase = teams.filter((t) => t.phaseId === phaseId).map((t) => ({ ...t, competitionId: teamCompetitionId(t, divisions) }))
-    const meant = new Set(sides.map((sd) => pickByCompetition(
-      inPhase.filter((t) => t.clubId === sd.clubId && t.number === sd.number), competitionId)?.id))
+    const meant = new Set(sides.map((sd) => pickTeamOfPoule(
+      inPhase.filter((t) => t.clubId === sd.clubId && t.number === sd.number), competitionId, target)?.id))
     const leaving = teamsLeavingTheirPoule(sides, inPhase.filter((t) => meant.has(t.id)), target)
     if (!leaving.length) return []
     const leavingIds = new Set(leaving.map((t) => t.id))
@@ -608,7 +621,9 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
             )}
             {phaseLegs.map((l) => l.division && formatText(l.division) !== formatText(format) && (
               <p key={l.key} className="mt-1 text-xs text-amber-800">
-                {ofPhase(l, `Elle est enregistrée à ${formatText(l.division)} par rencontre, et l’import ne la change pas : si c’est ${formatText(format)}, corrigez-la sur Divisions.`)}
+                {ofPhase(l, correctsFormat(l.division)
+                  ? `Elle est enregistrée à ${formatText(l.division)} par rencontre : l’import la passera à ${formatText(format)}.`
+                  : `Elle est enregistrée à ${formatText(l.division)} par rencontre, et l’import ne la change pas : si c’est ${formatText(format)}, corrigez-la sur Divisions.`)}
               </p>
             ))}
           </div>

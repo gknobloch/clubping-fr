@@ -23,7 +23,8 @@ import { MatchVenueLink } from '@/components/MatchVenueLink'
 import { sortByName } from '@/lib/sortByName'
 import { competitionGroupOf, competitionOfDivision, eligiblePlayers } from '@/lib/competitionEligibility'
 import { activeSeasonId } from '@/lib/season'
-import { clubLicences } from '@/lib/seasonLicences'
+import { federationOfTeam } from '@/lib/licences'
+import { unlicensedIds } from '@/lib/seasonLicences'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import {
   formatRoundDates, gameDate, gameTime, isProvisionalSlot, isSlotConfirmed, playersCommittedElsewhere,
@@ -49,14 +50,6 @@ export function HomePage() {
   const [matchIndex, setMatchIndex] = useState(0)
   const [composing, setComposing] = useState(false)
 
-  // Whose licence the federation has not listed this season, in my own club
-  // (#488) — the line-up sheet flags them rather than hiding them.
-  const unlicensedInMyClub = useMemo(() => {
-    const clubIds = players.filter((p) => p.clubId === user?.clubId).map((p) => p.id)
-    const { statusOf } = clubLicences(playerSeasonLicences, activeSeasonId(seasons), clubIds)
-    return new Set(clubIds.filter((id) => statusOf(id) === 'missing'))
-  }, [players, user?.clubId, playerSeasonLicences, seasons])
-
   // The local calendar's date, never UTC's (#561).
   const today = todayIso()
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups])
@@ -72,6 +65,19 @@ export function HomePage() {
     [myPlayerId, teams, phases, games, mdMap, today],
   )
   const activePhase = phases.find((p) => p.id === myActiveTeam?.phaseId)
+
+  // Whose licence the federation has not listed this season, in my own club
+  // (#488) — the line-up sheet flags them rather than hiding them, under an
+  // FFTT team only: the listing is the FFTT's.
+  const unlicensedInMyClub = useMemo(
+    () => unlicensedIds(
+      playerSeasonLicences,
+      activeSeasonId(seasons),
+      players.filter((p) => p.clubId === user?.clubId),
+      federationOfTeam(myActiveTeam, divisions, competitions),
+    ),
+    [players, user?.clubId, playerSeasonLicences, seasons, myActiveTeam, divisions, competitions],
+  )
 
   const teamGames = useMemo(
     () =>

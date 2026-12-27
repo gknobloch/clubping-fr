@@ -53,10 +53,10 @@ export function PlayersPage() {
   // Whether the federation listed a member's licence this season (#488). Judged
   // per club: one club having imported says nothing about another's.
   const licencesByClub = useMemo(() => {
-    const byClub = new Map<string, string[]>()
-    for (const p of allPlayers) byClub.set(p.clubId, [...(byClub.get(p.clubId) ?? []), p.id])
+    const byClub = new Map<string, PlayerType[]>()
+    for (const p of allPlayers) byClub.set(p.clubId, [...(byClub.get(p.clubId) ?? []), p])
     return new Map(
-      [...byClub].map(([club, ids]) => [club, clubLicences(playerSeasonLicences, seasonId, ids)]),
+      [...byClub].map(([club, members]) => [club, clubLicences(playerSeasonLicences, seasonId, members)]),
     )
   }, [allPlayers, playerSeasonLicences, seasonId])
   const unlicensed = (player: PlayerType) =>
