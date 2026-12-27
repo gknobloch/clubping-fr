@@ -262,8 +262,8 @@ describe('Cloudflare accounts — previews never share production’s (#871)', (
     const secrets = secretsOf('preview.yml')
     expect(secrets.length).toBeGreaterThan(0)
     for (const secret of secrets) expect(secret).toMatch(/^CLUBPING_FR_DEV_CLOUDFLARE_/)
-    expect(read('preview.yml')).toContain('--project-name=clubping-fr-dev ')
-    expect(read('preview.yml')).toContain('PROJECT="clubping-fr-dev"')
+    expect(read('preview.yml')).toContain('--project-name=dev-clubping-fr ')
+    expect(read('preview.yml')).toContain('PROJECT="dev-clubping-fr"')
   })
 
   it.each(['deploy.yml', 'cron-worker.yml', 'store-versions.yml'])('%s uses production’s only', (name) => {

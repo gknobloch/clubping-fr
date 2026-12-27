@@ -2,7 +2,7 @@ name: Preview Deploy
 
 # Previews live in their own Cloudflare account (#871): D1's free quota is per
 # account, and theirs used to be production's. Hence the _DEV_ secrets and the
-# clubping-fr-dev project — never the pair deploy.yml uses.
+# dev-clubping-fr project — never the pair deploy.yml uses.
 #
 # The project's production branch must be `main`, which nothing deploys there:
 # wrangler applies [env.preview] to every other branch, and the top-level
@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           BRANCH="pr-${{ github.event.pull_request.number }}"
-          PROJECT="clubping-fr-dev"
+          PROJECT="dev-clubping-fr"
           API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT/deployments"
           AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
           # What a full page looks like, and therefore how we know we are on the
@@ -175,7 +175,7 @@ jobs:
       - name: Deploy preview to Cloudflare Pages
         id: deploy
         run: |
-          DEPLOY_OUTPUT=$(npx wrangler pages deploy --project-name=clubping-fr-dev --branch="pr-${{ github.event.pull_request.number }}" 2>&1)
+          DEPLOY_OUTPUT=$(npx wrangler pages deploy --project-name=dev-clubping-fr --branch="pr-${{ github.event.pull_request.number }}" 2>&1)
           echo "$DEPLOY_OUTPUT"
           PREVIEW_URL=$(echo "$DEPLOY_OUTPUT" | grep -oE 'https://[^ ]+\.pages\.dev' | tail -1)
           echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"

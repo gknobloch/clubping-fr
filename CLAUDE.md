@@ -3474,9 +3474,9 @@ invisible dans le diff comme dans la revue.
 - **Le quota gratuit de D1 est par compte** (5 M de lignes lues par jour, remis
   à zéro à minuit UTC). Production et préversions en partageaient un : dépassé,
   la base de production cesse de répondre pour tout le monde.
-- **Les préversions ont leur compte** : projet Pages et base `clubping-fr-dev`,
-  secrets GitHub `CLUBPING_FR_DEV_CLOUDFLARE_…`, adresses
-  `pr-N.clubping-fr-dev.pages.dev`. La production garde le sien, avec son DNS
+- **Les préversions ont leur compte** : projet Pages `dev-clubping-fr`, base
+  `clubping-fr-dev`, secrets GitHub `CLUBPING_FR_DEV_CLOUDFLARE_…`, adresses
+  `pr-N.dev-clubping-fr.pages.dev`. La production garde le sien, avec son DNS
   et le Worker cron. `workflows.spec.ts` tient les deux paires séparées.
 - `db:refresh:dev` lit la production avec un compte et n'écrit qu'avec l'autre ;
   sans les variables du compte dev il s'arrête, plutôt que de retomber sur la
@@ -3484,6 +3484,11 @@ invisible dans le diff comme dans la revue.
 - **La branche de production du projet dev est `main`, où rien ne se déploie** :
   wrangler applique `[env.preview]` à toute autre branche, et la configuration
   de production à celle-là.
+- **`wrangler pages project create`, `list` et `delete` ignorent
+  `CLOUDFLARE_ACCOUNT_ID`** si `node_modules/.cache/wrangler/pages.json` a
+  retenu un compte : ils visent l'autre, et répondent « Authentication error ».
+  Passer `WRANGLER_CACHE_DIR=$(mktemp -d)`. `deploy` et `secret put` lisent
+  bien la variable.
 
 ### Demander un avis sur les stores (#781)
 - **Deux formes, et ce sont les règles des stores qui tranchent.** Sur iOS,

@@ -96,7 +96,7 @@ CLIENT_MIN_VERSION = "1.6.0"
 # Secrets are separate: RESEND_API_KEY is a Pages Secret and has to exist for
 # the preview environment too — on the dev account's project, in its dashboard
 # or with
-# `wrangler pages secret put RESEND_API_KEY --project-name clubping-fr-dev --env preview`.
+# `wrangler pages secret put RESEND_API_KEY --project-name dev-clubping-fr --env preview`.
 [env.preview.vars]
 RESEND_FROM = "Club Ping <no-reply@mail.leskno.fr>"
 # Deliberately NOT repeated here, despite the rule above: CLIENT_LATEST_VERSION
