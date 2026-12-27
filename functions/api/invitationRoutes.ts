@@ -497,7 +497,7 @@ invitationsApp.post('/accept', async (c) => {
   const invited = invitedClubOf(row)
   // One licence per federation the club is in; any other is nobody's question.
   const typed = (b.licences ?? {}) as Record<string, unknown>
-  const licences = new Map(invitedFederations(invited).map((id) => [id, text(typed[id], 20)]))
+  const licences = new Map(invitedFederations(invited).map((id) => [id, text(typed[id], 20).toUpperCase()]))
   if (!firstName || !lastName) return refuse(c, 'missing_name')
   if (![...licences.values()].every(isPlausibleLicenceNumber)) return refuse(c, 'invalid_licence')
   if (!(await codeProves(db, invitee, text(b.code, 10)))) return refuse(c, 'invalid_code')

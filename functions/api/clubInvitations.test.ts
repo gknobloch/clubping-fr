@@ -267,6 +267,14 @@ describe('accepting one (#852)', () => {
     ])
   })
 
+  it('takes a licence of long ago, four digits long, and refuses what is none', async () => {
+    const w = await world()
+    const { token } = await w.invite(FFTT)
+    expect((await w.accept(token, { ...LEA, licences: { fftt: 'Dubois' } })).body.error).toBe('invalid_licence')
+    expect((await w.accept(token, { ...LEA, licences: { fftt: '6832' } })).status).toBe(200)
+    expect(w.rows("SELECT license_number FROM users WHERE role = 'club_admin'")).toEqual([{ license_number: '6832' }])
+  })
+
   it('either licence finds an imported player, and two people’s are refused', async () => {
     const w = await world()
     w.exec("INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('club-fftt-06680901', '06680901', 'Valmont', 0)")

@@ -6794,7 +6794,7 @@ app.post('/onboarding/requests', async (c) => {
   if (!isValidAffiliationNumber(affiliationNumber)) return refuseRequest('invalid_affiliation')
   if (!firstName || !lastName) return refuseRequest('missing_name')
   if (!isPlausibleEmail(email)) return refuseRequest('invalid_email')
-  const licenseNumber = (b.licenseNumber ?? '').trim()
+  const licenseNumber = (b.licenseNumber ?? '').trim().toUpperCase()
   if (!isPlausibleLicenceNumber(licenseNumber)) return refuseRequest('invalid_licence')
 
   const clubId = clubIdFromAffiliation(affiliationNumber)

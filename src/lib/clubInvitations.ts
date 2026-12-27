@@ -129,7 +129,7 @@ export const INVITATION_REFUSAL_MESSAGES: Record<InvitationRefusal, string> = {
   invalid_code: 'Ce code n’est pas valable. Vérifiez-le, ou demandez-en un nouveau.',
   email_failed: 'Le code n’a pas pu être envoyé. Réessayez dans un instant.',
   send_failed: 'L’invitation n’a pas pu être envoyée. Réessayez dans un instant.',
-  invalid_licence: 'Le numéro de licence ne semble pas valide (5 à 8 chiffres).',
+  invalid_licence: 'Le numéro de licence ne semble pas valide. Vérifiez-le, ou laissez-le vide.',
   address_taken: 'Cette adresse est déjà celle d’une autre personne sur Club Ping. Confirmez sous le nom de cette personne, ou contactez-nous.',
   licence_taken: 'Cette licence est déjà enregistrée dans ce club, sous un autre nom ou une autre adresse. Laissez-la vide, ou contactez-nous.',
   archived: 'Votre fiche dans ce club est archivée. Contactez-nous pour la réactiver.',
