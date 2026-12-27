@@ -118,6 +118,9 @@ export const agrSheetFormBody = (html: string): string | null =>
 const ABSENT = /^joueur\s+absent$/i
 const HOME_LETTER = /^[A-F]$/
 const AWAY_LETTER = /^[U-Z]$/
+/** A double's code: « D1 », « D2 » where there are two, « DD » where there is one — three a side. */
+const DOUBLE = /^D[D\d]$/
+const ABSENT_PARTNER = 'Joueur absent'
 
 /**
  * Read the sheet (step 3): its two teams, left then right (A–F, U–Z), each
@@ -163,12 +166,17 @@ export function parseAgrGameSheet(html: string): FfttGameSheet | null {
     } else if (c.length === 6) {
       const winner = c[4] === '1' ? 'a' : c[5] === '1' ? 'b' : null
       if (!winner) continue
-      const side = (raw: string, letters: Map<string, string>) =>
-        raw.split(/\s*-\s*/).map((l) => letters.get(l.trim()) ?? '').filter(Boolean)
+      const side = (letter: string, letters: Map<string, string>) => [letters.get(letter)].filter((n): n is string => !!n)
       if (HOME_LETTER.test(c[0]) && AWAY_LETTER.test(c[2])) {
         games.push({ a: side(c[0], lettersA), b: side(c[2], lettersB), winner })
-      } else if (/^D\d$/.test(c[0])) {
-        games.push({ a: side(c[1], lettersA), b: side(c[3], lettersB), winner })
+      } else if (DOUBLE.test(c[0])) {
+        // Both places are kept, an absent partner's too: one name alone would
+        // read as a single, and count as one of that player's.
+        const pair = (raw: string, letters: Map<string, string>) => {
+          const names = raw.split(/\s*-\s*/).map((l) => letters.get(l.trim()))
+          return names.some(Boolean) ? names.map((n) => n ?? ABSENT_PARTNER) : []
+        }
+        games.push({ a: pair(c[1], lettersA), b: pair(c[3], lettersB), winner })
       }
     }
   }

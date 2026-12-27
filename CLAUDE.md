@@ -751,6 +751,10 @@ invisible dans le diff comme dans la revue.
   tour d'un import, à part parce que le code FFTT qu'il partage tire du DOM
   et que l'API importe l'autre. `fetchPoolSheetLineups` (`poolResults.ts`)
   lit les deux sources.
+- **Un double de l'AGR est codé « D1 » / « D2 », ou « DD » quand il n'y en a
+  qu'un** (trois joueurs) : lu sur les seuls « D1 », il manquait une partie sur
+  dix. Un partenaire absent garde sa place (« Joueur absent »), sinon le double
+  compterait comme un simple de l'autre.
 - **La feuille AGR imprime la licence AGR** : un joueur se rapproche d'abord
   par elle (`matchSheetPlayers`, `licenceOf(membre, 'agr')`), puis par son
   nom — l'AGR écrit « Rambeaux » où la FFTT écrit « Rambeau » (#733). « Joueur

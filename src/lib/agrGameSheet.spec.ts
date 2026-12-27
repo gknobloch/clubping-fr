@@ -86,6 +86,32 @@ describe('parseAgrGameSheet', () => {
     expect([ph.a.score, ph.b.score]).toEqual([7, 7])
   })
 
+  // Three a side: one double, « DD » and not « D1 ». The markup is the AGR's, the people invented.
+  const row = (...c: string[]) => `<tr id="lettres_joueurs">${c.map((x) => `<td style="width: 5%;">${x}</td>`).join('')}</tr>`
+  const threeASide = (z: string) => parseAgrGameSheet([
+    '<td id="titre_equipes">EQUIPE : VALMONT TT 3</td><td id="titre_equipes">EQUIPE : BEAUVAL TT 2</td>',
+    row('A', 'ROLLAND PAUL', 'NC', '900101', '', 'U', 'FAURE ANTOINE', '90', '900104'),
+    row('B', 'GARNIER LUCAS', '85', '900103', '', 'V', 'GIRARD JULIEN', 'NC', '900106'),
+    row('C', 'MOREL HéLèNE', '85-D', '900105', '', 'W', z, '---', '---'),
+    row('A', 'ROLLAND PAUL', 'U', 'FAURE ANTOINE', '0', '1'),
+    row('DD', 'B - C', 'DD', 'V - W', '1', '0'),
+  ].join(''))!
+
+  it('reads the one double of a three-a-side rencontre', () => {
+    const three = threeASide('LEROY MARC')
+    expect(three.games).toEqual([
+      { a: ['ROLLAND PAUL'], b: ['FAURE ANTOINE'], winner: 'b' },
+      { a: ['GARNIER LUCAS', 'MOREL HéLèNE'], b: ['GIRARD JULIEN', 'LEROY MARC'], winner: 'a' },
+    ])
+  })
+
+  it('keeps a double a double when a partner is absent', () => {
+    const three = threeASide('Joueur absent')
+    expect(three.games[1].b).toEqual(['GIRARD JULIEN', 'Joueur absent'])
+    const played = orientGameSheet(three, { home: { teamName: 'Valmont TT 3' }, away: { teamName: 'Beauval TT 2' } }, false)!
+    expect(played.away.players.find((p) => p.name === 'GIRARD JULIEN')).toMatchObject({ singles: 0, wins: 0 })
+  })
+
   it('is null for a sheet without a player — one not entered yet', () => {
     const empty = AGR_SHEET_EXCELLENCE_A_J1.replace(/<tr id="lettres_joueurs"[\s\S]*?<\/tr>/g, '')
     expect(parseAgrGameSheet(empty)).toBeNull()
