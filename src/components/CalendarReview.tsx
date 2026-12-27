@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useState } from 'react'
+import { forwardRef, useId, useImperativeHandle, useLayoutEffect, useMemo, useState } from 'react'
 import { scoreTotalFor } from '@/lib/gameScore'
 import type { Club, Competition } from '@/types'
 import { useAppData, type FederationScheduleImportSummary } from '@/contexts/DataContext'
@@ -452,7 +452,9 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
   const captainIds = Object.values(captainOf).filter(Boolean)
   const chosenIds = ownTeams.flatMap((t) => captains[t.id] || [])
   const stateKey = JSON.stringify([readyKeys, captainIds, chosenIds])
-  useEffect(() => {
+  // Before the review is painted: told after, « Importer » shows disabled for an
+  // instant beside a calendar that is ready, and a click then is lost.
+  useLayoutEffect(() => {
     onState({ readyKeys, captainIds, chosenIds })
     // Told when it changes, not each time the dialog renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
