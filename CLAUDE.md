@@ -3068,9 +3068,11 @@ invisible dans le diff comme dans la revue.
   c'est le cas de tous les autres clubs. **Les licenciés sont faits quand le club
   en a un qui n'est pas de ses administrateurs** : ceux-là sont venus par
   l'invitation, pas par un import. **Les équipes sont faites quand chacune
-  a son capitaine, le calendrier quand chacune a plus d'un match** : une équipe
-  sans capitaine et un seul match sont ce que le calendrier d'un autre club
-  laisse d'un adversaire. Tant qu'il en reste, une ligne en tête de « À faire »
+  a sa salle, son capitaine ou un joueur, le calendrier quand chacune a plus d'un
+  match** : une équipe sans rien de cela est ce que le calendrier d'un autre club
+  laisse d'un adversaire. Le capitaine est facultatif dans chaque import, donc
+  son absence est un rappel et ne retient pas l'étape ; ce qui la retient est
+  **nommé** (« Reste à importer : équipe 3 FFTT »). Tant qu'il en reste, une ligne en tête de « À faire »
   (#817) et un bandeau sur `/club` ; dans l'app, la ligne ouvre le site, où sont
   les imports.
 - **Pour un club de deux fédérations, une étape est faite quand elle l'est pour

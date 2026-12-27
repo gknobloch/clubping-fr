@@ -96,6 +96,12 @@ export function FirstStepsPage() {
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">{step.detail}</p>
                 {step.half && <p className="mt-1 text-sm font-medium text-amber-700">{step.half}</p>}
+                {step.missing?.map((line) => (
+                  <p key={line} className="mt-1 text-sm font-medium text-amber-700">{line}</p>
+                ))}
+                {step.reminder && (
+                  <p className="mt-1 text-sm text-slate-600">{step.reminder} Vous pouvez le faire plus tard, sur Équipes.</p>
+                )}
 
                 {step.path && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-4">

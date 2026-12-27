@@ -3,7 +3,7 @@ import type { Club, Game, Phase, Player, Team } from '../types'
 import { firstSteps, firstStepsLeft, firstStepTitles, type FirstStepsInput } from './firstSteps'
 
 const club = { id: 'c', displayName: 'Valmont TT', affiliationNumber: '06680901', affiliations: [], addresses: [], channels: [], isArchived: false } as Club
-const team = (o: Partial<Team> = {}) => ({ id: 't1', clubId: 'c', phaseId: 'p', number: 1, captainId: '', isArchived: false, ...o }) as Team
+const team = (o: Partial<Team> = {}) => ({ id: 't1', clubId: 'c', phaseId: 'p', number: 1, captainId: '', gameLocationId: '', playerIds: [], isArchived: false, ...o }) as Team
 const input = (o: Partial<FirstStepsInput> = {}): FirstStepsInput => ({
   state: { clubId: 'c', checked: false, shared: false, done: false },
   club, adminIds: ['me'], players: [], teams: [], phases: [{ id: 'p', status: 'active' } as Phase], games: [], ...o,
@@ -21,7 +21,7 @@ describe('the first steps of an invited club (#852)', () => {
     expect(done(input({ players: [me, { ...me, id: 'x' }] }))).toEqual(['members'])
     // Invited together, two administrators are not an imported list (#852).
     expect(done(input({ adminIds: ['me', 'x'], players: [me, { ...me, id: 'x' }] }))).toEqual([])
-    // A team is imported once it has its captain, and its matches are another import.
+    // A team is imported once it is set up, and its matches are another import.
     const captained = team({ captainId: 'x' })
     expect(done(input({ teams: [captained] }))).toEqual(['teams'])
     expect(done(input({ teams: [captained, team({ id: 't2' })] }))).toEqual([])
@@ -29,9 +29,34 @@ describe('the first steps of an invited club (#852)', () => {
     const away = { homeTeamId: 'y', awayTeamId: 't1' } as Game
     expect(done(input({ teams: [captained], games: [home, away] }))).toEqual(['teams', 'calendar'])
   })
+  it('does not wait for a captain, which every import leaves optional', () => {
+    const teams = [team({ gameLocationId: 'hall', captainId: 'x' }), team({ id: 't2', number: 2, gameLocationId: 'hall' })]
+    const step = firstSteps(input({ teams })).find((s) => s.id === 'teams')
+    expect(step).toMatchObject({ done: true, reminder: 'Capitaine à désigner : équipe 2.' })
+    expect(step?.missing).toBeUndefined()
+  })
+  it('names the teams that hold a step open', () => {
+    const teams = [
+      team({ gameLocationId: 'hall', divisionId: 'men' }),
+      team({ id: 't3', number: 3, divisionId: 'men' }),
+      team({ id: 'y1', gameLocationId: 'hall', divisionId: 'youth' }),
+    ]
+    const games = [{ homeTeamId: 't1', awayTeamId: 'z' }, { homeTeamId: 'y', awayTeamId: 't1' }] as Game[]
+    const steps = firstSteps(input({
+      teams, games,
+      divisions: [{ id: 'men', competitionId: 'm' }, { id: 'youth', competitionId: 'j' }],
+      competitions: [{ id: 'm', displayName: 'Masculin' }, { id: 'j', displayName: 'Jeunes' }],
+    }))
+    expect(steps.find((s) => s.id === 'teams')).toMatchObject({ done: false, missing: ['Reste à importer : équipe 3 (Masculin).'] })
+    expect(steps.find((s) => s.id === 'calendar')).toMatchObject({
+      done: false, missing: ['Pas encore de calendrier : équipe 1 (Jeunes), équipe 3 (Masculin).'],
+    })
+  })
   it('is not fooled by a team another club’s calendar brought in', () => {
     // One match, against that club, and no captain: this club has done nothing yet.
-    expect(done(input({ teams: [team()], games: [{ homeTeamId: 'z', awayTeamId: 't1' } as Game] }))).toEqual([])
+    const known = input({ teams: [team()], games: [{ homeTeamId: 'z', awayTeamId: 't1' } as Game] })
+    expect(done(known)).toEqual([])
+    expect(firstSteps(known).some((s) => s.missing || s.reminder)).toBe(false)
   })
   it('has one step for the teams and the calendar where one file brings both', () => {
     const agr = { ...club, affiliationNumber: '', affiliations: [{ federationId: 'agr', affiliationNumber: '680901' }] }
@@ -58,6 +83,16 @@ describe('the first steps of an invited club (#852)', () => {
       const whole = input({ club: both, phases, games, teams: [fftt, agr], players })
       expect(done(whole)).toEqual(['members', 'teams', 'calendar'])
       expect(step(whole, 'teams')?.half).toBeUndefined()
+    })
+    it('say which team of which federation is left', () => {
+      const teams = [{ ...fftt, captainId: '', gameLocationId: 'hall' }, agr, team({ id: 't3', number: 2, phaseId: 'a' })]
+      const g3 = [{ homeTeamId: 't3', awayTeamId: 'z' }, { homeTeamId: 'y', awayTeamId: 't3' }] as Game[]
+      expect(step(input({ club: both, phases, games, teams }), 'teams')).toMatchObject({
+        done: false, half: 'Fait pour la FFTT, reste l’AGR.',
+        missing: ['Reste à importer : équipe 2 AGR.'], reminder: 'Capitaine à désigner : équipe 1 FFTT.',
+      })
+      expect(step(input({ club: both, phases, games: [...games, ...g3], teams }), 'teams'))
+        .toMatchObject({ done: false, missing: ['Ni capitaine ni joueurs : équipe 2 AGR.'] })
     })
     it('wait for no teams where the federation has no active phase', () => {
       expect(done(input({ club: both, phases: [phases[0]], games, teams: [fftt] }))).toEqual(['teams', 'calendar'])

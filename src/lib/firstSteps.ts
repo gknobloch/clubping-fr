@@ -4,12 +4,13 @@
 // welcome e-mail lists the same steps the page does.
 //
 // An invitation has only succeeded once the club can play: its members, its
-// teams — captains named as they are imported — and its calendar are in. What
+// teams and its calendar are in. What
 // the data says is read off the data; the two steps only a person can vouch for — the club's
 // details are right, the app has been shared — are marked by hand.
-import type { Club, ClubFirstSteps, Game, Phase, Player, Team, User } from '../types'
+import type { Club, ClubFirstSteps, Competition, Division, Game, Phase, Player, Team, User } from '../types'
 import { AGR_FEDERATION_ID, clubFederationIds, federationOfPhase, FFTT_FEDERATION_ID } from './federations'
 import { licenceOf } from './licences'
+import { teamCompetitionTag } from './teamCompetition'
 
 export type FirstStepId = 'club' | 'members' | 'teams' | 'calendar' | 'share'
 /** What a person marks by hand; `done` closes the list. */
@@ -25,6 +26,10 @@ export interface FirstStep {
   done: boolean
   /** « Fait pour la FFTT, reste l’AGR » : a club of two federations, half way. */
   half?: string
+  /** Which teams keep the step open, by name: an unticked step has to say why. */
+  missing?: string[]
+  /** What can wait: it does not hold the step. */
+  reminder?: string
 }
 
 /**
@@ -74,7 +79,18 @@ export interface FirstStepsInput {
   teams: readonly Team[]
   phases: ReadonlyArray<Pick<Phase, 'id' | 'status' | 'federationId'>>
   games: ReadonlyArray<Pick<Game, 'homeTeamId' | 'awayTeamId'>>
+  /** For naming a team whose number two championships share (#855). */
+  divisions?: ReadonlyArray<Pick<Division, 'id' | 'competitionId'>>
+  competitions?: ReadonlyArray<Pick<Competition, 'id' | 'displayName'>>
 }
+
+/**
+ * Whether a club's own import has been over a team. One known only from another
+ * club's calendar has no hall, no captain and no player; its colour proves
+ * nothing, an AGR calendar gives one to both sides. The captain alone is not
+ * asked for: naming them is optional in every import.
+ */
+const isSetUp = (t: Team) => !!t.captainId || !!t.gameLocationId || (t.playerIds ?? []).length > 0
 
 const THE_FEDERATION: Readonly<Record<string, string>> = { [FFTT_FEDERATION_ID]: 'la FFTT', [AGR_FEDERATION_ID]: 'l’AGR' }
 
@@ -93,19 +109,19 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
   const matches = new Map<string, number>()
   for (const g of input.games) for (const id of [g.homeTeamId, g.awayTeamId]) matches.set(id, (matches.get(id) ?? 0) + 1)
 
+  const isDated = (t: Team) => (matches.get(t.id) ?? 0) > 1
+
   const teamsIn = (f: string) => {
     const phases = new Set(active.filter((p) => !several || federationOfPhase(p) === f).map((p) => p.id))
     return input.teams.filter((t) => t.clubId === club.id && !t.isArchived && phases.has(t.phaseId))
   }
   const hasCalendar = (f: string) => {
     const teams = teamsIn(f)
-    return teams.length > 0 && teams.every((t) => (matches.get(t.id) ?? 0) > 1)
+    return teams.length > 0 && teams.every(isDated)
   }
-  // Captains included: a team another club's calendar created is there before
-  // this club has done anything, and has none.
   const hasTeams = (f: string) => {
     const teams = teamsIn(f)
-    return teams.length > 0 && teams.every((t) => !!t.captainId) && (f === FFTT_FEDERATION_ID || hasCalendar(f))
+    return teams.length > 0 && teams.every(isSetUp) && (f === FFTT_FEDERATION_ID || hasCalendar(f))
   }
   const members = input.players.filter((p) => p.clubId === club.id && p.status === 'active' && !input.adminIds.includes(p.id))
   const hasMembers = (f: string) =>
@@ -117,6 +133,31 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
     teams: [playing.length > 0 ? playing : federationIds, hasTeams],
     calendar: [[FFTT_FEDERATION_ID], hasCalendar],
   }
+
+  const nameOf = (t: Team, f: string) => {
+    const tag = teamCompetitionTag(t, teamsIn(f), input.divisions ?? [], input.competitions ?? [])
+    return `équipe ${t.number}${several ? ` ${f.toUpperCase()}` : ''}${tag ? ` (${tag})` : ''}`
+  }
+  /** « Label : équipe 2 FFTT, équipe 1 AGR. », or nothing when no team is concerned. */
+  const listed = (label: string, ids: readonly string[], among: (teams: Team[], f: string) => Team[]) => {
+    const names = ids.flatMap((f) =>
+      among(teamsIn(f), f).sort((a, b) => a.number - b.number).map((t) => nameOf(t, f)))
+    return names.length > 0 ? [`${label} : ${names.join(', ')}.`] : []
+  }
+  // Nothing is named while none of a federation's teams is in: the step has
+  // simply not been started, and its opponents' calendars name only a few.
+  const others = (teams: Team[], isIn: (t: Team) => boolean) => teams.some(isIn) ? teams.filter((t) => !isIn(t)) : []
+  const teamFederations = asked.teams?.[0] ?? []
+  const missing: Partial<Record<FirstStepId, string[]>> = {
+    teams: [
+      ...listed('Reste à importer', teamFederations, (teams, f) => others(teams, f === FFTT_FEDERATION_ID ? isSetUp : isDated)),
+      // One file brings every team of a poule, so its matches do not say whose import it was.
+      ...listed('Ni capitaine ni joueurs', teamFederations.filter((f) => f !== FFTT_FEDERATION_ID),
+        (teams) => teams.filter((t) => isDated(t) && !isSetUp(t))),
+    ],
+    calendar: listed('Pas encore de calendrier', [FFTT_FEDERATION_ID], (teams) => others(teams, isDated)),
+  }
+  const [reminder] = listed('Capitaine à désigner', teamFederations, (teams) => teams.filter((t) => isSetUp(t) && !t.captainId))
   const paths: Partial<Record<FirstStepId, string>> = {
     club: '/club', members: '/joueurs', teams: '/equipes', calendar: '/journees',
   }
@@ -130,6 +171,8 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
       id, ...titles[id], ...(paths[id] ? { path: paths[id] } : {}), done,
       ...(left.length > 0 && left.length < ids.length
         ? { half: `Fait pour ${the(ids.filter((f) => !left.includes(f)))}, reste ${the(left)}.` } : {}),
+      ...(missing[id]?.length ? { missing: missing[id] } : {}),
+      ...(id === 'teams' && reminder ? { reminder } : {}),
     }
   })
 }
@@ -168,6 +211,8 @@ export function viewerFirstSteps(
     teams: readonly Team[]
     phases: FirstStepsInput['phases']
     games: FirstStepsInput['games']
+    divisions?: FirstStepsInput['divisions']
+    competitions?: FirstStepsInput['competitions']
   },
 ): FirstStepsInput | null {
   if (viewer?.role !== 'club_admin' || !viewer.clubId) return null
@@ -175,5 +220,8 @@ export function viewerFirstSteps(
   const state = data.clubFirstSteps?.find((s) => s.clubId === viewer.clubId)
   if (!club || !state) return null
   const adminIds = [viewer.id, ...data.users.filter((u) => u.clubId === club.id && u.role !== 'player').map((u) => u.id)]
-  return { state, club, adminIds, players: data.players, teams: data.teams, phases: data.phases, games: data.games }
+  return {
+    state, club, adminIds, players: data.players, teams: data.teams, phases: data.phases, games: data.games,
+    divisions: data.divisions, competitions: data.competitions,
+  }
 }
