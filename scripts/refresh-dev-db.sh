@@ -98,15 +98,18 @@ echo "→ this REPLACES everything currently in ${DEV_DB}"
 read -r -p "  type 'refresh' to continue: " reply
 [ "$reply" = "refresh" ] || { echo "aborted"; exit 1; }
 
-# The export recreates every table, so drop what is there first — otherwise
-# CREATE TABLE fails and the load stops half-applied.
+# The export recreates every table and view, so drop what is there first —
+# otherwise CREATE fails and the load stops half-applied. drop-order.py puts
+# the drops in the only order D1's foreign keys allow.
 echo "→ dropping existing tables in ${DEV_DB}"
-TABLES=$(dev_wrangler d1 execute "$DEV_DB" --remote --json \
-  --command "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'" \
-  | python3 -c 'import sys,json; print(" ".join(r["name"] for r in json.load(sys.stdin)[0]["results"]))')
-for t in $TABLES; do
-  dev_wrangler d1 execute "$DEV_DB" --remote --command "DROP TABLE IF EXISTS \"$t\"" >/dev/null
-done
+DROPS="${DEST}/drops-${STAMP}.sql"
+dev_wrangler d1 execute "$DEV_DB" --remote --json \
+  --command "SELECT type, name, sql FROM sqlite_master" \
+  | python3 "$(dirname "$0")/drop-order.py" > "$DROPS"
+# An empty file is a database with nothing in it, which wrangler refuses to run.
+if [ -s "$DROPS" ]; then
+  dev_wrangler d1 execute "$DEV_DB" --remote --file="$DROPS"
+fi
 
 echo "→ loading into ${DEV_DB}"
 dev_wrangler d1 execute "$DEV_DB" --remote --file="$NORM"
