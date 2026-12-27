@@ -190,9 +190,9 @@ describe('AuthProvider — devLoginAs', () => {
 // logout handler, took the offline cache down with it: the one thing that boot
 // existed to read.
 //
-// The discriminator is the shape of the failure, so each case below fails the
-// way the real thing does: a bare TypeError for no network, an ApiError with a
-// status for a refusal.
+// Each case below fails the way the real thing does: a bare TypeError for no
+// network, an ApiError with a status for an answer — of which only a 401 is a
+// refusal of the session (#872, src/lib/sessionRefusal.ts).
 // ---------------------------------------------------------------------------
 const NETWORK_DOWN = new TypeError('Network request failed')
 
@@ -254,9 +254,9 @@ describe('cold start with no network (#513)', () => {
 describe('cold start against a refusal (#513)', () => {
   // The other half: a session the server has actually rejected still goes.
   // Keeping it would leave a member staring at stale data with no way back.
-  it.each([401, 403])('drops a session the server refuses with %i', async (status) => {
+  it('drops a session the server refuses with 401', async () => {
     await signedInPreviously()
-    mockFetch.mockResolvedValue(errorResponse(status, 'unauthorized'))
+    mockFetch.mockResolvedValue(errorResponse(401, 'unauthorized'))
 
     const { result } = render()
     await waitFor(() => expect(result.current.loading).toBe(false))
@@ -266,6 +266,37 @@ describe('cold start against a refusal (#513)', () => {
     expect(await AsyncStorage.getItem('pp-club-user')).toBeNull()
     // And this is a real logout, so DataContext is told to empty the cache.
     expect(getSessionToken()).toBeNull()
+  })
+})
+
+describe('cold start against a server in trouble (#872)', () => {
+  // A database past its quota answers 500 to everybody: it refuses nobody.
+  // Neither does a 403 — /auth/me has no such answer, so it comes from in front
+  // of the API.
+  it.each([500, 503, 429, 403])('keeps the session and the member on %i', async (status) => {
+    await signedInPreviously()
+    mockFetch.mockResolvedValue(errorResponse(status, 'nope'))
+
+    const { result } = render()
+    await waitFor(() => expect(result.current.loading).toBe(false))
+
+    expect(result.current.user).toEqual(captain)
+    expect(await SecureStore.getItemAsync('pp-club-session')).toBe('stored-token')
+    expect(await AsyncStorage.getItem('pp-club-user')).not.toBeNull()
+    // Never null, which DataContext would read as a sign-out.
+    expect(getSessionToken()).toBe('stored-token')
+  })
+
+  it('leaves the session alone with no stored member to fall back on', async () => {
+    await SecureStore.setItemAsync('pp-club-session', 'stored-token')
+    mockFetch.mockResolvedValue(errorResponse(500, 'nope'))
+
+    const { result } = render()
+    await waitFor(() => expect(result.current.loading).toBe(false))
+
+    expect(result.current.isAuthenticated).toBe(false)
+    expect(await SecureStore.getItemAsync('pp-club-session')).toBe('stored-token')
+    expect(getSessionToken()).toBe('stored-token')
   })
 })
 

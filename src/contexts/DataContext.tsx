@@ -68,6 +68,7 @@ import {
   mockTrainingAvailabilities,
 } from '@/mock/data'
 import { clearCache, readCache, writeCache } from '@/lib/offlineCache'
+import { isSessionRefused } from '@/lib/sessionRefusal'
 import { fillVenuesFromFftt, type ClubVenue, type VenueFillResult } from '@/lib/clubVenues'
 import { fetchClubDetailXmlFromBrowser } from '@/lib/ffttClub'
 import { withoutDivision } from '@/lib/ffttDivisions'
@@ -906,11 +907,15 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   // A cache belongs to one member. Dropping it as soon as nobody is signed in
   // keeps the next person on a shared phone from meeting the previous one's
   // club, and costs only a refetch (#387).
+  //
+  // Only once auth has settled (#872): while a session is being restored there
+  // is no member yet either, and clearing then emptied the cache on every
+  // start, just before the start that needed it could read it.
   const userId = user?.id ?? null
   useEffect(() => {
-    if (initialData) return
+    if (initialData || authLoading) return
     if (!userId) clearCache()
-  }, [initialData, userId])
+  }, [initialData, authLoading, userId])
 
   useEffect(() => {
     if (initialData) return
@@ -989,7 +994,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
     fetch('/api/data', { headers: authHeaders() })
       .then((r) => {
-        if (r.status === 401) {
+        if (isSessionRefused(r)) {
           // Session expired/invalid — force a re-login rather than showing
           // stale or fake data.
           logout()
