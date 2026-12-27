@@ -3044,6 +3044,13 @@ invisible dans le diff comme dans la revue.
   laisse d'un adversaire. Tant qu'il en reste, une ligne en tête de « À faire »
   (#817) et un bandeau sur `/club` ; dans l'app, la ligne ouvre le site, où sont
   les imports.
+- **« Importer les résultats » y est facultatif** (`firstStepResults`, à part de
+  `firstSteps`) : sans numéro, jamais compté dans ce qui reste, et **absent tant
+  qu'aucun match n'a été joué** — une étape que personne ne peut faire ne doit pas
+  se lire comme une étape à faire. Il ouvre sur place la revue des résultats
+  (#804, #831, compositions comprises) pour toutes les équipes du club, toutes les
+  phases de la saison, une source à la fois. Fait quand chaque match joué a son
+  score et sa composition.
 - **Importer une équipe la règle** (`ImportTeamsModal`, et la revue d'un
   calendrier AGR pour les équipes de son propre club) : le capitaine s'y choisit
   (`CaptainSelect`, premier de l'effectif, facultatif ; l'API n'admet qu'un

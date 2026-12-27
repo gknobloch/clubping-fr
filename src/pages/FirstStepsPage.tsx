@@ -2,10 +2,14 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 import { CheckIcon } from '@/components/icons'
+import { ImportPoolResultsModal } from '@/components/ImportPoolResultsModal'
 import { PageHeader } from '@/components/PageHeader'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { firstSteps, shareAppText, viewerFirstSteps } from '@/lib/firstSteps'
+import { firstStepResults, type FirstStepResults } from '@/lib/firstStepResults'
+import { RESULTS_SOURCE_NAME } from '@/lib/poolResults'
+import { todayIso } from '@/lib/weeks'
 import { APP_STORE_BADGE_URL, APP_STORE_URL, PLAY_STORE_BADGE_URL, PLAY_STORE_URL } from '@/lib/storeLinks'
 
 /**
@@ -19,6 +23,7 @@ export function FirstStepsPage() {
   const { fillMissingClubVenues, markFirstStep } = data
   const navigate = useNavigate()
   const [copied, setCopied] = useState(false)
+  const [importing, setImporting] = useState<FirstStepResults['sources'][number] | null>(null)
   const input = viewerFirstSteps(user, data)
   const club = input?.club
 
@@ -45,6 +50,7 @@ export function FirstStepsPage() {
   }
 
   const steps = firstSteps(input)
+  const results = user && firstStepResults(user, todayIso(), data)
   const left = steps.filter((s) => !s.done).length
   const text = shareAppText(club.displayName, {
     web: window.location.origin, appStore: APP_STORE_URL, playStore: PLAY_STORE_URL,
@@ -72,7 +78,8 @@ export function FirstStepsPage() {
       </p>
 
       <ol className="space-y-3">
-        {steps.map((step, i) => (
+        {steps.flatMap((step, i) => [
+          step.id === 'share' && results && <ResultsStep key="results" results={results} onImport={setImporting} />,
           <li key={step.id} data-testid={`first-step-${step.id}`} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex gap-3">
               <span
@@ -138,14 +145,69 @@ export function FirstStepsPage() {
                 )}
               </div>
             </div>
-          </li>
-        ))}
+          </li>,
+        ])}
       </ol>
+      {importing && (
+        <ImportPoolResultsModal
+          source={importing.source} groupIds={importing.groupIds}
+          context={`${club.displayName} — toutes les équipes`} onClose={() => setImporting(null)}
+        />
+      )}
 
       <button type="button" onClick={finish} className={left === 0 ? PRIMARY_BUTTON_CLASS : NEUTRAL_BUTTON_CLASS}>
         {left === 0 ? 'Terminer' : 'Ne plus afficher ces étapes'}
       </button>
     </div>
+  )
+}
+
+/**
+ * The results already there, once a match has been played: optional, so it has
+ * no number and is not counted in what is left — a club can play without them.
+ */
+function ResultsStep({ results, onImport }: {
+  results: FirstStepResults
+  onImport: (source: FirstStepResults['sources'][number]) => void
+}) {
+  const done = results.missing === 0
+  return (
+    <li data-testid="first-step-results" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex gap-3">
+        <span
+          aria-hidden="true"
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
+            done ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-600'
+          }`}
+        >
+          {done ? <CheckIcon /> : '+'}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display font-semibold text-slate-800">
+            Importer les résultats
+            {done ? <span className="sr-only"> — fait</span> : <span className="font-sans text-sm font-normal text-slate-500"> · facultatif</span>}
+          </h2>
+          <p className="mt-1 text-sm text-slate-600">
+            {done
+              ? 'Les matchs déjà joués ont leur score et leur composition.'
+              : `Les scores et les compositions des matchs déjà joués, pour toutes vos équipes. ${
+                results.missing === 1 ? 'Un match n’a' : `${results.missing} matchs n’ont`} pas encore les deux. Vous pourrez aussi le faire plus tard, sur Journées.`}
+          </p>
+          {!done && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-4">
+              {results.sources.map((s) => (
+                <button
+                  key={s.source} type="button" onClick={() => onImport(s)}
+                  className={`text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}
+                >
+                  Importer les résultats {RESULTS_SOURCE_NAME[s.source]}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </li>
   )
 }
 

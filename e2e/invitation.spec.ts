@@ -14,7 +14,7 @@ const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
 /** The API as one invitation meets it; `sent` collects what the page posts. */
-async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAdmin = false, licences: unknown[] = []) {
+async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAdmin = false, licences: unknown[] = [], played: { clubs?: unknown[] } & Record<string, unknown[]> = {}) {
   const sent: Record<string, Record<string, string>> = {}
   let signedIn = false
   const clubId = federations[0].id === 'fftt' ? 'club-fftt-06680901' : 'club-agr-680901'
@@ -32,7 +32,7 @@ async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAd
   await page.route('**/api/auth/me', (r) => json(r, signedIn ? { user, profiles: [] } : {}, signedIn ? 200 : 401))
   await page.route('**/api/data', (r) => (signedIn
     ? json(r, {
-      ...empty, clubs: [club], users: [user],
+      ...empty, ...played, clubs: [club, ...played.clubs ?? []], users: [user],
       federations: [{ id: 'fftt', shortName: 'FFTT', name: 'FFTT' }, { id: 'agr', shortName: 'AGR', name: 'AGR' }],
       seasons: [{ id: '27', displayName: '2026/2027', status: 'active' }],
       phases: [{ id: 'phase-27-1', seasonId: '27', name: 'phase1', displayName: 'Phase 1', status: 'active' }],
@@ -105,6 +105,8 @@ test.describe('Invitation d’un club (#852)', () => {
     await mockInvitation(page, [FFTT])
     await acceptInvitation(page)
     await expect(page).toHaveURL('/premiers-pas')
+    // Nothing played yet: the results are not even mentioned.
+    await expect(page.getByTestId('first-step-results')).toHaveCount(0)
     await page.goto('/club')
     await expect(page.getByRole('link', { name: /Premiers pas.*Il reste 5 étapes/ })).toBeVisible()
     await page.goto('/')
@@ -113,6 +115,51 @@ test.describe('Invitation d’un club (#852)', () => {
     await page.getByRole('button', { name: 'Ne plus afficher ces étapes' }).click()
     await expect(page).toHaveURL('/club')
     await expect(page.getByRole('link', { name: /Premiers pas/ })).toHaveCount(0)
+  })
+
+  test('les résultats déjà là s’importent des premiers pas, sans compter dans ce qui reste', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 700 })
+    const team = (id: string, clubId: string) => ({
+      id, clubId, phaseId: 'phase-27-1', number: 1, divisionId: '198609', groupId: 'g', gameLocationId: '', defaultDay: '', defaultTime: '',
+      captainId: '', playerIds: [], isArchived: false,
+    })
+    await mockInvitation(page, [FFTT], false, [], {
+      clubs: [{ id: 'club-fftt-06680902', displayName: 'Beauval TT', isArchived: false, addresses: [], channels: [], affiliationNumber: '06680902', affiliations: [] }],
+      divisions: [{ id: '198609', phaseId: 'phase-27-1', displayName: 'GE 1', rank: 1, playersPerGame: 4, isArchived: false }],
+      groups: [{ id: 'g', divisionId: '198609', number: 1, teamIds: ['t1', 't2'], isArchived: false }],
+      teams: [team('t1', 'club-fftt-06680901'), team('t2', 'club-fftt-06680902')],
+      matchDays: [{ id: 'md', groupId: 'g', number: 1, date: '2025-09-27' }],
+      games: [{ id: 'gm', matchDayId: 'md', homeTeamId: 't2', awayTeamId: 't1', date: '2025-09-27' }],
+      players: [{ id: 'gael', firstName: 'Gaël', lastName: 'Martin', licenseNumber: '681234', phone: '', status: 'active', clubId: 'club-fftt-06680901' }],
+    })
+    const xml = (body: string) => `<?xml version="1.0"?><liste>${body}</liste>`
+    await page.route('**/fftt.dafunker.com/**', (r) => {
+      const url = r.request().url()
+      return r.fulfill({ contentType: 'text/xml', body: url.includes('xml_chp_renc.php')
+        ? xml('<resultat><equa>BEAUVAL TT 1</equa><equb>VALMONT TT 1</equb></resultat><joueur><xja>DURAND Luc</xja><xca>M 900pts</xca><xjb>MARTIN Gael</xjb><xcb>M 950pts</xcb></joueur>')
+        : url.includes('xml_equipe.php')
+          ? xml('<equipe><libequipe>VALMONT TT 1 - Phase 1</libequipe><libdivision>GE 1 Phase 1 Poule 1</libdivision><liendivision><![CDATA[cx_poule=4242&D1=198609&organisme_pere=14]]></liendivision></equipe>')
+          : url.includes('cx_poule=4242')
+            ? xml('<tour><libelle>Poule 1 - tour n°1 du 27/09/2025</libelle><equa>BEAUVAL TT 1</equa><equb>VALMONT TT 1</equb><scorea>4</scorea><scoreb>10</scoreb>'
+              + '<lien><![CDATA[renc_id=6490001&is_retour=0&phase=1&res_1=4&res_2=10&equip_1=BEAUVAL+TT+1&equip_2=VALMONT+TT+1&equip_id1=9001&equip_id2=9002&clubnum_1=06680902&clubnum_2=06680901]]></lien>'
+              + '<dateprevue>27/09/2025</dateprevue><datereelle>27/09/2025</datereelle></tour>')
+            : xml('') })
+    })
+    await acceptInvitation(page)
+    const step = page.getByTestId('first-step-results')
+    await expect(step).toContainText('facultatif')
+    await expect(page.getByText(/^Cinq étapes/)).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await step.getByRole('button', { name: 'Importer les résultats FFTT' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Résultats FFTT' })
+    await expect(dialog.getByText('Gaël Martin')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Importer 1 résultat et 1 composition' }).click()
+    await expect(dialog.getByRole('status')).toContainText('1 résultat importé.')
+    await dialog.getByRole('button', { name: 'Fermer' }).click()
+    await expect(step).toContainText('ont leur score et leur composition')
+    // The members' step is done; the results never counted.
+    await page.goto('/club')
+    await expect(page.getByRole('link', { name: /Premiers pas.*Il reste 4 étapes/ })).toBeVisible()
   })
 
   test('un club déjà administré le dit, et mène à sa page', async ({ page }) => {
