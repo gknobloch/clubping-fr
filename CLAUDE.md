@@ -2264,6 +2264,9 @@ invisible dans le diff comme dans la revue.
 - **Seules les compétitions que le club joue sont montrées**
   (`competitionsOfClub`) : une de ses équipes actives y est, ou il l'a réservée
   à un groupe — un choix fait n'est jamais caché. Les autres sont repliées.
+  Chacune porte l'étiquette de sa fédération dès qu'il en existe deux
+  (`competitionFederationTag`, web et app) : « Championnat du Bas-Rhin » ne dit
+  pas AGR.
 - **L'app a les mêmes sections** (Aperçu, Canaux, Administrateurs, Groupes,
   Compétitions) : empilées sur un téléphone, un rail et la section choisie sur
   une tablette, le choix dans la route (`?section=`). Pas la largeur d'un

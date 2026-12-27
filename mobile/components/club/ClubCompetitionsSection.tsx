@@ -10,13 +10,13 @@ import {
   competitionGroupOf, competitionsOfClub, engagedOutsideGroup, isPlayerEligible, playerEligibility,
   type EligiblePlayer,
 } from '@shared/lib/competitionEligibility'
-import { clubFederationIds } from '@shared/lib/federations'
+import { clubFederationIds, competitionFederationTag } from '@shared/lib/federations'
 import { assignmentSummary, assignmentsByPlayer } from '@shared/lib/competitionAssignments'
 import { categoriesSummary, categoryDisplay } from '@shared/lib/playerCategories'
 import { withSeasonCategory } from '@shared/lib/seasonCategories'
 import { sortByName } from '@shared/lib/sortByName'
 import type {
-  Club, Competition, CompetitionGroup, Division, GameSelection, MemberGroup, Player, PlayerSeasonCategory, Season, Team,
+  Club, Competition, CompetitionGroup, Division, Federation, GameSelection, MemberGroup, Player, PlayerSeasonCategory, Season, Team,
 } from '@shared/types'
 import { ClubSection, section } from './ClubSection'
 import { activeSeasonId } from '@shared/lib/season'
@@ -63,6 +63,7 @@ export function ClubCompetitionsSection({
   players,
   teams,
   divisions,
+  federations,
   competitions,
   competitionGroups,
   gameSelections,
@@ -77,6 +78,7 @@ export function ClubCompetitionsSection({
   players: Player[]
   teams: Team[]
   divisions: Division[]
+  federations: Federation[]
   competitions: Competition[]
   competitionGroups: CompetitionGroup[]
   gameSelections: GameSelection[]
@@ -114,6 +116,7 @@ export function ClubCompetitionsSection({
       players={clubPlayers}
       engaged={assignmentsByPlayer(competition.id, { teams: clubTeams, divisions, competitions, gameSelections })}
       canManage={canManage}
+      federationTag={competitionFederationTag(competition, federations)}
       onChooseGroup={(groupId) => onChooseGroup(competition.id, groupId)}
       onSetMembers={onSetMembers}
     />
@@ -154,6 +157,7 @@ function CompetitionCard({
   players,
   engaged,
   canManage,
+  federationTag,
   onChooseGroup,
   onSetMembers,
 }: {
@@ -163,6 +167,8 @@ function CompetitionCard({
   players: ClubPlayer[]
   engaged: ReturnType<typeof assignmentsByPlayer>
   canManage: boolean
+  /** « FFTT », « AGR »; null while there is a single federation. */
+  federationTag: string | null
   onChooseGroup: (groupId: string | null) => void
   onSetMembers: (groupId: string, ids: string[]) => void
 }) {
@@ -190,7 +196,10 @@ function CompetitionCard({
 
   return (
     <View style={s.card} testID={`competition-${competition.id}`}>
-      <Text style={s.name}>{competition.displayName}</Text>
+      <View style={s.title}>
+        <Text style={s.name}>{competition.displayName}</Text>
+        {federationTag && <Text style={s.tag}>{federationTag}</Text>}
+      </View>
       <Text style={section.rowSubtitle}>Catégories : {categoriesSummary(competition.categories)}</Text>
 
       <TouchableOpacity
@@ -352,7 +361,12 @@ function GroupChoice({
 
 const s = StyleSheet.create({
   card: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 12, gap: 4 },
-  name: { fontSize: 15, fontFamily: fonts.semiBold, color: colors.textPrimary },
+  title: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  tag: {
+    flexShrink: 0, fontSize: 10, lineHeight: 14, fontFamily: fonts.semiBold, color: colors.textSecondary,
+    backgroundColor: colors.border, borderRadius: 4, paddingHorizontal: 5, overflow: 'hidden',
+  },
+  name: { flexShrink: 1, fontSize: 15, fontFamily: fonts.semiBold, color: colors.textPrimary },
   groupRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginTop: 4 },
   groupLabel: { fontSize: 13, color: colors.textSecondary },
   groupValue: { flex: 1, textAlign: 'right', fontSize: 14, fontFamily: fonts.medium, color: colors.textPrimary },

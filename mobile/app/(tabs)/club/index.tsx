@@ -46,7 +46,7 @@ export default function ClubScreen() {
   const { user } = useAuth()
   const data = useAppData()
   const {
-    clubs, users, memberGroups, competitionGroups, competitions, players, teams, divisions,
+    clubs, users, memberGroups, competitionGroups, competitions, players, teams, divisions, federations = [],
     gameSelections, seasons, playerSeasonCategories, refreshing, refresh,
   } = data
   const router = useRouter()
@@ -148,6 +148,7 @@ export default function ClubScreen() {
             players={players}
             teams={teams}
             divisions={divisions}
+            federations={federations}
             competitions={competitions}
             competitionGroups={competitionGroups}
             gameSelections={gameSelections}

@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import type {
   Club,
-  Competition, CompetitionGroup, Division, GameSelection, MemberGroup, Player,
+  Competition, CompetitionGroup, Division, Federation, GameSelection, MemberGroup, Player,
   PlayerSeasonCategory, Team,
 } from '@/types'
 import { ClubCompetitions } from './ClubCompetitions'
@@ -23,6 +23,7 @@ const SEASON = '26'
 const data = vi.hoisted(() => ({
   setCompetitionGroup: vi.fn(),
   setMemberGroupMembers: vi.fn(),
+  federations: [] as Federation[],
   competitions: [] as Competition[],
   players: [] as Player[],
   memberGroups: [] as MemberGroup[],
@@ -90,6 +91,7 @@ const team = (id: string, number: number, divisionId: string, playerIds: string[
 beforeEach(() => {
   data.setCompetitionGroup.mockReset()
   data.setMemberGroupMembers.mockReset()
+  data.federations = []
   data.competitions = [youth, seniors, veterans]
   data.players = [CADET, SENIOR, VETERAN]
   data.memberGroups = [competitors]
@@ -114,6 +116,17 @@ describe('ClubCompetitions — reserving a competition to a group (#604)', () =>
     expect(screen.queryByText('Championnat vétérans')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /compétitions où le club n'a pas d'équipe \(1\)/ }))
     expect(screen.getByText('Championnat vétérans')).toBeInTheDocument()
+  })
+
+  it('says whose championship each one is, once there are two federations', () => {
+    data.federations = [
+      { id: 'fftt', displayName: 'FFTT', shortName: 'FFTT', isImported: true, sortOrder: 0 },
+      { id: 'agr', displayName: 'AGR', shortName: 'AGR', isImported: false, sortOrder: 1 },
+    ]
+    data.competitions = [youth, { ...seniors, federationId: 'agr' }]
+    render(<ClubCompetitions clubId={CLUB} />)
+    expect(within(card('Championnat jeunes')).getByText('FFTT')).toBeInTheDocument()
+    expect(within(card('Championnat par équipes')).getByText('AGR')).toBeInTheDocument()
   })
 
   it('lists who the categories admit when no group is set, with nothing to tick', () => {

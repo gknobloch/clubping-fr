@@ -17,7 +17,7 @@ import {
   playerEligibility,
   type EligiblePlayer,
 } from '@/lib/competitionEligibility'
-import { clubFederationIds } from '@/lib/federations'
+import { clubFederationIds, competitionFederationTag } from '@/lib/federations'
 import { assignmentSummary, assignmentsByPlayer, type CompetitionAssignment } from '@/lib/competitionAssignments'
 import { clubMemberGroups, mayManageMemberGroups } from '@/lib/memberGroups'
 import type { Competition, MemberGroup } from '@/types'
@@ -53,7 +53,7 @@ export function ClubCompetitions({
 }) {
   const { user } = useAuth()
   const {
-    clubs, competitions, players, teams, divisions, gameSelections, playerSeasonCategories, seasons,
+    clubs, federations = [], competitions, players, teams, divisions, gameSelections, playerSeasonCategories, seasons,
     memberGroups, competitionGroups, setCompetitionGroup, setMemberGroupMembers,
   } = useAppData()
   const [confirm, confirmDialog] = useConfirm()
@@ -143,6 +143,7 @@ export function ClubCompetitions({
       players={clubPlayers}
       engaged={engagedIn(competition.id)}
       canManage={canManage}
+      federationTag={competitionFederationTag(competition, federations)}
       onChoose={(groupId) => choose(competition, groupId)}
       onFile={(group, ids, add) => file(competition, group, ids, add)}
     />
@@ -224,6 +225,7 @@ function CompetitionCard({
   players,
   engaged,
   canManage,
+  federationTag,
   onChoose,
   onFile,
 }: {
@@ -234,6 +236,8 @@ function CompetitionCard({
   players: ClubPlayer[]
   engaged: Map<string, CompetitionAssignment>
   canManage: boolean
+  /** « FFTT », « AGR »; null while there is a single federation. */
+  federationTag: string | null
   onChoose: (groupId: string | null) => void
   onFile: (group: MemberGroup, ids: string[], add: boolean) => Promise<boolean>
 }) {
@@ -279,7 +283,12 @@ function CompetitionCard({
     <li className="rounded-lg border border-slate-200 p-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-medium text-slate-800">{competition.displayName}</p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="font-medium text-slate-800">{competition.displayName}</p>
+            {federationTag && (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600">{federationTag}</span>
+            )}
+          </div>
           <p className="text-xs text-slate-500">Catégories : {categoriesSummary(competition.categories)}</p>
         </div>
         <div className="w-full sm:w-72">

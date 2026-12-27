@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { Club } from '@/types'
 import {
-  affiliationsLine, clubAffiliations, clubIdForAffiliation, clubIsIn, clubNameIn, federationOfCompetition,
+  affiliationsLine, clubAffiliations, clubIdForAffiliation, clubIsIn, clubNameIn, competitionFederationTag, federationOfCompetition,
   divisionsOfFederation, federationChoices, federationOfDivision, federationOptionLabel,
 } from './federations'
 
@@ -11,6 +11,21 @@ import {
 const club = (over: Partial<Club> = {}): Club => ({
   id: 'club-fftt-04680021', affiliationNumber: '04680021', displayName: 'Kembs ASL',
   isArchived: false, addresses: [], channels: [], ...over,
+})
+
+describe('competitionFederationTag', () => {
+  const FFTT = { id: 'fftt', shortName: 'FFTT' }
+  const AGR = { id: 'agr', shortName: 'AGR' }
+
+  it('says whose a championship is, the FFTT for one that never said', () => {
+    expect(competitionFederationTag({ federationId: 'agr' }, [FFTT, AGR])).toBe('AGR')
+    expect(competitionFederationTag({}, [FFTT, AGR])).toBe('FFTT')
+  })
+
+  it('says nothing while there is a single federation', () => {
+    expect(competitionFederationTag({}, [FFTT])).toBeNull()
+    expect(competitionFederationTag({}, [])).toBeNull()
+  })
 })
 
 describe('federationOfCompetition / federationOfDivision', () => {

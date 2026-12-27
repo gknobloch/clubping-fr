@@ -67,7 +67,7 @@ beforeEach(() => {
     users: [admin('a1', 'Virginie', 'Barlinge'), admin('a2', 'Grégory', 'Canaque'),
       ...PLAYERS.map((p): User => ({ ...p, role: 'player', isPlayer: true }))],
     players: PLAYERS, teams: [team], divisions: [division], competitions: [seniors, veterans],
-    memberGroups: [coaches], trainings: [], trainingSessions: [], competitionGroups: [], gameSelections: [], seasons: [], playerSeasonCategories: [],
+    memberGroups: [coaches], trainings: [], trainingSessions: [], federations: [], competitionGroups: [], gameSelections: [], seasons: [], playerSeasonCategories: [],
     refreshing: false, refresh: jest.fn(),
     ...fns,
   })
@@ -164,6 +164,16 @@ describe('Compétitions', () => {
     expect(screen.queryByTestId('competition-comp-vet')).toBeNull()
     fireEvent.press(screen.getByTestId('club-competitions-others'))
     expect(screen.getByTestId('competition-comp-vet')).toBeTruthy()
+  })
+
+  it('dit de quelle fédération est chacune, dès qu’il y en a deux', () => {
+    mockData.federations = [
+      { id: 'fftt', displayName: 'FFTT', shortName: 'FFTT', isImported: true, sortOrder: 0 },
+      { id: 'agr', displayName: 'AGR', shortName: 'AGR', isImported: false, sortOrder: 1 },
+    ]
+    mockData.competitions = [{ ...seniors, federationId: 'agr' }]
+    render(<ClubScreen />)
+    expect(within(screen.getByTestId('competition-comp-sen')).getByText('AGR')).toBeTruthy()
   })
 
   it('réserve à un groupe, en demandant pour qui une équipe aligne déjà', async () => {
