@@ -154,7 +154,10 @@ test.describe('Invitation d’un club (#852)', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await step.getByRole('button', { name: 'Importer les résultats FFTT' }).click()
     const dialog = page.getByRole('dialog', { name: 'Résultats FFTT' })
-    await expect(dialog.getByText('Gaël Martin')).toBeVisible()
+    await expect(dialog.getByRole('region', { name: 'Compositions à remplir' })).toContainText('Gaël Martin')
+    // In no team, and one match played: offered to the team, not ticked.
+    await expect(dialog.getByRole('region', { name: 'Joueurs sans équipe' })
+      .getByRole('checkbox', { name: "Gaël Martin : 1 match · Ajouter à l'équipe 1" })).not.toBeChecked()
     await dialog.getByRole('button', { name: 'Importer 1 résultat et 1 composition' }).click()
     await expect(dialog.getByRole('status')).toContainText('1 résultat importé.')
     await dialog.getByRole('button', { name: 'Fermer' }).click()

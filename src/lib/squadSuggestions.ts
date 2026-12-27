@@ -43,6 +43,57 @@ export function sheetSquadRows(
   })
 }
 
+/** Matches played for one team from which the import ticks the box itself. */
+export const REGULAR_MATCHES = 3
+
+export interface SquadCandidate {
+  teamId: string
+  playerId: string
+  /** Matches played for that team, in the sheets read. */
+  matches: number
+}
+
+/**
+ * Who a whole import's sheets have playing without being in any team of the
+ * phase (#852): one row per player, for the team they played most for — a
+ * player is in one team per phase — by team number, the most regular first.
+ */
+export function squadCandidates(
+  lines: Pick<SheetLineupLine, 'teamId' | 'playedIds'>[],
+  teams: Pick<Team, 'id' | 'number' | 'clubId' | 'phaseId' | 'playerIds' | 'isArchived'>[],
+): SquadCandidate[] {
+  const counted = new Map<string, SquadCandidate>()
+  for (const row of lines.flatMap((l) => sheetSquadRows(l, teams))) {
+    if (row.place !== 'none') continue
+    const key = squadRowKey(row)
+    counted.set(key, { teamId: row.teamId, playerId: row.playerId, matches: (counted.get(key)?.matches ?? 0) + 1 })
+  }
+  const teamOf = (c: SquadCandidate) => teams.find((t) => t.id === c.teamId)
+  const number = (c: SquadCandidate) => teamOf(c)?.number ?? 0
+  const best = new Map<string, SquadCandidate>()
+  for (const c of [...counted.values()].sort((a, b) => b.matches - a.matches || number(a) - number(b))) {
+    const key = `${teamOf(c)?.phaseId}|${c.playerId}`
+    if (!best.has(key)) best.set(key, c)
+  }
+  return [...best.values()].sort((a, b) => number(a) - number(b) || b.matches - a.matches)
+}
+
+/** The boxes ticked to begin with: whoever played regularly. */
+export const regularKeys = (candidates: SquadCandidate[]): ReadonlySet<string> =>
+  new Set(candidates.filter((c) => c.matches >= REGULAR_MATCHES).map(squadRowKey))
+
+/** « 6 matchs · Ajouter à l'équipe 3 » */
+export function squadCandidateLabel(c: SquadCandidate, teams: Pick<Team, 'id' | 'number'>[]): string {
+  return `${c.matches === 1 ? '1 match' : `${c.matches} matchs`} · ${squadRowLabel({ ...c, place: 'none' }, teams)}`
+}
+
+export const SQUAD_CANDIDATES_TITLE = 'Joueurs sans équipe'
+export const SQUAD_CANDIDATES_NOTE =
+  `Ils ont joué sans être dans l'effectif d'une équipe. Ceux qui ont joué au moins ${REGULAR_MATCHES} matchs sont cochés.`
+export const addPlayersLabel = (n: number) => (n === 1 ? 'Ajouter 1 joueur' : `Ajouter ${n} joueurs`)
+export const playersAddedSentence = (n: number) =>
+  n === 1 ? '1 joueur ajouté à son équipe.' : `${n} joueurs ajoutés à leur équipe.`
+
 /** The squads to write: each team once, with everyone ticked for it. */
 export function squadsToSave(
   accepted: Pick<SheetSquadRow, 'teamId' | 'playerId'>[],

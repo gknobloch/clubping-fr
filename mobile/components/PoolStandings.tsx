@@ -18,6 +18,10 @@ import { firstLegOf, poolStandings, standingsFederationOf, standingsNote } from 
 import { poolTitle } from '@shared/lib/poolLabel'
 import { isWholeSheet, sheetLineupsToConfirm, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
+import {
+  SQUAD_CANDIDATES_NOTE, SQUAD_CANDIDATES_TITLE, addPlayersLabel, playersAddedSentence, regularKeys,
+  squadCandidateLabel, squadCandidates, squadRowKey, squadsToSave, type SquadCandidate,
+} from '@shared/lib/squadSuggestions'
 import type { Game } from '@shared/types'
 
 type Import =
@@ -36,6 +40,9 @@ type Import =
     /** Line-ups that name others than the sheet, shown until replaced. */
     lineupDiffers: SheetLineupLine[]
     lineupsReplaced: number
+    /** Who played and is in no team (#852), shown until added. */
+    candidates: SquadCandidate[]
+    joined: number
     /** Names on the sheets read that no member of the club answers to. */
     unknownNames: number
     /** Sheets dafunker did not answer for. */
@@ -61,6 +68,9 @@ type Import =
  * And who played: the sheet (FFTT #844, AGR #846) of each played rencontre of a team
  * the viewer runs fills its line-up when empty; a line-up naming others is
  * shown, and replaced only when asked — the scores' rule again.
+ *
+ * Whoever played and is in no team of the phase is offered to the one they
+ * played for (#852), ticked from three matches on; added only on the button.
  */
 export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   groupId: string
@@ -72,9 +82,10 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   const { user } = useAuth()
   const {
     groups, divisions, competitions, phases, matchDays, games, teams, clubs, players, gameSelections,
-    setGameScore, createPublishedGames, setGameSelection,
+    setGameScore, createPublishedGames, setGameSelection, updateTeam,
   } = useAppData()
   const [fetch, setFetch] = useState<Import>({ state: 'idle' })
+  const [join, setJoin] = useState<ReadonlySet<string>>(new Set())
   const [width, setWidth] = useState(0)
   const showRecord = width >= STANDINGS_RECORD_MIN_WIDTH
   const group = groups.find((g) => g.id === groupId)
@@ -126,12 +137,15 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     for (const line of [...filled, ...sheetLineupsToConfirm(sheets.lines)]) {
       void setGameSelection(line.teamId, line.gameId, line.playedIds, isWholeSheet(line), line.letters)
     }
+    const candidates = squadCandidates(sheets.lines, teams)
+    setJoin(regularKeys(candidates))
     setFetch({
       state: 'done', written: fresh.length, created,
       differs: lines.filter((l) => l.status === 'differs'), replaced: 0,
       lineupsFilled: filled.length,
       lineupDiffers: sheets.lines.filter((l) => l.status === 'differs'),
       lineupsReplaced: 0,
+      candidates, joined: 0,
       unknownNames: sheets.lines.filter((l) => l.status !== 'same').reduce((n, l) => n + l.unknown.length, 0),
       sheetsUnreachable: sheets.unreachable,
     })
@@ -144,6 +158,23 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     }
     setFetch({ ...fetch, lineupDiffers: [], lineupsReplaced: fetch.lineupsReplaced + fetch.lineupDiffers.length })
   }
+
+  const joining = fetch.state === 'done' ? fetch.candidates.filter((c) => join.has(squadRowKey(c))) : []
+  const addToSquads = () => {
+    if (fetch.state !== 'done') return
+    for (const squad of squadsToSave(joining, teams)) updateTeam(squad.teamId, { playerIds: squad.playerIds })
+    setFetch({
+      ...fetch,
+      candidates: fetch.candidates.filter((c) => !joining.includes(c)),
+      joined: fetch.joined + joining.length,
+    })
+    setJoin(new Set())
+  }
+  const toggleJoin = (key: string) => setJoin((prev) => {
+    const next = new Set(prev)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
 
   const playerName = (id: string) => {
     const p = players.find((x) => x.id === id)
@@ -193,6 +224,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             ? '1 composition remplacée par la feuille de match.'
             : `${fetch.lineupsReplaced} compositions remplacées par les feuilles de match.`]
           : []),
+        ...(fetch.joined > 0 ? [playersAddedSentence(fetch.joined)] : []),
         ...(fetch.unknownNames > 0
           ? [fetch.unknownNames === 1
             ? '1 nom des feuilles n’est pas reconnu au club : à compléter sur l’écran du match.'
@@ -338,6 +370,44 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
               </TouchableOpacity>
             </View>
           ) : null}
+          {fetch.state === 'done' && fetch.candidates.length > 0 ? (
+            <View style={styles.differs} testID="pool-standings-candidates">
+              <Text style={styles.differsTitle}>{SQUAD_CANDIDATES_TITLE}</Text>
+              <Text style={styles.candidateNote}>{SQUAD_CANDIDATES_NOTE}</Text>
+              {fetch.candidates.map((c) => {
+                const key = squadRowKey(c)
+                const ticked = join.has(key)
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    style={styles.candidateRow}
+                    onPress={() => toggleJoin(key)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: ticked }}
+                    accessibilityLabel={`${playerName(c.playerId)}, ${squadCandidateLabel(c, teams)}`}
+                    testID={`pool-standings-candidate-${c.playerId}`}
+                  >
+                    <View style={styles.team}>
+                      <Text style={styles.lineupPlayed} numberOfLines={1}>{playerName(c.playerId)}</Text>
+                      <Text style={styles.candidateNote}>{squadCandidateLabel(c, teams)}</Text>
+                    </View>
+                    <Ionicons name={ticked ? 'checkbox' : 'square-outline'} size={22} color={colors.accent} />
+                  </TouchableOpacity>
+                )
+              })}
+              {joining.length > 0 ? (
+                <TouchableOpacity
+                  style={styles.importBtn}
+                  onPress={addToSquads}
+                  accessibilityRole="button"
+                  testID="pool-standings-add-players"
+                >
+                  <Ionicons name="person-add-outline" size={18} color={colors.accent} />
+                  <Text style={styles.importTxt}>{addPlayersLabel(joining.length)}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -385,5 +455,7 @@ const styles = StyleSheet.create({
   lineupRow: { gap: 2, paddingVertical: 2 },
   lineupFixture: { fontSize: 13, color: colors.textPrimary },
   lineupStored: { fontSize: 13, color: colors.textSecondary, textDecorationLine: 'line-through' },
+  candidateNote: { fontSize: 13, color: colors.textSecondary },
+  candidateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   lineupPlayed: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.textPrimary },
 })

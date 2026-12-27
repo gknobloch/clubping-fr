@@ -11,6 +11,10 @@ import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
 import { isWholeSheet, sheetLineupsToConfirm, sheetLineupsToWrite, type SheetLineupLine } from '@/lib/ffttGameSheet'
 import { mayManageTeam } from '@/lib/teamAuthority'
+import {
+  SQUAD_CANDIDATES_NOTE, SQUAD_CANDIDATES_TITLE, addPlayersLabel, playersAddedSentence, regularKeys,
+  squadCandidateLabel, squadCandidates, squadRowKey, squadsToSave, type SquadCandidate,
+} from '@/lib/squadSuggestions'
 import type { Game } from '@/types'
 
 interface Review {
@@ -18,6 +22,8 @@ interface Review {
   missing: MissingGameLine[]
   /** The line-ups the sheets say (#844, #846), for the teams the viewer runs. */
   lineups: SheetLineupLine[]
+  /** Who played and is in no team (#852). */
+  candidates: SquadCandidate[]
   /** Sheets the source did not answer for. */
   sheetsUnreachable: number
 }
@@ -26,8 +32,8 @@ type State =
   | { phase: 'loading'; step: 'results' | 'sheets' }
   | { phase: 'unreachable' }
   | ({ phase: 'review' | 'saving' } & Review)
-  | { phase: 'done'; written: number; created: number; lineups: number }
-  | { phase: 'failed'; written: number; lineups: number }
+  | { phase: 'done'; written: number; created: number; lineups: number; joined: number }
+  | { phase: 'failed'; written: number; lineups: number; joined: number }
 
 /**
  * « Résultats FFTT » (#804) or « Résultats AGR » (#831), on Journées and under
@@ -56,6 +62,10 @@ type State =
  * replaced only when asked, and a name no member of the club answers to is
  * said.
  *
+ * Whoever played and is in no team of the phase is offered to the one they
+ * played for (#852), a box each, ticked from three matches on
+ * (`squadCandidates`).
+ *
  * What is imported is locked (#866) — what the source merely confirms too,
  * which is why results and line-ups already right are written again.
  */
@@ -70,12 +80,13 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   const { user } = useAuth()
   const {
     games, teams, clubs, matchDays, groups, divisions, competitions, players,
-    fetchPublishedPoolResults, fetchPoolSheetLineups, setGameScore, createPublishedGames, setGameSelection,
+    fetchPublishedPoolResults, fetchPoolSheetLineups, setGameScore, createPublishedGames, setGameSelection, updateTeam,
   } = useAppData()
   const titleId = useId()
   const [state, setState] = useState<State>({ phase: 'loading', step: 'results' })
   const [replace, setReplace] = useState(false)
   const [replaceLineups, setReplaceLineups] = useState(false)
+  const [join, setJoin] = useState<ReadonlySet<string>>(new Set())
 
   // Fetched once, when the dialog opens: a review must not change under the
   // admin's eyes because a score they just wrote re-rendered the page.
@@ -111,11 +122,14 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
       setState({ phase: 'loading', step: 'sheets' })
       const sheets = await fetchPoolSheetLineups(published, manages)
       if (cancelled) return
+      const candidates = squadCandidates(sheets.lines, teams)
+      setJoin(regularKeys(candidates))
       setState({
         phase: 'review',
         lines: sortLines(lines, matchDays),
         missing,
         lineups: sortByRound(sheets.lines, (l) => l.gameId, games, matchDays),
+        candidates,
         sheetsUnreachable: sheets.unreachable,
       })
     })
@@ -125,6 +139,8 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
 
   const reviewing = state.phase === 'review' || state.phase === 'saving'
   const missing = reviewing ? state.missing : []
+  const candidates = reviewing ? state.candidates : []
+  const joining = candidates.filter((c) => join.has(squadRowKey(c)))
   const lineups = useMemo(() => {
     const all = state.phase === 'review' || state.phase === 'saving' ? state.lineups : []
     return {
@@ -152,11 +168,13 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
     const results = toImport === 1 ? '1 résultat' : `${toImport} résultats`
     const n = lineups.toWrite.length
     const compositions = n === 1 ? '1 composition' : `${n} compositions`
+    if (toImport + n === 0 && joining.length > 0) return addPlayersLabel(joining.length)
     if (toImport + n === 0) return 'Confirmer les données déjà conformes'
     return n === 0 ? `Importer ${results}` : toImport === 0 ? `Importer ${compositions}` : `Importer ${results} et ${compositions}`
   })()
   const toConfirm = of.toConfirm.length + lineups.toConfirm.length
-  const toApply = toImport + lineups.toWrite.length + toConfirm
+  const toLock = toImport + lineups.toWrite.length + toConfirm
+  const toApply = toLock + joining.length
 
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
@@ -193,14 +211,16 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
     for (const line of [...lineups.toWrite, ...lineups.toConfirm]) {
       setGameSelection(line.gameId, line.teamId, line.playedIds, isWholeSheet(line), line.letters)
     }
+    for (const squad of squadsToSave(joining, teams)) updateTeam(squad.teamId, { playerIds: squad.playerIds })
+    const joined = joining.length
     const written = toWrite.length
     const lineupsWritten = lineups.toWrite.length
-    if (missing.length === 0) return setState({ phase: 'done', written, created: 0, lineups: lineupsWritten })
+    if (missing.length === 0) return setState({ phase: 'done', written, created: 0, lineups: lineupsWritten, joined })
     setState({ ...state, phase: 'saving' })
     const created = await createPublishedGames(missing)
     setState(created === null
-      ? { phase: 'failed', written, lineups: lineupsWritten }
-      : { phase: 'done', written, created, lineups: lineupsWritten })
+      ? { phase: 'failed', written, lineups: lineupsWritten, joined }
+      : { phase: 'done', written, created, lineups: lineupsWritten, joined })
   }
 
   return (
@@ -221,7 +241,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
           {state.phase === 'done' && (
             <p role="status">
               {[
-                ...(state.written > 0 || (state.created === 0 && state.lineups === 0)
+                ...(state.written > 0 || (state.created === 0 && state.lineups === 0 && state.joined === 0)
                   ? [state.written === 1 ? '1 résultat importé.' : `${state.written} résultats importés.`]
                   : []),
                 ...(state.created > 0
@@ -230,6 +250,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                     : `${state.created} rencontres ajoutées au calendrier.`]
                   : []),
                 ...(state.lineups > 0 ? [lineupsWrittenSentence(state.lineups)] : []),
+                ...(state.joined > 0 ? [playersAddedSentence(state.joined)] : []),
               ].join(' ')}
             </p>
           )}
@@ -237,6 +258,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
             <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
               Les rencontres absentes du calendrier n'ont pas pu être ajoutées. Réessayez plus tard.
               {state.lineups > 0 && ` ${lineupsWrittenSentence(state.lineups)}`}
+              {state.joined > 0 && ` ${playersAddedSentence(state.joined)}`}
             </p>
           )}
 
@@ -358,7 +380,37 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                 </p>
               )}
 
-              {toApply > 0 && (
+              {candidates.length > 0 && (
+                <section aria-label={SQUAD_CANDIDATES_TITLE}>
+                  <h3 className="font-semibold text-slate-900">{SQUAD_CANDIDATES_TITLE}</h3>
+                  <p className="text-slate-500">{SQUAD_CANDIDATES_NOTE}</p>
+                  <ul className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200">
+                    {candidates.map((c) => {
+                      const key = squadRowKey(c)
+                      return (
+                        <li key={key}>
+                          <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 px-3 md:min-h-[36px]">
+                            <span className="flex min-w-0 flex-1 flex-col py-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
+                              <span className="font-semibold text-slate-900">{playerName(c.playerId)}</span>
+                              <span className="text-slate-500 sm:shrink-0">{squadCandidateLabel(c, teams)}</span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              className="shrink-0"
+                              aria-label={`${playerName(c.playerId)} : ${squadCandidateLabel(c, teams)}`}
+                              checked={join.has(key)}
+                              disabled={state.phase === 'saving'}
+                              onChange={() => setJoin((prev) => toggled(prev, key))}
+                            />
+                          </label>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </section>
+              )}
+
+              {toLock > 0 && (
                 <p className="text-slate-500">
                   Une fois importés ou confirmés par {who}, un résultat et une composition ne se modifient plus à la main.
                 </p>
@@ -417,6 +469,12 @@ function ResultList({ lines, fixture, showStored = false }: {
       ))}
     </ul>
   )
+}
+
+function toggled(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(set)
+  if (!next.delete(key)) next.add(key)
+  return next
 }
 
 /** By journée, then in the order the source listed them. */

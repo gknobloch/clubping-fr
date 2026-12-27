@@ -566,6 +566,25 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
       expect(sheetsRead).toEqual([expect.stringContaining('renc_id=6490001')])
     })
 
+    it('offers whoever is in no team to the squad, added on the button (#852)', async () => {
+      const teams = mockData.teams
+      mockData.teams = teams.map((t) => (t.id === 't1' ? { ...t, playerIds: ['p1'] } : t))
+      updateTeam.mockClear()
+      try {
+        render(<TeamDetailScreen />)
+        fireEvent.press(screen.getByTestId('pool-standings-import'))
+        const row = await waitFor(() => screen.getByTestId('pool-standings-candidate-p2'))
+        expect(row.props.accessibilityLabel).toBe("Lou Dubois, 1 match · Ajouter à l'équipe 3")
+        // One match does not make a regular: nothing is ticked.
+        expect(screen.queryByTestId('pool-standings-add-players')).toBeNull()
+        fireEvent.press(row)
+        fireEvent.press(screen.getByTestId('pool-standings-add-players'))
+        expect(updateTeam).toHaveBeenCalledWith('t1', { playerIds: ['p1', 'p2'] })
+        expect(screen.queryByTestId('pool-standings-candidates')).toBeNull()
+        expect(screen.getByTestId('pool-standings-import-status').props.children).toContain('1 joueur ajouté à son équipe.')
+      } finally { mockData.teams = teams }
+    })
+
     it('shows a line-up naming others, and replaces it only when asked', async () => {
       mockData.gameSelections = [{ gameId: 'gm1', teamId: 't1', playerIds: ['p1'] }]
       render(<TeamDetailScreen />)

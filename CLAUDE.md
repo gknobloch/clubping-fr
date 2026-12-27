@@ -702,8 +702,14 @@ invisible dans le diff comme dans la revue.
   une fois ne fait pas entrer dans une équipe. Offert **quoi que disent les
   catégories et le groupe de la compétition** (#482, #604) : la feuille
   officielle l'a aligné, et la première version, qui les suivait, n'offrait
-  personne sans le dire. Un nom non reconnu a sa ligne aussi. L'import d'un
-  match seulement, pas celui d'une poule entière.
+  personne sans le dire. Un nom non reconnu a sa ligne aussi.
+- **L'import d'une poule le demande aussi** (#852, `squadCandidates`, web et
+  app) : « Joueurs sans équipe », une ligne par joueur, avec ses matchs, pour
+  l'équipe où il a le plus joué. **Cochée à partir de trois matchs**
+  (`REGULAR_MATCHES`) : jouer une fois ne fait pas entrer dans une équipe, jouer
+  toute la phase, si. Compté sur toutes les feuilles lues, compositions déjà
+  conformes comprises : réimporter le propose donc encore. Qui est dans une
+  autre équipe de la phase n'est jamais proposé.
 - **« Modifier l'équipe » dit qui il ne propose pas** (`rosterCandidates`,
   `src/lib/rosterCandidates.ts`, web et app) : tant dans une autre équipe, tant
   hors du groupe « … » auquel le club réserve la compétition, tant hors
