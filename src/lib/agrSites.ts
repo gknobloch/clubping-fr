@@ -45,6 +45,9 @@ export function agrSiteOf(organizationId: string | null | undefined): AgrSite | 
 /** The site an AGR number is of: 670012 is the Bas-Rhin's. The Haut-Rhin's for no number at all. */
 export const agrSiteOfNumber = (number: string | null | undefined): AgrSite => (/^67/.test(number ?? '') ? '67' : '68')
 
+/** 06670058 is a club of the Bas-Rhin: the league, the département, the club. */
+export const departmentOf = (ffttNumber: string): string => ffttNumber.slice(2, 4)
+
 /** The site a club is on: by its organisation in the AGR, else by its number. Null outside the AGR. */
 export function agrSiteOfAffiliation(
   a: Pick<ClubAffiliation, 'federationId' | 'affiliationNumber' | 'organizationId'> | undefined,

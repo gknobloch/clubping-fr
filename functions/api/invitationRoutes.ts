@@ -564,7 +564,11 @@ invitationsApp.post('/accept', async (c) => {
   if (!decision.ok && decision.reason !== 'already_admin') return refuse(c, decision.reason === 'full' ? 'full' : 'archived')
 
   const now = Date.now()
-  const clubName = club && !isShouting(club.displayName) ? club.displayName : clubNameFromFederation(row.club_name)
+  // A name nobody chose gives way: printed in capitals, or made from the AGR's
+  // for a club the FFTT now names too.
+  const fromAgr = club && !club.affiliationNumber && !!invited.ffttNumber && (club.affiliations ?? [])
+    .some((a) => a.federationId === AGR_FEDERATION_ID && a.name && clubNameFromFederation(a.name) === club.displayName)
+  const clubName = club && !isShouting(club.displayName) && !fromAgr ? club.displayName : clubNameFromFederation(row.club_name)
   const venue = venueOf(JSON.parse(row.venue || '{}'))
   const stmts: D1PreparedStatement[] = [
     // NULL into a NOT NULL column when it can no longer be answered, by anyone

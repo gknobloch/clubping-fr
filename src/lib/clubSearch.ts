@@ -5,7 +5,8 @@
 import type { Club } from '../types'
 import { agrDirectoryClubFor, searchAgrDirectory, type AgrDirectoryClub } from './agrDirectory'
 import { isValidAffiliationNumber } from './clubAdminRequests'
-import { AGR_SITE_ORGANIZATIONS, agrSiteOfAffiliation, type AgrSite } from './agrSites'
+import { AGR_SITE_ORGANIZATIONS, agrSiteOfAffiliation, agrSiteOfNumber, departmentOf, type AgrSite } from './agrSites'
+import { matchFederationClub } from './federationClubMatch'
 import { AGR_FEDERATION_ID, clubAffiliations } from './federations'
 import { clubNameFromFederation, normalizeFfttName } from './ffttNames'
 import { parseFlatXmlRecords } from './ffttPlayers'
@@ -139,4 +140,61 @@ export function limitFoundClubs<F extends FoundClub>(found: readonly F[]): F[] {
     seen[source] = (seen[source] ?? 0) + 1
     return seen[source] <= CLUB_SEARCH_LIMIT
   })
+}
+
+/** One line of the list: a club of ours, or one federation's record. */
+export const foundClubKey = (c: FoundClub): string => c.clubId ?? (c.ffttNumber || c.agrNumber)
+
+/** Two lines that can be one club: one number each, of two federations, and not two records of ours (#730). */
+const canBeOne = (a: FoundClub, b: FoundClub): boolean =>
+  !(a.clubId && b.clubId) && !(a.ffttNumber && b.ffttNumber) && !(a.agrNumber && b.agrNumber)
+
+/** The FFTT record an AGR one most likely is, in its own département. */
+function ffttRecordOf(agr: FoundClub, found: readonly FoundClub[]): FoundClub | undefined {
+  const there = found.filter((c) => c.ffttNumber && !c.agrNumber && departmentOf(c.ffttNumber) === agrSiteOfNumber(agr.agrNumber))
+  const hit = matchFederationClub(agr.clubName, there.map((c) => ({
+    id: foundClubKey(c), displayName: c.clubName, affiliations: [], isArchived: false,
+  })), AGR_FEDERATION_ID)
+  return hit && there.find((c) => foundClubKey(c) === hit.id)
+}
+
+/**
+ * The same club in the other federation, among those found: by its name, or as
+ * the only one of its town. One to one, or nothing — Colmar's three clubs of
+ * the FFTT cannot all be the AGR's one, so which is left to be ticked by hand.
+ */
+export function counterpartOf<F extends FoundClub>(club: F, found: readonly F[]): F | undefined {
+  if (!!club.ffttNumber === !!club.agrNumber) return undefined
+  const pairs = found.filter((c) => c.agrNumber && !c.ffttNumber).map((agr) => ({ agr, fftt: ffttRecordOf(agr, found) }))
+  const key = foundClubKey(club)
+  const mine = pairs.filter(({ agr, fftt }) => foundClubKey(agr) === key || (fftt && foundClubKey(fftt) === key))
+  if (mine.length !== 1 || !mine[0].fftt) return undefined
+  const { agr, fftt } = mine[0]
+  if (pairs.filter((p) => p.fftt === fftt).length !== 1 || !canBeOne(agr, fftt!)) return undefined
+  return foundClubKey(agr) === key ? found.find((c) => foundClubKey(c) === foundClubKey(fftt!)) : agr
+}
+
+/**
+ * The lines ticked once this one is touched: with the same club in the other
+ * federation when one is found, which can be unticked. Ticked beside a line it
+ * can be one club with, it joins it; beside another, it takes its place.
+ */
+export function toggleFoundClub<F extends FoundClub>(ticked: readonly F[], club: F, found: readonly F[]): F[] {
+  const key = foundClubKey(club)
+  if (ticked.some((c) => foundClubKey(c) === key)) return ticked.filter((c) => foundClubKey(c) !== key)
+  if (ticked.length > 0 && ticked.every((c) => canBeOne(c, club))) return [...ticked, club]
+  const other = counterpartOf(club, found)
+  return other ? [club, other] : [club]
+}
+
+/** The lines ticked as the one club they are: the FFTT's name before the AGR's. */
+export function asOneClub(ticked: readonly FoundClub[]): FoundClub | null {
+  if (ticked.length === 0) return null
+  const fftt = ticked.find((c) => c.ffttNumber)
+  const agr = ticked.find((c) => c.agrNumber)
+  const clubId = ticked.find((c) => c.clubId)?.clubId
+  return {
+    ...(clubId ? { clubId } : {}), clubName: (fftt ?? ticked[0]).clubName, ffttNumber: fftt?.ffttNumber ?? '',
+    agrNumber: agr?.agrNumber ?? '', agrName: agr?.agrName ?? '', organizationId: agr?.organizationId ?? '',
+  }
 }

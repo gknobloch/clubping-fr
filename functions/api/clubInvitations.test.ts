@@ -166,6 +166,18 @@ describe('accepting one (#852)', () => {
     expect(w.rows("SELECT affiliation_number FROM club_federations WHERE club_id = 'club-fftt-06680901'")).toEqual([{ affiliation_number: '680901' }])
   })
 
+  it('gives a club of the AGR its FFTT name, unless somebody named it', async () => {
+    const both = { ...FFTT, agrNumber: '680901', organizationId: 'agr-68' }
+    for (const [ours, after] of [['Valmont ASL', 'Valmont TT'], ['Les Amis de Valmont', 'Les Amis de Valmont']]) {
+      const w = await world()
+      w.exec(`INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('club-agr-680901', '', '${ours}', 0)`)
+      w.exec("INSERT INTO club_federations (club_id, federation_id, affiliation_number, name) VALUES ('club-agr-680901', 'agr', '680901', 'VALMONT ASL')")
+      expect((await w.accept((await w.invite(both)).token, LEA)).status).toBe(200)
+      expect(w.rows("SELECT display_name, affiliation_number FROM clubs WHERE id = 'club-agr-680901'"))
+        .toEqual([{ display_name: after, affiliation_number: '06680901' }])
+    }
+  })
+
   it('adds an administrator to a club that has one, without first steps', async () => {
     const w = await world()
     w.exec("INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('club-fftt-06680901', '06680901', 'Valmont TT', 0)")

@@ -361,9 +361,9 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('Rechercher un club').fill('lac valmont')
     await dialog.getByLabel('Rechercher un club').press('Enter')
-    await expect(dialog.getByRole('list', { name: 'Clubs trouvés' }).getByRole('button')).toHaveCount(1)
+    await expect(dialog.getByRole('list', { name: 'Clubs trouvés' }).getByRole('checkbox')).toHaveCount(1)
     expect(asked).toBe('valmont')
-    await dialog.getByRole('button', { name: /Valmont-sur-Lac TT.*FFTT 06680901/ }).click()
+    await dialog.getByRole('checkbox', { name: /Valmont-sur-Lac TT.*FFTT 06680901/ }).check()
     await expect(dialog.getByLabel('N° FFTT')).toHaveValue('06680901')
     await expect(dialog.getByLabel('Adresse e-mail')).toHaveValue('lea@example.fr')
     await expect(dialog.getByText('Adresse publiée par la FFTT. Correspondant : Léa Dubois.')).toBeVisible()
@@ -375,7 +375,7 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
     })
   })
 
-  test('deux fédérations : le même correspondant ne fait qu’une invitation, un autre se demande', async ({ page }) => {
+  test('deux fédérations : cocher un club le coche dans l’autre, et invite les deux correspondants', async ({ page }) => {
     let created: Array<Record<string, unknown>> = []
     let agrContact = 'Léa DUBOIS'
     await page.route('**/api/onboarding/requests', (r) => json(r, { requests: [] }))
@@ -402,29 +402,30 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
       await page.getByRole('button', { name: 'Inviter un club' }).click()
       await dialog.getByLabel('Rechercher un club').fill('valmont')
       await dialog.getByLabel('Rechercher un club').press('Enter')
-      await dialog.getByRole('button', { name: /Valmont TT.*FFTT 06680901/ }).click()
+      await agr.check()
     }
+    const agr = dialog.getByRole('checkbox', { name: /Valmont ASL.*AGR 680901/ })
+    const fftt = dialog.getByRole('checkbox', { name: /Valmont TT.*FFTT 06680901/ })
     await pick()
-    await expect(dialog.getByRole('checkbox', { name: /aussi à l’AGR, n° 680901, avec Léa Dubois/ })).toBeChecked()
+    await expect(fftt).toBeChecked()
+    await expect(dialog.getByLabel('Nom du club')).toHaveValue('Valmont TT')
+    await expect(dialog.getByLabel('Adresse e-mail')).toHaveValue('lea@example.fr')
     await dialog.getByRole('button', { name: 'Créer le lien' }).click()
     await expect(dialog.getByText(`/invitation/${TOKEN}`)).toBeVisible()
-    expect(created[0]).toMatchObject({ ffttNumber: '06680901', agrNumber: '680901', people: [{ email: 'lea@example.fr' }] })
+    expect(created[0]).toMatchObject({ clubName: 'Valmont TT', ffttNumber: '06680901', agrNumber: '680901', people: [{ email: 'lea@example.fr' }] })
 
     agrContact = 'Paul MOREL'
     await page.reload()
     await pick()
-    await expect(dialog.getByText(/Le même club à l’AGR \? « VALMONT ASL ».*un autre correspondant : Paul Morel/)).toBeVisible()
-    await dialog.getByRole('button', { name: /C’est le même club/ }).click()
-    await expect(dialog.getByRole('checkbox', { name: /avec Paul Morel/ })).toBeChecked()
-    await dialog.getByRole('button', { name: 'Créer les 2 liens' }).click()
-    await expect.poll(() => created[0]).toMatchObject({ agrNumber: '680901', people: [{ email: 'lea@example.fr' }, { email: 'paul@example.fr' }] })
-
-    // With both numbers there is nothing to ask: both correspondents are there.
-    await page.reload()
-    await pick()
-    await dialog.getByLabel('N° AGR').fill('680901')
     await expect(dialog.getByText('Correspondants : Léa Dubois (FFTT), Paul Morel (AGR).')).toBeVisible()
     await expect(dialog.getByLabel('Adresse e-mail 2')).toHaveValue('paul@example.fr')
-    await expect(dialog.getByRole('button', { name: 'Créer les 2 liens' })).toBeEnabled()
+
+    // Two clubs after all: one of them unticked, and nothing asks again.
+    await agr.uncheck()
+    await expect(dialog.getByLabel('N° AGR')).toHaveValue('')
+    await expect(dialog.getByLabel('Adresse e-mail')).toHaveValue('lea@example.fr')
+    await expect(dialog.getByText(/à l’AGR \?/)).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Créer le lien' }).click()
+    await expect.poll(() => created[0]).toMatchObject({ ffttNumber: '06680901', agrNumber: '', people: [{ email: 'lea@example.fr' }] })
   })
 })

@@ -10,7 +10,7 @@
 // different ones it stays two, until one of them is made an administrator
 // beside the other.
 import { agrDirectoryClubFor, parseAgrClub, parseAgrClubs, type AgrDirectoryFetch } from './agrDirectory'
-import { AGR_SITE_ORGANIZATIONS, agrSiteOf, agrSiteOfNumber, isAgrSite } from './agrSites'
+import { AGR_SITE_ORGANIZATIONS, agrSiteOf, agrSiteOfNumber, departmentOf, isAgrSite } from './agrSites'
 import { ffttSearchTerm, parseClubListXml, type FoundClub } from './clubSearch'
 import { townFromClubName } from './clubTown'
 import { matchFederationClub } from './federationClubMatch'
@@ -68,9 +68,6 @@ export function knownNumbers(club: Pick<Club, 'displayName' | 'affiliationNumber
     agrNumber: agr?.affiliationNumber ?? '', agrName: agr?.name ?? '', organizationId: agr?.organizationId ?? '',
   }
 }
-
-/** 06670058 is a club of the Bas-Rhin: the league, the département, the club. */
-const departmentOf = (ffttNumber: string) => ffttNumber.slice(2, 4)
 
 /**
  * The club's record in the federation it has no number for here, or null: both

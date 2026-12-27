@@ -129,15 +129,18 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const pick = (c: FoundClub, detail?: FfttClubDetail) => {
+  const pick = (c: FoundClub | null, { detail, offered }: { detail?: FfttClubDetail; offered: boolean }) => {
     setPicked(c)
     setError('')
     setOverride('no')
-    setForm((f) => ({ ...f, clubName: c.clubName, ffttNumber: c.ffttNumber, agrNumber: c.agrNumber }))
+    setForm({ clubName: c?.clubName ?? '', ffttNumber: c?.ffttNumber ?? '', agrNumber: c?.agrNumber ?? '' })
     setAttach(null)
-    const known = { ...c, organizationId: c.organizationId || agrOrganizationId('', c.agrNumber) }
+    const known = { ...(c ?? NO_CLUB), organizationId: c?.organizationId || (c?.agrNumber ? agrOrganizationId('', c.agrNumber) : '') }
     void readRecord(known, detail)
-    void readOther(known)
+    // Its other federation's line was in the list: ticked or not, that was the answer.
+    if (c && !offered) return void readOther(known)
+    lookedUp.current = ''
+    setOther(null)
   }
   const edit = (key: keyof typeof form, value: string) => {
     setForm((f) => ({ ...f, [key]: value }))
@@ -180,9 +183,12 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
 
   const ffttNumber = typed.ffttNumber || (covered?.source === 'FFTT' ? covered.number : '')
   const agrNumber = typed.agrNumber || (covered?.source === 'AGR' ? covered.number : '')
+  // Known by its AGR name until the FFTT's record of it is read: that one prevails.
+  const ffttName = [...records, ...(covered ? [covered] : [])].find((x) => x.source === 'FFTT')?.name
+  const clubName = (picked && !picked.clubId && !picked.ffttNumber && form.clubName === picked.clubName && ffttName) || form.clubName
   const venue = records.find((x) => x.venue && (x.venue.street || x.venue.city))?.venue
   const draft: InvitationDraft = {
-    ...EMPTY_DRAFT, clubName: form.clubName.trim(), ffttNumber, agrNumber,
+    ...EMPTY_DRAFT, clubName: clubName.trim(), ffttNumber, agrNumber,
     agrName: agr?.name || picked?.agrName || [...records, ...(covered ? [covered] : [])].find((x) => x.source === 'AGR')?.name || '',
     organizationId: (agr?.organizationId ?? picked?.organizationId)
       || (covered?.source === 'AGR' ? organizationOf(covered) : agrNumber ? agrOrganizationId('', agrNumber) : ''),
@@ -250,7 +256,7 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
         {!links && !club && <ClubSearch clubs={clubs} onPick={pick} />}
         {links ? <div className="mt-3"><InvitationLinks links={links} onSent={onCreated} onClose={onClose} /></div> : (
           <form onSubmit={submit} className="mt-4 space-y-4" noValidate>
-            {field('clubName', 'Nom du club')}
+            {field('clubName', 'Nom du club', { value: clubName })}
             <div className="grid gap-4 sm:grid-cols-2">
               {field('ffttNumber', 'N° FFTT', { inputMode: 'numeric', placeholder: '8 chiffres' })}
               {field('agrNumber', 'N° AGR', { inputMode: 'numeric', placeholder: '6 chiffres' })}
@@ -346,6 +352,8 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
 
 const THE = { FFTT: 'la FFTT', AGR: 'l’AGR' } as const
 const AT = { FFTT: 'à la FFTT', AGR: 'à l’AGR' } as const
+
+const NO_CLUB: FoundClub = { clubName: '', ffttNumber: '', agrNumber: '', agrName: '', organizationId: '' }
 
 /** Where the addresses proposed come from, or why there is none. */
 function readingNote(reading: PublishedSource[], unread: PublishedSource[], records: PublishedRecord[], proposed: boolean): string {

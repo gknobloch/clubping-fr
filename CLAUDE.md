@@ -3060,7 +3060,17 @@ invisible dans le diff comme dans la revue.
   celle du correspondant publié ; **une adresse tapée n'est jamais remplacée**.
   Les deux annuaires de l'AGR sont cherchés aussi (#857, #858), adresse du
   correspondant comprise.
-- **Un club dans deux fédérations se règle sur les personnes** : le même
+- **Les clubs trouvés se cochent, un par fédération** (`toggleFoundClub`) :
+  cocher « Benfeld Laurentia » à l'AGR coche « Benfeld Laurentia S.S.C. » à la
+  FFTT, et chaque ligne se décoche. Coché d'avance seulement quand la paire est
+  **une à une** (`counterpartOf` : même nom, ou seul club de la ville, même
+  département) ; à Colmar, trois clubs FFTT pour un seul à l'AGR, on coche à la
+  main. Les deux cochés : une invitation pour les deux, et les deux
+  correspondants proposés. Décoché, l'autre n'est plus demandé.
+- **Le nom de la FFTT l'emporte** (`asOneClub`) ; sur une fiche à nous que l'AGR
+  avait nommée, à l'acceptation aussi — jamais sur un nom que quelqu'un a écrit.
+- **L'autre fédération n'est pas dans la liste** (recherche par numéro, club
+  ambigu) : cela se règle sur les personnes. Le même
   correspondant à la FFTT et à l'AGR, une seule invitation avec les deux
   numéros ; deux correspondants, deux invitations. Inviter les deux ensemble —
   ou, pendant les premiers pas, désigner le correspondant de l'autre fédération

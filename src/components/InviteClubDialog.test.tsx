@@ -52,7 +52,7 @@ describe('InviteClubDialog', () => {
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'beauval{Enter}')
-    await user.click(await screen.findByRole('button', { name: /Beauval ASL.*AGR 680901.*déjà dans l’application/ }))
+    await user.click(await screen.findByRole('checkbox', { name: /Beauval ASL.*AGR 680901.*déjà dans l’application/ }))
     expect(screen.getByLabelText('N° AGR')).toHaveValue('680901')
     expect(api.detail).not.toHaveBeenCalled()
     await user.type(address(), 'a@example.fr')
@@ -67,7 +67,7 @@ describe('InviteClubDialog', () => {
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'landser{Enter}')
-    await user.click(await screen.findByRole('button', { name: /Landser ASL.*AGR 680036/ }))
+    await user.click(await screen.findByRole('checkbox', { name: /Landser ASL.*AGR 680036/ }))
     expect(await screen.findByText('Adresses publiées par l’AGR. Correspondant : Léa Dubois.')).toBeInTheDocument()
     expect(screen.getByLabelText('Adresse e-mail 1')).toHaveValue('lea.dubois@example.fr')
     expect(screen.getByLabelText('Prénom 1')).toHaveValue('Léa')
@@ -89,7 +89,7 @@ describe('InviteClubDialog', () => {
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'rohrwiller{Enter}')
-    await user.click(await screen.findByRole('button', { name: /Rohrwiller AS.*AGR 670904/ }))
+    await user.click(await screen.findByRole('checkbox', { name: /Rohrwiller AS.*AGR 670904/ }))
     expect(await screen.findByText('Adresse publiée par l’AGR. Correspondant : Léo Morel.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
@@ -106,11 +106,12 @@ describe('InviteClubDialog', () => {
       : AGR_CLUB.replace('LANDSER  ASL ( 680036 )', 'KEMBS  ASL TT ( 680032 )').replace('L&eacute;a DUBOIS', `${first} ${last}`)
         .replace(/<textarea([^>]*)>[^<]*/, `<textarea$1>${mail}`)))
   }
+  /** By its number: its line at the AGR is not in the list, so it is asked below. */
   const inviteKembs = async () => {
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
-    await user.type(screen.getByLabelText('Rechercher un club'), 'kembs{Enter}')
-    await user.click(await screen.findByRole('button', { name: /Kembs TT.*FFTT 06680140/ }))
+    await user.type(screen.getByLabelText('Rechercher un club'), '06680140{Enter}')
+    await user.click(await screen.findByRole('checkbox', { name: /Kembs TT.*FFTT 06680140/ }))
     return user
   }
 
@@ -212,11 +213,59 @@ describe('InviteClubDialog', () => {
     kembs('Léa', 'DUBOIS', 'lea@example.fr')
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
-    await user.type(screen.getByLabelText('Rechercher un club'), 'kembs{Enter}')
-    await user.click(await screen.findByRole('button', { name: /Kembs ASL TT.*AGR 680032/ }))
+    await user.type(screen.getByLabelText('Rechercher un club'), '680032{Enter}')
+    await user.click(await screen.findByRole('checkbox', { name: /Kembs ASL TT.*AGR 680032/ }))
     expect(await screen.findByRole('checkbox', { name: /aussi à la FFTT, n° 06680140, avec Léa Dubois/ })).toBeChecked()
+    // The FFTT's name prevails.
+    expect(screen.getByLabelText('Nom du club')).toHaveValue('Kembs TT')
     await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
-    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({ ffttNumber: '06680140', agrNumber: '680032', organizationId: 'agr-68' })
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({ clubName: 'Kembs TT', ffttNumber: '06680140', agrNumber: '680032', agrName: 'KEMBS ASL TT', organizationId: 'agr-68' })
+  })
+
+  it('ticking a club ticks it in the other federation too, under its FFTT name, for both correspondents', async () => {
+    kembs('Paul', 'MOREL', 'paul.morel@example.fr')
+    const user = userEvent.setup()
+    render(<InviteClubDialog onClose={() => {}} />)
+    await user.type(screen.getByLabelText('Rechercher un club'), 'kembs{Enter}')
+    const agr = await screen.findByRole('checkbox', { name: /Kembs ASL TT.*AGR 680032/ })
+    const fftt = screen.getByRole('checkbox', { name: /Kembs TT.*FFTT 06680140/ })
+    await user.click(agr)
+    expect(agr).toBeChecked()
+    expect(fftt).toBeChecked()
+    expect(screen.getByLabelText('Nom du club')).toHaveValue('Kembs TT')
+    expect(screen.getByLabelText('N° FFTT')).toHaveValue('06680140')
+    expect(screen.getByLabelText('N° AGR')).toHaveValue('680032')
+    expect(await screen.findByText(/Correspondants : Léa Dubois \(FFTT\), Paul Morel \(AGR\)\./)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
+      clubName: 'Kembs TT', ffttNumber: '06680140', agrNumber: '680032', agrName: 'KEMBS ASL TT', organizationId: 'agr-68',
+      people: [{ email: 'lea@example.fr' }, { email: 'paul.morel@example.fr' }],
+    })
+  })
+
+  it('unticked, the other federation is left out and not asked about again', async () => {
+    kembs('Léa', 'DUBOIS', 'lea@example.fr')
+    const user = userEvent.setup()
+    render(<InviteClubDialog onClose={() => {}} />)
+    await user.type(screen.getByLabelText('Rechercher un club'), 'kembs{Enter}')
+    const fftt = await screen.findByRole('checkbox', { name: /Kembs TT.*FFTT 06680140/ })
+    await user.click(fftt)
+    await user.click(screen.getByRole('checkbox', { name: /Kembs ASL TT.*AGR 680032/ }))
+    expect(screen.getByLabelText('N° AGR')).toHaveValue('')
+    await waitFor(() => expect(address()).toHaveValue('lea@example.fr'))
+    expect(screen.queryByText(/aussi à l’AGR|Le même club à l’AGR/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({ clubName: 'Kembs TT', ffttNumber: '06680140', agrNumber: '', agrName: '' })
+  })
+
+  it('nothing ticked empties the form', async () => {
+    kembs('Léa', 'DUBOIS', 'lea@example.fr')
+    const user = await inviteKembs()
+    await waitFor(() => expect(address()).toHaveValue('lea@example.fr'))
+    await user.click(screen.getByRole('checkbox', { name: /Kembs TT.*FFTT 06680140/ }))
+    expect(screen.getByLabelText('Nom du club')).toHaveValue('')
+    expect(screen.getByLabelText('N° FFTT')).toHaveValue('')
+    expect(address()).toHaveValue('')
   })
 
   it('a town lists the AGR’s clubs beside the FFTT’s, however many those are', async () => {
@@ -226,7 +275,7 @@ describe('InviteClubDialog', () => {
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'strasbourg{Enter}')
-    expect(await screen.findByRole('button', { name: /Strasbourg CTS.*AGR 670109/ })).toBeInTheDocument()
+    expect(await screen.findByRole('checkbox', { name: /Strasbourg CTS.*AGR 670109/ })).toBeInTheDocument()
     expect(screen.getByText(/16 clubs trouvés, 13 affichés/)).toBeInTheDocument()
   })
 
@@ -236,7 +285,7 @@ describe('InviteClubDialog', () => {
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'valmont{Enter}')
-    expect(await screen.findByRole('button', { name: /Valmont PPC/ })).toBeInTheDocument()
+    expect(await screen.findByRole('checkbox', { name: /Valmont PPC/ })).toBeInTheDocument()
     expect(screen.getByText('L’AGR ne répond pas : ses clubs ne sont pas cherchés.')).toBeInTheDocument()
   })
 
@@ -285,7 +334,7 @@ describe('InviteClubDialog', () => {
     const user = userEvent.setup()
     render(<InviteClubDialog onClose={() => {}} />)
     await user.type(screen.getByLabelText('Rechercher un club'), 'valmont{Enter}')
-    await user.click(await screen.findByRole('button', { name: /Valmont TT/ }))
+    await user.click(await screen.findByRole('checkbox', { name: /Valmont TT/ }))
     await screen.findByText(/Adresse publiée/)
     await user.clear(screen.getByLabelText('N° FFTT'))
     await user.type(screen.getByLabelText('N° FFTT'), '06680909')

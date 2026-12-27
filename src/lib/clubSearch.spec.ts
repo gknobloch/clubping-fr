@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Club } from '@/types'
-import { clubNameMatches, clubNumberOf, ffttSearchTerm, limitFoundClubs, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs } from './clubSearch'
+import {
+  asOneClub, clubNameMatches, clubNumberOf, counterpartOf, ffttSearchTerm, limitFoundClubs, mergeFoundClubs, parseClubListXml, searchAgrClubs,
+  searchOwnClubs, toggleFoundClub, type FoundClub,
+} from './clubSearch'
 
 const club = (id: string, displayName: string, affiliationNumber = '', agr?: { number: string; name?: string }): Club => ({
   id, displayName, affiliationNumber, isArchived: false, addresses: [], channels: [],
@@ -93,4 +96,49 @@ it('keeps room for each source', () => {
   const shown = limitFoundClubs([...some(30, 'A', 'ffttNumber'), ...some(6, 'B', 'agrNumber')])
   expect(shown.filter((c) => c.ffttNumber)).toHaveLength(12)
   expect(shown.filter((c) => c.agrNumber)).toHaveLength(6)
+})
+
+describe('one club, two lines', () => {
+  const fftt = (clubName: string, ffttNumber: string, clubId?: string): FoundClub =>
+    ({ clubName, ffttNumber, agrNumber: '', agrName: '', organizationId: '', ...(clubId ? { clubId } : {}) })
+  const agr = (clubName: string, agrNumber: string, clubId?: string): FoundClub =>
+    ({ clubName, ffttNumber: '', agrNumber, agrName: clubName.toUpperCase(), organizationId: `agr-${agrNumber.slice(0, 2)}`, ...(clubId ? { clubId } : {}) })
+  const a = agr('Valmont Laurentia', '670901')
+  const f = fftt('Valmont Laurentia S.S.C.', '06670901')
+
+  it('is ticked in both federations at once, from either side', () => {
+    expect(toggleFoundClub([], a, [a, f])).toEqual([a, f])
+    expect(toggleFoundClub([], f, [a, f])).toEqual([f, a])
+  })
+  it('and either line can be unticked, then ticked again', () => {
+    expect(toggleFoundClub([a, f], f, [a, f])).toEqual([a])
+    expect(toggleFoundClub([a], f, [a, f])).toEqual([a, f])
+    expect(toggleFoundClub([a], a, [a, f])).toEqual([])
+  })
+  it('takes the FFTT’s name', () => {
+    expect(asOneClub([a, f])).toEqual({
+      clubName: 'Valmont Laurentia S.S.C.', ffttNumber: '06670901', agrNumber: '670901', agrName: 'VALMONT LAURENTIA', organizationId: 'agr-67',
+    })
+    expect(asOneClub([])).toBeNull()
+  })
+  it('is not guessed among several of a town: they are ticked by hand', () => {
+    const [x, y] = [fftt('Valmont MJC', '06670902'), fftt('Valmont PPC', '06670903')]
+    const one = agr('Valmont ASL', '670904')
+    const found = [one, x, y]
+    expect(found.map((c) => counterpartOf(c, found))).toEqual([undefined, undefined, undefined])
+    expect(toggleFoundClub([one], x, found)).toEqual([one, x])
+    // One club has one number in a federation: the second takes the first's place.
+    expect(toggleFoundClub([one, x], y, found)).toEqual([y])
+  })
+  it('nor when two of the AGR would be the FFTT’s one', () => {
+    const found = [f, a, agr('Valmont TT', '670905')]
+    expect(found.map((c) => counterpartOf(c, found))).toEqual([undefined, undefined, undefined])
+  })
+  it('nor in another département, nor between two records of ours, to merge first (#730)', () => {
+    const haut = fftt('Valmont Laurentia', '06680901')
+    expect(counterpartOf(a, [a, haut])).toBeUndefined()
+    const ours = [agr('Valmont Laurentia', '670901', 'x'), fftt('Valmont Laurentia', '06670901', 'y')]
+    expect(toggleFoundClub([], ours[0], ours)).toEqual([ours[0]])
+    expect(asOneClub(toggleFoundClub([], ours[1], [ours[1], a]))).toMatchObject({ clubId: 'y', agrNumber: '670901' })
+  })
 })

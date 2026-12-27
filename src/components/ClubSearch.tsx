@@ -5,8 +5,8 @@ import { parseAgrClubs, type AgrDirectoryClub } from '@/lib/agrDirectory'
 import { AGR_SITES, type AgrSite } from '@/lib/agrSites'
 import { isValidAffiliationNumber } from '@/lib/clubAdminRequests'
 import {
-  clubNameMatches, clubNumberOf, ffttSearchTerm, limitFoundClubs, mergeFoundClubs, parseClubListXml, searchAgrClubs, searchOwnClubs,
-  type FoundClub,
+  asOneClub, clubNameMatches, clubNumberOf, counterpartOf, ffttSearchTerm, foundClubKey, limitFoundClubs, mergeFoundClubs, parseClubListXml,
+  searchAgrClubs, searchOwnClubs, toggleFoundClub, type FoundClub,
 } from '@/lib/clubSearch'
 import {
   fetchClubDetailXmlFromBrowser, fetchClubSearchXmlFromBrowser, parseClubDetailXml, type FfttClubDetail,
@@ -19,11 +19,20 @@ type Found = FoundClub & { detail?: FfttClubDetail }
  * A club by its name, its town or its number (#852): ours, then the FFTT's and the AGR
  * two (#857, #858). A form of its own, so Enter searches here and sends there.
  * The FFTT is read by the browser, which it does not block (#613).
+ *
+ * Lines are ticked, not opened: a club in both federations is two of them, and
+ * ticking one ticks the other when it is surely the same. The list stays, so
+ * either can be unticked. `onPick` gets the club they make — null for none —
+ * and whether its other federation was offered here, so is not to be asked again.
  */
-export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: FoundClub, detail?: FfttClubDetail) => void }) {
+export function ClubSearch({ clubs, onPick }: {
+  clubs: Club[]
+  onPick: (club: FoundClub | null, more: { detail?: FfttClubDetail; offered: boolean }) => void
+}) {
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [results, setResults] = useState<Found[] | null>(null)
+  const [ticked, setTicked] = useState<Found[]>([])
   const [note, setNote] = useState('')
   const run = useRef(0)
   const { fetchAgrDirectory } = useAppData()
@@ -76,6 +85,7 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
     const all = mergeFoundClubs(own, [...fftt, ...agr], clubs)
     const shown = limitFoundClubs(all)
     setResults(shown)
+    setTicked([])
     const silent = [...(xml === null ? ['La FFTT'] : []), ...(!askAgr || directories.current.size === AGR_SITES.length ? [] : ['L’AGR'])]
     if (silent.length > 0) {
       setNote(`${silent.join(' et ').replace(' et L', ' et l')} ne ${silent.length > 1 ? 'répondent' : 'répond'} pas : ${
@@ -87,11 +97,14 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
     }
   }
 
-  const pick = ({ detail, ...found }: Found) => {
-    setResults(null)
-    setNote('')
-    onPick(found, detail)
+  const toggle = (club: Found) => {
+    const next = toggleFoundClub(ticked, club, results ?? [])
+    setTicked(next)
+    onPick(asOneClub(next), {
+      detail: next.find((c) => c.detail)?.detail, offered: next.length > 0 && !!counterpartOf(next[0], results ?? []),
+    })
   }
+  const twoFederations = !!results?.some((c) => c.ffttNumber && !c.agrNumber) && results.some((c) => c.agrNumber && !c.ffttNumber)
 
   return (
     <div className="mt-4 border-b border-slate-200 pb-4">
@@ -109,19 +122,30 @@ export function ClubSearch({ clubs, onPick }: { clubs: Club[]; onPick: (club: Fo
         </div>
       </form>
       {results && results.length > 0 && (
-        <ul aria-label="Clubs trouvés" className="mt-2 max-h-60 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
-          {results.map((c) => (
-            <li key={c.clubId ?? (c.ffttNumber || c.agrNumber)}>
-              <button type="button" onClick={() => pick(c)} className="min-h-11 w-full px-3 py-2 text-left text-sm hover:bg-slate-50">
-                <span className="block font-medium text-slate-800">{c.clubName}</span>
-                <span className="block text-xs text-slate-500">
-                  {[c.ffttNumber && `FFTT ${c.ffttNumber}`, c.agrNumber && `AGR ${c.agrNumber}`, c.clubId && 'déjà dans l’application']
-                    .filter(Boolean).join(' · ')}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {twoFederations && (
+            <p className="mt-2 text-xs text-slate-500">Un même club à la FFTT et à l’AGR : cochez ses deux lignes.</p>
+          )}
+          <ul aria-label="Clubs trouvés" className="mt-2 max-h-60 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+            {results.map((c) => (
+              <li key={foundClubKey(c)}>
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-slate-50">
+                  <input
+                    type="checkbox" checked={ticked.some((t) => foundClubKey(t) === foundClubKey(c))} onChange={() => toggle(c)}
+                    className="h-5 w-5 shrink-0 md:h-4 md:w-4"
+                  />
+                  <span className="min-w-0">
+                    <span className="block font-medium text-slate-800">{c.clubName}</span>{' '}
+                    <span className="block text-xs text-slate-500">
+                      {[c.ffttNumber && `FFTT ${c.ffttNumber}`, c.agrNumber && `AGR ${c.agrNumber}`, c.clubId && 'déjà dans l’application']
+                        .filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {note && <p role="status" className="mt-2 text-sm text-slate-600">{note}</p>}
     </div>
