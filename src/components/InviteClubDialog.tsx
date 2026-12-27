@@ -258,7 +258,10 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
             <fieldset>
               <legend className="text-sm font-medium text-slate-700">Personnes invitées</legend>
               <p className="text-xs text-slate-500">
-                Chacune reçoit son propre lien et devient administratrice du club. Seul le propriétaire de l’adresse peut accepter.
+                Chacune reçoit son propre lien et devient administratrice{' '}
+                {/* One club, one role: the AGR's correspondent runs the FFTT's side too. */}
+                {ffttNumber && agrNumber ? 'de tout le club, FFTT et AGR' : 'du club'}. Seul le
+                propriétaire de l’adresse peut accepter.
               </p>
               {addressNote && <p role="status" className="mt-2 text-sm text-slate-600">{addressNote}</p>}
               <ul className="mt-2 space-y-3">

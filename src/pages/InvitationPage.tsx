@@ -167,7 +167,9 @@ export function InvitationPage() {
         <form onSubmit={sendCode}>
           <p className="mt-3 text-sm text-slate-600">
             Club Ping réunit le calendrier, les disponibilités et les compositions de vos équipes. En
-            acceptant, vous administrez votre club sur Club Ping : ses licenciés, ses équipes et ses matchs.
+            acceptant, vous administrez votre club sur Club Ping
+            {(invitation?.federations.length ?? 0) > 1 && ', pour la FFTT comme pour l’AGR'} : ses
+            licenciés, ses équipes et ses matchs.
           </p>
           {invitation?.hasAdmin && (
             <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">

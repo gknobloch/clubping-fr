@@ -129,7 +129,9 @@ describe('InviteClubDialog', () => {
   it('unticked, it covers the federation picked and no other', async () => {
     kembs('Léa', 'DUBOIS', 'lea@example.fr')
     const user = await inviteKembs()
-    await user.click(await screen.findByRole('checkbox', { name: /les deux fédérations/ }))
+    expect(await screen.findByText(/de tout le club, FFTT et AGR/)).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: /les deux fédérations/ }))
+    expect(screen.getByText(/devient administratrice du club\./)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({ ffttNumber: '06680140', agrNumber: '', agrName: '', organizationId: '' })
   })
@@ -165,6 +167,8 @@ describe('InviteClubDialog', () => {
     expect(await screen.findByText(
       'Adresses publiées par la FFTT et l’AGR. Correspondants : Léa Dubois (FFTT), Paul Morel (AGR).',
     )).toBeInTheDocument()
+    // Named by one federation each, administrators of the whole club both.
+    expect(screen.getByText(/devient administratrice de tout le club, FFTT et AGR\./)).toBeInTheDocument()
     // One of them taken off is said, and can be put back.
     await user.click(screen.getByRole('button', { name: 'Retirer paul.morel@example.fr' }))
     expect(screen.getByText('Correspondant à l’AGR : Paul Morel, sans invitation pour l’instant.')).toBeInTheDocument()

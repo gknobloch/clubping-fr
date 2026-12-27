@@ -87,6 +87,7 @@ test.describe('Invitation d’un club (#852)', () => {
       const sent = await mockInvitation(page, c.federations)
       await page.goto(`/invitation/${TOKEN}`)
       await expect(page.getByText(c.numbers)).toBeVisible()
+      await expect(page.getByText(/pour la FFTT comme pour l’AGR : ses licenciés/)).toHaveCount(c.federations.length > 1 ? 1 : 0)
       await acceptInvitation(page)
 
       await expect(page).toHaveURL('/premiers-pas')

@@ -3013,6 +3013,8 @@ invisible dans le diff comme dans la revue.
   (`peopleOfBoth`), que le second numéro vienne de notre fiche ou soit tapé. En
   retirer un se dit (`leftOut`), et rien ne se crée pendant la lecture : la
   première version ne lisait que la FFTT et invitait la moitié du club.
+  Chacun administre **tout le club** : le rôle est celui du club, jamais d'une
+  fédération, et la fenêtre comme la page du lien le disent.
 - **Une ville trouve aussi les clubs de l'AGR**, dont l'annuaire ne donne que
   des noms : « STBG » se lit Strasbourg, « WILLER/THUR » se trouve par « Willer
   sur Thur », et les trois clubs dont le nom ne dit pas la ville la portent dans
