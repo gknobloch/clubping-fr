@@ -6,6 +6,7 @@ import { federationOfTeam } from '@/lib/licences'
 import { unlicensedIds } from '@/lib/seasonLicences'
 import { LicenceBadge } from '@/components/LicenceBadge'
 import { useAppData } from '@/contexts/DataContext'
+import { useViewedPhase } from '@/contexts/FederationContext'
 import { TeamBadge } from '@/components/TeamBadge'
 import { AvailabilityButtons, AvailabilityPills, LineupCheck } from '@/components/Availability'
 import { Pill } from '@/components/icons'
@@ -49,6 +50,7 @@ export function GameQuickView({
 
   const game = games.find((g) => g.id === gameId)
   const team = teams.find((t) => t.id === teamId)
+  useViewedPhase(team?.phaseId)
   const matchDay = game ? matchDays.find((md) => md.id === game.matchDayId) : undefined
 
   const roster = useMemo(

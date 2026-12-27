@@ -3,6 +3,7 @@ import { divisionTitle } from '@/lib/agrSites'
 import type { Group, Organization } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { ModalShell } from '@/components/ModalShell'
 import { ImportGroupsModal } from '@/components/ImportGroupsModal'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
@@ -39,8 +40,8 @@ export function GroupsPage() {
   // (#660). Without it the division picker mixed "GE 3" with "Excellence".
   const viewerClub = user?.role === 'general_admin' ? undefined : clubs.find((c) => c.id === user?.clubId)
   const federationOptions = useMemo(() => federationChoices(federations, viewerClub), [federations, viewerClub])
-  const [chosenFederationId, setChosenFederationId] = useState('')
-  const federationId = federationOptions.some((f) => f.id === chosenFederationId)
+  const [chosenFederationId, setChosenFederationId] = useFederationInUse()
+  const federationId = chosenFederationId && federationOptions.some((f) => f.id === chosenFederationId)
     ? chosenFederationId
     : federationOptions[0]?.id ?? FFTT_FEDERATION_ID
   const isFftt = federationId === FFTT_FEDERATION_ID

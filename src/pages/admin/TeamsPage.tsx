@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import type { Club, Team } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { sortByName } from '@/lib/sortByName'
 import { pointsFor } from '@/lib/phasePoints'
 import { phaseScope } from '@/lib/phaseScope'
@@ -95,7 +96,7 @@ export function TeamsPage() {
 
   // The federation first, then its phases (#645) — defaults to its active
   // phase, chronological order (#432). A club of one federation is not asked.
-  const [chosenFederation, setChosenFederation] = useState<string | undefined>(undefined)
+  const [chosenFederation, setChosenFederation] = useFederationInUse()
   const scope = phaseScope({ federations, phases, club: scopedClub, chosen: chosenFederation })
   const orderedPhases = scope.phases
   const [phaseId, setPhaseId] = useState<string | undefined>(undefined)

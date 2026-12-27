@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useViewedPhase } from '@/contexts/FederationContext'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { ChevronRightIcon, LockIcon } from '@/components/icons'
 import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@/lib/importedResults'
@@ -58,6 +59,7 @@ export function MatchDayDetailPage() {
     ? gameViewTeamId({ game, teams, gameSelections, viewer: user, requested: requestedTeamId })
     : null
   const team = teams.find((t) => t.id === teamId)
+  useViewedPhase(team?.phaseId)
   const matchDay = game ? matchDays.find((md) => md.id === game.matchDayId) : undefined
 
   const {

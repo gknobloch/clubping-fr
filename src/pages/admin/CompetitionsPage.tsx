@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { Competition } from '@/types'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { ModalShell } from '@/components/ModalShell'
 import { PageHeader } from '@/components/PageHeader'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
@@ -42,8 +43,8 @@ export function CompetitionsPage() {
 
   // One federation at a time, as on Divisions (#645): the switch says which.
   const federationOptions = federationChoices(federations ?? [])
-  const [chosenFederation, setChosenFederation] = useState<string>(FFTT_FEDERATION_ID)
-  const pageFederation = federationOptions.some((f) => f.id === chosenFederation)
+  const [chosenFederation, setChosenFederation] = useFederationInUse()
+  const pageFederation = chosenFederation && federationOptions.some((f) => f.id === chosenFederation)
     ? chosenFederation
     : federationOptions[0]?.id ?? FFTT_FEDERATION_ID
   const ofFederation = useMemo(

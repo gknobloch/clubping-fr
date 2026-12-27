@@ -3,6 +3,7 @@ import { AGR_67_SECTORS, DEPARTMENTAL_SECTOR, divisionTitle } from '@/lib/agrSit
 import { scoreTotalFor } from '@/lib/gameScore'
 import type { Division, Organization } from '@/types'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { ModalShell } from '@/components/ModalShell'
 import { ImportDivisionsModal } from '@/components/ImportDivisionsModal'
 import { PageHeader } from '@/components/PageHeader'
@@ -46,7 +47,7 @@ export function DivisionsPage() {
   // The federation, then its phases (#645) — its active one by default,
   // chronological order (#235). Divisions belong to a phase, so the list is
   // the federation's by the same stroke.
-  const [chosenFederation, setChosenFederation] = useState<string | undefined>(undefined)
+  const [chosenFederation, setChosenFederation] = useFederationInUse()
   const scope = phaseScope({ federations, phases, chosen: chosenFederation })
   const isFftt = scope.federationId === FFTT_FEDERATION_ID
   const orderedPhases = scope.phases

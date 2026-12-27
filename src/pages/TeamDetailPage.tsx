@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAppData } from '@/contexts/DataContext'
+import { useViewedPhase } from '@/contexts/FederationContext'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { teamPhaseEntries } from '@/lib/teamPhases'
 import { getTeamName } from '@/lib/teamName'
@@ -37,6 +38,7 @@ export function TeamDetailPage() {
   const [quickGame, setQuickGame] = useState<{ gameId: string; teamId: string } | null>(null)
 
   const baseTeam = teams.find((t) => t.id === id)
+  useViewedPhase(baseTeam?.phaseId)
 
   // Phases this team played, chronological for the switcher.
   const ordered = useMemo(

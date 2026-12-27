@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { DataProvider } from '@/contexts/DataContext'
+import { FederationProvider } from '@/contexts/FederationContext'
 import { AppShell } from '@/components/AppShell'
 import { ScrollToTop } from '@/components/ScrollToTop'
 import { LoginPage } from '@/pages/LoginPage'
@@ -83,6 +84,7 @@ export default function App() {
       <ScrollToTop />
       <AuthProvider>
         <DataProvider>
+          <FederationProvider>
           <Routes>
           <Route path="/login" element={<PublicRoute />} />
           {/* Public and outside the auth guard on purpose: store reviewers fetch
@@ -134,6 +136,7 @@ export default function App() {
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </FederationProvider>
         </DataProvider>
       </AuthProvider>
     </BrowserRouter>

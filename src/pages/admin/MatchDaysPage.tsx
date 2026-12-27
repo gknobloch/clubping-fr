@@ -7,6 +7,7 @@ import { FFTT_FEDERATION_ID } from '@/lib/federations'
 import { useAuth } from '@/contexts/AuthContext'
 import { importableGroupIds as importableGroupIdsFor } from '@/lib/importScope'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { computeBrulage, isPlayerEligibleForTeam } from '@/lib/brulage'
 import {
   gameDate,
@@ -232,10 +233,8 @@ export function MatchDaysPage() {
 
   // The federation first, then its phases (#645): a club in both has two
   // active phases. A link naming a phase opens on that phase's federation.
-  const [chosenFederation, setChosenFederation] = useState<string | undefined>(() => {
-    const opened = openedPhaseId ? phases.find((p) => p.id === openedPhaseId) : undefined
-    return opened ? federationOfPhase(opened) : undefined
-  })
+  const openedPhase = openedPhaseId ? phases.find((p) => p.id === openedPhaseId) : undefined
+  const [chosenFederation, setChosenFederation] = useFederationInUse(openedPhase && federationOfPhase(openedPhase))
   const scope = phaseScope({ federations, phases, club: scopedClub, chosen: chosenFederation })
 
   // Opens on the federation's active phase, or the one a link names; a deep
@@ -942,7 +941,7 @@ export function MatchDaysPage() {
     }
 
     setHighlight({ teamId: team.id, matchDayId: matchDay.id })
-  }, [deepLinkGameId, deepLinkTeamId, games, teams, matchDays, phases, seasons])
+  }, [deepLinkGameId, deepLinkTeamId, games, teams, matchDays, phases, seasons, setChosenFederation])
 
   /**
    * Scroll to the deep-linked team, once. Deliberately not folded into the

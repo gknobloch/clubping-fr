@@ -1482,6 +1482,18 @@ invisible dans le diff comme dans la revue.
   crée ; « Importer depuis la FFTT » n'est que sur la FFTT. **Un compte
   d'archivées compte ce que la liste montre** : la phase à l'écran sur
   Divisions, la division à l'écran sur Groupes.
+- **La fédération en vigueur est à toute l'app, pas à chaque écran** (#852,
+  `useFederationInUse`, un `FederationContext` de chaque côté) : passer sur
+  l'AGR sur Équipes vaut sur Journées, Groupes, Divisions…, jusqu'à ce qu'on
+  repasse sur la FFTT. Chaque page gardait le sien, et revenir d'une équipe
+  AGR retombait sur la FFTT. **Ouvrir une équipe ou un match la prend aussi**
+  (`useViewedPhase`), comme un lien qui nomme une phase. Gardée pour l'onglet
+  du navigateur (`sessionStorage`), et dans l'app tant qu'elle tourne ;
+  `phaseScope` ignore celle que le club n'a pas. Deux écrans n'en dépendent
+  pas : l'accueil, qui s'ouvre sur le prochain match quelle que soit sa
+  fédération, et `/clubs`, qui part de « Tous » mais dont le choix vaut
+  ensuite ailleurs. Un nouvel écran avec un `FederationSwitch` passe par ce
+  hook, jamais par un état à lui.
 - Dans un dialogue, la phase suit la fédération du dialogue, pas celle de la
   page : la phase de la FFTT n'a pas de division AGR.
 - **Fédération et phase vivent dans la barre de `PageHeader`** (`controls`),

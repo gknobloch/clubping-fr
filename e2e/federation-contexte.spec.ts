@@ -1,0 +1,75 @@
+import { expect, test, type Page } from '@playwright/test'
+
+// #852 — a club of two federations: the one picked holds from screen to
+// screen, and after opening a team, until the member picks the other.
+
+const CLUB = 'club-fftt-06680901'
+const EMPTY = [
+  'competitionGroups', 'playerPhasePoints', 'playerSeasonCategories', 'playerSeasonLicences', 'memberGroups', 'trainings',
+  'trainingSessions', 'trainingAvailabilities', 'gameAvailabilities', 'gameSelections', 'organizations', 'players', 'games',
+]
+
+async function signIn(page: Page) {
+  const user = { id: 'lea', role: 'club_admin', isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', clubId: CLUB }
+  const of = (fed: string) => (fed === 'agr' ? 'phase-agr-27-1' : 'phase-27-1')
+  const feds = ['fftt', 'agr']
+  const data = {
+    ...Object.fromEntries(EMPTY.map((k) => [k, []])),
+    clubs: [{ id: CLUB, displayName: 'Valmont TT', isArchived: false, addresses: [], channels: [], affiliationNumber: '06680901', affiliations: [{ federationId: 'agr', affiliationNumber: '680901' }] }],
+    users: [user],
+    federations: [{ id: 'fftt', shortName: 'FFTT', displayName: 'FFTT', isImported: true }, { id: 'agr', shortName: 'AGR', displayName: 'AGR', isImported: false }],
+    competitions: feds.map((f) => ({ id: `c-${f}`, displayName: `Championnat ${f}`, categories: [], federationId: f, sortOrder: 0, isArchived: false })),
+    seasons: [{ id: '27', displayName: '2026/2027', status: 'active' }],
+    phases: feds.map((f) => ({ id: of(f), seasonId: '27', name: 'Phase 1', displayName: '2026/2027 Phase 1', status: 'active', federationId: f })),
+    divisions: feds.map((f) => ({ id: `d-${f}`, phaseId: of(f), competitionId: `c-${f}`, displayName: f === 'agr' ? 'Excellence' : 'GE 5', rank: 1, playersPerGame: 4, isArchived: false })),
+    groups: feds.map((f) => ({ id: `g-${f}`, divisionId: `d-${f}`, number: 1, teamIds: [`t-${f}`], isArchived: false })),
+    teams: feds.map((f) => ({
+      id: `t-${f}`, clubId: CLUB, phaseId: of(f), number: 1, divisionId: `d-${f}`, groupId: `g-${f}`, gameLocationId: '', defaultDay: '', defaultTime: '',
+      captainId: '', playerIds: [], isArchived: false,
+    })),
+    matchDays: feds.map((f) => ({ id: `m-${f}`, groupId: `g-${f}`, number: 1, date: '2026-10-03' })),
+  }
+  await page.route('**/api/**', (r) => r.fulfill({ json: { ok: true } }))
+  await page.route('**/api/auth/me', (r) => r.fulfill({ json: { user, profiles: [] } }))
+  await page.route('**/api/data', (r) => r.fulfill({ json: data }))
+  await page.addInitScript(() => localStorage.setItem('pp-club-session', 'session'))
+}
+
+test('la fédération choisie suit d’un écran à l’autre, jusqu’à la suivante', async ({ page }) => {
+  await signIn(page)
+  const chosen = (name: string) => expect(page.getByRole('radio', { name })).toBeChecked()
+  const nav = (name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true }).click()
+
+  await page.goto('/equipes')
+  await chosen('FFTT')
+  await page.getByRole('radio', { name: 'AGR' }).click()
+
+  // A team opened, and back.
+  await page.getByRole('link', { name: /Valmont TT 1/ }).click()
+  await expect(page).toHaveURL('/equipes/t-agr')
+  await page.getByRole('link', { name: /Équipes/ }).last().click()
+  await expect(page).toHaveURL('/equipes')
+  await chosen('AGR')
+  await expect(page.getByText('Excellence').first()).toBeVisible()
+
+  // Another screen, and a reload.
+  await nav('Journées')
+  await expect(page).toHaveURL(/\/journees/)
+  await chosen('AGR')
+  await page.reload()
+  await chosen('AGR')
+
+  // The other one, from here on.
+  await page.getByRole('radio', { name: 'FFTT' }).click()
+  await nav('Équipes')
+  await chosen('FFTT')
+  await expect(page.getByText('GE 5').first()).toBeVisible()
+})
+
+test('une équipe ouverte par un lien donne sa fédération aux écrans suivants', async ({ page }) => {
+  await signIn(page)
+  await page.goto('/equipes/t-agr')
+  await expect(page.getByRole('heading', { name: 'Valmont TT 1' })).toBeVisible()
+  await page.getByRole('navigation').getByRole('link', { name: 'Journées', exact: true }).click()
+  await expect(page.getByRole('radio', { name: 'AGR' })).toBeChecked()
+})

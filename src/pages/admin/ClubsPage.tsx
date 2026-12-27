@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import type { Club } from '@/types'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { ModalShell } from '@/components/ModalShell'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { PageHeader } from '@/components/PageHeader'
@@ -36,13 +37,18 @@ export function ClubsPage() {
   const federationFilter = federations.some((f) => f.id === searchParams.get('federation'))
     ? searchParams.get('federation')
     : null
-  const setFederationFilter = (id: string) =>
+  // The list starts on every club, so it does not follow the federation in use;
+  // choosing one here does set it for the screens after (#852).
+  const [, setFederationInUse] = useFederationInUse()
+  const setFederationFilter = (id: string) => {
+    if (id) setFederationInUse(id)
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev)
       if (id) next.set('federation', id)
       else next.delete('federation')
       return next
     }, { replace: true })
+  }
   const visibleClubs = (showArchived ? clubs : activeClubs)
     .filter((c) => !federationFilter || clubIsIn(c, federationFilter))
   const shortName = (id: string) => federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase()

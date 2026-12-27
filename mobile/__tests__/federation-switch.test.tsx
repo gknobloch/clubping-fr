@@ -4,6 +4,8 @@ import { resetParams, setParams, useParams } from '@/__tests__/support/routePara
 import { PHONE_WIDTH, resetWindowSize, setWindowSize } from '@/__tests__/support/window'
 import type { Club, Division, Federation, Group, Phase, Player, Season, Team, User } from '@shared/types'
 import EquipesScreen from '@/app/(tabs)/equipes'
+import TeamDetailScreen from '@/app/(tabs)/(detail)/team/[id]'
+import { FederationProvider } from '@/contexts/FederationContext'
 
 // ---------------------------------------------------------------------------
 // La fédération d'abord, puis la phase (#645)
@@ -95,6 +97,37 @@ describe('Équipes, club dans deux fédérations', () => {
     fireEvent.press(screen.getByTestId('federation-agr'))
     expect(screen.getByTestId('team-row-kembs-agr')).toBeTruthy()
     expect(screen.queryByTestId('team-row-kembs-fftt')).toBeNull()
+  })
+})
+
+// #852 — one federation for the whole app, not one per screen.
+describe('la fédération en vigueur suit le membre', () => {
+  const show = (screenShown: 'list' | 'team' | 'none') => (
+    <FederationProvider>
+      {screenShown === 'list' ? <EquipesScreen /> : screenShown === 'team' ? <TeamDetailScreen /> : null}
+    </FederationProvider>
+  )
+
+  it('stays on the AGR when the list is left and opened again, and on the FFTT once picked', () => {
+    as('kembs')
+    const { rerender } = render(show('list'))
+    fireEvent.press(screen.getByTestId('federation-agr'))
+    rerender(show('none'))
+    rerender(show('list'))
+    expect(screen.getByTestId('team-row-kembs-agr')).toBeTruthy()
+    fireEvent.press(screen.getByTestId('federation-fftt'))
+    rerender(show('none'))
+    rerender(show('list'))
+    expect(screen.getByTestId('team-row-kembs-fftt')).toBeTruthy()
+  })
+
+  it('takes the federation of a team opened from elsewhere', () => {
+    as('kembs')
+    setParams({ id: 'kembs-agr' })
+    const { rerender } = render(show('team'))
+    resetParams()
+    rerender(show('list'))
+    expect(screen.getByTestId('team-row-kembs-agr')).toBeTruthy()
   })
 })
 

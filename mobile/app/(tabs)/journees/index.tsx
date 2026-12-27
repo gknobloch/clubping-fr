@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { phaseScope } from '@shared/lib/phaseScope'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { getTeamName } from '@/utils/roles'
@@ -158,10 +159,8 @@ export default function JourneesScreen() {
   // The federation first, then its phases (#645) — the phase a link names
   // opens on its own federation. Ordered for the < > switcher, active first.
   const myClub = clubs.find((c) => c.id === user?.clubId)
-  const [chosenFederation, setChosenFederation] = useState<string | undefined>(() => {
-    const openedPhase = opened.phase ? phases.find((p) => p.id === opened.phase) : undefined
-    return openedPhase ? federationOfPhase(openedPhase) : undefined
-  })
+  const openedPhase = opened.phase ? phases.find((p) => p.id === opened.phase) : undefined
+  const [chosenFederation, setChosenFederation] = useFederationInUse(openedPhase && federationOfPhase(openedPhase))
   const scope = phaseScope({
     federations, phases, club: user?.role === 'general_admin' ? undefined : myClub, chosen: chosenFederation,
   })
@@ -227,6 +226,13 @@ export default function JourneesScreen() {
   const [mdNumber, setMdNumber] = useState<number | null>(
     opened.journee && Number.isFinite(Number(opened.journee)) ? Number(opened.journee) : null,
   )
+  // The tab stays mounted while another screen changes the federation (#852):
+  // a journée number of the one left is not this one's.
+  const [numberedIn, setNumberedIn] = useState(scope.federationId)
+  if (numberedIn !== scope.federationId) {
+    setNumberedIn(scope.federationId)
+    setMdNumber(null)
+  }
   // Default (and re-default on phase change) to the active match-day.
   const effectiveMdNumber = mdNumber ?? activeMatchDayNumber(matchDayGroups)
   const mdIndex = matchDayGroups.findIndex((g) => g.number === effectiveMdNumber)
