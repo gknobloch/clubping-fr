@@ -114,6 +114,34 @@ export function namedByBoth<P extends Someone>(people: readonly P[], record: Pic
   return people.filter((p) => emails.has(p.email?.trim().toLowerCase()) || names.has(nameWords(p)))
 }
 
+/**
+ * Whom to invite of a club known in both federations: the first's people, and
+ * the second's beside them — unless they name somebody already there, whose
+ * second address would only be a second link.
+ */
+export function peopleOfBoth(records: readonly PublishedRecord[]): InvitedPerson[] {
+  const people: InvitedPerson[] = []
+  const known: Someone[] = []
+  for (const r of records.filter((x) => x.people.length > 0)) {
+    if (namedByBoth(known, r).length === 0) people.push(...r.people)
+    known.push(...r.people, r.contact)
+  }
+  return people
+}
+
+/**
+ * The federation that would be left out: one of the two has its people among
+ * those invited, and this one has nobody. Null when neither has — whoever typed
+ * somebody else instead meant it.
+ */
+export function leftOut(invited: readonly InvitedPerson[], records: readonly PublishedRecord[]): PublishedRecord | null {
+  if (records.length < 2) return null
+  const without = records.filter((r) => namedByBoth(invited, r).length === 0)
+  const [r] = without
+  if (without.length !== 1 || !(r.people.length > 0 || r.contact.lastName)) return null
+  return namedByBoth<Someone>(records.filter((x) => x !== r).map((x) => x.contact), r).length > 0 ? null : r
+}
+
 /** The club of ours that already holds this record's number. */
 export function holderOf<C extends Pick<Club, 'affiliationNumber' | 'affiliations'>>(
   record: Pick<PublishedRecord, 'source' | 'number'>, clubs: readonly C[],

@@ -402,5 +402,13 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
     await expect(dialog.getByRole('checkbox', { name: /avec Paul Morel/ })).toBeChecked()
     await dialog.getByRole('button', { name: 'Créer les 2 liens' }).click()
     await expect.poll(() => created[0]).toMatchObject({ agrNumber: '680901', people: [{ email: 'lea@example.fr' }, { email: 'paul@example.fr' }] })
+
+    // With both numbers there is nothing to ask: both correspondents are there.
+    await page.reload()
+    await pick()
+    await dialog.getByLabel('N° AGR').fill('680901')
+    await expect(dialog.getByText('Correspondants : Léa Dubois (FFTT), Paul Morel (AGR).')).toBeVisible()
+    await expect(dialog.getByLabel('Adresse e-mail 2')).toHaveValue('paul@example.fr')
+    await expect(dialog.getByRole('button', { name: 'Créer les 2 liens' })).toBeEnabled()
   })
 })

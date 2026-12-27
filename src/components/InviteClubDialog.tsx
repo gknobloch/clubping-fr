@@ -12,6 +12,7 @@ import {
 import { clubAdminsOf, MAX_CLUB_ADMINS } from '@/lib/clubAdmins'
 import type { FoundClub } from '@/lib/clubSearch'
 import { agrSiteOf } from '@/lib/agrSites'
+import { isValidAffiliationNumber } from '@/lib/clubAdminRequests'
 import { AGR_FEDERATION_ID, clubAffiliations } from '@/lib/federations'
 import {
   fetchClubDetailXmlFromBrowser, fetchClubSearchXmlFromBrowser, parseClubDetailXml, type FfttClubDetail,
@@ -21,7 +22,8 @@ import {
 } from '@/lib/invitedPeople'
 import { createInvitations, type InvitationError } from '@/lib/invitationsApi'
 import {
-  holderOf, namedByBoth, organizationOf, readOtherFederation, recordOfAgr, recordOfFftt, type PublishedRecord,
+  holderOf, leftOut, namedByBoth, organizationOf, peopleOfBoth, readOtherFederation, recordOfAgr, recordOfFftt,
+  type PublishedRecord, type PublishedSource,
 } from '@/lib/otherFederation'
 import type { Club } from '@/types'
 
@@ -40,7 +42,9 @@ import type { Club } from '@/types'
  *
  * The club's record in the other federation is looked up beside it. The same
  * correspondent there makes one invitation for both; another one keeps them
- * apart, unless invited here too (`otherFederation.ts`).
+ * apart, unless invited here too (`otherFederation.ts`). A club that has both
+ * numbers is known to be one: both records are read, and both correspondents
+ * proposed.
  */
 export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; onClose: () => void; onCreated?: () => void }) {
   const { token } = useAuth()
@@ -52,13 +56,14 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
   })
   const [people, setPeople] = useState<InvitedPerson[]>([NO_ONE])
   const [picked, setPicked] = useState<FoundClub | null>(null)
-  const [record, setRecord] = useState<PublishedRecord | null>(null)
-  /** Which federation is being read, or was: the note under the address names it. */
-  const [source, setSource] = useState<'FFTT' | 'AGR'>('FFTT')
-  const [reading, setReading] = useState<'' | 'loading' | 'failed'>('')
+  /** What was read of it, the FFTT's first: one record, or two for a club with both numbers. */
+  const [read, setRead] = useState<PublishedRecord[]>([])
+  /** The federations being read, and those that did not answer: the note above the addresses names them. */
+  const [reading, setReading] = useState<PublishedSource[]>([])
+  const [unread, setUnread] = useState<PublishedSource[]>([])
   /** Those its federation filled in, untouched while they are the very same list. */
   const [filled, setFilled] = useState<InvitedPerson[] | null>(null)
-  /** The number last read: a slower answer for another club is dropped. */
+  /** The numbers last read: a slower answer for another club is dropped. */
   const wanted = useRef('')
   const lookedUp = useRef('')
   /** The club in its other federation, and the number it was looked up for. */
@@ -71,26 +76,33 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
   const [links, setLinks] = useState<InvitationLink[] | null>(null)
 
   const readRecord = async (c: { ffttNumber: string; agrNumber: string; organizationId: string }, known?: FfttClubDetail) => {
-    const agrSite = c.ffttNumber ? null : agrSiteOf(c.organizationId)
-    const number = c.ffttNumber || (agrSite ? c.agrNumber : '')
-    wanted.current = number
-    setSource(agrSite ? 'AGR' : 'FFTT')
-    setRecord(null)
+    const agrSite = c.agrNumber ? agrSiteOf(c.organizationId) : null
+    const asked: PublishedSource[] = [...(c.ffttNumber ? ['FFTT' as const] : []), ...(agrSite ? ['AGR' as const] : [])]
+    const numbers = `${c.ffttNumber}/${agrSite ? c.agrNumber : ''}`
+    wanted.current = numbers
+    setRead([])
+    setUnread([])
     setPeople((p) => (p === filled ? [NO_ONE] : p))
     setFilled(null)
-    setReading(number && !known ? 'loading' : '')
-    if (!number) return
-    const page = known ? null : agrSite
-      ? await fetchAgrDirectory({ page: 'club', club: number }, agrSite)
-      : await fetchClubDetailXmlFromBrowser(number)
-    if (wanted.current !== number) return
-    const detail = known ? recordOfFftt(known) : page ? (agrSite ? recordOfAgr(page) : recordOfFftt(parseClubDetailXml(page))) : null
-    setReading(detail ? '' : 'failed')
-    if (!detail) return
-    setRecord(detail)
-    if (detail.people.length === 0) return
-    setFilled(detail.people)
-    setPeople((p) => (p.some((x) => x.email.trim()) ? p : detail.people))
+    setReading(asked)
+    const readFftt = async () => {
+      if (known || !c.ffttNumber) return recordOfFftt(known ?? null)
+      const xml = await fetchClubDetailXmlFromBrowser(c.ffttNumber)
+      return xml ? recordOfFftt(parseClubDetailXml(xml)) : null
+    }
+    const readAgr = async () => {
+      const page = agrSite && await fetchAgrDirectory({ page: 'club', club: c.agrNumber }, agrSite)
+      return page ? recordOfAgr(page) : null
+    }
+    const found = (await Promise.all([readFftt(), readAgr()])).filter((x): x is PublishedRecord => !!x)
+    if (wanted.current !== numbers) return
+    setReading([])
+    setRead(found)
+    setUnread(asked.filter((a) => !found.some((x) => x.source === a)))
+    const theirs = peopleOfBoth(found).slice(0, MAX_CLUB_ADMINS)
+    if (theirs.length === 0) return
+    setFilled(theirs)
+    setPeople((p) => (p.some((x) => x.email.trim()) ? p : theirs))
   }
   const readOther = async (c: Pick<FoundClub, 'clubName' | 'ffttNumber' | 'agrNumber' | 'agrName' | 'organizationId'>) => {
     const of = c.ffttNumber || c.agrNumber
@@ -131,7 +143,14 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
     setForm((f) => ({ ...f, [key]: value }))
     // A detail corrected by hand may make it another club than the one picked.
     if (picked && picked[key]) setPicked(null)
+    // The second number typed beside the first: the same club, so both are read.
+    const [fftt, agrN] = [key === 'ffttNumber' ? value : form.ffttNumber, key === 'agrNumber' ? value : form.agrNumber].map((n) => n.trim())
+    if (key !== 'clubName' && isValidAffiliationNumber(fftt) && /^\d{6}$/.test(agrN)) {
+      void readRecord({ ffttNumber: fftt, agrNumber: agrN, organizationId: agrOrganizationId('', agrN) })
+    }
   }
+  const invite = (more: InvitedPerson[]) => setPeople((list) =>
+    [...list.filter((p) => p !== NO_ONE && (p.email.trim() || personLabel(p))), ...more].slice(0, MAX_CLUB_ADMINS))
   const editPerson = (i: number, patch: Partial<InvitedPerson>) =>
     setPeople((list) => list.map((p, n) => (n === i ? { ...p, ...patch } : p)))
   /** An address just typed: several become as many people, and one may spell a name. */
@@ -145,6 +164,9 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
 
   const invited = reachablePeople(people)
   const typed = { ffttNumber: form.ffttNumber.trim(), agrNumber: form.agrNumber.trim() }
+  // Only while they are still the club on screen.
+  const records = read.filter((x) => x.number === (x.source === 'AGR' ? typed.agrNumber : typed.ffttNumber))
+  const forgotten = leftOut(invited, records)
   // Only while it is still the club on screen, with no second number typed.
   const beside = other && other.of === (typed.ffttNumber || typed.agrNumber) && !(typed.ffttNumber && typed.agrNumber)
     ? other.record : null
@@ -152,22 +174,20 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
   /** Both are records of ours: one has to be merged into the other first (#730). */
   const twoRecords = !!besideHolder && !!(club ?? picked?.clubId)
   /** Whom this federation names, whatever address was typed over theirs. */
-  const listed = record && record.number === (source === 'AGR' ? typed.agrNumber : typed.ffttNumber) ? personLabel(record.contact) : ''
-  const shared = beside
-    ? namedByBoth([...(listed && record ? [{ email: '', ...record.contact }] : []), ...invited], beside) : []
+  const listed = records.length > 0 ? personLabel(records[0].contact) : ''
+  const shared = beside ? namedByBoth([...(listed ? [{ email: '', ...records[0].contact }] : []), ...invited], beside) : []
   const covered = beside && !twoRecords && shared.length > 0 && both ? beside : null
 
   const ffttNumber = typed.ffttNumber || (covered?.source === 'FFTT' ? covered.number : '')
   const agrNumber = typed.agrNumber || (covered?.source === 'AGR' ? covered.number : '')
-  const shownNumber = source === 'AGR' ? typed.agrNumber : typed.ffttNumber
+  const venue = records.find((x) => x.venue && (x.venue.street || x.venue.city))?.venue
   const draft: InvitationDraft = {
     ...EMPTY_DRAFT, clubName: form.clubName.trim(), ffttNumber, agrNumber,
-    agrName: agr?.name ?? (picked?.agrName || (covered?.source === 'AGR' ? covered.name : '')),
+    agrName: agr?.name || picked?.agrName || [...records, ...(covered ? [covered] : [])].find((x) => x.source === 'AGR')?.name || '',
     organizationId: (agr?.organizationId ?? picked?.organizationId)
       || (covered?.source === 'AGR' ? organizationOf(covered) : agrNumber ? agrOrganizationId('', agrNumber) : ''),
     people: invited,
-    // Only while it is still the club on screen.
-    ...(record?.venue && record.number === shownNumber ? { venue: record.venue } : {}),
+    ...(venue ? { venue } : {}),
   }
   // The same club under a name the numbers do not reach: asked, not assumed.
   const known = clubs.some((c) => (draft.ffttNumber && c.affiliationNumber === draft.ffttNumber)
@@ -208,13 +228,7 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
     }
   }
 
-  const contact = record ? personLabel(record.contact) : ''
-  const the = source === 'AGR' ? 'l’AGR' : 'la FFTT'
-  const addressNote = reading === 'loading' ? `Lecture de la fiche ${source}…`
-    : reading === 'failed' ? `La fiche ${source} n’a pas pu être lue : saisissez l’adresse.`
-      : !record || record.number !== shownNumber ? ''
-        : !filled ? `${the.charAt(0).toUpperCase()}${the.slice(1)} ne publie pas d’adresse pour ce club.`
-          : people === filled ? `${filled.length > 1 ? 'Adresses publiées' : 'Adresse publiée'} par ${the}. ${contact && `Correspondant : ${contact}.`}`.trim() : ''
+  const addressNote = readingNote(reading, unread, records, people === filled)
 
   const field = (key: keyof typeof form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <div>
@@ -285,9 +299,21 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
             {beside && (
               <OtherFederation
                 record={beside} holder={twoRecords ? besideHolder?.displayName : undefined} shared={shared} listed={!!listed} both={both} onBoth={setBoth}
-                canAdd={invited.length < MAX_CLUB_ADMINS} onAdd={() => setPeople((list) =>
-                  [...list.filter((p) => p !== NO_ONE && (p.email.trim() || personLabel(p))), ...beside.people].slice(0, MAX_CLUB_ADMINS))}
+                canAdd={invited.length < MAX_CLUB_ADMINS} onAdd={() => invite(beside.people)}
               />
+            )}
+            {forgotten && (
+              <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                <p>
+                  {personLabel(forgotten.contact) ? `Correspondant ${AT[forgotten.source]} : ${personLabel(forgotten.contact)}` : `Adresse publiée par ${THE[forgotten.source]} : ${forgotten.people[0].email}`}
+                  {forgotten.people.length > 0 ? ', sans invitation pour l’instant.' : ', sans adresse publiée : ajoutez-la pour l’inviter aussi.'}
+                </p>
+                {forgotten.people.length > 0 && invited.length < MAX_CLUB_ADMINS && (
+                  <button type="button" onClick={() => invite(forgotten.people)} className={`mt-1 text-left font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}>
+                    L’inviter aussi
+                  </button>
+                )}
+              </div>
             )}
             {maybe && (
               <label className="flex min-h-11 items-start gap-2 text-sm text-slate-700">
@@ -304,7 +330,7 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
             )}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={onClose} className={NEUTRAL_BUTTON_CLASS}>Annuler</button>
-              <button type="submit" disabled={busy || override === 'asked'} className={`${PRIMARY_BUTTON_CLASS} disabled:opacity-50`}>
+              <button type="submit" disabled={busy || reading.length > 0 || override === 'asked'} className={`${PRIMARY_BUTTON_CLASS} disabled:opacity-50`}>
                 {busy ? 'Création…' : draft.people.length > 1 ? `Créer les ${draft.people.length} liens` : 'Créer le lien'}
               </button>
             </div>
@@ -313,6 +339,30 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
       </div>
     </ModalShell>
   )
+}
+
+const THE = { FFTT: 'la FFTT', AGR: 'l’AGR' } as const
+const AT = { FFTT: 'à la FFTT', AGR: 'à l’AGR' } as const
+
+/** Where the addresses proposed come from, or why there is none. */
+function readingNote(reading: PublishedSource[], unread: PublishedSource[], records: PublishedRecord[], proposed: boolean): string {
+  if (reading.length > 0) return `Lecture ${reading.length > 1 ? 'des fiches' : 'de la fiche'} ${reading.join(' et ')}…`
+  const failed = unread.length === 0 ? ''
+    : `${unread.length > 1 ? 'Les fiches' : 'La fiche'} ${unread.join(' et ')} n’${unread.length > 1 ? 'ont pas pu être lues' : 'a pas pu être lue'} : ${
+      records.length > 0 ? 'ajoutez son correspondant.' : 'saisissez l’adresse.'}`
+  const mute = records.filter((r) => r.people.length === 0)
+  const named = records.filter((r) => personLabel(r.contact))
+  const one = named.length > 0 && named.every((r) => namedByBoth([named[0].contact], r).length > 0)
+  const theirs = peopleOfBoth(records)
+  const addresses = theirs.length
+  return [
+    proposed && addresses > 0 && `${addresses > 1 ? 'Adresses publiées' : 'Adresse publiée'} par ${
+      records.filter((r) => r.people.some((p) => theirs.includes(p))).map((r) => THE[r.source]).join(' et ')}.`,
+    proposed && addresses > 0 && named.length > 0 && (one ? `Correspondant : ${personLabel(named[0].contact)}.`
+      : `Correspondants : ${named.map((r) => `${personLabel(r.contact)} (${r.source})`).join(', ')}.`),
+    ...mute.map((r) => `${THE[r.source].charAt(0).toUpperCase()}${THE[r.source].slice(1)} ne publie pas d’adresse pour ce club.`),
+    failed,
+  ].filter(Boolean).join(' ')
 }
 
 /**

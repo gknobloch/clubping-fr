@@ -153,6 +153,57 @@ describe('InviteClubDialog', () => {
     })
   })
 
+  const kembsOfOurs: Club = {
+    ...valmont, id: 'club-fftt-06680140', affiliationNumber: '06680140', displayName: 'Kembs TT',
+    affiliations: [{ federationId: 'agr', affiliationNumber: '680032', organizationId: 'agr-68' }],
+  }
+
+  it('a club with both numbers has both correspondents invited', async () => {
+    kembs('Paul', 'MOREL', 'paul.morel@example.fr')
+    const user = userEvent.setup()
+    render(<InviteClubDialog club={kembsOfOurs} onClose={() => {}} />)
+    expect(await screen.findByText(
+      'Adresses publiées par la FFTT et l’AGR. Correspondants : Léa Dubois (FFTT), Paul Morel (AGR).',
+    )).toBeInTheDocument()
+    // One of them taken off is said, and can be put back.
+    await user.click(screen.getByRole('button', { name: 'Retirer paul.morel@example.fr' }))
+    expect(screen.getByText('Correspondant à l’AGR : Paul Morel, sans invitation pour l’instant.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'L’inviter aussi' }))
+    await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
+      clubId: 'club-fftt-06680140', ffttNumber: '06680140', agrNumber: '680032',
+      people: [{ email: 'lea@example.fr', firstName: 'Léa' }, { email: 'paul.morel@example.fr', firstName: 'Paul' }],
+    })
+  })
+
+  it('and one alone when both name the same person', async () => {
+    kembs('Léa', 'DUBOIS', 'autre@example.fr')
+    render(<InviteClubDialog club={kembsOfOurs} onClose={() => {}} />)
+    expect(await screen.findByText('Adresse publiée par la FFTT. Correspondant : Léa Dubois.')).toBeInTheDocument()
+    expect(address()).toHaveValue('lea@example.fr')
+    expect(screen.queryByText(/sans invitation/)).not.toBeInTheDocument()
+  })
+
+  it('says which federation could not be read', async () => {
+    kembs('Paul', 'MOREL', 'paul.morel@example.fr')
+    api.agr.mockResolvedValue(null)
+    render(<InviteClubDialog club={kembsOfOurs} onClose={() => {}} />)
+    expect(await screen.findByText(/par la FFTT\. .*La fiche AGR n’a pas pu être lue : ajoutez son correspondant\./)).toBeInTheDocument()
+  })
+
+  it('the second number typed by hand brings its correspondent too', async () => {
+    kembs('Paul', 'MOREL', 'paul.morel@example.fr')
+    const user = await inviteKembs()
+    await screen.findByText(/Le même club à l’AGR/)
+    await user.type(screen.getByLabelText('N° AGR'), '680032')
+    expect(await screen.findByLabelText('Adresse e-mail 2')).toHaveValue('paul.morel@example.fr')
+    expect(screen.queryByText(/Le même club à l’AGR/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
+      ffttNumber: '06680140', agrNumber: '680032', agrName: 'KEMBS ASL TT', organizationId: 'agr-68',
+    })
+  })
+
   it('works from the AGR’s side too', async () => {
     kembs('Léa', 'DUBOIS', 'lea@example.fr')
     const user = userEvent.setup()

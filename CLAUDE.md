@@ -3008,6 +3008,11 @@ invisible dans le diff comme dans la revue.
   le club trouvé n'est qu'un nom ou une ville — les trois clubs FFTT de Colmar
   trouvent tous le seul de l'AGR —, donc une question. Deux fiches chez nous ne
   sont jamais réunies ici : elles se fusionnent (#730).
+- **Un club dont on a les deux numéros est un seul club** : plus de question,
+  les deux fiches sont lues et **les deux correspondants proposés**
+  (`peopleOfBoth`), que le second numéro vienne de notre fiche ou soit tapé. En
+  retirer un se dit (`leftOut`), et rien ne se crée pendant la lecture : la
+  première version ne lisait que la FFTT et invitait la moitié du club.
 - **Une ville trouve aussi les clubs de l'AGR**, dont l'annuaire ne donne que
   des noms : « STBG » se lit Strasbourg, « WILLER/THUR » se trouve par « Willer
   sur Thur », et les trois clubs dont le nom ne dit pas la ville la portent dans

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { agrPage } from './__fixtures__/agrDirectory'
-import { holderOf, knownNumbers, namedByBoth, readOtherFederation } from './otherFederation'
+import { holderOf, knownNumbers, leftOut, namedByBoth, peopleOfBoth, readOtherFederation, type PublishedRecord } from './otherFederation'
 
 const fetchers = (search = '<liste/>') => ({
   agr: vi.fn(async (ref: { page: string }) => agrPage(ref)),
@@ -49,6 +49,32 @@ describe('the people both federations name', () => {
   })
   it('are not somebody of the same family, nor two blanks', () => {
     expect(namedByBoth([{ email: '', firstName: 'Paul', lastName: 'Morel' }, { email: '', firstName: '', lastName: '' }, { lastName: 'Morel' }], record)).toEqual([])
+  })
+})
+
+describe('whom to invite of a club known in both (#852)', () => {
+  const lea = { email: 'lea@example.fr', firstName: 'Léa', lastName: 'Dubois' }
+  const paul = { email: 'paul@example.fr', firstName: 'Paul', lastName: 'Morel' }
+  const of = (source: 'FFTT' | 'AGR', people: (typeof lea)[], contact = people[0]): PublishedRecord =>
+    ({ source, number: '', name: '', people, contact: { firstName: contact.firstName, lastName: contact.lastName } })
+  const box = { email: 'club@example.fr', firstName: '', lastName: '' }
+
+  it('is each federation’s correspondent, and one alone when it is the same person', () => {
+    expect(peopleOfBoth([of('FFTT', [lea]), of('AGR', [paul])])).toEqual([lea, paul])
+    expect(peopleOfBoth([of('FFTT', [lea]), of('AGR', [{ ...lea, email: 'autre@example.fr' }, box])])).toEqual([lea])
+    expect(peopleOfBoth([of('FFTT', [lea])])).toEqual([lea])
+  })
+  it('takes the address from the federation that publishes one', () => {
+    expect(peopleOfBoth([of('FFTT', [], lea), of('AGR', [lea])])).toEqual([lea])
+  })
+  it('says which federation would have nobody, and not when somebody else was typed for both', () => {
+    const both = [of('FFTT', [lea]), of('AGR', [paul])]
+    expect(leftOut([lea], both)?.source).toBe('AGR')
+    expect(leftOut([paul], both)?.source).toBe('FFTT')
+    expect(leftOut([lea, paul], both)).toBeNull()
+    expect(leftOut([{ ...lea, email: 'moi@example.fr', lastName: 'Autre' }], both)).toBeNull()
+    expect(leftOut([lea], [both[0]])).toBeNull()
+    expect(leftOut([lea], [both[0], of('AGR', [], paul)])?.source).toBe('AGR')
   })
 })
 
