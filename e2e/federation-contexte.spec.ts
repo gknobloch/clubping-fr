@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test'
 const CLUB = 'club-fftt-06680901'
 const EMPTY = [
   'competitionGroups', 'playerPhasePoints', 'playerSeasonCategories', 'playerSeasonLicences', 'memberGroups', 'trainings',
-  'trainingSessions', 'trainingAvailabilities', 'gameAvailabilities', 'gameSelections', 'organizations', 'players', 'games',
+  'trainingSessions', 'trainingAvailabilities', 'gameAvailabilities', 'gameSelections', 'organizations', 'games',
 ]
 
 async function signIn(page: Page) {
@@ -17,6 +17,10 @@ async function signIn(page: Page) {
     ...Object.fromEntries(EMPTY.map((k) => [k, []])),
     clubs: [{ id: CLUB, displayName: 'Valmont TT', isArchived: false, addresses: [], channels: [], affiliationNumber: '06680901', affiliations: [{ federationId: 'agr', affiliationNumber: '680901' }] }],
     users: [user],
+    players: [
+      { id: 'noe', firstName: 'Noé', lastName: 'Bertin', licenseNumber: '6890001', licences: [{ federationId: 'agr', number: '901' }] },
+      { id: 'max', firstName: 'Max', lastName: 'Colin', licenseNumber: '6890002' },
+    ].map((p) => ({ ...p, clubId: CLUB, status: 'active', phone: '' })),
     federations: [{ id: 'fftt', shortName: 'FFTT', displayName: 'FFTT', isImported: true }, { id: 'agr', shortName: 'AGR', displayName: 'AGR', isImported: false }],
     competitions: feds.map((f) => ({ id: `c-${f}`, displayName: `Championnat ${f}`, categories: [], federationId: f, sortOrder: 0, isArchived: false })),
     seasons: [{ id: '27', displayName: '2026/2027', status: 'active' }],
@@ -25,7 +29,7 @@ async function signIn(page: Page) {
     groups: feds.map((f) => ({ id: `g-${f}`, divisionId: `d-${f}`, number: 1, teamIds: [`t-${f}`], isArchived: false })),
     teams: feds.map((f) => ({
       id: `t-${f}`, clubId: CLUB, phaseId: of(f), number: 1, divisionId: `d-${f}`, groupId: `g-${f}`, gameLocationId: '', defaultDay: '', defaultTime: '',
-      captainId: '', playerIds: [], isArchived: false,
+      captainId: '', playerIds: ['noe'], isArchived: false,
     })),
     matchDays: feds.map((f) => ({ id: `m-${f}`, groupId: `g-${f}`, number: 1, date: '2026-10-03' })),
   }
@@ -72,4 +76,31 @@ test('une équipe ouverte par un lien donne sa fédération aux écrans suivants
   await expect(page.getByRole('heading', { name: 'Valmont TT 1' })).toBeVisible()
   await page.getByRole('navigation').getByRole('link', { name: 'Journées', exact: true }).click()
   await expect(page.getByRole('radio', { name: 'AGR' })).toBeChecked()
+})
+
+test('la liste des joueurs, une fiche et une équipe suivent la même fédération', async ({ page }) => {
+  await signIn(page)
+  await page.goto('/joueurs')
+  await expect(page.getByRole('radio', { name: 'Tous' })).toBeChecked()
+  await expect(page.getByRole('link', { name: /Max Colin/ })).toBeVisible()
+
+  await page.getByRole('radio', { name: 'AGR' }).click()
+  await expect(page.getByRole('link', { name: /Max Colin/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Importer la liste AGR' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Importer depuis la FFTT' })).toHaveCount(0)
+
+  // One « Phase 1 », not one of each side by side.
+  await page.getByRole('link', { name: /Noé Bertin/ }).click()
+  await expect(page.getByRole('radio', { name: 'AGR' })).toBeChecked()
+  const phase = page.getByRole('heading', { name: 'Saison 2026/2027 Phase 1' })
+  await expect(phase).toHaveCount(1)
+  await page.getByRole('radio', { name: 'FFTT' }).click()
+  await expect(phase).toHaveCount(1)
+
+  // The team says whose it is.
+  await page.getByRole('link', { name: 'Valmont TT 1' }).click()
+  await expect(page).toHaveURL('/equipes/t-fftt')
+  await expect(page.getByTestId('federation-tag')).toHaveText('FFTT')
+  await page.getByRole('link', { name: 'Joueurs', exact: true }).click()
+  await expect(page.getByRole('radio', { name: 'FFTT' })).toBeChecked()
 })

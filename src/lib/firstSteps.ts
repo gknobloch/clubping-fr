@@ -23,6 +23,8 @@ export interface FirstStep {
   detail: string
   /** The screen it is done on; none for what the page does itself. */
   path?: string
+  /** The federation its screen should open on, for a club of two: the first one left. */
+  federationId?: string
   done: boolean
   /** « Fait pour la FFTT, reste l’AGR » : a club of two federations, half way. */
   half?: string
@@ -171,6 +173,7 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
       id, ...titles[id], ...(paths[id] ? { path: paths[id] } : {}), done,
       ...(left.length > 0 && left.length < ids.length
         ? { half: `Fait pour ${the(ids.filter((f) => !left.includes(f)))}, reste ${the(left)}.` } : {}),
+      ...(several && left.length > 0 ? { federationId: left[0] } : {}),
       ...(missing[id]?.length ? { missing: missing[id] } : {}),
       ...(id === 'teams' && reminder ? { reminder } : {}),
     }

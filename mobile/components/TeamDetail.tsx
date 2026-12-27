@@ -26,6 +26,7 @@ import { withSeasonCategory } from '@shared/lib/seasonCategories'
 import { rosterCandidates } from '@shared/lib/rosterCandidates'
 import { Screen, contentWidth } from '@/components/Screen'
 import { ClubLogo } from '@/components/ClubLogo'
+import { FederationTag } from '@/components/FederationTag'
 import { TeamColorBadge } from '@/components/TeamColorBadge'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
 import { PoolRounds } from '@/components/PoolRounds'
@@ -259,12 +260,12 @@ export function TeamDetail({
           <TeamColorBadge color={team.color} number={team.number} size={48} />
           <View style={styles.identityText}>
             <Text style={styles.teamName} numberOfLines={1}>{getTeamName(team, clubs)}</Text>
-            {division && (
+            {/* A club of two federations has a team 1 in each (#852). */}
             <View style={styles.levelRow}>
-              <Text style={styles.levelBadge}>{division.displayName}</Text>
-              {pool ? <Text style={styles.levelBadge}>{pool}</Text> : null}
+              {phase && <FederationTag federationId={federationOfPhase(phase)} />}
+              {division && <Text style={styles.levelBadge}>{division.displayName}</Text>}
+              {division && pool ? <Text style={styles.levelBadge}>{pool}</Text> : null}
             </View>
-          )}
           </View>
           {!!team.whatsappLink && (
             <TouchableOpacity
@@ -528,7 +529,7 @@ const styles = StyleSheet.create({
   },
   identityText: { flex: 1, gap: 6 },
   teamName: { fontSize: 16, fontFamily: fonts.bold, color: colors.textPrimary },
-  levelRow: { flexDirection: 'row', gap: 4 },
+  levelRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   levelBadge: {
     alignSelf: 'flex-start',
     fontSize: 11,

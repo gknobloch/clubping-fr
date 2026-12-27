@@ -1494,6 +1494,20 @@ invisible dans le diff comme dans la revue.
   fédération, et `/clubs`, qui part de « Tous » mais dont le choix vaut
   ensuite ailleurs. Un nouvel écran avec un `FederationSwitch` passe par ce
   hook, jamais par un état à lui.
+- **Les matchs d'un joueur se lisent une fédération à la fois** (#852,
+  `playedScope`) : fiche joueur et « Tous mes matchs » sur le web, « Mes
+  matchs » dans l'app. Deux « Saison 2026/2027 Phase 1 » côte à côte ne
+  disaient pas laquelle était à qui. Les fédérations offertes sont celles où
+  **il** a joué ; une seule : pas d'interrupteur, et la carte porte
+  l'étiquette si son club en a deux.
+- **La liste des Joueurs aussi**, web et app : « Tous | FFTT | AGR » pour un
+  club de deux fédérations. Une fédération n'y montre que ses licenciés
+  (`isLicenseeOf`) et son import. **Qui n'a aucune licence reste dans chaque
+  liste** : aucune ne doit le perdre. « Tous » tant que rien n'est choisi, et
+  à l'arrivée d'un lien qui comptait tout le club (`?suivi=`, `?groupes=`).
+  Une étape des premiers pas ouvre son écran sur la fédération qui reste.
+- **La fiche équipe porte l'étiquette de sa fédération** (`FederationTag`, web
+  et app), celle de la phase, dès qu'il en existe deux.
 - Dans un dialogue, la phase suit la fédération du dialogue, pas celle de la
   page : la phase de la FFTT n'a pas de division AGR.
 - **Fédération et phase vivent dans la barre de `PageHeader`** (`controls`),

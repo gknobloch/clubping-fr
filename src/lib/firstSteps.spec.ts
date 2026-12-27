@@ -79,6 +79,9 @@ describe('the first steps of an invited club (#852)', () => {
       expect(done(half)).toEqual(['calendar'])
       expect(step(half, 'members')?.half).toBe('Fait pour la FFTT, reste l’AGR.')
       expect(step(half, 'teams')?.half).toBe('Fait pour la FFTT, reste l’AGR.')
+      // Its screen opens on what is left, not on the federation already done.
+      expect(step(half, 'members')?.federationId).toBe('agr')
+      expect(step(half, 'calendar')?.federationId).toBeUndefined()
       const players = [{ ...member, licences: [{ federationId: 'agr', number: '351101' }] }]
       const whole = input({ club: both, phases, games, teams: [fftt, agr], players })
       expect(done(whole)).toEqual(['members', 'teams', 'calendar'])

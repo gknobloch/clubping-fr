@@ -4,7 +4,10 @@ import type { Player as PlayerType } from '@/types'
 import { Avatar } from '@/components/Avatar'
 import { PageHeader } from '@/components/PageHeader'
 import { FileIcon, ImportIcon, PlusIcon } from '@/components/icons'
-import { clubIsIn } from '@/lib/federations'
+import { FFTT_FEDERATION_ID, clubFederationIds, clubIsIn, federationChoices } from '@/lib/federations'
+import { isLicenseeOf } from '@/lib/licences'
+import { FederationSwitch } from '@/components/FederationSwitch'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { ImportFederationPlayersModal } from '@/components/ImportFederationPlayersModal'
 import { ImportPlayersModal } from '@/components/ImportPlayersModal'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
@@ -27,7 +30,6 @@ import { ModalShell } from '@/components/ModalShell'
 import { Toggle } from '@/components/Toggle'
 import { GroupMatchToggle, MemberGroupFilter } from '@/components/MemberGroupFilter'
 import { clubMemberGroups, memberGroupFilter, type GroupMatch } from '@/lib/memberGroups'
-import { FFTT_FEDERATION_ID, clubFederationIds } from '@/lib/federations'
 import { LicenceNumbers } from '@/components/LicenceNumbers'
 import { linkedProfiles, mayEditPerson } from '@/lib/linkedProfiles'
 
@@ -129,15 +131,34 @@ export function PlayersPage() {
     return sortByName(list)
   }, [allPlayers, hasClubScope, adminClubIds])
 
+  const scopedClub =
+    hasClubScope && adminClubIds.length === 1
+      ? clubs.find((c) => c.id === adminClubIds[0])
+      : undefined
+
+  // One federation's licensees, the one in use across the site (#852) — or
+  // everybody: until one is chosen, on « Tous », and when a link brought the
+  // member here for a group or a follow-up, whose count is of the whole club.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [chosenFederation, chooseFederation] = useFederationInUse()
+  const [everyone, setEveryone] = useState(() => searchParams.has('groupes') || searchParams.has('suivi'))
+  const federationOptions = federationChoices(federations, scopedClub)
+  const federationShown = !everyone && federationOptions.length > 1
+    && federationOptions.some((f) => f.id === chosenFederation) ? chosenFederation : undefined
+  const selectFederation = (id: string) => {
+    setEveryone(!id)
+    if (id) chooseFederation(id)
+  }
+
   const playersByStatus = useMemo(
-    () => visiblePlayers(players, { role: user?.role, activeOnly }),
-    [players, user?.role, activeOnly],
+    () => visiblePlayers(players, { role: user?.role, activeOnly })
+      .filter((p) => !federationShown || isLicenseeOf(p, federationShown)),
+    [players, user?.role, activeOnly, federationShown],
   )
 
   // The group filter (#602) lives in the URL, so a group on the club's page can
   // link straight to its members, and the back button returns to the same
   // filtered list rather than the whole club.
-  const [searchParams, setSearchParams] = useSearchParams()
   const selectedGroupIds = useMemo(
     () => (searchParams.get('groupes') ?? '').split(',').filter(Boolean),
     [searchParams],
@@ -205,20 +226,17 @@ export function PlayersPage() {
 
   const canEditPlayers = user?.role === 'general_admin' || isClubAdmin
 
-  const scopedClub =
-    hasClubScope && adminClubIds.length === 1
-      ? clubs.find((c) => c.id === adminClubIds[0])
-      : undefined
-
   // The import writes into one club, so it needs the page to be scoped to one
   // — a general admin sees every club here and has no target to import into.
   // Back on this list since #604: it brings the roster in, and this is where
-  // a club checks what it brought.
+  // a club checks what it brought. Each federation's is offered on its own
+  // licensees, and both on « Tous ».
   const canImport = canEditPlayers && !!scopedClub?.affiliationNumber
+    && (!federationShown || federationShown === FFTT_FEDERATION_ID)
   // A federation without an API publishes its player lists as PDFs (#648):
   // one import per such federation the club is in — the AGR for Landser and Kembs.
   const listFederations = canEditPlayers && scopedClub
-    ? federations.filter((f) => !f.isImported && clubIsIn(scopedClub, f.id))
+    ? federations.filter((f) => !f.isImported && clubIsIn(scopedClub, f.id) && (!federationShown || f.id === federationShown))
     : []
   const [importingList, setImportingList] = useState<string | null>(null)
 
@@ -337,6 +355,13 @@ export function PlayersPage() {
       <PageHeader
         title="Joueurs"
         club={scopedClub}
+        controls={federationOptions.length > 1 && (
+          <FederationSwitch
+            options={[{ id: '', shortName: 'Tous' }, ...federationOptions]}
+            value={federationShown ?? ''}
+            onChange={selectFederation}
+          />
+        )}
         actions={
           canEditPlayers && (
             <>

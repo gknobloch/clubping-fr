@@ -6,21 +6,26 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { poolBadge } from '@shared/lib/poolLabel'
 import { getTeamName } from '@/utils/roles'
 import { colors } from '@/constants/colors'
 import { Screen, contentWidth } from '@/components/Screen'
 import { Switcher } from '@/components/Switcher'
+import { FederationSwitch } from '@/components/FederationSwitch'
 import { MatchHeader } from '@/components/MatchHeader'
 import { GameResult } from '@/components/GameResult'
 import { gameDate, gameTime, isSlotConfirmed } from '@/utils/matchdays'
 import type { Game, MatchDay, Team } from '@shared/types'
 import { activeTeamOf } from '@shared/lib/activeTeam'
+import { federationOfPhase } from '@shared/lib/federations'
+import { playedScope } from '@shared/lib/phaseScope'
 import { todayIso } from '@shared/lib/weeks'
 
 // ---------------------------------------------------------------------------
 // Player match list — the games a player was selected for in a phase, aligned
-// with the Équipes / Journées screens: a < > phase switcher, then the regular
+// with the Équipes / Journées screens: « FFTT | AGR » for whoever plays in both
+// (#852, the one in use across the app), a < > phase switcher, then the regular
 // match cards (MatchHeader, no availability). Each card opens the match detail.
 // Games played for a team other than the player's rostered one are tagged
 // "Renfort".
@@ -34,7 +39,7 @@ export default function MesMatchsScreen() {
   const { playerId } = useLocalSearchParams<{ playerId?: string }>()
   const { user } = useAuth()
   const {
-    clubs, teams, players, matchDays, games, phases, divisions, competitions = [], groups, gameSelections, refreshing, refresh,
+    clubs, teams, players, matchDays, games, phases, divisions, competitions = [], groups, gameSelections, federations = [], refreshing, refresh,
   } = useAppData()
 
   // The player whose matches we show — the param, else the logged-in player.
@@ -82,23 +87,24 @@ export default function MesMatchsScreen() {
     return s
   }, [teamByPhase, gameSelections, teams, targetPlayerId])
 
-  // Phases for the < > switcher (chronological by name); default active.
-  const orderedPhases = useMemo(
-    () =>
-      phases
-        .filter((p) => participated.has(p.id))
-        .sort((a, b) => a.displayName.localeCompare(b.displayName)),
-    [phases, participated],
-  )
   // The phase of the team the home opens on — any federation's (#711).
   const activePhase = phases.find((p) =>
     p.id === activeTeamOf(targetPlayerId, teams, phases, games, mdMap, todayIso())?.phaseId)
-  const fallbackPhase =
-    activePhase && participated.has(activePhase.id)
-      ? activePhase
-      : orderedPhases[orderedPhases.length - 1]
+  // One federation's phases for the < > switcher: « Phase 1 » twice in a row,
+  // one of each, said nothing of which was which.
+  const [chosenFederation, chooseFederation] = useFederationInUse()
+  const scope = playedScope({
+    federations,
+    played: phases.filter((p) => participated.has(p.id)),
+    chosen: chosenFederation,
+    opening: activePhase && federationOfPhase(activePhase),
+  })
+  const orderedPhases = scope.phases
   const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
-  const phase = phases.find((p) => p.id === phaseId) ?? fallbackPhase
+  const phase =
+    orderedPhases.find((p) => p.id === phaseId)
+    ?? orderedPhases.find((p) => p.id === activePhase?.id)
+    ?? scope.defaultPhase
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
 
   function selectPhase(i: number) {
@@ -148,9 +154,12 @@ export default function MesMatchsScreen() {
           <Text style={styles.empty}>Aucun match à afficher.</Text>
         ) : (
           <>
+            <FederationSwitch options={scope.options} value={scope.federationId} onChange={chooseFederation} />
             {phase ? (
               <Switcher
                 title={`Saison ${phase.displayName}`}
+                prevLabel="Phase précédente"
+                nextLabel="Phase suivante"
                 onPrev={phaseIndex > 0 ? () => selectPhase(phaseIndex - 1) : undefined}
                 onNext={
                   phaseIndex < orderedPhases.length - 1 ? () => selectPhase(phaseIndex + 1) : undefined

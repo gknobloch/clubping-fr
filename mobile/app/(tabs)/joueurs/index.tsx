@@ -12,6 +12,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppData } from '@/contexts/DataContext'
 import { useAuth } from '@/contexts/AuthContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { colors } from '@/constants/colors'
 import { LIST_PANE_WIDTH, useLayout } from '@/constants/layout'
 import { usePaneSelection } from '@/utils/paneSelection'
@@ -28,7 +29,9 @@ import { Avatar } from '@/components/Avatar'
 import { PlayerDetail } from '@/components/PlayerDetail'
 import { fonts } from '@/constants/typography'
 import { GroupMatchSwitch, MemberGroupFilter } from '@/components/MemberGroupFilter'
-import { clubAffiliations } from '@shared/lib/federations'
+import { FFTT_FEDERATION_ID, clubAffiliations, federationChoices } from '@shared/lib/federations'
+import { isLicenseeOf } from '@shared/lib/licences'
+import { FederationSwitch } from '@/components/FederationSwitch'
 import { canManageClub } from '@/utils/roles'
 import { PLAYER_SEARCH_LABEL } from '@shared/lib/playerSearch'
 import { clubMemberGroups, memberGroupFilter, type GroupMatch } from '@shared/lib/memberGroups'
@@ -55,7 +58,7 @@ const STATUS_LABELS = {
 // what the search box at the top says this tab is for.
 // ---------------------------------------------------------------------------
 export default function JoueursScreen() {
-  const { players, clubs, memberGroups, federations, seasons, playerSeasonLicences } = useAppData()
+  const { players, clubs, memberGroups, federations = [], seasons, playerSeasonLicences } = useAppData()
   const { user } = useAuth()
   const router = useRouter()
   const [query, setQuery] = useState('')
@@ -65,16 +68,33 @@ export default function JoueursScreen() {
   // what this tab is for.
   const [activeOnly, setActiveOnly] = useState(true)
   const canSeeArchived = canSeeArchivedPlayers(user?.role)
+  const params = useLocalSearchParams<{ groupes?: string; mode?: string; suivi?: string }>()
+  // One federation's licensees, the one in use across the app (#852) — or
+  // everybody: until one is chosen, on « Tous », and when a link brought the
+  // member here for a group or a follow-up, whose count is of the whole club.
+  const [chosenFederation, chooseFederation] = useFederationInUse()
+  const [everyone, setEveryone] = useState(() => !!(params.groupes || params.suivi))
+  const federationOptions = federationChoices(
+    federations, user?.role === 'general_admin' ? undefined : clubs.find((c) => c.id === user?.clubId),
+  )
+  const federationId = !everyone && federationOptions.length > 1
+    && federationOptions.some((f) => f.id === chosenFederation) ? chosenFederation : undefined
+  const selectFederation = (id: string) => {
+    setEveryone(!id)
+    if (id) chooseFederation(id)
+  }
   // The FFTT import writes into one club, so it needs one to write into: a
   // general admin sees every club's licensees here and has no target (#555).
   // Back on this list since #604 — it brings the roster in, and this is where
   // a club checks what it brought.
   const ownClub = user?.clubId ? clubs.find((c) => c.id === user.clubId) : undefined
+  // Each federation's import is offered on its own licensees, both on « Tous ».
   const canImport =
     !!user && !!ownClub && canManageClub(user, ownClub.id) && !!ownClub.affiliationNumber
+    && (!federationId || federationId === FFTT_FEDERATION_ID)
   // The club's federations without an API, whose own list it imports (#681, #857).
   const listFederations = !!user && !!ownClub && canManageClub(user, ownClub.id)
-    ? (federations ?? []).filter((f) => !f.isImported
+    ? federations.filter((f) => !f.isImported && (!federationId || f.id === federationId)
       && clubAffiliations(ownClub).some((a) => a.federationId === f.id))
     : []
   // The fiche beside the list rather than pushed over it (#466).
@@ -102,7 +122,6 @@ export default function JoueursScreen() {
   // club tab opens this list already narrowed to one of its groups. Cleared
   // with the empty string rather than `undefined`, which is the one value a
   // merge cannot be trusted to drop.
-  const params = useLocalSearchParams<{ groupes?: string; mode?: string; suivi?: string }>()
   const selectedGroupIds = (params.groupes ?? '').split(',').filter(Boolean)
   const groupMatch: GroupMatch = params.mode === 'tous' ? 'all' : 'any'
   const setGroupFilter = (ids: string[], mode: GroupMatch) =>
@@ -139,8 +158,8 @@ export default function JoueursScreen() {
   const followUp = requestedFollowUp === 'connexion' && !showLastSeen ? undefined : requestedFollowUp
   const clearFilters = () => router.setParams({ groupes: '', mode: '', suivi: '' })
 
-  // What the list is narrowed to before any search — a group, a follow-up.
-  const narrowed = roster.filter((p) => inGroups(p.id) && matchesFollowUp(followUp, p, unlicensed(p)))
+  // What the list is narrowed to before any search — a federation, a group, a follow-up.
+  const narrowed = roster.filter((p) => (!federationId || isLicenseeOf(p, federationId)) && inGroups(p.id) && matchesFollowUp(followUp, p, unlicensed(p)))
   const filtered = narrowed.filter((p) => {
     const q = query.toLowerCase()
     return (
@@ -196,9 +215,19 @@ export default function JoueursScreen() {
 
   const list = (
     <>
-      {/* The list's controls, in the web's order (#602): search, the club's
-          groups, the two switches, and how many that leaves. */}
+      {/* The list's controls, in the web's order (#602): the federation for a
+          club of two, search, the club's groups, the two switches, and how many
+          that leaves. */}
       <View style={[styles.searchBar, contentWidth()]}>
+        {federationOptions.length > 1 && (
+          <View style={styles.federations}>
+            <FederationSwitch
+              options={[{ id: '', shortName: 'Tous' }, ...federationOptions]}
+              value={federationId ?? ''}
+              onChange={selectFederation}
+            />
+          </View>
+        )}
         {/* The import as an icon beside the search box, not a banner under it:
             a full-width row of its own pushed the list down for a task a club
             runs a few times a season. The label rides in its accessible name. */}
@@ -372,6 +401,7 @@ export default function JoueursScreen() {
 
 const styles = StyleSheet.create({
   searchBar: { padding: 12, paddingBottom: 4 },
+  federations: { marginBottom: 10 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   inputGrow: { flex: 1 },
   importButton: {

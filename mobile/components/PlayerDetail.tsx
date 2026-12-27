@@ -21,12 +21,13 @@ import { ContactEditor, type ContactField } from '@/components/ContactEditor'
 import { DelegationsSection } from '@/components/DelegationsSection'
 import { mayEditPerson } from '@shared/lib/linkedProfiles'
 import { TeamBadge } from '@/components/TeamBadge'
+import { FederationTag } from '@/components/FederationTag'
 import { computeBrulage } from '@shared/lib/brulage'
 import { clubMemberGroups, groupsOfMember, mayManageMemberGroups } from '@shared/lib/memberGroups'
 import { ChecklistSheet } from '@/components/ChecklistSheet'
 import { licenceLabel, licencesOf } from '@shared/lib/licences'
 import { activeSeasonId } from '@shared/lib/season'
-import { activePhaseIdsOf, activePhaseOf, clubFederationIds } from '@shared/lib/federations'
+import { activePhaseIdsOf, activePhaseOf, clubFederationIds, federationOfPhase } from '@shared/lib/federations'
 import { currentRankings } from '@shared/lib/ranking'
 
 // ---------------------------------------------------------------------------
@@ -315,6 +316,10 @@ export function PlayerDetail({
               >
                 <View style={[styles.colorDot, { backgroundColor: t.color ?? colors.accent }]} />
                 <Text style={styles.teamName}>{getTeamName(t, clubs)}</Text>
+                {/* « St Jean 2 » and « St Jean 3 », one in each federation (#852). */}
+                {playerFederations.length > 1 && (
+                  <FederationTag federationId={federationOfPhase(phases.find((p) => p.id === t.phaseId) ?? {})} />
+                )}
                 {t.captainId === player.id && <Text style={styles.cap}>Cap.</Text>}
               </TouchableOpacity>
             ))}

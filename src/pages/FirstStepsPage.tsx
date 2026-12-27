@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 import { CheckIcon } from '@/components/icons'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { ImportPoolResultsModal } from '@/components/ImportPoolResultsModal'
 import { PageHeader } from '@/components/PageHeader'
 import { useAuth } from '@/contexts/AuthContext'
@@ -22,6 +23,7 @@ export function FirstStepsPage() {
   const data = useAppData()
   const { fillMissingClubVenues, markFirstStep } = data
   const navigate = useNavigate()
+  const [, setFederationInUse] = useFederationInUse()
   const [copied, setCopied] = useState(false)
   const [importing, setImporting] = useState<FirstStepResults['sources'][number] | null>(null)
   const input = viewerFirstSteps(user, data)
@@ -105,7 +107,12 @@ export function FirstStepsPage() {
 
                 {step.path && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-4">
-                    <Link to={step.path} className={`text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}>
+                    <Link
+                      to={step.path}
+                      // What is left is on the other federation's side of that screen (#852).
+                      onClick={() => step.federationId && setFederationInUse(step.federationId)}
+                      className={`text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}
+                    >
                       {OPEN_LABELS[step.id] ?? 'Ouvrir'}
                     </Link>
                     {step.id === 'club' && !step.done && (

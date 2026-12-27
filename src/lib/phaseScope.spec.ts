@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Club, Phase } from '@/types'
-import { phaseScope } from './phaseScope'
+import { phaseScope, playedScope } from './phaseScope'
 
 // #645 — the federation first, then its phases.
 
@@ -41,5 +41,29 @@ describe('phaseScope', () => {
 
   it('offers a general admin every federation', () => {
     expect(phaseScope({ federations, phases }).options).toHaveLength(2)
+  })
+})
+
+// #852 — one licensee's matches, one federation at a time.
+describe('playedScope', () => {
+  const both = [phases[1], phases[2], phases[3]]
+  it('offers the federations they played in, and pages through the chosen one’s phases', () => {
+    const scope = playedScope({ federations, played: both, chosen: 'agr' })
+    expect(scope.options.map((f) => f.id)).toEqual(['fftt', 'agr'])
+    expect(scope.phases.map((p) => p.id)).toEqual(['phase-agr-27-1', 'phase-agr-27-2'])
+  })
+
+  it('opens where the caller says until one is chosen, else on the first', () => {
+    expect(playedScope({ federations, played: both, opening: 'agr' }).federationId).toBe('agr')
+    expect(playedScope({ federations, played: both, chosen: 'fftt', opening: 'agr' }).federationId).toBe('fftt')
+    expect(playedScope({ federations, played: both }).federationId).toBe('fftt')
+  })
+
+  it('shows what there is to somebody of one federation, whatever is chosen elsewhere', () => {
+    const scope = playedScope({ federations, played: [phases[1]], chosen: 'agr' })
+    expect(scope.options.map((f) => f.id)).toEqual(['fftt'])
+    expect(scope.phases.map((p) => p.id)).toEqual(['phase-27-1'])
+    // A cache from before the federations were sent.
+    expect(playedScope({ federations: [], played: [phases[2]] }).phases).toHaveLength(1)
   })
 })

@@ -26,18 +26,27 @@ export function federationOfCompetition(competition: Pick<Competition, 'federati
 }
 
 /**
- * « FFTT », « AGR » beside a championship's name, where a list mixes the two:
- * neither « Championnat du Bas-Rhin » nor « … par Équipes Masculin » says whose
- * it is. Null while the app knows a single federation, like the clubs' labels
- * (#767): it would tell every row the same thing.
+ * « FFTT », « AGR » — the label beside a name that does not say whose it is: a
+ * team's, a phase's, a championship's. Null while the app knows a single
+ * federation, like the clubs' labels (#767): it would say the same everywhere.
+ */
+export function federationTag(
+  federationId: string,
+  federations: ReadonlyArray<Pick<Federation, 'id' | 'shortName'>>,
+): string | null {
+  if (federations.length < 2) return null
+  return federations.find((f) => f.id === federationId)?.shortName ?? federationId.toUpperCase()
+}
+
+/**
+ * The same beside a championship, where a list mixes the two: neither
+ * « Championnat du Bas-Rhin » nor « … par Équipes Masculin » says whose it is.
  */
 export function competitionFederationTag(
   competition: Pick<Competition, 'federationId'>,
   federations: ReadonlyArray<Pick<Federation, 'id' | 'shortName'>>,
 ): string | null {
-  if (federations.length < 2) return null
-  const id = federationOfCompetition(competition)
-  return federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase()
+  return federationTag(federationOfCompetition(competition), federations)
 }
 
 /** The federation a division plays in, through its competition. */
