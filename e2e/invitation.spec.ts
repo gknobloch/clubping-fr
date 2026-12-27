@@ -14,8 +14,8 @@ const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
 /** The API as one invitation meets it; `sent` collects what the page posts. */
-async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAdmin = false, licences: unknown[] = [], played: { clubs?: unknown[] } & Record<string, unknown[]> = {}) {
-  const sent: Record<string, Record<string, string>> = {}
+async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAdmin = false, licences: Record<string, unknown[]> = {}, played: { clubs?: unknown[] } & Record<string, unknown[]> = {}) {
+  const sent: Record<string, Record<string, unknown>> = {}
   let signedIn = false
   const clubId = federations[0].id === 'fftt' ? 'club-fftt-06680901' : 'club-agr-680901'
   const user = { id: 'user-lea', role: 'club_admin', isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', clubId }
@@ -45,7 +45,7 @@ async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAd
   await page.route('**/xml_licence_b.php**', (r) => r.fulfill({ contentType: 'text/xml', body: '<liste/>' }))
   await page.route('**/api/invitations/*', (r) => {
     const step = r.request().url().split('/').pop()!
-    const body = r.request().postDataJSON() as Record<string, string>
+    const body = r.request().postDataJSON() as Record<string, unknown>
     sent[step] = body
     if (step === 'open') return json(r, { status: 'opened', clubName: 'Valmont TT', federations, hasAdmin, email: 'l•••@example.fr' })
     if (step === 'licences') return json(r, { licences })
@@ -91,7 +91,8 @@ test.describe('Invitation d’un club (#852)', () => {
       await acceptInvitation(page)
 
       await expect(page).toHaveURL('/premiers-pas')
-      expect(sent.accept).toMatchObject({ token: TOKEN, code: '123456', firstName: 'Léa', lastName: 'Dubois', licence: '' })
+      expect(sent.accept).toMatchObject({ token: TOKEN, code: '123456', firstName: 'Léa', lastName: 'Dubois' })
+      expect(sent.accept.licences).toEqual(Object.fromEntries(c.federations.map((f) => [f.id, ''])))
       const members = page.getByTestId('first-step-members')
       await expect(members.getByText(c.says)).toBeVisible()
       if (c.silent) await expect(members).not.toContainText(c.silent)
@@ -124,7 +125,7 @@ test.describe('Invitation d’un club (#852)', () => {
       id, clubId, phaseId: 'phase-27-1', number: 1, divisionId: '198609', groupId: 'g', gameLocationId: '', defaultDay: '', defaultTime: '',
       captainId: '', playerIds: [], isArchived: false,
     })
-    await mockInvitation(page, [FFTT], false, [], {
+    await mockInvitation(page, [FFTT], false, {}, {
       clubs: [{ id: 'club-fftt-06680902', displayName: 'Beauval TT', isArchived: false, addresses: [], channels: [], affiliationNumber: '06680902', affiliations: [] }],
       divisions: [{ id: '198609', phaseId: 'phase-27-1', displayName: 'GE 1', rank: 1, playersPerGame: 4, isArchived: false }],
       groups: [{ id: 'g', divisionId: '198609', number: 1, teamIds: ['t1', 't2'], isArchived: false }],
@@ -186,22 +187,33 @@ test.describe('Invitation d’un club (#852)', () => {
     expect(club).toBe('06680901')
     await page.getByRole('button', { name: 'Je confirme' }).click()
     await expect(page).toHaveURL('/premiers-pas')
-    expect(sent.accept.licence).toBe('681234')
+    expect(sent.accept.licences).toEqual({ fftt: '681234' })
   })
 
   test('un nom qui ne correspond pas tout à fait est une question', async ({ page }) => {
-    const sent = await mockInvitation(page, [AGR], false, [
-      { number: '857901', firstName: 'Léa-Marie', lastName: 'Dubois' }, { number: '857902', firstName: 'Hugo', lastName: 'Morel' },
-    ])
+    const sent = await mockInvitation(page, [AGR], false, {
+      agr: [{ number: '857901', firstName: 'Léa-Marie', lastName: 'Dubois' }, { number: '857902', firstName: 'Hugo', lastName: 'Morel' }],
+    })
     await proveAddress(page)
     await expect(page.getByLabel(/N° de licence AGR/)).toHaveValue('')
-    const list = page.getByRole('list', { name: 'Êtes-vous dans la liste du club ?' })
+    const list = page.getByRole('list', { name: 'Êtes-vous dans la liste de l’AGR ?' })
     await expect(list.getByRole('button')).toHaveCount(1)
     await list.getByRole('button', { name: /Léa-Marie Dubois/ }).click()
     await expect(page.getByLabel(/N° de licence AGR/)).toHaveValue('857901')
     await page.getByRole('button', { name: 'Je confirme' }).click()
     await expect(page).toHaveURL('/premiers-pas')
-    expect(sent.accept).toMatchObject({ licence: '857901', firstName: 'Léa-Marie', lastName: 'Dubois' })
+    expect(sent.accept).toMatchObject({ licences: { agr: '857901' }, firstName: 'Léa-Marie', lastName: 'Dubois' })
+  })
+
+  test('un club des deux fédérations : une licence de chacune, chacune dans sa liste', async ({ page }) => {
+    const sent = await mockInvitation(page, [FFTT, AGR], false, { fftt: [], agr: [{ number: '857901', firstName: 'Léa', lastName: 'DUBOIS' }] })
+    await proveAddress(page)
+    // Known to the AGR alone: her number goes there, and nothing is made up for the FFTT.
+    await expect(page.getByLabel(/N° de licence AGR/)).toHaveValue('857901')
+    await expect(page.getByLabel(/N° de licence FFTT/)).toHaveValue('')
+    await page.getByRole('button', { name: 'Je confirme' }).click()
+    await expect(page).toHaveURL('/premiers-pas')
+    expect(sent.accept.licences).toEqual({ fftt: '', agr: '857901' })
   })
 
   test('« Ne plus me contacter » s’enregistre avec son motif, sans code', async ({ page }) => {

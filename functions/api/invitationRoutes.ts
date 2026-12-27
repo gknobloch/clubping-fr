@@ -12,7 +12,7 @@ import { agrSiteOf } from '../../src/lib/agrSites'
 import { isPlausibleLicenceNumber } from '../../src/lib/clubAdminRequests'
 import {
   agrOrganizationId, DECLINE_REASON_MAX, draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, INVITATION_TTL_MS,
-  invitationStatus, invitationUrl, invitedFederations, invitedLicenceFederation, inviteeStatus, isOpenInvitation,
+  invitationStatus, invitationUrl, invitedFederations, inviteeStatus, isOpenInvitation,
   planInvitedPerson, sameInvitedClub,
   type ClubInvitation, type InvitationRefusal, type InvitationStoredStatus, type InvitationVenue, type InvitedClub,
 } from '../../src/lib/clubInvitations'
@@ -428,9 +428,9 @@ invitationsApp.post('/verify', async (c) => {
 })
 
 /**
- * The club's licensees, for the page to find theirs among them: our own
- * records, then the AGR's list for a club of its alone. The FFTT's is read by
- * the page, since the FFTT blocks Cloudflare (#613). Behind the code: nobody
+ * The club's licensees, one list per federation it is in, for the page to find
+ * theirs among them: our own records, then the AGR's list. The FFTT's is read
+ * by the page, since the FFTT blocks Cloudflare (#613). Behind the code: nobody
  * reads a club's members with a link alone.
  */
 invitationsApp.post('/licences', async (c) => {
@@ -441,19 +441,22 @@ invitationsApp.post('/licences', async (c) => {
   const { row, person } = found
   if (!(await codeProves(db, person, text(b.code, 10)))) return refuse(c, 'invalid_code')
   const invited = invitedClubOf(row)
-  const federation = invitedLicenceFederation(invited)
   const match = findInvitedClub(invited, await knownClubs(db))
-  const own = match.kind === 'found'
+  const own = async (federationId: string) => (match.kind === 'found'
     ? (await db.prepare(
-      federation === FFTT_FEDERATION_ID
+      federationId === FFTT_FEDERATION_ID
         ? "SELECT license_number AS number, first_name, last_name FROM profiles WHERE club_id = ? AND COALESCE(license_number, '') != ''"
         : `SELECT f.number AS number, p.first_name, p.last_name FROM profiles p
              JOIN federation_licences f ON f.user_id = p.id AND f.federation_id = '${AGR_FEDERATION_ID}' WHERE p.club_id = ?`,
     ).bind(match.clubId).all<{ number: string; first_name: string | null; last_name: string | null }>()).results
       .map((r): ListedLicence => ({ number: r.number, firstName: r.first_name ?? '', lastName: r.last_name ?? '' }))
-    : []
-  const published = federation === AGR_FEDERATION_ID ? await agrLicences(row) : []
-  return c.json({ licences: mergeLicences(own, published ?? []), ...(published ? {} : { unread: true }) })
+    : [])
+  const published = invited.agrNumber ? await agrLicences(row) : []
+  const licences: Record<string, ListedLicence[]> = {}
+  for (const id of invitedFederations(invited)) {
+    licences[id] = mergeLicences(await own(id), id === AGR_FEDERATION_ID ? published ?? [] : [])
+  }
+  return c.json({ licences, ...(published ? {} : { unread: true }) })
 })
 
 /** The AGR's own list of the club's players (#857); null when it does not answer. */
@@ -491,19 +494,22 @@ invitationsApp.post('/accept', async (c) => {
   const email = invitee.email
   const firstName = text(b.firstName, 80)
   const lastName = text(b.lastName, 80)
-  const licence = text(b.licence, 20)
+  const invited = invitedClubOf(row)
+  // One licence per federation the club is in; any other is nobody's question.
+  const typed = (b.licences ?? {}) as Record<string, unknown>
+  const licences = new Map(invitedFederations(invited).map((id) => [id, text(typed[id], 20)]))
   if (!firstName || !lastName) return refuse(c, 'missing_name')
-  if (!isPlausibleLicenceNumber(licence)) return refuse(c, 'invalid_licence')
+  if (![...licences.values()].every(isPlausibleLicenceNumber)) return refuse(c, 'invalid_licence')
   if (!(await codeProves(db, invitee, text(b.code, 10)))) return refuse(c, 'invalid_code')
 
-  const invited = invitedClubOf(row)
   const clubs = await knownClubs(db)
   const match = findInvitedClub(invited, clubs)
   if (match.kind === 'duplicates') return refuse(c, 'duplicate_clubs')
   if (match.kind === 'conflict') return refuse(c, 'number_conflict')
   const club = match.kind === 'found' ? clubs.find((k) => k.id === match.clubId) : undefined
   const clubId = match.clubId || `club-${row.id}`
-  const licenceFederation = invitedLicenceFederation(invited)
+  const ffttLicence = licences.get(FFTT_FEDERATION_ID) ?? ''
+  const agrLicence = licences.get(AGR_FEDERATION_ID) ?? ''
 
   // Who is it, and may they?
   const here = club
@@ -511,15 +517,16 @@ invitationsApp.post('/accept', async (c) => {
       .bind(clubId).all<MemberRow>()).results
     : []
   const person = await personByEmail(db, email)
-  const holderId = licence && club
+  const holderIds = club
     ? (await db.prepare(
-      licenceFederation === FFTT_FEDERATION_ID
-        ? 'SELECT id FROM users WHERE club_id = ? AND license_number = ? LIMIT 1'
-        : `SELECT u.id FROM users u JOIN federation_licences f ON f.user_id = u.id AND f.federation_id = '${AGR_FEDERATION_ID}'
-             WHERE u.club_id = ? AND f.number = ? LIMIT 1`,
-    ).bind(clubId, licence).first<{ id: string }>())?.id
-    : undefined
-  const holder = here.find((m) => m.id === holderId)
+      `SELECT u.id FROM users u LEFT JOIN federation_licences f ON f.user_id = u.id AND f.federation_id = '${AGR_FEDERATION_ID}'
+        WHERE u.club_id = ? AND ((? != '' AND u.license_number = ?) OR (? != '' AND f.number = ?))`,
+    ).bind(clubId, ffttLicence, ffttLicence, agrLicence, agrLicence).all<{ id: string }>()).results.map((r) => r.id)
+    : []
+  const holders = here.filter((m) => holderIds.includes(m.id))
+  // Two licences held by two people: one of the numbers is not theirs.
+  if (new Set(holders.map((m) => m.person_id)).size > 1) return refuse(c, 'licence_taken')
+  const holder = holders[0]
   // An archived double is not the profile to open when a live one is there.
   const mine = person
     ? [...here].sort((x, y) => Number(x.status === 'archived') - Number(y.status === 'archived'))
@@ -620,24 +627,24 @@ invitationsApp.post('/accept', async (c) => {
       stmts.push(db.prepare('UPDATE people SET email = ? WHERE id = ?').bind(email, personId))
     }
   }
-  const ffttLicence = licenceFederation === FFTT_FEDERATION_ID ? licence : ''
+  const isPlayer = ffttLicence || agrLicence ? 1 : 0
   if (plan.kind === 'promote') {
     stmts.push(db.prepare(
       `UPDATE users SET role = 'club_admin',
          license_number = CASE WHEN COALESCE(license_number, '') = '' THEN ? ELSE license_number END,
-         is_player = CASE WHEN ? != '' THEN 1 ELSE is_player END
+         is_player = CASE WHEN ? = 1 THEN 1 ELSE is_player END
        WHERE id = ?`,
-    ).bind(ffttLicence, licence, userId))
+    ).bind(ffttLicence, isPlayer, userId))
   } else {
     // A licence makes them a player, so the import finds them by it (#474).
     stmts.push(db.prepare(
       `INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id)
        VALUES (?, 'club_admin', ?, ?, 'active', ?, ?)`,
-    ).bind(userId, licence ? 1 : 0, ffttLicence, clubId, personId))
+    ).bind(userId, isPlayer, ffttLicence, clubId, personId))
   }
-  if (licence && !ffttLicence) {
+  if (agrLicence) {
     stmts.push(db.prepare('INSERT OR IGNORE INTO federation_licences (user_id, federation_id, number) VALUES (?, ?, ?)')
-      .bind(userId, licenceFederation, licence))
+      .bind(userId, AGR_FEDERATION_ID, agrLicence))
   }
 
   try {

@@ -133,7 +133,7 @@ describe('accepting one (#852)', () => {
     expect((await w.call('/invitations/open', { token })).body).toMatchObject({
       status: 'opened', hasAdmin: false, federations: [{ id: 'fftt', number: '06680901' }], email: 'L•••@example.fr',
     })
-    const done = await w.accept(token, { ...LEA, licence: '681234' })
+    const done = await w.accept(token, { ...LEA, licences: { fftt: '681234' } })
     expect(done.status).toBe(200)
     expect(done.body.user).toMatchObject({ role: 'club_admin', clubId: 'club-fftt-06680901' })
     expect(w.rows("SELECT affiliation_number, display_name FROM clubs WHERE id = 'club-fftt-06680901'"))
@@ -147,7 +147,7 @@ describe('accepting one (#852)', () => {
   it('creates an AGR club with its name, its organisation and its hall', async () => {
     const w = await world()
     const { token } = await w.invite(AGR)
-    expect((await w.accept(token, { ...PAUL, licence: '857901' })).status).toBe(200)
+    expect((await w.accept(token, { ...PAUL, licences: { agr: '857901', fftt: '681299' } })).status).toBe(200)
     expect(w.rows("SELECT affiliation_number, name, organization_id FROM club_federations WHERE club_id = 'club-agr-680902'"))
       .toEqual([{ affiliation_number: '680902', name: 'BEAUVAL T.T.', organization_id: 'agr-68' }])
     expect(w.rows("SELECT city, is_default FROM club_addresses WHERE club_id = 'club-agr-680902'")).toEqual([{ city: 'Beauval', is_default: 1 }])
@@ -241,15 +241,43 @@ describe('accepting one (#852)', () => {
       return answer.up ? new Response(String(init.body).includes('result_tab_joueurs') ? AGR_PLAYERS : AGR_PLAYERS_STEP) : new Response('', { status: 503 })
     })
     try {
-      const { licences } = (await w.call('/invitations/licences', { token, code })).body
+      const { licences: { agr: licences } } = (await w.call('/invitations/licences', { token, code })).body
       expect(licences[0]).toEqual({ number: '999001', firstName: 'Paul', lastName: 'Simon' })
       expect(licences.length).toBeGreaterThan(1)
       expect(asked[0]).toBe('https://agr-tt.fr/agrtt68/AGR/ANNUAIRES/Clubs-Liste_des_joueurs.php club=680036')
       answer.up = false
-      expect((await w.call('/invitations/licences', { token, code })).body).toEqual({ licences: [licences[0]], unread: true })
+      expect((await w.call('/invitations/licences', { token, code })).body).toEqual({ licences: { agr: [licences[0]] }, unread: true })
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  const BOTH = { ...FFTT, agrNumber: '680901', organizationId: 'agr-68' }
+
+  it('a club in both federations takes a licence of each, both or either', async () => {
+    const w = await world()
+    const { tokens: [lea, paul] } = await w.invite({ ...BOTH, people: TWO.people })
+    expect((await w.accept(lea, { ...LEA, licences: { fftt: '681234', agr: '857901' } })).status).toBe(200)
+    // The AGR's correspondent, who has no FFTT licence to give.
+    expect((await w.accept(paul, { ...PAUL, licences: { fftt: '', agr: '857902' } })).status).toBe(200)
+    expect(w.rows(`SELECT p.first_name, p.is_player, p.license_number, f.number AS agr FROM profiles p
+      JOIN federation_licences f ON f.user_id = p.id AND f.federation_id = 'agr' ORDER BY p.first_name`)).toEqual([
+      { first_name: 'Léa', is_player: 1, license_number: '681234', agr: '857901' },
+      { first_name: 'Paul', is_player: 1, license_number: '', agr: '857902' },
+    ])
+  })
+
+  it('either licence finds an imported player, and two people’s are refused', async () => {
+    const w = await world()
+    w.exec("INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('club-fftt-06680901', '06680901', 'Valmont', 0)")
+    addMember(w.exec, { id: 'lea', ...LEA, clubId: 'club-fftt-06680901' })
+    addMember(w.exec, { id: 'hugo', firstName: 'Hugo', lastName: 'Morel', clubId: 'club-fftt-06680901' })
+    w.exec("INSERT INTO federation_licences (user_id, federation_id, number) VALUES ('lea', 'agr', '857901')")
+    w.exec("UPDATE users SET license_number = '681299' WHERE id = 'hugo'")
+    const { token } = await w.invite(BOTH)
+    expect((await w.accept(token, { ...LEA, licences: { fftt: '681299', agr: '857901' } })).body.error).toBe('licence_taken')
+    expect((await w.accept(token, { ...LEA, licences: { fftt: '681234', agr: '857901' } })).status).toBe(200)
+    expect(w.rows("SELECT role, license_number FROM users WHERE id = 'lea'")).toEqual([{ role: 'club_admin', license_number: '681234' }])
   })
 
   it('expires', async () => {
@@ -273,7 +301,7 @@ describe('accepting one (#852)', () => {
     expect(await listed()).toMatchObject({ status: 'accepted', people: [{ acceptedAt: expect.any(String) }, {}] })
     expect((await listed()).people[1]).not.toHaveProperty('acceptedAt')
 
-    const done = await w.accept(paul, { ...PAUL, licence: '681235' })
+    const done = await w.accept(paul, { ...PAUL, licences: { fftt: '681235' } })
     expect(done.body.user).toMatchObject({ role: 'club_admin', firstName: 'Paul', clubId: 'club-fftt-06680901' })
     expect(w.rows("SELECT first_name, email FROM profiles WHERE role = 'club_admin' ORDER BY first_name"))
       .toEqual([{ first_name: 'Léa', email: 'Lea@example.fr' }, { first_name: 'Paul', email: 'paul@example.fr' }])

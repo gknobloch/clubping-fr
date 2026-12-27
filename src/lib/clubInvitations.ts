@@ -227,17 +227,13 @@ export function sameInvitedClub(
     || (!!a.clubId && a.clubId === b.clubId)
 }
 
-/** The federations the invitation page names. */
+/** The federations the invitation page names, each with its own licence to give. */
 export function invitedFederations(invited: Pick<InvitedClub, 'ffttNumber' | 'agrNumber'>): string[] {
   return [
     ...(invited.ffttNumber ? [FFTT_FEDERATION_ID] : []),
     ...(invited.agrNumber ? [AGR_FEDERATION_ID] : []),
   ]
 }
-
-/** Whose licence the confirmation asks for: the FFTT's wherever the club is in it. */
-export const invitedLicenceFederation = (invited: Pick<InvitedClub, 'ffttNumber'>) =>
-  invited.ffttNumber ? FFTT_FEDERATION_ID : AGR_FEDERATION_ID
 
 // ---------------------------------------------------------------------------
 // Who is it?

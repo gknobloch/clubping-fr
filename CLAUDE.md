@@ -2985,7 +2985,9 @@ invisible dans le diff comme dans la revue.
 - **La licence se cherche dans la liste du club** (`licencesOfName`) : un
   licencié du même nom la remplit, un même nom de famille est une question.
   Nos fiches et la liste de l'AGR viennent de `/invitations/licences`, derrière
-  le code ; celle de la FFTT est lue par la page (#613).
+  le code ; celle de la FFTT est lue par la page (#613). **Un champ par
+  fédération du club** (`licences`, par fédération) : le correspondant de l'AGR
+  n'a souvent pas d'autre licence, et la sienne n'en est pas une de la FFTT.
 - Une même personne derrière deux adresses n'est pas deux administrateurs
   (`already_yours`).
 - `src/lib/clubInvitations.ts` est la règle, web et API ; `invitationRoutes.ts`

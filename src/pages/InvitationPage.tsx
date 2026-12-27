@@ -25,7 +25,7 @@ import { licencesOfName, mergeLicences, personLabel, type ListedLicence } from '
  */
 type Step = 'loading' | 'closed' | 'start' | 'code' | 'confirm' | 'decline' | 'declined'
 
-/** The club's licensees, to find this person's licence among. */
+/** A federation's list of the club's licensees, to find this person's licence among. */
 type Licences = ListedLicence[] | 'loading' | 'failed'
 
 export function InvitationPage() {
@@ -39,9 +39,9 @@ export function InvitationPage() {
   const [devCode, setDevCode] = useState('')
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
-  /** Null until it is typed or picked: the one found under their name shows meanwhile. */
-  const [licence, setLicence] = useState<string | null>(null)
-  const [licences, setLicences] = useState<Licences>([])
+  /** By federation, once typed or picked: the one found under their name shows meanwhile. */
+  const [typed, setTyped] = useState<Record<string, string>>({})
+  const [licences, setLicences] = useState<Record<string, Licences>>({})
   const [known, setKnown] = useState(false)
   const [reason, setReason] = useState('')
   const [otherReason, setOtherReason] = useState('')
@@ -99,33 +99,40 @@ export function InvitationPage() {
   // The FFTT's list is read from here: it blocks our server (#613). What a
   // source does not give is missing from the proposal, never an error.
   const readLicences = async () => {
-    setLicences('loading')
-    const fftt = invitation?.federations.find((f) => f.id === 'fftt')?.number
-    const [ours, theirs] = await Promise.all([
-      fetchInvitationLicences(token, code.trim()).catch(() => null),
-      fftt ? fetchClubLicencesFromBrowser(fftt) : [],
-    ])
-    const list = mergeLicences(ours?.licences ?? [], (theirs ?? []).map((l) => ({ number: l.licence, firstName: l.firstName, lastName: l.lastName })))
-    setLicences(list.length === 0 && (!ours || ours.unread || !theirs) ? 'failed' : list)
+    const federations = invitation?.federations ?? []
+    setLicences(Object.fromEntries(federations.map((f) => [f.id, 'loading'])))
+    const ours = fetchInvitationLicences(token, code.trim()).catch(() => null)
+    await Promise.all(federations.map(async ({ id, number }) => {
+      const theirs = id === 'fftt' ? await fetchClubLicencesFromBrowser(number) : []
+      const held = await ours
+      const list = mergeLicences(held?.licences[id] ?? [], (theirs ?? []).map((l) => ({ number: l.licence, firstName: l.firstName, lastName: l.lastName })))
+      const unread = !held || !theirs || (id === 'agr' && held.unread)
+      setLicences((all) => ({ ...all, [id]: list.length === 0 && unread ? 'failed' : list }))
+    }))
   }
-  const matches = useMemo(
-    () => licencesOfName(Array.isArray(licences) ? licences : [], { firstName, lastName }), [licences, firstName, lastName])
-  // One licensee of that name is an answer to check; two are a question.
-  const foundLicence = matches.same.length === 1 ? matches.same[0].number : ''
-  const shownLicence = licence ?? foundLicence
-  const choices = matches.same.length > 1 ? matches.same : matches.close
-  const pick = (l: ListedLicence) => {
-    setLicence(l.number)
+  // A licence of each federation the club is in: a correspondent of the AGR may
+  // have no other, and their number is no FFTT licence.
+  const fields = useMemo(() => (invitation?.federations ?? []).map(({ id }) => {
+    const list = licences[id] ?? []
+    const matches = licencesOfName(Array.isArray(list) ? list : [], { firstName, lastName })
+    // One licensee of that name is an answer to check; two are a question.
+    const found = matches.same.length === 1 ? matches.same[0].number : ''
+    return { id, list, found, shown: typed[id] ?? found, choices: matches.same.length > 1 ? matches.same : matches.close }
+  }), [invitation, licences, typed, firstName, lastName])
+  const pick = (id: string, l: ListedLicence) => {
+    setTyped((t) => ({ ...t, [id]: l.number }))
     // The list's spelling, which is the one their record is found by — unless
-    // we already hold their name.
-    if (known) return
+    // we already hold their name, or the other federation's list knows them
+    // under the one shown.
+    if (known || fields.some((f) => f.id !== id && f.shown)) return
     setFirstName(l.firstName)
     setLastName(l.lastName)
   }
 
   const accept = run(async () => {
     const session = await acceptInvitation({
-      token, code: code.trim(), firstName: firstName.trim(), lastName: lastName.trim(), licence: shownLicence.trim(),
+      token, code: code.trim(), firstName: firstName.trim(), lastName: lastName.trim(),
+      licences: Object.fromEntries(fields.map((f) => [f.id, f.shown.trim()])),
     })
     // Together: the session arriving first would unmount this page mid-step.
     navigate(invitation?.hasAdmin ? '/club' : '/premiers-pas', { replace: true })
@@ -138,7 +145,6 @@ export function InvitationPage() {
 
   const go = (to: Step) => { setError(''); setStep(to) }
   const club = invitation?.clubName ?? ''
-  const licenceName = invitation?.federations.some((f) => f.id === 'fftt') === false ? 'AGR' : 'FFTT'
 
   return (
     <Layout title={step === 'decline' || step === 'declined' ? 'Ne plus être contacté' : 'Votre club est invité'}>
@@ -222,31 +228,12 @@ export function InvitationPage() {
                 onChange={(e) => setLastName(e.target.value)} className={INPUT_CLASS} />
             </Field>
           </div>
-          <Field
-            id="invitation-licence" label={`N° de licence ${licenceName} (facultatif)`}
-            hint={licences === 'loading' ? 'Recherche dans la liste des licenciés du club…'
-              : foundLicence && shownLicence === foundLicence
-                ? 'Trouvé à votre nom dans la liste des licenciés du club. Corrigez-le si ce n’est pas le vôtre.'
-                : 'Si vous jouez dans ce club : vous serez reconnu à l’import des licenciés.'}
-          >
-            <input id="invitation-licence" inputMode="numeric" value={shownLicence}
-              onChange={(e) => setLicence(e.target.value)} className={INPUT_CLASS} />
-          </Field>
-          {!shownLicence && choices.length > 0 && (
-            <div className="mt-2">
-              <p id="invitation-licences" className="text-xs text-slate-500">Êtes-vous dans la liste du club ?</p>
-              <ul aria-labelledby="invitation-licences" className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200">
-                {choices.map((l) => (
-                  <li key={l.number}>
-                    <button type="button" onClick={() => pick(l)} className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50">
-                      <span className="font-medium text-slate-800">{personLabel(l)}</span>
-                      <span className="text-slate-500">{l.number}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {fields.map((f) => (
+            <LicenceField
+              key={f.id} {...f} alone={fields.length === 1}
+              onType={(number) => setTyped((t) => ({ ...t, [f.id]: number }))} onPick={(l) => pick(f.id, l)}
+            />
+          ))}
           <p className="mt-4 text-sm text-slate-600">
             Je confirme vouloir administrer <span className="font-medium text-slate-800">{club}</span> sur Club Ping.
           </p>
@@ -311,6 +298,45 @@ const INPUT_CLASS =
   'mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 md:min-h-0'
 const SUBMIT_CLASS = `mt-4 w-full ${PRIMARY_BUTTON_CLASS} disabled:opacity-50`
 const LINK_CLASS = `w-full justify-center text-sm font-medium text-slate-500 hover:text-slate-700 ${TEXT_TARGET_CLASS}`
+
+/** One federation's licence, found under their name in its list of the club, or asked. */
+function LicenceField({ id, list, found, shown, choices, alone, onType, onPick }: {
+  id: string; list: Licences; found: string; shown: string; choices: ListedLicence[]
+  /** The club's only federation: nothing to tell apart. */
+  alone: boolean
+  onType: (number: string) => void; onPick: (l: ListedLicence) => void
+}) {
+  const [name, of, at] = id === 'fftt' ? ['FFTT', 'de la FFTT', 'à la FFTT'] : ['AGR', 'de l’AGR', 'à l’AGR']
+  const field = `invitation-licence-${id}`
+  return (
+    <>
+      <Field
+        id={field} label={`N° de licence ${name} (facultatif)`}
+        hint={list === 'loading' ? `Recherche dans la liste ${of}…`
+          : found && shown === found
+            ? `Trouvé à votre nom dans la liste ${of}. Corrigez-le si ce n’est pas le vôtre.`
+            : `${list === 'failed' ? `La liste ${of} n’a pas pu être lue. ` : ''}Si vous jouez dans ce club${alone ? '' : ` ${at}`} : vous serez reconnu à l’import des licenciés.`}
+      >
+        <input id={field} inputMode="numeric" value={shown} onChange={(e) => onType(e.target.value)} className={INPUT_CLASS} />
+      </Field>
+      {!shown && choices.length > 0 && (
+        <div className="mt-2">
+          <p id={`${field}-choices`} className="text-xs text-slate-500">Êtes-vous dans la liste {of} ?</p>
+          <ul aria-labelledby={`${field}-choices`} className="mt-1 divide-y divide-slate-100 rounded-lg border border-slate-200">
+            {choices.map((l) => (
+              <li key={l.number}>
+                <button type="button" onClick={() => onPick(l)} className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50">
+                  <span className="font-medium text-slate-800">{personLabel(l)}</span>
+                  <span className="text-slate-500">{l.number}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  )
+}
 
 function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
   return (

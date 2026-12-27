@@ -45,11 +45,13 @@ export const requestInvitationCode = (token: string) =>
 /** `known`: the name is one we already hold for that address. */
 export const verifyInvitationCode = (token: string, code: string) =>
   post<{ ok: true; known: boolean; firstName: string; lastName: string }>('/invitations/verify', { token, code })
-/** `unread`: the AGR did not answer. */
+/** The club's licensees by federation. `unread`: the AGR did not answer. */
 export const fetchInvitationLicences = (token: string, code: string) =>
-  post<{ licences: ListedLicence[]; unread?: boolean }>('/invitations/licences', { token, code })
+  post<{ licences: Record<string, ListedLicence[]>; unread?: boolean }>('/invitations/licences', { token, code })
 export const acceptInvitation = (d: {
-  token: string; code: string; firstName: string; lastName: string; licence: string
+  token: string; code: string; firstName: string; lastName: string
+  /** By federation: a club in two of them has two to give (#644). */
+  licences: Record<string, string>
 }) => post<AuthSession>('/invitations/accept', d)
 export const declineInvitation = (d: { token: string; reason: string }) =>
   post<{ ok: true }>('/invitations/decline', d)
