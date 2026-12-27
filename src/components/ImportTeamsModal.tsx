@@ -506,9 +506,7 @@ export function ImportTeamsModal({ onClose, lockedClubId }: { onClose: () => voi
                             </td>
                             <td className="px-3 py-2 align-top">
                               <CaptainSelect
-                                clubId={clubId}
-                                phaseId={phaseIdOf(t)}
-                                divisionId={t.divisionId}
+                                team={{ clubId, phaseIds: [phaseIdOf(t) ?? ''], divisionId: t.divisionId }}
                                 value={row?.captainId ?? ''}
                                 // One team per phase: the same number of another phase is no clash.
                                 taken={shownTeams.filter((o) => o.id !== t.id && o.phase === t.phase && rows[o.id]?.selected)

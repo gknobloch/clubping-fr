@@ -1,4 +1,4 @@
-import { useTeamRecruits } from '@/lib/useTeamRecruits'
+import { useTeamRecruits, type RecruitingTeam } from '@/lib/useTeamRecruits'
 
 /**
  * The captain of a team an import is about to create (#852).
@@ -7,13 +7,8 @@ import { useTeamRecruits } from '@/lib/useTeamRecruits'
  * be added to it (`useTeamRecruits`) — and not already named captain of another
  * row.
  */
-export function CaptainSelect({ clubId, phaseId, divisionId, competitionId, value, taken, onChange, label, disabled, className }: {
-  clubId: string
-  /** The team's phase and division, when they exist here already. */
-  phaseId?: string
-  divisionId?: string
-  /** The competition of a division still to create. */
-  competitionId?: string
+export function CaptainSelect({ team, value, taken, onChange, label, disabled, className }: {
+  team: RecruitingTeam
   value: string
   /** Captains named on the import's other teams. */
   taken: readonly string[]
@@ -22,7 +17,7 @@ export function CaptainSelect({ clubId, phaseId, divisionId, competitionId, valu
   disabled?: boolean
   className: string
 }) {
-  const choices = useTeamRecruits({ clubId, phaseId, divisionId, competitionId })
+  const choices = useTeamRecruits()(team)
 
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} disabled={disabled} className={className}>

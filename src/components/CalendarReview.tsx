@@ -3,6 +3,7 @@ import { scoreTotalFor } from '@/lib/gameScore'
 import type { Club, Competition } from '@/types'
 import { useAppData, type FederationScheduleImportSummary } from '@/contexts/DataContext'
 import { CaptainSelect } from '@/components/CaptainSelect'
+import type { PickedCalendar } from '@/components/AgrCalendarPicker'
 import type { AgrScheduleDocument } from '@/lib/agrScheduleDocument'
 import {
   AGR_SITE_ORGANIZATIONS, agrFormatOf, agrSectorCode, agrSectorName, agrSectorOf, agrSiteOf, divisionTitle,
@@ -12,14 +13,16 @@ import {
   championshipNameFor, competitionsForCalendar, divisionAdmits, isYouthChampionship, knownAgrOrganization, misfiledDivision, misfiledMessage,
   organizationOfCompetition,
 } from '@/lib/calendarChampionship'
-import { agrNumberOfName, type AgrPublishedCalendar, type AgrTeamMember } from '@/lib/agrDirectory'
+import { agrNumberOfName, type AgrTeamMember } from '@/lib/agrDirectory'
 import { matchFederationClub } from '@/lib/federationClubMatch'
+import { divisionNameKey } from '@/lib/divisionNames'
 import { clubNameFromFederation } from '@/lib/ffttNames'
 import { affiliationNumberIn, clubAffiliations, federationOfDivision, phasesOfFederation } from '@/lib/federations'
 import { licenceOf } from '@/lib/licences'
 import { phaseIdFor, ffttPhaseIdForName } from '@/lib/ffttPhases'
 import { orderPhases } from '@/lib/phases'
 import { poolTitle } from '@/lib/poolLabel'
+import { calendarSides } from '@/lib/calendarPairs'
 import { teamsLeavingTheirPoule } from '@/lib/scheduleTeamMoves'
 import { pickByCompetition, teamCompetitionId } from '@/lib/teamCompetition'
 import { useTeamRecruits } from '@/lib/useTeamRecruits'
@@ -27,7 +30,7 @@ import { useTeamRecruits } from '@/lib/useTeamRecruits'
 const SELECT_CLASS =
   'mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 disabled:bg-slate-50 disabled:text-slate-600'
 
-const key = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const plain = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 /** The formats the AGR plays, one or the other site (#858). */
 const FORMATS: MatchFormat[] = [{ playersPerGame: 4 }, { playersPerGame: 3 }, { playersPerGame: 6 }, { playersPerGame: 4, scoreTotal: 18 }]
@@ -40,20 +43,23 @@ const formatKey = (f: MatchFormat) => `${f.playersPerGame}${f.scoreTotal ? `/${f
 
 /** What an imported calendar left behind, for the dialog's last word. */
 export interface CalendarOutcome {
-  title: string
+  /** « Promotion Honneur · Poule A », which its two phases share. */
+  poule: string
+  phaseNumber: number
   summary: FederationScheduleImportSummary
   /** Its return leg waits for a phase 2 nobody has created (#649). */
   awaitsPhase2: boolean
 }
 
 export interface CalendarReviewHandle {
-  /** Imports it; null when it was refused, which the review then says. */
-  submit: () => Promise<CalendarOutcome | null>
+  /** Imports one of its calendars; null when it was refused, which the review then says. */
+  submit: (key: string) => Promise<CalendarOutcome | null>
 }
 
 /** What the dialog has to know of each review. */
 export interface CalendarReviewState {
-  ready: boolean
+  /** Which of its calendars can be imported. */
+  readyKeys: string[]
   /** Every captain it shows, proposed ones included. */
   captainIds: string[]
   /** Those somebody chose. */
@@ -62,8 +68,11 @@ export interface CalendarReviewState {
 
 const NO_CAPTAINS: readonly string[] = []
 
+/** The calendars' own words, one line each, said once. */
+const once = (lines: readonly string[]) => [...new Set(lines)]
+
 /**
- * One calendar's review: what the document cannot say — the phase and the
+ * One poule's review: what the document cannot say — the phase and the
  * competition it belongs to, how many play a match, and which club each name
  * is, found by name or number where the app knows it, to create otherwise.
  *
@@ -72,15 +81,21 @@ const NO_CAPTAINS: readonly string[] = []
  * are shown, not asked. And nobody files it in another organisation's
  * championship (`calendarChampionship`): with none of its own, it waits.
  *
+ * A return leg (#649) is reviewed with its phase 1: the same teams meet again,
+ * so the championship, the clubs, the captain and the players are asked once
+ * and hold for both. Each phase keeps what is its own — its division, what it
+ * moves, whether it can be imported. New poules in phase 2 are another review.
+ *
  * Several are reviewed together (#852), each `folded` to a line until there is
  * something to look at: one that is not ready, or that moves teams, opens.
  */
 export const CalendarReview = forwardRef<CalendarReviewHandle, {
   federationId: string
   viewerClubId?: string
-  doc: AgrScheduleDocument
-  /** What the AGR's site says beside the calendar (#857); null for a PDF. */
-  published: AgrPublishedCalendar | null
+  /** One calendar, or a phase 1 and its return leg (`pairReturnLegs`). */
+  legs: readonly PickedCalendar[]
+  /** Its teams' phase 2 is imported beside it, in new poules: nothing to ask. */
+  newGroupsAfter?: boolean
   /** One of several: a card that opens and closes, and can be left out. */
   folded?: { onRemove: () => void }
   /**
@@ -90,12 +105,15 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
    */
   takenCaptains?: readonly string[]
   onState: (state: CalendarReviewState) => void
-}>(function CalendarReview({ federationId, viewerClubId, doc, published, folded, takenCaptains = NO_CAPTAINS, onState }, ref) {
+}>(function CalendarReview({ federationId, viewerClubId, legs, newGroupsAfter = false, folded, takenCaptains = NO_CAPTAINS, onState }, ref) {
   const {
     clubs, phases, competitions, divisions, federations = [], organizations = [], importFederationSchedule,
     teams, groups, matchDays, games, gameAvailabilities, gameSelections, players,
   } = useAppData()
   const uid = useId()
+  // What both phases say alike is read off the first.
+  const { doc, published } = legs[0]
+  const both = legs.length > 1
   const federation = federations.find((f) => f.id === federationId)
 
   const fedPhases = useMemo(() => orderPhases(phasesOfFederation(phases, federationId)), [phases, federationId])
@@ -141,9 +159,9 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
     !!orgId && organizationOfCompetition(c, fedOrganizations, divisions) === orgId
   const competitionFor = (parsed: AgrScheduleDocument, orgId: string) => {
     const list = competitionsOf(parsed, orgId)
-    const championship = key(parsed.championship.replace(/^championnat\s*/i, ''))
+    const championship = plain(parsed.championship.replace(/^championnat\s*/i, ''))
     return list.find((c) => isOwnChampionship(c, orgId))
-      ?? list.find((c) => championship && key(c.displayName).includes(championship)) ?? list[0]
+      ?? list.find((c) => championship && plain(c.displayName).includes(championship)) ?? list[0]
   }
   // By its number first, where the site gave one; by its name otherwise.
   const matchClubs = (names: readonly string[], orgId: string) =>
@@ -152,38 +170,45 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
       const holder = number && clubs.find((c) => !c.isArchived
         && clubAffiliations(c).some((a) => a.federationId === federationId && a.affiliationNumber === number))
       // An entente of the viewer's club is filed under it (#858), as the FFTT's are (#842).
-      const entente = !!viewerClubId && !!published?.teams.some((t) => t.entente && key(t.entente) === key(name))
+      const entente = !!viewerClubId && !!published?.teams.some((t) => t.entente && plain(t.entente) === plain(name))
       return [name, entente ? viewerClubId : (holder || matchFederationClub(name, clubs, federationId, orgId || undefined))?.id ?? '']
     }))
   const formatFor = (orgId: string, parsed: AgrScheduleDocument) =>
     agrFormatOf(agrSiteOf(orgId), agrSectorCode(parsed.sector), parsed.championship, parsed.division)
 
+  // The phase its header names — that season, that number — and no other:
+  // a phase-2 calendar filed under phase 1 would number its journées on
+  // top of phase 1's. Not there yet, nothing is chosen, and the review says so.
+  const phaseNamed = (d: AgrScheduleDocument) => {
+    const seasonId = String(d.seasonEndYear - 2000)
+    return fedPhases.find((p) => p.id === phaseIdFor(federationId, seasonId, d.phaseNumber))
+      ?? fedPhases.find((p) => p.seasonId === seasonId && ffttPhaseIdForName(p.name) === String(d.phaseNumber))
+  }
+
   /** What the review opens on: what the calendar and its source say. */
   const [start] = useState(() => {
-    // The phase its header names — that season, that number — and no other:
-    // a phase-2 calendar filed under phase 1 would number its journées on
-    // top of phase 1's. Not there yet, nothing is chosen, and the review says so.
-    const seasonId = String(doc.seasonEndYear - 2000)
-    const named = fedPhases.find((p) => p.id === phaseIdFor(federationId, seasonId, doc.phaseNumber))
-      ?? fedPhases.find((p) => p.seasonId === seasonId && ffttPhaseIdForName(p.name) === String(doc.phaseNumber))
     const siteOrganizationId = published && AGR_SITE_ORGANIZATIONS[published.site]
     const organizationId = siteOrganizationId && fedOrganizations.some((o) => o.id === siteOrganizationId)
       ? siteOrganizationId
       : viewerOrganizationId ?? (fedOrganizations.length === 1 ? fedOrganizations[0].id : '')
     const competitionId = competitionFor(doc, organizationId)?.id ?? ''
     const clubIds = matchClubs(doc.clubs, organizationId)
-    const division = named && matchedDivision(named.id, doc, organizationId, competitionId, clubIds)
+    const phaseIds = Object.fromEntries(legs.map((l) => [l.key, phaseNamed(l.doc)?.id ?? '']))
+    const matched = Object.fromEntries(legs.map((l) =>
+      [l.key, phaseIds[l.key] ? matchedDivision(phaseIds[l.key], l.doc, organizationId, competitionId, clubIds) : undefined]))
+    const division = matched[legs[0].key]
     return {
-      phaseId: named?.id ?? '', organizationId, competitionId, clubIds, divisionId: division?.id ?? '',
+      phaseIds, organizationId, competitionId, clubIds,
+      divisionIds: Object.fromEntries(legs.map((l) => [l.key, matched[l.key]?.id ?? ''])),
       format: formatFor(organizationId, doc),
-      // What phase 2 is (#649): what the division already says, else what the
+      // What phase 2 is (#649): what its calendar shows, else what the division already says, else what the
       // calendar's notes say — the AGR writes « phase retour » when it is one.
-      secondPhase: division?.secondPhase ?? (doc.notes.some((n) => /\bretour\b/i.test(n)) ? 'return_leg' as const : '' as const),
+      secondPhase: newGroupsAfter ? 'new_groups' as const : division?.secondPhase ?? (doc.notes.some((n) => /\bretour\b/i.test(n)) ? 'return_leg' as const : '' as const),
     }
   })
-  const [phaseId, setPhaseId] = useState(start.phaseId)
-  /** The division the poule goes in: one of the phase's, or '' to create it under the calendar's name. */
-  const [divisionId, setDivisionId] = useState(start.divisionId)
+  const [phaseIds, setPhaseIds] = useState<Record<string, string>>(start.phaseIds)
+  /** The division each phase's poule goes in: one of the phase's, or '' to create it under the calendar's name. */
+  const [divisionIds, setDivisionIds] = useState<Record<string, string>>(start.divisionIds)
   /** The organisation the poule is played in (#692): the Haut-Rhin or the Bas-Rhin. */
   const [organizationId, setOrganizationId] = useState(start.organizationId)
   const [competitionId, setCompetitionId] = useState(start.competitionId)
@@ -193,11 +218,15 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
   /** Captains named here, by « club|number » as the calendar prints them (#852). */
   const [captains, setCaptains] = useState<Record<string, string>>({})
   const [takeRosters, setTakeRosters] = useState(true)
-  const [error, setError] = useState('')
+  /** Why a calendar was refused, by its key. */
+  const [errors, setErrors] = useState<Record<string, string>>({})
 
+  const matchDivisions = (pids: Record<string, string>, orgId: string, compId: string, ids: Record<string, string>) =>
+    setDivisionIds(Object.fromEntries(legs.map((l) => [l.key, matchedDivision(pids[l.key], l.doc, orgId, compId, ids)?.id ?? ''])))
   const changePhase = (pid: string) => {
-    setPhaseId(pid)
-    setDivisionId(matchedDivision(pid, doc, organizationId, competitionId, clubIds)?.id ?? '')
+    const pids = { ...phaseIds, [legs[0].key]: pid }
+    setPhaseIds(pids)
+    matchDivisions(pids, organizationId, competitionId, clubIds)
   }
 
   const changeOrganization = (orgId: string) => {
@@ -207,13 +236,12 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
     setFormat(formatFor(orgId, doc))
     const compId = competitionFor(doc, orgId)?.id ?? ''
     setCompetitionId(compId)
-    setDivisionId(matchedDivision(phaseId, doc, orgId, compId, ids)?.id ?? '')
+    matchDivisions(phaseIds, orgId, compId, ids)
   }
   const changeCompetition = (compId: string) => {
     setCompetitionId(compId)
-    setDivisionId(matchedDivision(phaseId, doc, organizationId, compId, clubIds)?.id ?? '')
+    matchDivisions(phaseIds, organizationId, compId, clubIds)
   }
-
 
   // The clubs a name may be attached to: those of the federation first, then
   // every other (#730). Listing only the federation's left the FFTT's « Kembs
@@ -226,12 +254,38 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
     return { fedClubs: live.filter(inFed), otherClubs: live.filter((c) => !inFed(c)) }
   }, [clubs, federationId])
 
-  const chosenDivision = divisions.find((d) => d.id === divisionId)
   const place = { competitionId, organizationId, sector: agrSectorCode(doc.sector) }
-  // Its division exists, but under another organisation's championship: a
-  // second one beside it would double its teams.
-  const misfiled = phaseId && competitionId && !divisionId
-    ? misfiledDivision(doc.division, place, phaseDivisions(phaseId), competitions, fedOrganizations) : undefined
+  const phaseLegs = legs.map((l) => {
+    const phaseId = phaseIds[l.key], divisionId = divisionIds[l.key]
+    return {
+      ...l, phaseId, divisionId,
+      division: divisions.find((d) => d.id === divisionId),
+      // Its division exists, but under another organisation's championship: a
+      // second one beside it would double its teams.
+      misfiled: phaseId && competitionId && !divisionId
+        ? misfiledDivision(l.doc.division, place, phaseDivisions(phaseId), competitions, fedOrganizations) : undefined,
+    }
+  })
+  /** « Phase 2 : », on what is said of one phase of the two. */
+  const ofPhase = (l: PickedCalendar, text: string) => (both ? `Phase ${l.doc.phaseNumber} : ${text}` : text)
+  // The divisions offered: a phase's « Promotion Honneur » and the other's are
+  // one choice, two rows.
+  const divisionChoices: { key: string; title: string; ids: Record<string, string> }[] = []
+  for (const l of phaseLegs) {
+    if (!l.phaseId) continue
+    for (const d of divisionsOf(l.phaseId, l.doc, organizationId, competitionId)) {
+      const name = divisionNameKey(d.displayName)
+      const known = divisionChoices.find((o) => o.key === name && !o.ids[l.key])
+      if (known) known.ids[l.key] = d.id
+      else divisionChoices.push({ key: name, title: divisionTitle(d), ids: { [l.key]: d.id } })
+    }
+  }
+  const choiceValue = (o: { ids: Record<string, string> }) => Object.values(o.ids)[0]
+  const chosenChoice = divisionChoices.find((o) => phaseLegs.some((l) => l.divisionId && o.ids[l.key] === l.divisionId))
+  const chooseDivision = (value: string) => {
+    const choice = divisionChoices.find((o) => choiceValue(o) === value)
+    setDivisionIds(Object.fromEntries(legs.map((l) => [l.key, choice?.ids[l.key] ?? ''])))
+  }
   // What the calendar settles is not a club admin's to change; what the site
   // itself settles — which of the two it is —, nobody's.
   const isClubAdmin = !!viewerClubId
@@ -239,29 +293,29 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
   const eligible = competitionsOf(doc, organizationId)
   const chosenCompetition = eligible.find((c) => c.id === competitionId)
   const lockCompetition = isClubAdmin && !!chosenCompetition && isOwnChampionship(chosenCompetition, organizationId)
-  const lockDivision = isClubAdmin && !!divisionId
-    && matchedDivision(phaseId, doc, organizationId, competitionId, clubIds)?.id === divisionId
+  const lockDivision = isClubAdmin && phaseLegs.some((l) => l.divisionId)
+    && phaseLegs.every((l) => (matchedDivision(l.phaseId, l.doc, organizationId, competitionId, clubIds)?.id ?? '') === l.divisionId)
   /** The club a name's number is, where the site gave one and we hold it. */
   const holderOf = (name: string) => {
     const number = published ? agrNumberOfName(name, published.directory) : ''
     return number ? clubs.find((c) => !c.isArchived && affiliationNumberIn(c, federationId) === number) : undefined
   }
-  const matchCount = doc.journees.reduce((n, j) => n + j.matches.length, 0)
 
   // The teams this calendar takes out of another poule of the phase (#763):
   // the same rows a wrong import made (#282), moved with their fixtures there
   // (#422). Said here before the API is asked to — a wrong division chosen
   // above would pull a team out of the poule it does play in.
-  const moving = useMemo(() => {
-    if (!phaseId) return null
-    const targetDivisionId = divisionId
-      || matchAgrDivision(doc.division, { organizationId, sector: agrSectorCode(doc.sector) },
+  const movings = legs.flatMap((l) => {
+    const phaseId = phaseIds[l.key]
+    if (!phaseId) return []
+    const targetDivisionId = divisionIds[l.key]
+      || matchAgrDivision(l.doc.division, { organizationId, sector: agrSectorCode(l.doc.sector) },
         divisions.filter((d) => d.phaseId === phaseId && !d.isArchived
-          && divisionAdmits(d, { competitionId, organizationId, sector: agrSectorCode(doc.sector) })))?.id
+          && divisionAdmits(d, { competitionId, organizationId, sector: agrSectorCode(l.doc.sector) })))?.id
     const target = targetDivisionId
-      ? groups.find((g) => g.divisionId === targetDivisionId && g.number === doc.poolNumber)?.id ?? null
+      ? groups.find((g) => g.divisionId === targetDivisionId && g.number === l.doc.poolNumber)?.id ?? null
       : null
-    const sides = doc.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away]))
+    const sides = l.doc.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away]))
       .filter((sd) => clubIds[sd.club])
       .map((sd) => ({ clubId: clubIds[sd.club], number: sd.number }))
     // Of this championship only: the club's youth 1 is not its senior 1 (#855).
@@ -269,7 +323,7 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
     const meant = new Set(sides.map((sd) => pickByCompetition(
       inPhase.filter((t) => t.clubId === sd.clubId && t.number === sd.number), competitionId)?.id))
     const leaving = teamsLeavingTheirPoule(sides, inPhase.filter((t) => meant.has(t.id)), target)
-    if (!leaving.length) return null
+    if (!leaving.length) return []
     const leavingIds = new Set(leaving.map((t) => t.id))
     const outside = new Set(matchDays.filter((md) => md.groupId !== target).map((md) => md.id))
     const gameIds = new Set(games
@@ -278,7 +332,8 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
     const answered = gameAvailabilities.some((a) => gameIds.has(a.gameId))
       || gameSelections.some((sel) => gameIds.has(sel.gameId) && sel.playerIds.length > 0)
     const context = { divisions, competitions }
-    return {
+    return [{
+      key: l.key, phaseNumber: l.doc.phaseNumber,
       teams: leaving.map((t) => {
         const from = groups.find((g) => g.id === t.groupId)
         const division = divisions.find((d) => d.id === from?.divisionId)
@@ -290,43 +345,59 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
       }),
       games: gameIds.size,
       answered,
-    }
-  }, [doc, phaseId, divisionId, competitionId, organizationId, divisions, competitions, groups, clubIds, teams, matchDays, games, gameAvailabilities, gameSelections, clubs])
+    }]
+  })
   // The club's own teams in this calendar that have no captain yet: this is
   // where they are created, so this is where one is named (#852).
-  const ownSides = useMemo(() => {
-    if (!viewerClubId) return []
-    const sides = new Map(doc.journees.flatMap((j) => j.matches.flatMap((m) => [m.home, m.away]))
-      .filter((sd) => clubIds[sd.club] === viewerClubId).map((sd) => [`${sd.club}|${sd.number}`, sd]))
-    return [...sides].sort(([, a], [, b]) => a.number - b.number).map(([id, sd]) => {
-      const here = pickByCompetition(
-        teams.filter((t) => t.clubId === viewerClubId && t.phaseId === phaseId && t.number === sd.number)
-          .map((t) => ({ ...t, competitionId: teamCompetitionId(t, divisions) })),
-        competitionId,
-      )
-      return { id, ...sd, captainId: here?.captainId ?? '', roster: here?.playerIds ?? [] }
-    })
-  }, [doc, viewerClubId, clubIds, teams, phaseId, divisions, competitionId])
-  const ownTeams = ownSides.filter((t) => !t.captainId)
-  const recruits = useTeamRecruits({ clubId: viewerClubId ?? '', phaseId, divisionId, competitionId })
+  const ownSides = viewerClubId ? legs.flatMap((l) => [...calendarSides(l.doc)].map((id) => {
+    const cut = id.lastIndexOf('|')
+    return { id, key: l.key, club: id.slice(0, cut), number: Number(id.slice(cut + 1)), phaseId: phaseIds[l.key], divisionId: divisionIds[l.key] }
+  }).filter((sd) => clubIds[sd.club] === viewerClubId).map((sd) => {
+    const here = pickByCompetition(
+      teams.filter((t) => t.clubId === viewerClubId && t.phaseId === sd.phaseId && t.number === sd.number)
+        .map((t) => ({ ...t, competitionId: teamCompetitionId(t, divisions) })),
+      competitionId,
+    )
+    return { ...sd, captainId: here?.captainId ?? '', roster: here?.playerIds ?? [] }
+  })).sort((a, b) => a.number - b.number) : []
+  /** Each team once, with its row in each phase. */
+  const ownByTeam = [...new Set(ownSides.map((t) => t.id))].map((id) => {
+    const rows = ownSides.filter((t) => t.id === id)
+    return { id, club: rows[0].club, number: rows[0].number, rows, captainId: rows.find((t) => t.captainId)?.captainId ?? '' }
+  })
+  // Named once, for the phases that have none: free in every one of them.
+  const recruitsOf = useTeamRecruits()
+  const ownTeams = ownByTeam.filter((t) => t.rows.some((row) => !row.captainId)).map((t) => {
+    const open = t.rows.filter((row) => !row.captainId)
+    return {
+      ...t,
+      team: {
+        clubId: viewerClubId ?? '', phaseIds: open.map((row) => row.phaseId),
+        divisionId: open.find((row) => row.divisionId)?.divisionId ?? '', competitionId,
+      },
+    }
+  })
   /** The member of the club a team's page names, by their AGR licence. */
   const memberOf = (m: AgrTeamMember) =>
     players.find((p) => p.clubId === viewerClubId && p.status === 'active' && licenceOf(p, federationId) === m.licence)
-  const publishedOf = (number: number) => published?.teams.find((t) => t.number === number)
+  const publishedOf = (number: number, key?: string) =>
+    legs.filter((l) => !key || l.key === key).flatMap((l) => l.published?.teams.filter((t) => t.number === number) ?? [])[0]
   // Each team's captain: the one chosen here, else the one the AGR has — when
   // the list would offer them, and no other team already has them.
   const captainOf: Record<string, string> = {}
   for (const t of ownTeams) {
     const named = publishedOf(t.number)?.captain
-    const id = captains[t.id] ?? (named ? memberOf(named)?.id : undefined) ?? ''
+    // Or the one it already has in the other phase.
+    const id = captains[t.id] ?? (named ? memberOf(named)?.id : undefined) ?? t.captainId
     captainOf[t.id] = id === '' || captains[t.id] !== undefined
-      || (recruits.some((p) => p.id === id) && !Object.values(captainOf).includes(id) && !Object.values(captains).includes(id) && !takenCaptains.includes(id)) ? id : ''
+      || (recruitsOf(t.team).some((p) => p.id === id) && !Object.values(captainOf).includes(id) && !Object.values(captains).includes(id) && !takenCaptains.includes(id)) ? id : ''
   }
   // The published players of a team whose roster nobody has made: empty, or
   // its captain alone (#857). Who cannot be taken is named, with the reason.
   const rosters = ownSides.filter((t) => t.roster.every((id) => id === t.captainId)).flatMap((t) => {
-    const listed = publishedOf(t.number)?.titulaires ?? []
+    const listed = publishedOf(t.number, t.key)?.titulaires ?? []
     if (!listed.length) return []
+    const recruits = recruitsOf({ clubId: viewerClubId ?? '', phaseIds: [t.phaseId], divisionId: t.divisionId, competitionId })
     const members = listed.map((m) => ({ m, player: memberOf(m) }))
     const free = members.flatMap(({ player }) => (player && (recruits.some((p) => p.id === player.id) || player.id === t.captainId) ? [player] : []))
     return [{
@@ -337,51 +408,60 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
   })
   const ownClubName = viewerClub?.displayName ?? ''
   const ownClubMissing = !!viewerClubId && !Object.values(clubIds).includes(viewerClubId)
-  const ready = !!phaseId && !!competitionId && !misfiled && !ownClubMissing
-    && (!!organizationId || fedOrganizations.length === 0)
+  const readyKeys = !competitionId || ownClubMissing || (!organizationId && fedOrganizations.length > 0)
+    ? [] : phaseLegs.filter((l) => l.phaseId && !l.misfiled).map((l) => l.key)
+  const ready = readyKeys.length === legs.length
 
-
-  const title = [doc.division, `Poule ${doc.poolLetter}`, `Phase ${doc.phaseNumber}`, agrSectorName(agrSectorCode(doc.sector))]
+  const sector = agrSectorName(agrSectorCode(doc.sector))
+  const poule = [doc.division, `Poule ${doc.poolLetter}`, sector].filter(Boolean).join(' · ')
+  const title = [doc.division, `Poule ${doc.poolLetter}`, both ? 'Phases 1 et 2' : `Phase ${doc.phaseNumber}`, sector]
     .filter(Boolean).join(' · ')
 
-  const submit = async (): Promise<CalendarOutcome | null> => {
-    setError('')
+  const submit = async (key: string): Promise<CalendarOutcome | null> => {
+    const leg = phaseLegs.find((l) => l.key === key)
+    if (!leg) return null
+    const { phaseId, divisionId } = leg
+    setErrors((prev) => ({ ...prev, [key]: '' }))
     const result = await importFederationSchedule({
-      federationId, phaseId, competitionId, division: doc.division, poolNumber: doc.poolNumber,
+      federationId, phaseId, competitionId, division: leg.doc.division, poolNumber: leg.doc.poolNumber,
       ...(divisionId ? { divisionId } : {}),
       ...(organizationId ? { organizationId } : {}),
-      championship: doc.championship, seasonId: String(doc.seasonEndYear - 2000), phaseNumber: doc.phaseNumber,
-      ...(agrSectorCode(doc.sector) ? { sector: agrSectorCode(doc.sector) } : {}),
-      ...format, notes: doc.notes,
-      ...(doc.phaseNumber === 1 && secondPhase ? { secondPhase } : {}),
-      clubs: doc.clubs.map((name) => {
+      championship: leg.doc.championship, seasonId: String(leg.doc.seasonEndYear - 2000), phaseNumber: leg.doc.phaseNumber,
+      ...(agrSectorCode(leg.doc.sector) ? { sector: agrSectorCode(leg.doc.sector) } : {}),
+      ...format, notes: leg.doc.notes,
+      ...(!both && leg.doc.phaseNumber === 1 && secondPhase ? { secondPhase } : {}),
+      clubs: leg.doc.clubs.map((name) => {
         const number = published ? agrNumberOfName(name, published.directory) : ''
         return { name, clubId: clubIds[name] || null, ...(number ? { number } : {}) }
       }),
-      ...(moving ? { moveTeams: true } : {}),
-      captains: ownTeams.filter((t) => captainOf[t.id]).map((t) => ({ club: t.club, number: t.number, playerId: captainOf[t.id] })),
+      ...(movings.some((m) => m.key === key) ? { moveTeams: true } : {}),
+      captains: ownTeams.filter((t) => captainOf[t.id] && t.rows.some((row) => row.key === key && !row.captainId))
+        .map((t) => ({ club: t.club, number: t.number, playerId: captainOf[t.id] })),
       ...(takeRosters ? {
-        rosters: rosters.filter((r) => r.players.length > 0)
+        rosters: rosters.filter((r) => r.key === key && r.players.length > 0)
           .map((r) => ({ club: r.club, number: r.number, playerIds: r.players.map((p) => p.id) })),
       } : {}),
-      journees: doc.journees,
+      journees: leg.doc.journees,
     })
-    if (!result.ok) { setError(result.message); return null }
-    return { title, summary: result.summary, awaitsPhase2: secondPhase === 'return_leg' && doc.phaseNumber === 1 && !result.summary.returnLeg }
+    if (!result.ok) { setErrors((prev) => ({ ...prev, [key]: result.message })); return null }
+    return { poule, phaseNumber: leg.doc.phaseNumber, summary: result.summary, awaitsPhase2: !both && secondPhase === 'return_leg' && leg.doc.phaseNumber === 1 && !result.summary.returnLeg }
   }
 
   useImperativeHandle(ref, () => ({ submit }))
 
   const captainIds = Object.values(captainOf).filter(Boolean)
   const chosenIds = ownTeams.flatMap((t) => captains[t.id] || [])
-  const captainKey = JSON.stringify([captainIds, chosenIds])
+  const stateKey = JSON.stringify([readyKeys, captainIds, chosenIds])
   useEffect(() => {
-    onState({ ready, captainIds, chosenIds })
+    onState({ readyKeys, captainIds, chosenIds })
     // Told when it changes, not each time the dialog renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, captainKey])
+  }, [stateKey])
 
-  const attention = !ready || !!moving || doc.unread.length > 0 || !!error
+  const unread = legs.flatMap((l) => l.doc.unread.map((line) => (both ? `Phase ${l.doc.phaseNumber} — ${line}` : line)))
+  const notes = once(legs.flatMap((l) => l.doc.notes))
+  const refused = legs.filter((l) => errors[l.key])
+  const attention = !ready || movings.length > 0 || unread.length > 0 || refused.length > 0
   const [opened, setOpened] = useState<boolean | null>(null)
   const open = !folded || (opened ?? attention)
   const playerName = (id: string) => {
@@ -389,19 +469,34 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
     return p ? `${p.firstName} ${p.lastName}` : ''
   }
   /** What a folded card says of the club's own teams in it. */
-  const teamLine = ownSides.map((t) => {
+  const teamLine = ownByTeam.map((t) => {
     const captain = playerName(captainOf[t.id] || t.captainId)
-    const taken = takeRosters ? rosters.find((r) => r.id === t.id)?.players.length ?? 0 : 0
+    const taken = takeRosters ? Math.max(0, ...rosters.filter((r) => r.id === t.id).map((r) => r.players.length)) : 0
     return `${ownClubName} ${t.number} : ${captain ? `capitaine ${captain}` : 'capitaine à désigner'}${taken ? `, ${taken} titulaire${taken > 1 ? 's' : ''}` : ''}`
+  })
+  /** What is taken of each team's published players, said once when both phases say the same. */
+  const rosterLines = ownByTeam.flatMap((t) => {
+    const said = rosters.filter((r) => r.id === t.id).map((r) => ({
+      phaseNumber: legs.find((l) => l.key === r.key)!.doc.phaseNumber,
+      text: `${r.players.map((p) => `${p.firstName} ${p.lastName}`).join(', ') || 'personne à reprendre'}.`
+        + (r.unknown.length > 0 ? ` Pas encore dans le club : ${r.unknown.join(', ')} — importez d’abord la liste des joueurs.` : '')
+        + (r.engaged.length > 0
+          ? ` Déjà dans une autre équipe, ou hors de cette compétition : ${r.engaged.map((p) => `${p.firstName} ${p.lastName}`).join(', ')}.` : ''),
+    }))
+    const differ = once(said.map((l) => l.text)).length > 1
+    return once(said.map((l) => `${ownClubName} ${t.number}${differ ? `, phase ${l.phaseNumber}` : ''} : ${l.text}`))
   })
 
   const heading = (
     <div className="min-w-0">
       <p className="font-medium text-slate-800">{title}</p>
-      <p className="text-sm text-slate-500">
-        {doc.journees.length} journées (J{doc.journees[0].number} à J{doc.journees[doc.journees.length - 1].number}),
-        {' '}{matchCount} rencontres, {doc.clubs.length} clubs.
-      </p>
+      {legs.map(({ key, doc: d }) => (
+        <p key={key} className="text-sm text-slate-500">
+          {both && `Phase ${d.phaseNumber} : `}
+          {d.journees.length} journées (J{d.journees[0].number} à J{d.journees[d.journees.length - 1].number}),
+          {' '}{d.journees.reduce((n, j) => n + j.matches.length, 0)} rencontres{both ? '' : `, ${d.clubs.length} clubs`}.
+        </p>
+      ))}
     </div>
   )
   const details = (
@@ -421,14 +516,15 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
             </select>
           </div>
         )}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div>
+        <div className={`grid gap-3 ${both ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+          {/* Two phases are both the calendars' own: the title has said so. */}
+          {!both && <div>
             <label htmlFor={`${uid}-phase`} className="block text-sm font-medium text-slate-700">Phase</label>
-            <select id={`${uid}-phase`} value={phaseId} disabled={isClubAdmin} onChange={(e) => changePhase(e.target.value)} className={SELECT_CLASS}>
-              {!phaseId && <option value="">{fedPhases.length === 0 ? 'Aucune phase' : 'Choisir une phase…'}</option>}
+            <select id={`${uid}-phase`} value={phaseLegs[0].phaseId} disabled={isClubAdmin} onChange={(e) => changePhase(e.target.value)} className={SELECT_CLASS}>
+              {!phaseLegs[0].phaseId && <option value="">{fedPhases.length === 0 ? 'Aucune phase' : 'Choisir une phase…'}</option>}
               {fedPhases.map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
             </select>
-          </div>
+          </div>}
           <div>
             <label htmlFor={`${uid}-competition`} className="block text-sm font-medium text-slate-700">Compétition</label>
             <select id={`${uid}-competition`} value={competitionId} disabled={lockCompetition} onChange={(e) => changeCompetition(e.target.value)} className={SELECT_CLASS}>
@@ -460,61 +556,62 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
               ? ' : dans celui des adultes, ces équipes seraient prises pour les vôtres du même numéro.' : '.'}
           </p>
         )}
-        {misfiled && (
-          <p role="alert" className="text-sm text-amber-800">
-            {misfiledMessage(divisionTitle(misfiled), competitions.find((c) => c.id === misfiled.competitionId)?.displayName ?? '')}
+        {phaseLegs.map((l) => l.misfiled && (
+          <p key={l.key} role="alert" className="text-sm text-amber-800">
+            {ofPhase(l, misfiledMessage(divisionTitle(l.misfiled), competitions.find((c) => c.id === l.misfiled!.competitionId)?.displayName ?? ''))}
           </p>
-        )}
-        {(() => {
+        ))}
+        {phaseLegs.map((l) => {
           // The phase the calendar is: missing, or another one chosen by hand.
-          const chosen = fedPhases.find((p) => p.id === phaseId)
-          const season = `${doc.seasonEndYear - 1}/${doc.seasonEndYear}`
-          if (!phaseId) {
+          const chosen = fedPhases.find((p) => p.id === l.phaseId)
+          const season = `${l.doc.seasonEndYear - 1}/${l.doc.seasonEndYear}`
+          if (!l.phaseId) {
             return (
-              <p role="alert" className="text-sm text-amber-800">
-                La phase {doc.phaseNumber} {season} de l’{federation?.shortName ?? 'AGR'} n’existe pas encore :
+              <p key={l.key} role="alert" className="text-sm text-amber-800">
+                La phase {l.doc.phaseNumber} {season} de l’{federation?.shortName ?? 'AGR'} n’existe pas encore :
                 l’administrateur général la crée d’abord (Phases){isClubAdmin ? '' : ', ou choisissez-en une autre'}.
               </p>
             )
           }
-          return chosen && ffttPhaseIdForName(chosen.name) !== String(doc.phaseNumber) ? (
-            <p role="alert" className="text-sm text-amber-800">
-              Ce calendrier est celui de la phase {doc.phaseNumber}, pas de {chosen.displayName}.
+          return chosen && ffttPhaseIdForName(chosen.name) !== String(l.doc.phaseNumber) ? (
+            <p key={l.key} role="alert" className="text-sm text-amber-800">
+              Ce calendrier est celui de la phase {l.doc.phaseNumber}, pas de {chosen.displayName}.
             </p>
           ) : null
-        })()}
-        {phaseId && (
+        })}
+        {phaseLegs.some((l) => l.phaseId) && (
           <div>
             <label htmlFor={`${uid}-division`} className="block text-sm font-medium text-slate-700">Division</label>
             <select
               id={`${uid}-division`}
-              value={divisionId}
+              value={chosenChoice ? choiceValue(chosenChoice) : ''}
               disabled={lockDivision}
-              onChange={(e) => setDivisionId(e.target.value)}
+              onChange={(e) => chooseDivision(e.target.value)}
               className={SELECT_CLASS}
             >
               <option value="">Créer « {doc.division} »</option>
-              {divisionsOf(phaseId, doc, organizationId, competitionId).map((d) => <option key={d.id} value={d.id}>{divisionTitle(d)}</option>)}
+              {divisionChoices.map((o) => <option key={choiceValue(o)} value={choiceValue(o)}>{o.title}</option>)}
             </select>
-            {divisionId && (
+            {chosenChoice && (
               <p className="mt-1 text-xs text-slate-500">
                 La poule {doc.poolLetter} y sera ajoutée, ou retrouvée si elle y est déjà.
+                {phaseLegs.filter((l) => l.phaseId && !l.divisionId)
+                  .map((l) => ` En phase ${l.doc.phaseNumber}, la division sera créée.`)}
               </p>
             )}
-            {chosenDivision && !agrSectorOf(chosenDivision) && agrSectorName(agrSectorCode(doc.sector)) && (
+            {sector && phaseLegs.some((l) => l.division && !agrSectorOf(l.division)) && (
               <p className="mt-1 text-xs text-slate-500">
-                Son secteur n’était pas précisé : elle prendra celui du calendrier, {agrSectorName(agrSectorCode(doc.sector))}.
+                Son secteur n’était pas précisé : elle prendra celui du calendrier, {sector}.
               </p>
             )}
-            {chosenDivision && formatText(chosenDivision) !== formatText(format) && (
-              <p className="mt-1 text-xs text-amber-800">
-                Elle est enregistrée à {formatText(chosenDivision)} par rencontre, et l’import ne la change pas :
-                si c’est {formatText(format)}, corrigez-la sur Divisions.
+            {phaseLegs.map((l) => l.division && formatText(l.division) !== formatText(format) && (
+              <p key={l.key} className="mt-1 text-xs text-amber-800">
+                {ofPhase(l, `Elle est enregistrée à ${formatText(l.division)} par rencontre, et l’import ne la change pas : si c’est ${formatText(format)}, corrigez-la sur Divisions.`)}
               </p>
-            )}
+            ))}
           </div>
         )}
-        {doc.phaseNumber === 1 && (
+        {!both && !newGroupsAfter && doc.phaseNumber === 1 && (
           <div>
             <label htmlFor={`${uid}-second-phase`} className="block text-sm font-medium text-slate-700">Phase 2</label>
             <select
@@ -590,10 +687,7 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
                 <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                   <span className="text-sm text-slate-800">{ownClubName} {t.number}</span>
                   <CaptainSelect
-                    clubId={viewerClubId}
-                    phaseId={phaseId}
-                    divisionId={divisionId}
-                    competitionId={competitionId}
+                    team={t.team}
                     value={captainOf[t.id]}
                     taken={[...takenCaptains, ...ownTeams.filter((o) => o.id !== t.id).flatMap((o) => captainOf[o.id] || [])]}
                     onChange={(playerId) => setCaptains((c) => ({ ...c, [t.id]: playerId }))}
@@ -616,21 +710,14 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
               </label>
             )}
             <ul className="mt-1 space-y-1 text-slate-600">
-              {rosters.map((r) => (
-                <li key={r.id}>
-                  {ownClubName} {r.number} : {r.players.map((p) => `${p.firstName} ${p.lastName}`).join(', ') || 'personne à reprendre'}.
-                  {r.unknown.length > 0 && ` Pas encore dans le club : ${r.unknown.join(', ')} — importez d’abord la liste des joueurs.`}
-                  {r.engaged.length > 0
-                    && ` Déjà dans une autre équipe, ou hors de cette compétition : ${r.engaged.map((p) => `${p.firstName} ${p.lastName}`).join(', ')}.`}
-                </li>
-              ))}
+              {rosterLines.map((line) => <li key={line}>{line}</li>)}
             </ul>
           </fieldset>
         )}
 
-        {moving && (
-          <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-            {moving.teams.length === 1 ? 'Cette équipe est' : 'Ces équipes sont'} déjà dans une autre poule de la phase.
+        {movings.map((moving) => (
+          <div key={moving.key} role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {moving.teams.length === 1 ? 'Cette équipe est' : 'Ces équipes sont'} déjà dans une autre poule de la phase{both ? ` ${moving.phaseNumber}` : ''}.
             L’import {moving.teams.length === 1 ? 'la' : 'les'} retire de cette poule pour {moving.teams.length === 1 ? 'la' : 'les'} placer dans celle-ci :
             <ul className="mt-1 list-disc pl-5">
               {moving.teams.map((t) => <li key={t.id}>{t.name}{t.from ? ` — ${t.from}` : ''}</li>)}
@@ -642,24 +729,26 @@ export const CalendarReview = forwardRef<CalendarReviewHandle, {
               </p>
             )}
           </div>
-        )}
-        {doc.notes.length > 0 && (
+        ))}
+        {notes.length > 0 && (
           <div>
             <p className="text-sm font-medium text-slate-700">Notes de la poule</p>
             <ul className="mt-1 list-disc pl-5 text-sm text-slate-600">
-              {doc.notes.map((n) => <li key={n}>{n}</li>)}
+              {notes.map((n) => <li key={n}>{n}</li>)}
             </ul>
           </div>
         )}
-        {doc.unread.length > 0 && (
+        {unread.length > 0 && (
           <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             Lignes non lues, à saisir à la main ensuite :
-            <ul className="mt-1 list-disc pl-5">{doc.unread.map((l) => <li key={l}>{l}</li>)}</ul>
+            <ul className="mt-1 list-disc pl-5">{unread.map((l) => <li key={l}>{l}</li>)}</ul>
           </div>
         )}
     </div>
   )
-  const problem = error && <p role="alert" className="text-sm text-red-600">{error}</p>
+  const problem = refused.map((l) => (
+    <p key={l.key} role="alert" className="text-sm text-red-600">{ofPhase(l, errors[l.key])}</p>
+  ))
   if (!folded) return <div className="space-y-4">{heading}{details}{problem}</div>
   return (
     <section aria-label={title} className={`space-y-2 rounded-lg border px-3 py-3 ${attention ? 'border-amber-300' : 'border-slate-200'}`}>

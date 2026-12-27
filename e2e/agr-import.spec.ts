@@ -13,7 +13,7 @@ const json = (route: Route, body: unknown, status = 200) =>
 const HAUT_RHIN = { id: 'club-agr-680036', name: 'Landser ASL', number: '680036', organizationId: 'agr-68', championship: 'Championnat du Haut-Rhin' }
 const BAS_RHIN = { id: 'club-agr-670901', name: 'Bremmelbach Etoile', number: '670901', organizationId: 'agr-67', championship: 'Championnat du Bas-Rhin' }
 
-async function signIn(page: Page, { site = true, club = HAUT_RHIN, divisions = [] as object[], role = 'club_admin' } = {}) {
+async function signIn(page: Page, { site = true, club = HAUT_RHIN, divisions = [] as object[], role = 'club_admin', phases = [1] } = {}) {
   const clubId = club.id
   const user = { id: 'lea', role, isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', ...(role === 'club_admin' ? { clubId } : {}) }
   const gregory = {
@@ -37,7 +37,9 @@ async function signIn(page: Page, { site = true, club = HAUT_RHIN, divisions = [
       .map(([identifier, name]) => ({ id: `agr-${identifier}`, type: 'Committee', identifier, name, federationId: 'agr' })),
     competitions: [{ id: 'c', displayName: club.championship, categories: [], federationId: 'agr', sortOrder: 0, isArchived: false }],
     seasons: [{ id: '27', displayName: '2026/2027', status: 'active' }],
-    phases: [{ id: 'phase-agr-27-1', seasonId: '27', name: 'Phase 1', displayName: '2026/2027 Phase 1', status: 'active', federationId: 'agr' }],
+    phases: phases.map((n) => ({
+      id: `phase-agr-27-${n}`, seasonId: '27', name: `Phase ${n}`, displayName: `2026/2027 Phase ${n}`, status: n === 1 ? 'active' : 'upcoming', federationId: 'agr',
+    })),
   }
   const sent: { schedule?: Record<string, unknown>; division?: Record<string, unknown> } = {}
   await page.route('**/api/**', (r) => json(r, { ok: true }))
@@ -125,9 +127,38 @@ test.describe('Importer depuis le site de l’AGR (#857)', () => {
       await honneur.getByRole('button', { name: 'Vérifier' }).click()
       await expect(honneur.getByLabel('Capitaine — Landser ASL 2')).toBeVisible()
       expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-      await dialog.getByRole('button', { name: 'Importer 2 calendriers' }).click()
+      await dialog.getByRole('button', { name: 'Importer 2 poules' }).click()
       await expect(dialog.getByText(/Poule créée/)).toHaveCount(2)
       expect(divisions.sort()).toEqual(['Excellence', 'Promotion Honneur'])
+    })
+
+    test(`une poule et sa phase retour se vérifient une seule fois (#852) — ${name}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await signIn(page, { phases: [1, 2] })
+      const imported: { phaseId: string; captains: unknown }[] = []
+      await page.route('**/api/agr-directory', (r) => {
+        const ref = r.request().postDataJSON() as { page: string; phase?: string }
+        const html = agrPage(ref)
+        return json(r, { html: ref.page === 'calendar' && ref.phase === '3' ? html?.replace('1&egrave;re Phase', '2&egrave;me Phase') : html })
+      })
+      await page.route('**/api/federation-schedules/import', (r) => {
+        const { phaseId, captains } = r.request().postDataJSON()
+        imported.push({ phaseId, captains })
+        return json(r, { ok: true, created: { division: true, group: true, clubs: 3, teams: 4, matchDays: 2, games: 4 }, updatedGames: 0 })
+      })
+      await page.goto('/equipes')
+      await page.getByRole('button', { name: 'Importer un calendrier' }).click()
+      const dialog = page.getByRole('dialog')
+      for (const n of [1, 2]) await dialog.getByRole('checkbox', { name: `Landser ASL 2, Promotion Honneur · Poule A — phase ${n}` }).check()
+      await dialog.getByRole('button', { name: 'Vérifier 2 calendriers' }).click()
+      await expect(dialog.getByText('Promotion Honneur · Poule A · Phases 1 et 2')).toBeVisible()
+      await expect(dialog.getByLabel('Compétition')).toHaveCount(1)
+      await expect(dialog.getByLabel('Capitaine — Landser ASL 2')).toHaveValue('greg')
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await dialog.getByRole('button', { name: 'Importer', exact: true }).click()
+      await expect(dialog.getByText(/^Phase [12] — Poule créée/)).toHaveCount(2)
+      const captains = [{ club: 'LANDSER ASL', number: 2, playerId: 'greg' }]
+      expect(imported).toEqual([{ phaseId: 'phase-agr-27-1', captains }, { phaseId: 'phase-agr-27-2', captains }])
     })
   }
 

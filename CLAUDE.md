@@ -1803,6 +1803,14 @@ invisible dans le diff comme dans la revue.
   autres sont faits. Le second retrouve les clubs que le premier a créés par
   leur nom imprimé — cherché **après** le contrôle des droits, qui se juge sur
   ce que la revue a rattaché.
+- **Une poule et sa phase retour sont une seule carte** (`pairReturnLegs`,
+  `src/lib/calendarPairs.ts`) : mêmes division, poule, secteur, championnat et
+  **mêmes équipes**, donc compétition, clubs, capitaine et effectif se décident
+  une fois et valent pour les deux phases. Chaque phase garde ce qui est à elle :
+  sa ligne de division, les équipes qu'elle déplace, son refus. Des poules
+  redessinées en phase 2 (les divisions du haut) restent deux cartes, et la
+  phase 1 envoie alors « nouvelles poules » sans le demander (`isRedrawnIn`). La
+  FFTT redessine toujours : son import n'en sait rien.
 - **Le capitaine et les titulaires publiés sont proposés**, par licence AGR,
   pour les équipes du club de l'administrateur seulement. `rosters` ne remplit
   qu'un effectif que personne n'a fait (vide, ou son capitaine seul), avec des

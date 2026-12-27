@@ -7,15 +7,16 @@ import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { extractPdfScheduleLines } from '@/lib/pdfScheduleText'
 import { isAgrScheduleDocument, parseAgrScheduleLines } from '@/lib/agrScheduleDocument'
 import { agrSiteOfAffiliation } from '@/lib/agrSites'
+import { isRedrawnIn, pairReturnLegs } from '@/lib/calendarPairs'
 import { AGR_FEDERATION_ID, clubAffiliations } from '@/lib/federations'
 
 /** One imported calendar: what was created, and what is still to come. */
-function Outcome({ outcome: { title, summary, awaitsPhase2 }, named }: { outcome: CalendarOutcome; named: boolean }) {
+function Outcome({ outcome: { summary, awaitsPhase2 }, phase }: { outcome: CalendarOutcome; phase?: number }) {
   const { created, updatedGames, moved, returnLeg } = summary
   return (
     <div className="space-y-1">
-      {named && <p className="font-medium text-slate-800">{title}</p>}
       <p>
+        {phase !== undefined && `Phase ${phase} — `}
         {created.group ? 'Poule créée' : 'Poule retrouvée'} : {created.teams} équipe(s), {created.matchDays} journée(s)
         et {created.games} rencontre(s) ajoutées{created.clubs ? `, ${created.clubs} club(s) créé(s)` : ''}
         {updatedGames ? ` ; ${updatedGames} rencontre(s) mise(s) à jour` : ''}.
@@ -66,8 +67,10 @@ export function ImportFederationCalendarModal({
   const viewerAffiliation = viewerClub && clubAffiliations(viewerClub).find((a) => a.federationId === federationId)
   const onSite = federationId === AGR_FEDERATION_ID && (!viewerClub || agrSiteOfAffiliation(viewerAffiliation) !== null)
 
-  /** The calendars under review; empty, one is still to be chosen. */
-  const [calendars, setCalendars] = useState<PickedCalendar[]>([])
+  /** The poules under review, a return leg with its phase 1; empty, one is still to be chosen. */
+  const [poules, setPoules] = useState<{ key: string; legs: PickedCalendar[] }[]>([])
+  /** Several calendars were chosen: what was imported says which. */
+  const [named, setNamed] = useState(false)
   /** Chosen together: they stay cards, even once a single one is left. */
   const [several, setSeveral] = useState(false)
   const [states, setStates] = useState<Record<string, CalendarReviewState>>({})
@@ -87,8 +90,10 @@ export function ImportFederationCalendarModal({
     setError('')
     setStates({})
     setNotes(unread)
-    setSeveral(picked.length > 1)
-    setCalendars(picked)
+    const paired = pairReturnLegs(picked)
+    setNamed(picked.length > 1)
+    setSeveral(paired.length > 1)
+    setPoules(paired)
   }
   /** Back to the choice, for the club's next teams. */
   const another = () => {
@@ -119,23 +124,26 @@ export function ImportFederationCalendarModal({
     }
   }
 
-  const readyKeys = calendars.filter((c) => states[c.key]?.ready).map((c) => c.key)
-
+  // Every phase 1 first, as they were ticked.
+  const ready = poules.flatMap((p) => p.legs.filter((l) => states[p.key]?.readyKeys.includes(l.key)).map((leg) => ({ poule: p.key, leg })))
+    .sort((a, b) => a.leg.doc.phaseNumber - b.leg.doc.phaseNumber)
+  const readyPoules = new Set(ready.map((r) => r.poule)).size
   // One after the other, never at once: each finds what the one before made.
   async function importAll() {
     const done: string[] = []
-    for (const [i, key] of readyKeys.entries()) {
+    for (const [i, { poule, leg: { key } }] of ready.entries()) {
       setImporting(i + 1)
-      const outcome = await handles.current.get(key)?.submit()
+      const outcome = await handles.current.get(poule)?.submit(key)
       if (!outcome) continue
       done.push(key)
       setOutcomes((prev) => [...prev, outcome])
     }
     setImporting(0)
-    setCalendars((prev) => prev.filter((c) => !done.includes(c.key)))
+    setPoules((prev) => prev.map((p) => ({ ...p, legs: p.legs.filter((l) => !done.includes(l.key)) })).filter((p) => p.legs.length > 0))
   }
 
-  const finished = outcomes.length > 0 && calendars.length === 0
+  const finished = outcomes.length > 0 && poules.length === 0
+  const imported = [...new Set(outcomes.map((o) => o.poule))].map((poule) => ({ poule, phases: outcomes.filter((o) => o.poule === poule) }))
   return (
     <ModalShell onClose={onClose} labelledBy="import-federation-calendar-title">
       <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl bg-white p-6 shadow-lg">
@@ -145,7 +153,12 @@ export function ImportFederationCalendarModal({
 
         {outcomes.length > 0 && (
           <div role="status" className={`mt-4 space-y-3 text-sm text-slate-700 ${finished ? '' : 'rounded-lg border border-green-200 bg-green-50 px-3 py-2'}`}>
-            {outcomes.map((o, i) => <Outcome key={i} outcome={o} named={several} />)}
+            {imported.map(({ poule, phases }) => (
+              <div key={poule} className="space-y-1">
+                {named && <p className="font-medium text-slate-800">{poule}</p>}
+                {phases.map((o, i) => <Outcome key={i} outcome={o} phase={named ? o.phaseNumber : undefined} />)}
+              </div>
+            ))}
           </div>
         )}
         {finished ? (
@@ -155,7 +168,7 @@ export function ImportFederationCalendarModal({
             )}
             <button type="button" onClick={onClose} className={PRIMARY_BUTTON_CLASS}>Fermer</button>
           </div>
-        ) : calendars.length === 0 ? (
+        ) : poules.length === 0 ? (
           <div className="mt-4 space-y-3">
             <p className="text-sm text-slate-500">
               {onSite
@@ -190,15 +203,17 @@ export function ImportFederationCalendarModal({
             )}
             {/* Nothing is changed under an import being written. */}
             <fieldset disabled={importing > 0} className="m-0 min-w-0 space-y-3 border-0 p-0">
-              {calendars.map((c, i) => (
+              {poules.map((c, i) => (
                 <CalendarReview
                   key={c.key}
                   ref={(h) => { if (h) handles.current.set(c.key, h); else handles.current.delete(c.key) }}
-                  federationId={federationId} viewerClubId={viewerClubId} doc={c.doc} published={c.published}
-                  folded={several ? { onRemove: () => setCalendars((prev) => prev.filter((x) => x.key !== c.key)) } : undefined}
-                  takenCaptains={calendars.flatMap((o, j) => {
+                  federationId={federationId} viewerClubId={viewerClubId} legs={c.legs}
+                  newGroupsAfter={isRedrawnIn(c.legs[0].doc, poules.flatMap((o) => o.legs.map((l) => l.doc)))}
+                  folded={several ? { onRemove: () => setPoules((prev) => prev.filter((x) => x.key !== c.key)) } : undefined}
+                  takenCaptains={poules.flatMap((o, j) => {
                     const state = states[o.key]
-                    const same = o.doc.phaseNumber === c.doc.phaseNumber && o.doc.championship === c.doc.championship
+                    const same = o.legs[0].doc.championship === c.legs[0].doc.championship
+                      && o.legs.some((l) => c.legs.some((m) => m.doc.phaseNumber === l.doc.phaseNumber))
                     return j === i || !same || !state ? [] : j < i ? state.captainIds : state.chosenIds
                   })}
                   onState={(state) => setStates((prev) => ({ ...prev, [c.key]: state }))}
@@ -207,9 +222,9 @@ export function ImportFederationCalendarModal({
             </fieldset>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={onClose} className={NEUTRAL_BUTTON_CLASS}>{outcomes.length > 0 ? 'Fermer' : 'Annuler'}</button>
-              <button type="button" onClick={() => void importAll()} disabled={readyKeys.length === 0 || importing > 0} className={PRIMARY_BUTTON_CLASS}>
-                {importing > 0 ? `Import${several ? ` ${importing}/${readyKeys.length}` : ''}…`
-                  : readyKeys.length > 1 ? `Importer ${readyKeys.length} calendriers` : 'Importer'}
+              <button type="button" onClick={() => void importAll()} disabled={ready.length === 0 || importing > 0} className={PRIMARY_BUTTON_CLASS}>
+                {importing > 0 ? `Import${named ? ` ${importing}/${ready.length}` : ''}…`
+                  : readyPoules > 1 ? `Importer ${readyPoules} poules` : 'Importer'}
               </button>
             </div>
           </div>
