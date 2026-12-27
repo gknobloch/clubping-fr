@@ -2,7 +2,7 @@
  * Which backend the app thinks it is talking to (#452).
  *
  * The distinction that matters is production vs everything else: a `pr-N.`
- * preview runs on the anonymised clubping-fr-dev database with dev login
+ * preview runs on the anonymised dev-clubping-fr database with dev login
  * enabled, and used to be lumped in with production by a substring match —
  * which left it holding the right data with no way to sign in.
  *
@@ -46,8 +46,8 @@ it.each([
 
 it.each([
   // A PR preview: the anonymised database, and dev login (#296, #313).
-  'https://pr-451.clubping-fr.pages.dev',
-  'https://pr-451.clubping-fr.pages.dev/',
+  'https://pr-451.dev-clubping-fr.pages.dev',
+  'https://pr-451.dev-clubping-fr.pages.dev/',
   // A local wrangler dev server, on either host form.
   'http://localhost:8788',
   'http://127.0.0.1:8788',
@@ -57,7 +57,7 @@ it.each([
 })
 
 it('builds API urls under /api', () => {
-  expect(loadFor('https://pr-451.clubping-fr.pages.dev').apiUrl('/auth/dev/users')).toBe(
-    'https://pr-451.clubping-fr.pages.dev/api/auth/dev/users',
+  expect(loadFor('https://pr-451.dev-clubping-fr.pages.dev').apiUrl('/auth/dev/users')).toBe(
+    'https://pr-451.dev-clubping-fr.pages.dev/api/auth/dev/users',
   )
 })

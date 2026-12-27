@@ -1,5 +1,13 @@
 name: Preview Deploy
 
+# Previews live in their own Cloudflare account (#871): D1's free quota is per
+# account, and theirs used to be production's. Hence the _DEV_ secrets and the
+# dev-clubping-fr project — never the pair deploy.yml uses.
+#
+# The project's production branch must be `main`, which nothing deploys there:
+# wrangler applies [env.preview] to every other branch, and the top-level
+# (production) config to that one.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
@@ -37,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           BRANCH="pr-${{ github.event.pull_request.number }}"
-          PROJECT="clubping-fr"
+          PROJECT="dev-clubping-fr"
           API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT/deployments"
           AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
           # What a full page looks like, and therefore how we know we are on the
@@ -104,7 +112,7 @@ jobs:
 
           # The alias outlives the deployments, and that is expected (#321,
           # answered #474). Deleting every deployment does not retire
-          # pr-N.clubping-fr.pages.dev immediately: #316, #475 and others all
+          # pr-N.<project>.pages.dev immediately: #316, #475 and others all
           # kept answering 200 for hours afterwards, and all had gone to 404 a
           # day or two later. So a 200 here is propagation lag, not a failure,
           # and nothing in this job can hurry it along. Logged because "the
@@ -113,8 +121,8 @@ jobs:
           code=$(curl -sS -o /dev/null -w '%{http_code}' "https://$BRANCH.$PROJECT.pages.dev" || echo "000")
           echo "Alias https://$BRANCH.$PROJECT.pages.dev -> HTTP $code (200 is normal here; it retires within a day or two)"
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID }}
 
   preview:
     if: github.event.action != 'closed'
@@ -133,19 +141,19 @@ jobs:
         env:
           npm_config_registry: 'https://registry.npmjs.org/'
       - name: Run D1 migrations (preview database)
-        # Previews run against clubping-fr-dev, never production (#296), and
+        # Previews run against dev-clubping-fr, never production (#296), and
         # migrate it first — so a schema-changing PR is actually exercisable on
         # its preview, and the production deploy is no longer the first real
         # execution of a migration.
         #
         # Same native migration system as deploy.yml (#312), so a broken
         # migration now fails HERE, on the PR, rather than sailing through to
-        # the production deploy. --env preview because clubping-fr-dev is
+        # the production deploy. --env preview because dev-clubping-fr is
         # declared under [env.preview.d1_databases] in wrangler.toml.
-        run: npx wrangler d1 migrations apply clubping-fr-dev --remote --env preview
+        run: npx wrangler d1 migrations apply dev-clubping-fr --remote --env preview
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID }}
       - name: Build with PR metadata
         run: npm run build
         env:
@@ -155,7 +163,7 @@ jobs:
           # the dev login disappears — testing a PR meant waiting for a real
           # Resend code (#313). This restores it for previews ONLY.
           #
-          # Safe only because clubping-fr-dev is anonymised on refresh
+          # Safe only because dev-clubping-fr is anonymised on refresh
           # (scripts/anonymise-dev-db.sql): preview URLs are guessable and
           # publicly reachable, so "sign in as anyone" there would otherwise
           # hand out real member data.
@@ -167,13 +175,13 @@ jobs:
       - name: Deploy preview to Cloudflare Pages
         id: deploy
         run: |
-          DEPLOY_OUTPUT=$(npx wrangler pages deploy --project-name=clubping-fr --branch="pr-${{ github.event.pull_request.number }}" 2>&1)
+          DEPLOY_OUTPUT=$(npx wrangler pages deploy --project-name=dev-clubping-fr --branch="pr-${{ github.event.pull_request.number }}" 2>&1)
           echo "$DEPLOY_OUTPUT"
           PREVIEW_URL=$(echo "$DEPLOY_OUTPUT" | grep -oE 'https://[^ ]+\.pages\.dev' | tail -1)
           echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID }}
       - name: Comment on PR
         uses: actions/github-script@v7
         with:
