@@ -16,15 +16,21 @@ database_id = "e9978079-2659-4fc1-a7ba-a189180029ec"
 # 500 on every query touching a column its migration adds), and merely trying
 # a preview wrote to real data.
 #
-# clubping-fr-dev is an ANONYMISED copy of production, migrated by preview.yml
+# It lives in a SECOND Cloudflare account (#871), with the Pages project that
+# serves the previews (dev-clubping-fr). D1's free quota is per account:
+# once it is spent, production's database is down until midnight UTC. The
+# id below is therefore unknown to the production account, which never reads
+# this block: wrangler only sends the environment it is deploying.
+#
+# dev-clubping-fr is an ANONYMISED copy of production, migrated by preview.yml
 # before each preview deploy. Refresh it deliberately with
 # `npm run db:refresh:dev`, which scrubs names, emails, phones and licence
 # numbers and purges sessions/OTPs on the way in (#313) — previews enable dev
 # login, so anything left here is reachable by anyone who guesses the URL.
 [[env.preview.d1_databases]]
 binding = "DB"
-database_name = "clubping-fr-dev"
-database_id = "033f804f-e2d5-48e3-a5f5-8e3b34dd2411"
+database_name = "dev-clubping-fr"
+database_id = "8b703cef-4c21-4ffa-9e24-a7c4ec7ef277"
 
 # Auth config (see docs/AUTH_SETUP.md).
 # This project manages plain vars through wrangler.toml (the Cloudflare dashboard
@@ -88,8 +94,9 @@ CLIENT_MIN_VERSION = "1.6.0"
 # it. Keep this block in step with [vars] above.
 #
 # Secrets are separate: RESEND_API_KEY is a Pages Secret and has to exist for
-# the preview environment too — set it in the dashboard, or with
-# `wrangler pages secret put RESEND_API_KEY --env preview`.
+# the preview environment too — on the dev account's project, in its dashboard
+# or with
+# `wrangler pages secret put RESEND_API_KEY --project-name dev-clubping-fr --env preview`.
 [env.preview.vars]
 RESEND_FROM = "Club Ping <no-reply@mail.leskno.fr>"
 # Deliberately NOT repeated here, despite the rule above: CLIENT_LATEST_VERSION
@@ -107,7 +114,7 @@ RESEND_FROM = "Club Ping <no-reply@mail.leskno.fr>"
 EMAIL_REDIRECT_TO = "clubping.dev@leskno.fr"
 # Enables /api/auth/dev/* — sign in as any user with no credential (#313).
 # NEVER add this to the top-level [vars]: on production it is a complete
-# authentication bypass. It is defensible here only because clubping-fr-dev is
+# authentication bypass. It is defensible here only because dev-clubping-fr is
 # anonymised on refresh. src/test/workflows.spec.ts fails the build if it
 # appears in the production block.
 DEV_LOGIN_ENABLED = "true"

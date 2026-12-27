@@ -1,12 +1,12 @@
 -- Anonymise the preview database after a refresh from production (#313).
 --
--- Previews are deployed to pr-<N>.clubping-fr.pages.dev, which is guessable and
+-- Previews are deployed to pr-<N>.dev-clubping-fr.pages.dev, which is guessable and
 -- publicly reachable even though the repo is private. Once dev login ("sign in
 -- as anyone, no password") is enabled there, anything left in this database is
 -- effectively public — so real member data must not survive the refresh.
 --
--- Run ONLY against clubping-fr-dev. refresh-dev-db.sh refuses any target whose
--- name does not end in `-dev`.
+-- Run ONLY against dev-clubping-fr. refresh-dev-db.sh refuses any target whose
+-- name does not start with `dev-`.
 --
 -- What is deliberately KEPT: ids, club membership, roles, status, points,
 -- teams, groups, games, availabilities. That is the structure and volume that
