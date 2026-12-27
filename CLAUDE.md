@@ -2998,6 +2998,16 @@ invisible dans le diff comme dans la revue.
   celle du correspondant publié ; **une adresse tapée n'est jamais remplacée**.
   Les deux annuaires de l'AGR sont cherchés aussi (#857, #858), adresse du
   correspondant comprise.
+- **Un club dans deux fédérations se règle sur les personnes** : le même
+  correspondant à la FFTT et à l'AGR, une seule invitation avec les deux
+  numéros ; deux correspondants, deux invitations. Inviter les deux ensemble —
+  ou, pendant les premiers pas, désigner le correspondant de l'autre fédération
+  administrateur (`ClubAdmins`, web) — réunit : le club y est affilié, et les
+  premiers pas couvrent les deux. `src/lib/otherFederation.ts` est la règle ;
+  une personne se reconnaît à son nom ou à son adresse. Sans personne commune,
+  le club trouvé n'est qu'un nom ou une ville — les trois clubs FFTT de Colmar
+  trouvent tous le seul de l'AGR —, donc une question. Deux fiches chez nous ne
+  sont jamais réunies ici : elles se fusionnent (#730).
 - **Une ville trouve aussi les clubs de l'AGR**, dont l'annuaire ne donne que
   des noms : « STBG » se lit Strasbourg, « WILLER/THUR » se trouve par « Willer
   sur Thur », et les trois clubs dont le nom ne dit pas la ville la portent dans
@@ -3048,6 +3058,10 @@ invisible dans le diff comme dans la revue.
   laisse d'un adversaire. Tant qu'il en reste, une ligne en tête de « À faire »
   (#817) et un bandeau sur `/club` ; dans l'app, la ligne ouvre le site, où sont
   les imports.
+- **Pour un club de deux fédérations, une étape est faite quand elle l'est pour
+  chacune** (« Fait pour la FFTT, reste l'AGR ») : les licenciés par leur
+  licence, les équipes par la phase active de la fédération — celle qui n'en a
+  pas n'attend aucune équipe.
 - **« Importer les résultats » y est facultatif** (`firstStepResults`, à part de
   `firstSteps`) : sans numéro, jamais compté dans ce qui reste, et **absent tant
   qu'aucun match n'a été joué** — une étape que personne ne peut faire ne doit pas

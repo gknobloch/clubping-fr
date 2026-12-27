@@ -40,6 +40,29 @@ describe('the first steps of an invited club (#852)', () => {
     expect(done(input({ club: agr, teams: [team({ captainId: 'x' })] }))).toEqual([])
     expect(done(input({ club: agr, teams: [team({ captainId: 'x' })], games }))).toEqual(['teams'])
   })
+  describe('of a club of two federations', () => {
+    const both = { ...club, affiliations: [{ federationId: 'agr', affiliationNumber: '680901' }] }
+    const phases = [{ id: 'p', status: 'active' }, { id: 'a', status: 'active', federationId: 'agr' }] as Phase[]
+    const games = ['t1', 't2'].flatMap((id) => [{ homeTeamId: id, awayTeamId: 'z' }, { homeTeamId: 'y', awayTeamId: id }]) as Game[]
+    const fftt = team({ captainId: 'x' })
+    const agr = team({ id: 't2', phaseId: 'a', captainId: 'x' })
+    const member = { id: 'x', clubId: 'c', status: 'active', licenseNumber: '6890001' } as Player
+    const step = (i: FirstStepsInput, id: string) => firstSteps(i).find((s) => s.id === id)
+
+    it('are done once both have been brought in, and say which is left', () => {
+      const half = input({ club: both, phases, games, teams: [fftt], players: [member] })
+      expect(done(half)).toEqual(['calendar'])
+      expect(step(half, 'members')?.half).toBe('Fait pour la FFTT, reste l’AGR.')
+      expect(step(half, 'teams')?.half).toBe('Fait pour la FFTT, reste l’AGR.')
+      const players = [{ ...member, licences: [{ federationId: 'agr', number: '351101' }] }]
+      const whole = input({ club: both, phases, games, teams: [fftt, agr], players })
+      expect(done(whole)).toEqual(['members', 'teams', 'calendar'])
+      expect(step(whole, 'teams')?.half).toBeUndefined()
+    })
+    it('wait for no teams where the federation has no active phase', () => {
+      expect(done(input({ club: both, phases: [phases[0]], games, teams: [fftt] }))).toEqual(['teams', 'calendar'])
+    })
+  })
   it('is over once put away, whatever is left', () => {
     expect(firstStepsLeft(input({ state: { clubId: 'c', checked: false, shared: false, done: true } }))).toBeNull()
     expect(firstStepsLeft(null)).toBeNull()

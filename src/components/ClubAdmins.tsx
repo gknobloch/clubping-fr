@@ -17,6 +17,9 @@ import {
 } from '@/lib/clubAdmins'
 import { lastSeenSentence, hasVisited } from '@/lib/lastSeen'
 import { sortByName } from '@/lib/sortByName'
+import { AGR_FEDERATION_ID } from '@/lib/federations'
+import { fetchClubDetailXmlFromBrowser, fetchClubSearchXmlFromBrowser } from '@/lib/ffttClub'
+import { holderOf, knownNumbers, namedByBoth, organizationOf, readOtherFederation } from '@/lib/otherFederation'
 import type { Player, User } from '@/types'
 
 /**
@@ -52,11 +55,14 @@ export function ClubAdmins({
   variant?: 'panel' | 'section'
 }) {
   const { user } = useAuth()
-  const { users, players, addClubAdmin, removeClubAdmin } = useAppData()
+  const {
+    users, players, clubs = [], clubFirstSteps = [], addClubAdmin, removeClubAdmin, fetchAgrDirectory, setClubAffiliation, updateClub,
+  } = useAppData()
   const [confirm, confirmDialog] = useConfirm()
   const [inviting, setInviting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
 
   const canManage = canManageClubAdmins(user, clubId)
 
@@ -89,8 +95,40 @@ export function ClubAdmins({
     return result.ok
   }
 
+  /**
+   * A club on its first steps (#852) that appoints its other federation's
+   * correspondent is setting up both: that federation joins the club, and the
+   * steps cover it. Anyone else, or a club past them, changes nothing.
+   */
+  const coverOtherFederation = async (person: { firstName?: string; lastName?: string; email?: string }) => {
+    const club = clubs.find((c) => c.id === clubId)
+    if (!club || !clubFirstSteps.some((s) => s.clubId === clubId && !s.done)) return
+    const record = await readOtherFederation(knownNumbers(club), {
+      agr: fetchAgrDirectory, ffttSearch: fetchClubSearchXmlFromBrowser, ffttClub: fetchClubDetailXmlFromBrowser,
+    })
+    if (!record || namedByBoth([person], record).length === 0) return
+    const name = [person.firstName, person.lastName].filter(Boolean).join(' ') || person.email
+    const known = `${name} est correspondant du club ${record.source === 'AGR' ? 'à l’AGR' : 'à la FFTT'}, n° ${record.number}`
+    if (holderOf(record, clubs)) {
+      setNote(`${known}. Une autre fiche existe pour ce club : demandez-nous de réunir les deux.`)
+      return
+    }
+    if (record.source === 'AGR') {
+      const agr = club.affiliations?.find((a) => a.federationId === AGR_FEDERATION_ID)
+      setClubAffiliation(clubId, {
+        federationId: AGR_FEDERATION_ID, affiliationNumber: record.number,
+        name: agr?.name || record.name, organizationId: agr?.organizationId || organizationOf(record),
+      })
+    } else {
+      updateClub(clubId, { affiliationNumber: record.number })
+    }
+    setNote(`${known} : le club y est maintenant rattaché, et les premiers pas couvrent les deux fédérations.`)
+  }
+
   const handlePromote = async (playerId: string) => {
-    await run(() => addClubAdmin(clubId, { userId: playerId }))
+    setNote('')
+    const person = players.find((p) => p.id === playerId)
+    if (await run(() => addClubAdmin(clubId, { userId: playerId })) && person) await coverOtherFederation(person)
   }
 
   const handleRemove = async (admin: User) => {
@@ -159,6 +197,8 @@ export function ClubAdmins({
           {error}
         </p>
       )}
+
+      {note && <p role="status" className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">{note}</p>}
 
       <ul className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
         {admins.length === 0 && (
@@ -239,7 +279,10 @@ export function ClubAdmins({
           onClose={() => setInviting(false)}
           onSubmit={async (form) => {
             const ok = await run(() => addClubAdmin(clubId, form))
-            if (ok) setInviting(false)
+            if (!ok) return
+            setInviting(false)
+            setNote('')
+            await coverOtherFederation(form)
           }}
         />
       )}

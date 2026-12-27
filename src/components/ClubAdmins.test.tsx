@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Player, User } from '@/types'
+import { agrPage } from '@/lib/__fixtures__/agrDirectory'
+import type { Club, ClubFirstSteps, Player, User } from '@/types'
 import { ClubAdmins } from './ClubAdmins'
 import { MAX_CLUB_ADMINS } from '@/lib/clubAdmins'
 
@@ -16,6 +17,10 @@ const CLUB = 'club-1'
 const data = vi.hoisted(() => ({
   addClubAdmin: vi.fn(),
   removeClubAdmin: vi.fn(),
+  fetchAgrDirectory: vi.fn(),
+  setClubAffiliation: vi.fn(),
+  clubs: [] as Club[],
+  clubFirstSteps: [] as ClubFirstSteps[],
   users: [] as User[],
   players: [] as Player[],
 }))
@@ -32,6 +37,10 @@ vi.mock('@/contexts/DataContext', () => ({
     players: data.players,
     addClubAdmin: data.addClubAdmin,
     removeClubAdmin: data.removeClubAdmin,
+    fetchAgrDirectory: data.fetchAgrDirectory,
+    setClubAffiliation: data.setClubAffiliation,
+    clubs: data.clubs,
+    clubFirstSteps: data.clubFirstSteps,
   }),
 }))
 
@@ -57,6 +66,10 @@ function setup(n: number, extra: { players?: Player[]; users?: User[] } = {}) {
 
 beforeEach(() => {
   data.addClubAdmin.mockReset().mockResolvedValue({ ok: true })
+  data.setClubAffiliation.mockReset()
+  data.fetchAgrDirectory.mockReset().mockImplementation(async (ref: { page: string }) => agrPage(ref))
+  data.clubs = []
+  data.clubFirstSteps = []
   data.removeClubAdmin.mockReset().mockResolvedValue({ ok: true })
 })
 
@@ -198,5 +211,46 @@ describe('who sees the controls (#474)', () => {
     auth.user = { id: 'g', role: 'general_admin', isPlayer: false }
     render(<ClubAdmins clubId={CLUB} />)
     expect(screen.getAllByRole('button', { name: 'Retirer' })).toHaveLength(2)
+  })
+})
+
+describe('a co-administrator from the other federation (#852)', () => {
+  const landser = {
+    id: CLUB, displayName: 'Landser TT', affiliationNumber: '06680999', affiliations: [], addresses: [], channels: [], isArchived: false,
+  } as Club
+  const appoint = async (first: string, last: string, done = false) => {
+    const user = setup(1, { players: [player('p1', first, last)] })
+    data.clubs = [...data.clubs, landser]
+    data.clubFirstSteps = [{ clubId: CLUB, checked: false, shared: false, done }]
+    render(<ClubAdmins clubId={CLUB} />)
+    await user.click(screen.getByRole('button', { name: '+ Désigner un membre' }))
+    await user.click(screen.getByRole('button', { name: new RegExp(`${first} ${last}`) }))
+  }
+
+  it('brings that federation into the first steps', async () => {
+    await appoint('Léa', 'Dubois')
+    expect(await screen.findByText(/Léa Dubois est correspondant du club à l’AGR, n° 680036 : .* couvrent les deux fédérations/)).toBeInTheDocument()
+    expect(data.setClubAffiliation).toHaveBeenCalledWith(CLUB, {
+      federationId: 'agr', affiliationNumber: '680036', name: 'LANDSER ASL', organizationId: 'agr-68',
+    })
+  })
+
+  it('anybody else changes nothing', async () => {
+    await appoint('Quentin', 'Colle')
+    await vi.waitFor(() => expect(data.fetchAgrDirectory).toHaveBeenCalledTimes(2))
+    expect(data.setClubAffiliation).not.toHaveBeenCalled()
+  })
+
+  it('nor does a club past its first steps', async () => {
+    await appoint('Léa', 'Dubois', true)
+    await vi.waitFor(() => expect(data.addClubAdmin).toHaveBeenCalled())
+    expect(data.fetchAgrDirectory).not.toHaveBeenCalled()
+  })
+
+  it('two records of the club are ours to merge, not declared twice', async () => {
+    data.clubs = [{ ...landser, id: 'club-agr-680036', affiliationNumber: '', affiliations: [{ federationId: 'agr', affiliationNumber: '680036' }] }]
+    await appoint('Léa', 'Dubois')
+    expect(await screen.findByText(/Une autre fiche existe pour ce club/)).toBeInTheDocument()
+    expect(data.setClubAffiliation).not.toHaveBeenCalled()
   })
 })

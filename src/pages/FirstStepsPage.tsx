@@ -95,6 +95,7 @@ export function FirstStepsPage() {
                   {step.done && <span className="sr-only"> — fait</span>}
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">{step.detail}</p>
+                {step.half && <p className="mt-1 text-sm font-medium text-amber-700">{step.half}</p>}
 
                 {step.path && (
                   <div className="mt-2 flex flex-wrap items-center gap-x-4">

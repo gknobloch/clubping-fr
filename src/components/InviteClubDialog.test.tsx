@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { agr67Page } from '@/lib/__fixtures__/agrBasRhin'
-import { agrPage } from '@/lib/__fixtures__/agrDirectory'
+import { AGR_CLUB, agrPage } from '@/lib/__fixtures__/agrDirectory'
 import type { Club } from '@/types'
 import { InviteClubDialog } from './InviteClubDialog'
 
@@ -95,6 +95,73 @@ describe('InviteClubDialog', () => {
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
       agrNumber: '670904', organizationId: 'agr-67', people: [{ email: 'leo.morel@example.fr', firstName: 'Léo', lastName: 'Morel' }], venue: { city: 'Rohrwiller' },
     })
+  })
+
+  // « Kembs TT » at the FFTT is « KEMBS ASL TT » at the AGR (#852).
+  const kembs = (first: string, last: string, mail: string) => {
+    api.search.mockResolvedValue('<liste><club><numero>06680140</numero><nom>KEMBS TT</nom></club></liste>')
+    api.detail.mockResolvedValue(`<liste><club><numero>06680140</numero><nom>KEMBS TT</nom>
+      <nomcor>DUBOIS</nomcor><prenomcor>Léa</prenomcor><mailcor>lea@example.fr</mailcor></club></liste>`)
+    api.agr.mockImplementation(async (ref: { page: string }, site: string) => (site === '67' ? '' : ref.page === 'clubs' ? agrPage(ref)
+      : AGR_CLUB.replace('LANDSER  ASL ( 680036 )', 'KEMBS  ASL TT ( 680032 )').replace('L&eacute;a DUBOIS', `${first} ${last}`)
+        .replace(/<textarea([^>]*)>[^<]*/, `<textarea$1>${mail}`)))
+  }
+  const inviteKembs = async () => {
+    const user = userEvent.setup()
+    render(<InviteClubDialog onClose={() => {}} />)
+    await user.type(screen.getByLabelText('Rechercher un club'), 'kembs{Enter}')
+    await user.click(await screen.findByRole('button', { name: /Kembs TT.*FFTT 06680140/ }))
+    return user
+  }
+
+  it('the same correspondent in both federations makes one invitation for both', async () => {
+    kembs('Lea', 'DUBOIS', 'autre@example.fr')
+    const user = await inviteKembs()
+    const both = await screen.findByRole('checkbox', { name: /aussi à l’AGR, n° 680032, avec Léa Dubois : l’invitation couvre les deux/ })
+    expect(both).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
+      clubName: 'Kembs TT', ffttNumber: '06680140', agrNumber: '680032', agrName: 'KEMBS ASL TT', organizationId: 'agr-68',
+      people: [{ email: 'lea@example.fr' }],
+    })
+  })
+
+  it('unticked, it covers the federation picked and no other', async () => {
+    kembs('Léa', 'DUBOIS', 'lea@example.fr')
+    const user = await inviteKembs()
+    await user.click(await screen.findByRole('checkbox', { name: /les deux fédérations/ }))
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({ ffttNumber: '06680140', agrNumber: '', agrName: '', organizationId: '' })
+  })
+
+  it('another correspondent keeps them apart, until invited too', async () => {
+    kembs('Paul', 'MOREL', 'paul.morel@example.fr')
+    const user = await inviteKembs()
+    expect(await screen.findByText(/Le même club à l’AGR \? « KEMBS ASL TT », n° 680032, avec un autre correspondant : Paul Morel/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({ ffttNumber: '06680140', agrNumber: '', people: [{ email: 'lea@example.fr' }] })
+  })
+
+  it('and once invited beside the first, both federations are covered', async () => {
+    kembs('Paul', 'MOREL', 'paul.morel@example.fr')
+    const user = await inviteKembs()
+    await user.click(await screen.findByRole('button', { name: /C’est le même club/ }))
+    expect(screen.getByRole('checkbox', { name: /avec Paul Morel : l’invitation couvre les deux/ })).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
+      ffttNumber: '06680140', agrNumber: '680032', people: [{ email: 'lea@example.fr' }, { email: 'paul.morel@example.fr' }],
+    })
+  })
+
+  it('works from the AGR’s side too', async () => {
+    kembs('Léa', 'DUBOIS', 'lea@example.fr')
+    const user = userEvent.setup()
+    render(<InviteClubDialog onClose={() => {}} />)
+    await user.type(screen.getByLabelText('Rechercher un club'), 'kembs{Enter}')
+    await user.click(await screen.findByRole('button', { name: /Kembs ASL TT.*AGR 680032/ }))
+    expect(await screen.findByRole('checkbox', { name: /aussi à la FFTT, n° 06680140, avec Léa Dubois/ })).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
+    expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({ ffttNumber: '06680140', agrNumber: '680032', organizationId: 'agr-68' })
   })
 
   it('a town lists the AGR’s clubs beside the FFTT’s, however many those are', async () => {

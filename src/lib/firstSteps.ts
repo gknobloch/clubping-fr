@@ -8,7 +8,8 @@
 // the data says is read off the data; the two steps only a person can vouch for — the club's
 // details are right, the app has been shared — are marked by hand.
 import type { Club, ClubFirstSteps, Game, Phase, Player, Team, User } from '../types'
-import { AGR_FEDERATION_ID, clubFederationIds, FFTT_FEDERATION_ID } from './federations'
+import { AGR_FEDERATION_ID, clubFederationIds, federationOfPhase, FFTT_FEDERATION_ID } from './federations'
+import { licenceOf } from './licences'
 
 export type FirstStepId = 'club' | 'members' | 'teams' | 'calendar' | 'share'
 /** What a person marks by hand; `done` closes the list. */
@@ -22,6 +23,8 @@ export interface FirstStep {
   /** The screen it is done on; none for what the page does itself. */
   path?: string
   done: boolean
+  /** « Fait pour la FFTT, reste l’AGR » : a club of two federations, half way. */
+  half?: string
 }
 
 /**
@@ -67,42 +70,68 @@ export interface FirstStepsInput {
   club: Club
   /** The club's administrators: the invitation made them, so they are no list of licensees. */
   adminIds: readonly string[]
-  players: ReadonlyArray<Pick<Player, 'id' | 'clubId' | 'status'>>
+  players: ReadonlyArray<Pick<Player, 'id' | 'clubId' | 'status'> & Partial<Pick<Player, 'licenseNumber' | 'licences'>>>
   teams: readonly Team[]
-  phases: ReadonlyArray<Pick<Phase, 'id' | 'status'>>
+  phases: ReadonlyArray<Pick<Phase, 'id' | 'status' | 'federationId'>>
   games: ReadonlyArray<Pick<Game, 'homeTeamId' | 'awayTeamId'>>
 }
 
+const THE_FEDERATION: Readonly<Record<string, string>> = { [FFTT_FEDERATION_ID]: 'la FFTT', [AGR_FEDERATION_ID]: 'l’AGR' }
+
+/**
+ * The steps, and which are done. A club of two federations has two lists of
+ * licensees and two sets of teams to bring in, so a step is done once it is for
+ * each — less a federation with no active phase, whose teams have nowhere to go.
+ */
 export function firstSteps(input: FirstStepsInput): FirstStep[] {
   const { state, club } = input
-  const active = new Set(input.phases.filter((p) => p.status === 'active').map((p) => p.id))
-  const teams = input.teams.filter((t) => t.clubId === club.id && !t.isArchived && active.has(t.phaseId))
-  const ids = new Set(teams.map((t) => t.id))
   const federationIds = clubFederationIds(club)
-  const fftt = federationIds.includes(FFTT_FEDERATION_ID)
+  const several = federationIds.length > 1
+  const active = input.phases.filter((p) => p.status === 'active')
   // One match is what another club's calendar leaves of an opponent; a team's
   // own has a phase of them.
   const matches = new Map<string, number>()
-  for (const g of input.games) {
-    for (const id of [g.homeTeamId, g.awayTeamId]) if (ids.has(id)) matches.set(id, (matches.get(id) ?? 0) + 1)
+  for (const g of input.games) for (const id of [g.homeTeamId, g.awayTeamId]) matches.set(id, (matches.get(id) ?? 0) + 1)
+
+  const teamsIn = (f: string) => {
+    const phases = new Set(active.filter((p) => !several || federationOfPhase(p) === f).map((p) => p.id))
+    return input.teams.filter((t) => t.clubId === club.id && !t.isArchived && phases.has(t.phaseId))
   }
-  const hasCalendar = teams.length > 0 && teams.every((t) => (matches.get(t.id) ?? 0) > 1)
-  const done: Record<FirstStepId, boolean> = {
-    club: state.checked,
-    members: input.players.some((p) => p.clubId === club.id && p.status === 'active' && !input.adminIds.includes(p.id)),
-    // Captains included: a team another club's calendar created is there before
-    // this club has done anything, and has none.
-    teams: teams.length > 0 && teams.every((t) => !!t.captainId) && (fftt || hasCalendar),
-    calendar: hasCalendar,
-    share: state.shared,
+  const hasCalendar = (f: string) => {
+    const teams = teamsIn(f)
+    return teams.length > 0 && teams.every((t) => (matches.get(t.id) ?? 0) > 1)
+  }
+  // Captains included: a team another club's calendar created is there before
+  // this club has done anything, and has none.
+  const hasTeams = (f: string) => {
+    const teams = teamsIn(f)
+    return teams.length > 0 && teams.every((t) => !!t.captainId) && (f === FFTT_FEDERATION_ID || hasCalendar(f))
+  }
+  const members = input.players.filter((p) => p.clubId === club.id && p.status === 'active' && !input.adminIds.includes(p.id))
+  const hasMembers = (f: string) =>
+    members.some((p) => !several || !!licenceOf({ licenseNumber: p.licenseNumber ?? '', licences: p.licences }, f))
+
+  const playing = several ? federationIds.filter((f) => active.some((p) => federationOfPhase(p) === f)) : federationIds
+  const asked: Partial<Record<FirstStepId, [ids: readonly string[], done: (f: string) => boolean]>> = {
+    members: [federationIds, hasMembers],
+    teams: [playing.length > 0 ? playing : federationIds, hasTeams],
+    calendar: [[FFTT_FEDERATION_ID], hasCalendar],
   }
   const paths: Partial<Record<FirstStepId, string>> = {
     club: '/club', members: '/joueurs', teams: '/equipes', calendar: '/journees',
   }
   const titles = firstStepTitles(federationIds)
-  return firstStepOrder(federationIds).map((id) => ({
-    id, ...titles[id], ...(paths[id] ? { path: paths[id] } : {}), done: done[id],
-  }))
+  return firstStepOrder(federationIds).map((id) => {
+    const [ids, isDone] = asked[id] ?? [[], () => false]
+    const left = ids.filter((f) => !isDone(f))
+    const done = id === 'club' ? state.checked : id === 'share' ? state.shared : ids.length > 0 && left.length === 0
+    const the = (list: readonly string[]) => list.map((f) => THE_FEDERATION[f] ?? f.toUpperCase()).join(' et ')
+    return {
+      id, ...titles[id], ...(paths[id] ? { path: paths[id] } : {}), done,
+      ...(left.length > 0 && left.length < ids.length
+        ? { half: `Fait pour ${the(ids.filter((f) => !left.includes(f)))}, reste ${the(left)}.` } : {}),
+    }
+  })
 }
 
 /** What is left, or null when there is nothing to show — finished, or put away. */

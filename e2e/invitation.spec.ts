@@ -358,4 +358,49 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
       venue: { label: 'Salle du Lac', street: '1 rue du Lac', postalCode: '68999', city: 'Valmont' },
     })
   })
+
+  test('deux fédérations : le même correspondant ne fait qu’une invitation, un autre se demande', async ({ page }) => {
+    let created: Array<Record<string, unknown>> = []
+    let agrContact = 'Léa DUBOIS'
+    await page.route('**/api/onboarding/requests', (r) => json(r, { requests: [] }))
+    await page.route('**/api/club-invitations', (r) => {
+      if (r.request().method() === 'GET') return json(r, { invitations: [] })
+      created = (r.request().postDataJSON() as { invitations: Array<Record<string, unknown>> }).invitations
+      return json(r, { results: [{ ok: true, id: 'n-0', links: [{ email: 'lea@example.fr', token: TOKEN }] }] })
+    })
+    const club = '<numero>06680901</numero><nom>VALMONT TT</nom>'
+    await page.route('**/xml_club_b.php**', (r) => r.fulfill({ contentType: 'text/xml', body: `<liste><club>${club}</club></liste>` }))
+    await page.route('**/xml_club_detail.php**', (r) => r.fulfill({ contentType: 'text/xml', body: `<liste><club>${club}
+      <nomcor>DUBOIS</nomcor><prenomcor>Léa</prenomcor><mailcor>lea@example.fr</mailcor></club></liste>` }))
+    await page.route('**/api/agr-directory', (r) => {
+      const asked = r.request().postDataJSON() as { page: string; site?: string }
+      const html = asked.page === 'clubs' ? (asked.site === '67' ? '' : '<option value="680901">VALMONT ASL</option>')
+        : `CLUB : </span>VALMONT ASL ( 680901 )<BR><span>Correspondant : </span>${agrContact}<BR>
+          <textarea name="correspondant_club_infos">${agrContact === 'Léa DUBOIS' ? 'lea@example.fr' : 'paul@example.fr'}</textarea>`
+      return json(r, { html })
+    })
+    await loginAs(page, 'admin@example.com')
+    await page.goto('/demandes')
+    const dialog = page.getByRole('dialog')
+    const pick = async () => {
+      await page.getByRole('button', { name: 'Inviter un club' }).click()
+      await dialog.getByLabel('Rechercher un club').fill('valmont')
+      await dialog.getByLabel('Rechercher un club').press('Enter')
+      await dialog.getByRole('button', { name: /Valmont TT.*FFTT 06680901/ }).click()
+    }
+    await pick()
+    await expect(dialog.getByRole('checkbox', { name: /aussi à l’AGR, n° 680901, avec Léa Dubois/ })).toBeChecked()
+    await dialog.getByRole('button', { name: 'Créer le lien' }).click()
+    await expect(dialog.getByText(`/invitation/${TOKEN}`)).toBeVisible()
+    expect(created[0]).toMatchObject({ ffttNumber: '06680901', agrNumber: '680901', people: [{ email: 'lea@example.fr' }] })
+
+    agrContact = 'Paul MOREL'
+    await page.reload()
+    await pick()
+    await expect(dialog.getByText(/Le même club à l’AGR \? « VALMONT ASL ».*un autre correspondant : Paul Morel/)).toBeVisible()
+    await dialog.getByRole('button', { name: /C’est le même club/ }).click()
+    await expect(dialog.getByRole('checkbox', { name: /avec Paul Morel/ })).toBeChecked()
+    await dialog.getByRole('button', { name: 'Créer les 2 liens' }).click()
+    await expect.poll(() => created[0]).toMatchObject({ agrNumber: '680901', people: [{ email: 'lea@example.fr' }, { email: 'paul@example.fr' }] })
+  })
 })
