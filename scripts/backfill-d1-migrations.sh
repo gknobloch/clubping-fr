@@ -13,7 +13,7 @@
 # RUN THIS ONCE PER EXISTING DATABASE, BEFORE MERGING #312:
 #
 #   ./scripts/backfill-d1-migrations.sh clubping-fr-prod
-#   ./scripts/backfill-d1-migrations.sh dev-clubping-fr --env preview
+#   ./scripts/backfill-d1-migrations.sh clubping-fr-dev --env preview
 #
 # It writes nothing but the tracking table, and is safe to re-run: every insert
 # is OR IGNORE.
