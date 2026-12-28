@@ -104,6 +104,19 @@ describe('opening the app with no signal (#513)', () => {
   })
 })
 
+describe('opening the app when the server cannot answer (#872)', () => {
+  it.each([500, 429])('keeps the session, the member and the cache on %i', async (status) => {
+    mockFetch.mockResolvedValue({ ok: false, status, json: async () => ({ error: 'nope' }) })
+
+    mount()
+
+    await waitFor(() => expect(screen.getByText('auth:true teams:2 stale:true')).toBeTruthy())
+    expect(await SecureStore.getItemAsync('pp-club-session')).toBe('stored-token')
+    expect(await AsyncStorage.getItem('pp-club-user')).not.toBeNull()
+    expect(await AsyncStorage.getItem(CACHE_KEY)).not.toBeNull()
+  })
+})
+
 describe('opening the app against a revoked session (#513)', () => {
   // The cache is emptied here, and should be: the session is genuinely gone,
   // and leaving one member's club on a shared phone for the next is the thing

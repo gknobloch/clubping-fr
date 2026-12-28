@@ -93,14 +93,18 @@ invisible dans le diff comme dans la revue.
 - Cache lookups pass `ignoreVary: true`. Vite marks module scripts
   `crossorigin`, so they carry an `Origin` the precached copy lacks, and any
   server answering `Vary: Origin` otherwise makes every asset miss.
-- **Une requête qui n'aboutit pas n'est pas un refus** (#387 sur le web, #513
-  sur mobile). `fetch` rejette avec un `TypeError` nu quand il n'y a pas de
-  réseau ; une session expirée ou révoquée revient avec un *statut*. C'est le
-  seul discriminant, et `isServerRejection` est la question posée des deux
-  côtés. Les confondre a coûté exactement ce que le cache existait pour
+- **Seul un 401 est un refus de la session** (#872). Ni une requête qui
+  n'aboutit pas (#387 sur le web, #513 sur mobile : `fetch` rejette avec un
+  `TypeError` nu), ni un serveur en panne : un 500 ou un 429 porte un statut
+  sans rien dire de la session, et une base au-delà de son quota de lectures en
+  répond à tout le monde. Ni un 403 : la garde et `/auth/me` ne refusent une
+  session que par 401 ; un 403 dit « pas le droit de faire ça », ou vient d'un
+  pare-feu devant l'API. `isSessionRefused` (`src/lib/sessionRefusal.ts`) est
+  la seule copie de la règle, web et app : tout le reste se traite comme une
+  absence de réseau. Les confondre a coûté exactement ce que le cache existait pour
   éviter : un démarrage en sous-sol supprimait le jeton, donc déconnectait
   d'une app où l'on ne peut plus entrer (le code arrive par email), et ce
-  `setSessionToken(null)` atteignait le gestionnaire de déconnexion de
+  `setSession(null, null)` atteignait le gestionnaire de déconnexion de
   `DataContext`, qui vidait le cache.
 - **L'identité du membre est gardée localement** (`pp-club-user`), séparément de
   la donnée : un démarrage sans réseau doit savoir *qui* est connecté sans le
@@ -108,11 +112,17 @@ invisible dans le diff comme dans la revue.
   cache de `DataContext`.
 - Quand rien n'est connu — un install antérieur au changement, un stockage qui
   refuse — on montre l'écran de connexion mais **on ne détruit rien** : ni le
-  jeton dans SecureStore, ni le holder, dont le passage à `null` serait lu comme
-  une déconnexion. Le prochain lancement avec du réseau tranche.
+  jeton dans SecureStore (`localStorage` sur le web), ni le holder, dont le
+  passage à `null` serait lu comme une déconnexion. Le prochain lancement qui
+  obtient une réponse tranche.
 - Le cache n'est vidé que sur une déconnexion **réelle** : le membre s'est
   déconnecté, ou le serveur a refusé sa session. Les clubs partagent des
-  téléphones, donc ce vidage-là doit rester.
+  téléphones, donc ce vidage-là doit rester. **« Personne de connecté » ne se
+  lit qu'une fois la session tranchée** (`authLoading`, #872) : le web vidait
+  pendant la restauration, donc à chaque démarrage, juste avant de lire. Les
+  suites de chaque contexte simulent l'autre et n'y voyaient rien ;
+  `src/test/sessionRestore.test.tsx` monte les deux, comme
+  `offline-cold-start.test.tsx` dans l'app.
 - **L'entrée nomme son membre, et la séparation se joue à la LECTURE** (#509 sur
   mobile, comme #387 sur le web). Vider à la déconnexion suppose qu'une
   déconnexion ait lieu et qu'elle aboutisse — `clearCache` avale ses propres
@@ -3945,12 +3955,12 @@ invisible dans le diff comme dans la revue.
   colonne supprimée en même temps que le code qui cesse de la lire disparaît
   donc sous des requêtes encore en vol, et `no such column` est tout ce qu'il
   reste.
-- Ce n'est pas une panne de deux minutes, c'est une **déconnexion**. Un statut
-  non-2xx devient un `ApiError` qui en porte un (`src/lib/authApi.ts`), et
-  `isServerRejection` lit un statut comme un refus du serveur et non comme un
-  serveur injoignable (#387) : le jeton est effacé, et le cache hors-ligne avec
-  lui. Le membre se retrouve devant l'écran de connexion d'une app où l'on ne
-  rentre que par un code reçu par e-mail. C'est exactement ce que les trente
+- Ce n'est pas une panne de deux minutes, c'est une **déconnexion** — pour les
+  apps installées d'avant #872, qui lisent tout statut non-2xx comme un refus
+  de la session : le jeton est effacé, et le cache hors-ligne avec lui. Le
+  membre se retrouve devant l'écran de connexion d'une app où l'on ne rentre
+  que par un code reçu par e-mail. Depuis #872 seul un 401 déconnecte, et ces
+  deux minutes ne montrent que des données d'avant. C'est exactement ce que les trente
   jours d'attente de #410 servaient à éviter, et ça se serait produit au
   dernier pas.
 - Donc deux PR et deux déploiements : celle qui cesse de lire, puis celle qui
