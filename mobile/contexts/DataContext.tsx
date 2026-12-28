@@ -697,7 +697,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
             body: JSON.stringify({
               games: lines.filter((l) => l.missing.groupId === groupId).map((l) => ({
                 round: l.missing.round, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
-                date: l.missing.date, sourceGameId: l.missing.sourceGameId, score: l.score,
+                date: l.missing.date, sourceGameId: l.missing.sourceGameId, score: l.missing.score,
               })),
             }),
           })

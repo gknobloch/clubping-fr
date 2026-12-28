@@ -317,7 +317,10 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
     return from === 'home' ? { home: value, away: other } : { home: other, away: value }
   }
 
+  // Only from the side just typed in: passing through a field must not make a
+  // published 6–3 add up to the total.
   const deduce = (from: 'home' | 'away') => {
+    if (lastEdited !== from) return
     const pair = deduced(from)
     if (!pair) return
     setHome(String(pair.home))
@@ -330,7 +333,7 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
     setWarning(null)
     setRefused(false)
     const { result, lineups, sheetUnreachable } = await fetchGameImport(
-      game, published.groupId, total, fetchPublishedPoolResults,
+      game, published.groupId, fetchPublishedPoolResults,
       (found) => fetchPoolSheetLineups(found, (id) => {
         const team = teams.find((t) => t.id === id)
         return !!user && mayImportLineup(viewerInPhase(user, team?.phaseId, phases), team, teamId)
@@ -353,7 +356,10 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
   }
 
   const typed = h !== null && a !== null ? { home: h, away: a } : null
-  const pair = typed && scoreFitsTotal(typed, total) ? typed : lastEdited ? deduced(lastEdited) : null
+  // What the federation published stands, its total short of the division's included.
+  const official = !!typed && [fetched.state === 'found' ? fetched.score : null, locked ? score : null]
+    .some((s) => s?.home === typed.home && s.away === typed.away)
+  const pair = typed && (official || scoreFitsTotal(typed, total)) ? typed : lastEdited ? deduced(lastEdited) : null
   const forfeitSide = forfeitSideOf(pair)
   const fault = faultFields({ forfeit: forfeited ? forfeitSide : null, penalty })
 
@@ -468,7 +474,7 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
               <p role="alert" className="mt-1 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{warning}</p>
             )}
             {fetched.state !== 'idle' && fetched.state !== 'loading' && (
-              <p role="status" className="mt-1 text-sm text-slate-600">{resultsFetchMessage(fetched, total, published.source)}</p>
+              <p role="status" className="mt-1 text-sm text-slate-600">{resultsFetchMessage(fetched, published.source)}</p>
             )}
             {sheet.sheetUnreachable && <p className="mt-1 text-sm text-slate-600">{SHEET_UNREACHABLE_NOTE}</p>}
             {sheet.lineups.map((line) => (

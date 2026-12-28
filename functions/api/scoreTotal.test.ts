@@ -56,6 +56,13 @@ describe('POST /games/:id/score — the total (#801), on a migrated D1', () => {
     expect(w.stored()).toEqual({ home_score: 6, away_score: 4 })
   })
 
+  it('takes a published one as it is, and still refuses it typed', async () => {
+    const w = await world(3)
+    expect((await w.post(6, 3)).status).toBe(400)
+    expect((await w.post(6, 3, { imported: true })).status).toBe(200)
+    expect(w.stored()).toEqual({ home_score: 6, away_score: 3 })
+  })
+
   it('fills a blank from a match sheet, and never replaces a result (#865)', async () => {
     const w = await world(4)
     expect((await w.post(8, 6, { onlyIfEmpty: true })).status).toBe(200)

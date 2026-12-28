@@ -7,7 +7,7 @@ import {
   RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, mayImportPoolResults, missingGameLines, poolResultLines,
   resultsSourceSubject, resultsToConfirm, type MissingGameLine, type PoolResultLine, type ResultsSource,
 } from '@/lib/poolResults'
-import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
+import { formatScore, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
 import { isWholeSheet, sheetLineupsToConfirm, sheetLineupsToWrite, type SheetLineupLine } from '@/lib/ffttGameSheet'
 import { mayManageTeam } from '@/lib/teamAuthority'
@@ -40,22 +40,21 @@ type State =
  * « Résultats FFTT » (#804) or « Résultats AGR » (#831), on Journées and under
  * a poule's standings: every result the source publishes for the given
  * poules, reviewed before anything is written — beside the score typed by
- * hand, never instead of it. A blank is filled; a score already entered that
- * the source contradicts is listed, and replaced only when asked (the dates'
- * rule, #289); a score the division's total cannot hold (#801) is listed and
- * never written.
+ * hand, never instead of it. A blank is filled; a score typed otherwise is
+ * listed, and replaced only when asked (the dates' rule, #289); one imported
+ * and corrected since is brought up to date. What is published is taken as it
+ * is, whatever the division's total (#801).
  *
  * Every fixture of the poule, the other clubs' included (#806): its standings
  * are computed from the scores we hold, so they need all of them, and a
  * captain of a poule whose results are published may write them
  * (`mayEnterPoolScore`). Each result is written by `setGameScore`, i.e.
- * `POST /games/:id/score`, which checks the rule and the total again.
+ * `POST /games/:id/score`, which checks the rule again.
  *
  * And the rencontres it publishes that we do not hold (#840): a calendar
  * imported for one team (#287) leaves the poule's others out, and its
  * standings count nothing of them. They are listed apart, and created with
- * their score (`POST /groups/:id/published-games`) — without it when it does
- * not make the division's total, to be typed by hand.
+ * their score (`POST /groups/:id/published-games`).
  *
  * And who played: the sheet of each played rencontre of a team the viewer
  * runs — the FFTT's (#844) or the AGR's (#846) — against its line-up. The
@@ -107,12 +106,12 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
           { teams: teams.filter((t) => t.groupId === groupId), published: true },
         )
       })
-      const lines = poolResultLines(results, scorable, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
+      const lines = poolResultLines(results, scorable)
       // Created under the rule of the import itself: a poule whose results are
       // published, and one of whose teams the viewer runs.
       const importable = new Set(groupIds.filter((id) =>
         mayImportPoolResults(user, groups.find((g) => g.id === id), { teams, divisions, competitions })))
-      const missing = missingGameLines(published.missing.filter((m) => importable.has(m.groupId)), { matchDays, groups, divisions })
+      const missing = missingGameLines(published.missing.filter((m) => importable.has(m.groupId)), matchDays)
         .sort((a, b) => a.missing.round - b.missing.round)
       // Only the viewer's own club's teams: a general admin runs every team,
       // and a line-up across the table is that club's to write.
@@ -159,11 +158,11 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
       new: lines.filter((l) => l.status === 'new'),
       differs: lines.filter((l) => l.status === 'differs'),
       same: lines.filter((l) => l.status === 'same'),
-      misfit: lines.filter((l) => l.status === 'misfit'),
+      updated: lines.filter((l) => l.status === 'updated'),
       toConfirm: resultsToConfirm(lines),
     }
   }, [state])
-  const toWrite = [...of.new, ...(replace ? of.differs : [])]
+  const toWrite = [...of.new, ...of.updated, ...(replace ? of.differs : [])]
   const toImport = toWrite.length + missing.length
   const importLabel = (() => {
     const results = toImport === 1 ? '1 résultat' : `${toImport} résultats`
@@ -265,7 +264,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
 
           {reviewing && (
             <>
-              {of.new.length === 0 && of.differs.length === 0 && missing.length === 0
+              {of.new.length === 0 && of.updated.length === 0 && of.differs.length === 0 && missing.length === 0
                 && lineups.new.length === 0 && lineups.differs.length === 0 && (
                 <p role="status">Aucun nouveau résultat publié par {who} pour ces poules.</p>
               )}
@@ -294,13 +293,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                       <li key={line.gameId} className="flex items-baseline justify-between gap-3 px-3 py-2">
                         <span className="min-w-0">{missingFixture(line)}</span>
                         <span className="shrink-0 text-right tabular-nums">
-                          {line.score
-                            ? <span className="font-semibold text-slate-900">{formatScore(line.score)}</span>
-                            : (
-                              <span className="text-slate-500">
-                                {formatScore(line.missing.score)} · sans résultat, à saisir à la main
-                              </span>
-                            )}
+                          <span className="font-semibold text-slate-900">{formatScore(line.missing.score)}</span>
                         </span>
                       </li>
                     ))}
@@ -323,13 +316,12 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                 </section>
               )}
 
-              {of.misfit.length > 0 && (
+              {of.updated.length > 0 && (
                 <section>
-                  <h3 className="font-semibold text-slate-900">À saisir à la main</h3>
-                  <p className="text-slate-500">
-                    Publiés par {who} sans faire le total de parties de la division — un forfait, souvent.
-                  </p>
-                  <ResultList lines={of.misfit} fixture={fixture} />
+                  <h3 className="font-semibold text-slate-900">
+                    {of.updated.length === 1 ? '1 résultat importé à mettre à jour' : `${of.updated.length} résultats importés à mettre à jour`}
+                  </h3>
+                  <ResultList lines={of.updated} fixture={fixture} showStored />
                 </section>
               )}
 

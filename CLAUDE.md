@@ -528,6 +528,7 @@ invisible dans le diff comme dans la revue.
 - **L'API refuse aussi** (`POST /games/:id/score`, 400 `score_total` avec le
   total), la division lue par la journée et la poule — testé sur un SQLite
   migré (`scoreTotal.test.ts`), une jointure ne se vérifiant pas sur un faux.
+  Un résultat **importé** n'est pas contrôlé : il est officiel (#804).
 
 ### Résultats FFTT (#804)
 - **Un résultat se saisit ou s'importe, et l'un ne remplace pas l'autre en
@@ -541,11 +542,23 @@ invisible dans le diff comme dans la revue.
   « Résultats FFTT » (`ImportFfttResultsModal`) revoit tous les résultats
   publiés des poules où le membre dirige une équipe, puis les écrit.
 - **Un blanc se remplit ; un score saisi autrement est montré**, et remplacé
-  seulement si on le demande — la règle des dates (#289). **Un score qui ne
-  tient pas le total de la division (#801) n'est jamais écrit** : un forfait
-  s'y publie souvent ainsi, et l'API le refuserait.
-- Chaque résultat passe par `POST /games/:id/score`, sous `mayEnterScore` et
-  le contrôle du total, comme une saisie — et y est marqué importé, donc
+  seulement si on le demande — la règle des dates (#289). Un score
+  **importé** que la fédération a corrigé depuis (`updated`) se met à jour sans
+  demander : personne ne l'avait saisi.
+- **Ce qui est publié fait foi, tel quel** : un 6-3 de dix parties s'importe,
+  le total de la division (#801) ne contrôle que ce qu'on tape. Un 0-0 n'est
+  pas un match, c'est un exempt.
+- **Forfait et pénalité à la FFTT** (`src/lib/ffttFaults.ts`, vérifié sur les 45
+  poules de GE 7) : le fautif a souvent un score **vide** (« 10 », « ») ; ou
+  c'est un 10-0 comme un autre, et seul le classement de la poule le dit (`pf`,
+  par équipe). Lequel des deux, c'est la feuille : personne de ce côté, un
+  forfait ; ses joueurs y sont, une pénalité. On ne lit donc le classement que
+  s'il y a un 10-0, et une feuille que pour une équipe dont `pf` dépasse ses
+  scores vides. Feuille illisible : ce 10-0 reste sans résultat, plutôt que de
+  compter un point de trop. Un match sans aucun score publié reste « sans
+  résultat », même quand la FFTT le compte forfait.
+- Chaque résultat passe par `POST /games/:id/score`, sous `mayEnterScore`,
+  comme une saisie — et y est marqué importé, donc
   verrouillé (#866, ci-dessous). La revue ne propose que les matchs que le membre peut saisir : les
   autres rencontres d'une poule sont l'affaire d'autres clubs.
 - `src/lib/ffttResults.ts` est la seule dérivation, **sans DOM** (le scanner
@@ -633,13 +646,12 @@ invisible dans le diff comme dans la revue.
   (`datereelle`, sinon `dateprevue`, ramenée au jour du recevant comme à
   l'import, #287), les pages de l'AGR non — sans date, la rencontre ne va que
   sur une journée que la poule a déjà.
-- **Un score qui ne fait pas le total (#801) n'est pas écrit** : la rencontre
-  est créée sans lui, et le classement dit qu'il manque un résultat.
+- Son score est écrit tel que publié, qu'il fasse le total (#801) ou non.
 - **Pas `POST /games`**, réservé aux administrateurs de l'un des deux clubs :
   ici aucun n'est celui de qui importe. `POST /groups/:id/published-games`
   suit la règle de l'import des résultats (`mayImportPoolResults`) — une poule
   publiée, dont l'appelant dirige une équipe —, refuse une équipe hors de la
-  poule et un score hors total, crée rencontres, scores et journées dans un
+  poule, crée rencontres, scores et journées dans un
   seul batch, et rend ce qu'il a créé. Idempotent.
 - **Une entente se reconnaît à son id FFTT, pas à son club** (#842) : la
   feuille de résultats nomme « Ent Eloyes/Ballons 1 » par l'un de ses clubs,
@@ -799,9 +811,14 @@ invisible dans le diff comme dans la revue.
   est enregistré. `poolStandings` (`src/lib/poolStandings.ts`, sans DOM) est
   la seule dérivation, web et app ; les équipes sont la composition de la
   poule (`teamIds`, #422).
-- **Victoire 3, nul 2, défaite 1, forfait 0.** Un score seul ne dit pas le
-  forfait : la rencontre le porte (`games.forfeit`, #858). Celui que la FFTT
-  publie hors du total, #804 ne l'écrit toujours pas : il se saisit.
+- **Victoire 3, nul 2, défaite 1, forfait ou pénalité 0.** Un score seul ne le
+  dit pas : la rencontre le porte (`games.forfeit`, #858), et l'import le lit à
+  la FFTT aussi (#804).
+- **Mêmes colonnes dans toute fédération : G N D P F** (`STANDINGS_RECORD`,
+  web et app), gagnés, nuls, défaites, pénalités, forfaits. Une pénalité ou un
+  forfait **n'est pas une défaite** : G + N + D + P + F fait J, comme sur le
+  site de la FFTT. Deux de ses poules, scores et classement, sont le test
+  (`ffttFaults.spec.ts`).
 - **Égalité : l'article I.202.2, « toutes les parties sont jouées »** (#824) —
   nos poules, un score y tenant le total de la division (#801). D'abord le
   quotient des parties **sur toute la poule** (« départage général ») ; puis,
@@ -842,7 +859,7 @@ invisible dans le diff comme dans la revue.
   un score contredit par la FFTT est **montré** — le nôtre barré, le sien à
   côté — puis remplacé par « Les remplacer par le score de la FFTT », un seul
   bouton pour tous comme la case du web ; rien ne l'est sans lui.
-- Sur un téléphone, le web masque V / N / D ; l'app aussi, debout (rang,
+- Sur un téléphone, le web masque G / N / D / P / F ; l'app aussi, debout (rang,
   équipe, points, joués, parties), mais VoiceOver les lit sur la ligne.
   **Dès que la carte a la largeur** (`STANDINGS_RECORD_MIN_WIDTH`, 460 pt,
   mesurée par `onLayout` et non lue sur la fenêtre), l'app les ajoute entre J
@@ -868,8 +885,7 @@ invisible dans le diff comme dans la revue.
 - **Ouvrir une feuille apporte le score qui manquait**, avant même un import :
   la feuille affichait « Recevant · 8 » sous une rencontre sans
   résultat. `sheetScoreFill` (`poolResults.ts`) est la règle, celle de l'import
-  (#804) : un blanc se remplit, un résultat ne se remplace jamais, un score hors
-  total n'est pas écrit. **Enregistré pour tous si le membre peut importer**
+  (#804) : un blanc se remplit, un résultat ne se remplace jamais. **Enregistré pour tous si le membre peut importer**
   (`mayImportPoolResults`) ; pour les autres, sur leur écran seulement
   (`fillGameScore`, `save`). Personne n'ayant rien demandé, l'API ne remplit
   qu'un blanc elle aussi (`onlyIfEmpty`, dans l'`UPDATE`) : un score saisi
@@ -1991,9 +2007,6 @@ invisible dans le diff comme dans la revue.
   pas à la main, elle s'importe. `faultFields` est la seule lecture des deux,
   `sideScore` la seule écriture d'un côté : « Rencontres de la poule » imprimait
   « 0 » là où le match disait « F ».
-- **Au classement, une colonne P** (`StandingRow.forfeits`, forfaits et pénalités), seulement dans une
-  poule où il y en a : ce sont aussi des défaites, comme dans « Perdus » chez
-  l'AGR, donc V + N + D fait toujours J.
 - **Une feuille de l'AGR à 14-0 ne remplit rien** (`sheetScoreFill`) : elle ne dit
   pas si c'est un forfait ou une pénalité, la page des résultats si.
 - **À la main** : la case « Forfait de … » n'apparaît que quand un côté a 0 et

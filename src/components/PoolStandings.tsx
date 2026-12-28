@@ -5,7 +5,7 @@ import { ImportPoolResultsModal } from '@/components/ImportPoolResultsModal'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { DownloadIcon } from '@/components/icons'
 import { RESULTS_SOURCE_NAME, mayImportPoolResults, resultsSourceOf } from '@/lib/poolResults'
-import { firstLegOf, poolStandings, standingsFederationOf, standingsNote } from '@/lib/poolStandings'
+import { firstLegOf, poolStandings, STANDINGS_RECORD, standingsFederationOf, standingsNote } from '@/lib/poolStandings'
 import { poolTitle } from '@/lib/poolLabel'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
@@ -52,8 +52,6 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
   const importIds = [
     ...(firstGroup && mayImportPoolResults(user, firstGroup, { teams, divisions, competitions }) ? [firstGroup.id] : []), groupId,
   ]
-  // Only where there is one: a column of zeros on every other poule says nothing.
-  const showForfeits = standings.rows.some((row) => row.forfeits > 0)
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
@@ -82,14 +80,11 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
               <th scope="col" className="w-full px-2 py-1.5 text-left font-medium">Équipe</th>
               <th scope="col" className="px-2 py-1.5 text-right font-semibold text-slate-700"><abbr title="Points">Pts</abbr></th>
               <th scope="col" className="px-2 py-1.5 text-right font-medium"><abbr title="Joués">J</abbr></th>
-              <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell"><abbr title="Victoires">V</abbr></th>
-              <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell"><abbr title="Nuls">N</abbr></th>
-              <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell"><abbr title="Défaites">D</abbr></th>
-              {showForfeits && (
-                <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell">
-                  <abbr title="Forfaits et pénalités, comptés dans les défaites">P</abbr>
+              {STANDINGS_RECORD.map((c) => (
+                <th key={c.key} scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell">
+                  <abbr title={c.title}>{c.letter}</abbr>
                 </th>
-              )}
+              ))}
               <th scope="col" className="whitespace-nowrap px-3 py-1.5 text-right font-medium sm:pr-5">Parties</th>
             </tr>
           </thead>
@@ -109,10 +104,9 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
                   <td className="max-w-0 truncate px-2 py-2">{nameOf(row.teamId)}</td>
                   <td className="px-2 py-2 text-right font-semibold text-slate-900">{row.points}</td>
                   <td className="px-2 py-2 text-right">{row.played}</td>
-                  <td className="hidden px-2 py-2 text-right sm:table-cell">{row.won}</td>
-                  <td className="hidden px-2 py-2 text-right sm:table-cell">{row.drawn}</td>
-                  <td className="hidden px-2 py-2 text-right sm:table-cell">{row.lost}</td>
-                  {showForfeits && <td className="hidden px-2 py-2 text-right sm:table-cell">{row.forfeits}</td>}
+                  {STANDINGS_RECORD.map((c) => (
+                    <td key={c.key} className="hidden px-2 py-2 text-right sm:table-cell">{row[c.key]}</td>
+                  ))}
                   <td className="whitespace-nowrap px-3 py-2 text-right sm:pr-5">{row.partiesFor} – {row.partiesAgainst}</td>
                 </tr>
               )

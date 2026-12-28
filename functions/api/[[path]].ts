@@ -7867,14 +7867,15 @@ app.post('/games/:id/score', async (c) => {
   // A result adds up to the games its division plays (#801): 3 of 14 and 11
   // of 14, never 3 and 10. The screens deduce the other half and refuse a
   // wrong total; this is the net. A division of a format we do not know is
-  // checked by nothing, as on the screens.
-  if (!clearing) {
+  // checked by nothing, as on the screens — nor is a result its federation
+  // published: a 6–3 of ten parties is official.
+  const imported = published && !clearing && (b.imported === true || b.onlyIfEmpty === true) ? 1 : 0
+  if (!clearing && !imported) {
     const total = scoreTotalFor(fixture.players_per_game, fixture.score_total)
     if (!scoreFitsTotal({ home: b.homeScore as number, away: b.awayScore as number }, total)) {
       return c.json({ error: 'score_total', total }, 400)
     }
   }
-  const imported = published && !clearing && (b.imported === true || b.onlyIfEmpty === true) ? 1 : 0
   if (b.onlyIfEmpty === true && !clearing) {
     // The condition is in the UPDATE, so two of them cannot both land.
     await c.env.DB.prepare(
@@ -7917,9 +7918,9 @@ app.post('/games/:id/score', async (c) => {
  * who imports. So: a poule whose results are published, and the viewer runs
  * one of its teams. Both sides must be teams of the poule (its composition or
  * `teams.group_id`); a rencontre we hold on that journée, either way round, is
- * left alone; a journée is created only with a date. A score is written with
- * the fixture only if it holds the division's total (#801) — the score route's
- * net, cast here before anything is written. All or nothing, one batch.
+ * left alone; a journée is created only with a date. A score is written as the
+ * federation published it, the division's total (#801) not asked. All or
+ * nothing, one batch.
  *
  * `{ games: [{ round, homeTeamId, awayTeamId, date, sourceGameId, score }] }`
  * → the journées and games created.
@@ -7948,15 +7949,14 @@ app.post('/groups/:groupId/published-games', async (c) => {
 
   const db = c.env.DB
   const pool = await db.prepare(
-    `SELECT gr.team_ids AS team_ids, d.players_per_game AS players_per_game, d.score_total AS score_total,
-            coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id,
+    `SELECT gr.team_ids AS team_ids, coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id,
             p.season_id AS season_id
        FROM groups gr
        LEFT JOIN divisions d ON d.id = gr.division_id
        LEFT JOIN phases p ON p.id = d.phase_id
        LEFT JOIN competitions co ON co.id = d.competition_id
       WHERE gr.id = ?`,
-  ).bind(groupId).first<{ team_ids: string | null; players_per_game: number | null; score_total: number | null; federation_id: string; organization_id: string | null; season_id: string | null }>()
+  ).bind(groupId).first<{ team_ids: string | null; federation_id: string; organization_id: string | null; season_id: string | null }>()
   if (!pool) return c.json(notFound, 404)
   if (!publishesPoolResults(pool.federation_id, pool.organization_id)) return c.json(notAllowed, 403)
 
@@ -7976,11 +7976,9 @@ app.post('/groups/:groupId/published-games', async (c) => {
     if (!mayEnterScore(viewer, running)) return c.json(notAllowed, 403)
   }
   const poolTeams = new Map(teamRows.map((t) => [t.id, t]))
-  const total = scoreTotalFor(pool.players_per_game, pool.score_total)
   if (items.some((i) => !poolTeams.has(i.homeTeamId) || !poolTeams.has(i.awayTeamId))) {
     return c.json({ error: 'not_in_pool' }, 400)
   }
-  if (items.some((i) => i.score && !scoreFitsTotal(i.score, total))) return c.json({ error: 'score_total', total }, 400)
 
   const matchDays = (await db.prepare('SELECT id, group_id, number, date FROM match_days WHERE group_id = ?')
     .bind(groupId).all<{ id: string; group_id: string; number: number; date: string }>()).results

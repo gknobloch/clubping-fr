@@ -129,11 +129,20 @@ describe('ImportPoolResultsModal (#804)', () => {
     expect(scores()).toContain('g1-3:7-7*')
   })
 
-  it('never writes a score the total cannot hold', async () => {
-    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['0', '0'])])
+  it('imports a score short of the division’s total as published', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['7', '6'])])
     renderAs(clubAdmin)
-    expect(await screen.findByText('À saisir à la main')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Importer/ })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Importer 1 résultat' }))
+    expect(scores()).toContain('g1-1:7-6*')
+  })
+
+  it('brings up to date, unasked, a result it had imported', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['14', ''])])
+    renderAs(clubAdmin, fixtureGames.map((g) => g.id === 'g1-1' ? { ...g, homeScore: 13, awayScore: 1, scoreImported: true } : g))
+    expect(await screen.findByText('1 résultat importé à mettre à jour')).toBeInTheDocument()
+    expect(screen.getByText('14 – F')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat' }))
+    expect(scores()).toContain('g1-1:14-0*')
   })
 
   it('imports the poule’s other fixtures too, which its standings need (#806)', async () => {
@@ -158,13 +167,13 @@ describe('ImportPoolResultsModal (#804)', () => {
     expect(scores()).toContain('game-g1-1-opp-etival-1-opp-rosenau-1:6-8')
   })
 
-  it('adds one whose score does not make the total without it, to be typed by hand (#840)', async () => {
-    stubDafunker([tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['5', '0'])])
+  it('adds one whose score does not make the total, as published (#840)', async () => {
+    stubDafunker([tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['7', '5'])])
     renderAs(clubAdmin)
-    expect(await screen.findByText('5 – 0 · sans résultat, à saisir à la main')).toBeInTheDocument()
+    expect(await screen.findByText('7 – 5')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat' }))
     expect(await screen.findByText('1 rencontre ajoutée au calendrier.')).toBeInTheDocument()
-    expect(scores()).toContain('game-g1-1-opp-etival-1-opp-rosenau-1:---')
+    expect(scores()).toContain('game-g1-1-opp-etival-1-opp-rosenau-1:7-5')
   })
 
   it('adds nothing for a member who runs no team of the poule (#840)', async () => {

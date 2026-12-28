@@ -1516,7 +1516,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
           id: l.gameId, matchDayId: l.matchDayId, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
           ...(l.missing.date ? { date: l.missing.date } : {}),
           ...(l.missing.sourceGameId ? { gameId: l.missing.sourceGameId, source: 'fftt' as const } : {}),
-        }, l.score, true)),
+        }, l.missing.score, true)),
       )
       return lines.length
     }
@@ -1525,7 +1525,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       const body = {
         games: lines.filter((l) => l.missing.groupId === groupId).map((l) => ({
           round: l.missing.round, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
-          date: l.missing.date, sourceGameId: l.missing.sourceGameId, score: l.score,
+          date: l.missing.date, sourceGameId: l.missing.sourceGameId, score: l.missing.score,
         })),
       }
       try {

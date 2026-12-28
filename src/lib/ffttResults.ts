@@ -10,14 +10,13 @@
 // replaces the other silently:
 //   - a fetched score only fills a blank;
 //   - a stored score the FFTT contradicts is shown, and replaced only when
-//     someone asks (`differs`) — the same rule as a calendar's dates (#289);
-//   - a score the division's total cannot hold (#801) is never written: the
-//     API would refuse it anyway, and a forfeit can be published that way.
+//     someone asks (`differs`) — the same rule as a calendar's dates (#289).
+// What the FFTT publishes is taken as it is, a 6–3 of ten parties included:
+// the division's total (#801) checks what is typed, not what is official.
 //
 // Writes go through `POST /games/:id/score`, one game at a time: who may
 // enter a result (`mayEnterScore`, or `mayEnterPoolScore` for a poule's other
-// fixtures, #806) and the total are checked there, exactly as for a score
-// typed by hand. Nothing here writes. What does not depend on the FFTT — who
+// fixtures, #806) is checked there, exactly as for a score typed by hand. Nothing here writes. What does not depend on the FFTT — who
 // may import, what an import would do, the score sheet's « Récupérer
 // depuis… » — is in poolResults.ts, shared with the AGR's results (#831).
 
@@ -27,7 +26,8 @@ import { dafunkerClubTeamsUrl, dafunkerResultsUrl } from './ffttGamesXml'
 import { parseFlatXmlRecords } from './ffttPlayers'
 import { clubIdFromAffiliation } from './entityIds'
 import { FFTT_FEDERATION_ID, federationOfDivision } from './federations'
-import { isScoreValue, type GameScore } from './gameScore'
+import { settleFfttFaults } from './ffttFaults'
+import { flipScore, isScoreValue, type GameScore } from './gameScore'
 import { missingPoolGames, poolTeamIds, type MissingPoolGame } from './missingPoolGames'
 
 // ---------------------------------------------------------------------------
@@ -71,15 +71,17 @@ function points(raw: string | null | undefined): number | null {
 
 /**
  * A rencontre's score: `scorea` / `scoreb`, or `res_1` / `res_2` from its
- * link when those are blank. Both or neither — half a result is not one, and
- * a forfeit written as « F » is not a number we can store.
+ * link where those are blank. One side blank beside the other's points is the
+ * side at fault (ffttFaults.ts); 0–0 is a bye, never a match.
  */
 function parseScore(record: Record<string, string>, params: URLSearchParams): GameScore | null {
-  const fromTags = { home: points(record.scorea), away: points(record.scoreb) }
-  if (fromTags.home !== null && fromTags.away !== null) return { home: fromTags.home, away: fromTags.away }
-  const fromLink = { home: points(params.get('res_1')), away: points(params.get('res_2')) }
-  if (fromLink.home !== null && fromLink.away !== null) return { home: fromLink.home, away: fromLink.away }
-  return null
+  const home = points(record.scorea) ?? points(params.get('res_1'))
+  const away = points(record.scoreb) ?? points(params.get('res_2'))
+  if (!home && !away) return null
+  return {
+    home: home ?? 0, away: away ?? 0,
+    ...(home === null ? { forfeit: 'home' as const } : away === null ? { forfeit: 'away' as const } : {}),
+  }
 }
 
 /** dd/mm/yyyy → yyyy-mm-dd, else null. */
@@ -217,6 +219,8 @@ export function ffttResultsTargets(
 export async function fetchFfttResultFixtures(
   targets: FfttResultsTarget[],
   fetchText: (url: string) => Promise<string | null>,
+  /** Also tell forfeits and penalties, which takes more requests (ffttFaults.ts). */
+  { faults = false }: { faults?: boolean } = {},
 ): Promise<Map<string, FfttResultFixture[]> | null> {
   let answered = false
   const affiliations = [...new Set(targets.flatMap((t) => t.affiliationNumbers))]
@@ -247,7 +251,8 @@ export async function fetchFfttResultFixtures(
       // never as another poule's rencontres.
       const fixtures = await fetchPool(target.divisionId, cxPoule)
       if (fixtures.length > 0) {
-        byGroup.set(target.groupId, fixtures)
+        byGroup.set(target.groupId, faults
+          ? await settleFfttFaults(fixtures, { divisionId: target.divisionId, cxPoule }, fetchText) : fixtures)
         return
       }
     }
@@ -386,7 +391,7 @@ function fixtureResults(matches: FfttFixtureMatch[]): FfttGameResult[] {
   return matches.flatMap(({ gameId, fixture, flipped }) => {
     const score = fixture.score
     if (!score) return []
-    return [{ gameId, score: flipped ? { home: score.away, away: score.home } : score }]
+    return [{ gameId, score: flipped ? flipScore(score) : score }]
   })
 }
 
@@ -429,7 +434,7 @@ export async function fetchFfttPublished(
   fetchText: (url: string) => Promise<string | null>,
 ): Promise<{ results: FfttGameResult[]; missing: MissingPoolGame[]; fixtures: FfttFixtureMatch[] } | null> {
   const targets = ffttResultsTargets(groupIds, data)
-  const byGroup = await fetchFfttResultFixtures(targets, fetchText)
+  const byGroup = await fetchFfttResultFixtures(targets, fetchText, { faults: true })
   if (!byGroup) return null
   const results: FfttGameResult[] = []
   const missing: MissingPoolGame[] = []

@@ -5,10 +5,12 @@
 // result, and the score sheet's « Récupérer depuis… ». Shared by the web, the
 // app and the API; no DOM.
 //
-// The rules are the FFTT's of #804, for both: a fetched score only fills a
-// blank; a stored score the source contradicts is shown, and replaced only
-// when asked; a score the division's total cannot hold (#801) is never
-// written. Writes go through `POST /games/:id/score`, one game at a time.
+// The rules are the FFTT's of #804, for both: a fetched score fills a blank; a
+// score typed otherwise is shown, and replaced only when asked; one imported
+// before and corrected since by the source is simply brought up to date. What
+// a source publishes is official, so it is taken whole: a 6–3 of ten parties
+// is imported as it is, the division's total (#801) checking what is typed
+// only. Writes go through `POST /games/:id/score`, one game at a time.
 
 import type { Club, Competition, Division, Game, Group, MatchDay, Team } from '../types'
 import { viewerIn } from './adminScope'
@@ -26,7 +28,7 @@ import { AGR_FEDERATION_ID } from './federations'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
 import { isScoreLocked } from './importedResults'
 import {
-  forfeitSideOf, formatScore, gameScore, gameScoreTotal, sameScore, scoreFitsTotal, scoreTotalFor, type GameScore,
+  faultFields, forfeitSideOf, formatScore, gameScore, sameScore, type GameScore,
 } from './gameScore'
 
 /** Who publishes a poule's results. */
@@ -241,9 +243,9 @@ export function playedGameMessage(fetch: PlayedGameFetch, source: ResultsSource)
  * whether the viewer saves it for everyone: whoever may import the poule's
  * results (`mayImportPoolResults`) — anyone else sees it on their own screen
  * only. Null when there is nothing to fill: a result we already hold is never
- * replaced, and one the division's total cannot hold (#801), a forfeit
- * usually, is left to be typed — the import's own rules. An AGR sheet does not
- * say that its 14–0 is a forfeit or a penalty (#858): the results page does.
+ * replaced. An FFTT sheet tells a forfeit — nobody on that side — and a
+ * penalty — its players, but no points (ffttFaults.ts). An AGR sheet does not
+ * say that its 14–0 is one or the other (#858): the results page does.
  */
 export function sheetScoreFill(
   game: Pick<Game, 'matchDayId' | 'homeScore' | 'awayScore'>,
@@ -252,19 +254,22 @@ export function sheetScoreFill(
   data: {
     matchDays: Pick<MatchDay, 'id' | 'groupId'>[]
     groups: Pick<Group, 'id' | 'divisionId'>[]
-    divisions: Pick<Division, 'id' | 'competitionId' | 'organizationId' | 'playersPerGame'>[]
+    divisions: Pick<Division, 'id' | 'competitionId' | 'organizationId'>[]
     competitions: SourceData['competitions']
     teams: (AuthorityTeam & Pick<Team, 'groupId' | 'isArchived'>)[]
   },
 ): { score: GameScore; save: boolean } | null {
   if (fetch.state !== 'found' || gameScore(game)) return null
-  const { home: { score: home }, away: { score: away } } = fetch.played
-  if (home === null || away === null) return null
-  const score = { home, away }
-  if (!scoreFitsTotal(score, gameScoreTotal(game, data))) return null
+  const { home, away } = fetch.played
+  if (!home.score && !away.score) return null
+  const pair = { home: home.score ?? 0, away: away.score ?? 0 }
+  const loser = forfeitSideOf(pair)
   const groupId = data.matchDays.find((m) => m.id === game.matchDayId)?.groupId
   const group = data.groups.find((g) => g.id === groupId)
-  if (forfeitSideOf(score) && resultsSourceOf(group, data) === 'agr') return null
+  if (loser && resultsSourceOf(group, data) === 'agr') return null
+  const came = !!loser && fetch.played[loser].players.length > 0
+  const penalty = came && fetch.played[loser].score === null
+  const score = { ...pair, ...faultFields({ forfeit: came && !penalty ? null : loser, penalty }) }
   return { score, save: mayImportPoolResults(viewer, group, data) }
 }
 
@@ -275,14 +280,17 @@ export function sheetScoreFill(
 /**
  * - `new`: we have no result, the source has one — written by the import.
  * - `same`: we already have exactly the source's.
- * - `differs`: we have another one — kept unless the import is asked to
- *   replace it.
- * - `misfit`: the source's does not add up to the division's total (#801) —
- *   an FFTT forfeit, usually; never written, the API would refuse it.
+ * - `updated`: we imported another one, which the source has corrected since —
+ *   or we read a forfeit as a defeat, before we could tell. Nobody typed it, so
+ *   nobody is asked.
+ * - `differs`: one typed by hand says otherwise — kept unless the import is
+ *   asked to replace it.
  */
-export type PoolResultStatus = 'new' | 'same' | 'differs' | 'misfit'
+export type PoolResultStatus = 'new' | 'same' | 'updated' | 'differs'
 
-export interface PoolResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit' | 'penalty'>> {
+type ScoredGame = Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit' | 'penalty' | 'scoreImported'>
+
+export interface PoolResultLine<G extends ScoredGame> {
   game: G
   /** The source's, in the game's order. */
   score: GameScore
@@ -291,59 +299,39 @@ export interface PoolResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayS
   status: PoolResultStatus
 }
 
-/**
- * A rencontre a results import creates (#840): where it goes, and whether its
- * score is written — not when the division's total cannot hold it (#801), a
- * forfeit usually: the rencontre is created without it, to be typed by hand.
- */
+/** A rencontre a results import creates (#840), with its score: where it goes. */
 export interface MissingGameLine {
   missing: MissingPoolGame
   matchDayId: string
   createsMatchDay: boolean
   gameId: string
-  /** The score written with it, or null when it does not fit the division's total. */
-  score: GameScore | null
 }
 
 export function missingGameLines(
   missing: MissingPoolGame[],
-  data: {
-    matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[]
-    groups: Pick<Group, 'id' | 'divisionId'>[]
-    divisions: Pick<Division, 'id' | 'playersPerGame' | 'scoreTotal'>[]
-  },
+  matchDays: Pick<MatchDay, 'id' | 'groupId' | 'number'>[],
 ): MissingGameLine[] {
-  return missing.map((m) => {
-    const group = data.groups.find((g) => g.id === m.groupId)
-    const division = data.divisions.find((d) => d.id === group?.divisionId)
-    const total = scoreTotalFor(division?.playersPerGame, division?.scoreTotal)
-    return { missing: m, ...placeMissingGame(m, data.matchDays), score: scoreFitsTotal(m.score, total) ? m.score : null }
-  })
+  return missing.map((m) => ({ missing: m, ...placeMissingGame(m, matchDays) }))
 }
 
 /**
  * The results typed by hand that the source confirms (#866): an import writes
  * them again as they are, which marks them imported — no longer typed over.
  */
-export function resultsToConfirm<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'scoreImported'>>(
+export function resultsToConfirm<G extends ScoredGame>(
   lines: PoolResultLine<G>[],
 ): PoolResultLine<G>[] {
   return lines.filter((l) => l.status === 'same' && !isScoreLocked(l.game))
 }
 
-export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit' | 'penalty'>>(
-  results: PoolGameResult[],
-  games: G[],
-  totalOf: (game: G) => number | null,
-): PoolResultLine<G>[] {
+export function poolResultLines<G extends ScoredGame>(results: PoolGameResult[], games: G[]): PoolResultLine<G>[] {
   return results.flatMap((r) => {
     const game = games.find((g) => g.id === r.gameId)
     if (!game) return []
     const stored = gameScore(game)
-    const status: PoolResultStatus = !scoreFitsTotal(r.score, totalOf(game))
-      ? 'misfit'
-      : !stored ? 'new'
-        : sameScore(stored, r.score) ? 'same' : 'differs'
+    const status: PoolResultStatus = !stored ? 'new'
+      : sameScore(stored, r.score) ? 'same'
+        : isScoreLocked(game) ? 'updated' : 'differs'
     return [{ game, score: r.score, stored, status }]
   })
 }
@@ -355,24 +343,18 @@ export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayS
 /** Where « Récupérer depuis… » stands, in the web dialog and the app sheet. */
 export type ResultsFetch =
   | { state: 'idle' | 'loading' | 'none' | 'unreachable' }
-  | { state: 'found' | 'misfit'; score: GameScore }
+  | { state: 'found'; score: GameScore }
 
-/**
- * Fetch one game's published score. A score the division cannot hold —
- * usually a forfeit — is `misfit`: said, not typed into fields that
- * « Enregistrer » would then refuse.
- */
+/** Fetch one game's published score. */
 export async function fetchGameScore(
   game: Pick<Game, 'id'>,
   groupId: string,
-  total: number | null,
   fetchResults: (groupIds: string[]) => Promise<PoolGameResult[] | null>,
 ): Promise<ResultsFetch> {
   const results = await fetchResults([groupId])
   if (!results) return { state: 'unreachable' }
   const found = results.find((r) => r.gameId === game.id)
-  if (!found) return { state: 'none' }
-  return { state: scoreFitsTotal(found.score, total) ? 'found' : 'misfit', score: found.score }
+  return found ? { state: 'found', score: found.score } : { state: 'none' }
 }
 
 /** « Récupérer depuis la FFTT », « Récupérer depuis l'AGR ». */
@@ -380,13 +362,10 @@ export function fetchScoreLabel(source: ResultsSource): string {
   return `Récupérer depuis ${RESULTS_SOURCE_ARTICLE[source]}`
 }
 
-export function resultsFetchMessage(fetch: ResultsFetch, total: number | null, source: ResultsSource): string {
+export function resultsFetchMessage(fetch: ResultsFetch, source: ResultsSource): string {
   const who = RESULTS_SOURCE_ARTICLE[source]
   switch (fetch.state) {
     case 'found': return `Score publié par ${who} : ${formatScore(fetch.score)}. Une fois enregistré, il ne se modifiera plus à la main.`
-    case 'misfit':
-      return `${resultsSourceSubject(source)} publie ${formatScore(fetch.score)}, qui ne fait pas les ${total} parties de la division `
-        + '(un forfait ?) : à saisir à la main.'
     case 'none': return `${resultsSourceSubject(source)} n'a pas encore publié ce résultat.`
     case 'unreachable': return `${resultsSourceSubject(source)} ne répond pas. Réessayez plus tard, ou saisissez le score.`
     default: return ''
@@ -422,17 +401,16 @@ export interface GameImport {
 /**
  * « Récupérer depuis… » for one game: the score (`fetchGameScore`), then the
  * match sheet of that rencontre. No sheet is read for a score that is not
- * typed in (`none`, `misfit`), and a sheet that fails never costs the score.
+ * published, and a sheet that fails never costs the score.
  */
 export async function fetchGameImport(
   game: Pick<Game, 'id'>,
   groupId: string,
-  total: number | null,
   fetchPublished: (groupIds: string[]) => Promise<PublishedPoolResults | null>,
   fetchSheets: (published: PublishedPoolResults) => Promise<{ lines: SheetLineupLine[]; unreachable: number }>,
 ): Promise<GameImport> {
   const published = await fetchPublished([groupId])
-  const result = await fetchGameScore(game, groupId, total, async () => published?.results ?? null)
+  const result = await fetchGameScore(game, groupId, async () => published?.results ?? null)
   if (!published || result.state !== 'found') return { result, lineups: [], sheetUnreachable: false }
   try {
     const { lines, unreachable } = await fetchSheets({

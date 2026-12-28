@@ -202,12 +202,17 @@ describe('GameScoreDialog — « Récupérer depuis la FFTT » (#804)', () => {
     expect(within(dialog()).getAllByRole('textbox')[0]).toHaveValue('')
   })
 
-  it('does not type in a score the division cannot hold', async () => {
-    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['0', '0'])])
+  it('takes a published score short of the division’s total as it is', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['7', '6'])])
     renderAs(captain)
     open()
-    expect(await within(dialog()).findByRole('status')).toHaveTextContent('à saisir à la main')
-    expect(within(dialog()).getAllByRole('textbox')[0]).toHaveValue('')
+    expect(await within(dialog()).findByRole('status')).toHaveTextContent('7 – 6')
+    const fields = within(dialog()).getAllByRole('textbox')
+    // Passing through a field does not make it add up.
+    fireEvent.blur(fields[0])
+    expect(fields.map((f) => (f as HTMLInputElement).value)).toEqual(['7', '6'])
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+    expect(screen.queryByRole('dialog', { name: 'Résultat du match' })).toBeNull()
   })
 
   it('says when the FFTT does not answer', async () => {

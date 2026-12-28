@@ -355,7 +355,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
     setWarning(null)
     setRefused(false)
     const { result, lineups, sheetUnreachable } = await fetchGameImport(
-      game, published.groupId, total,
+      game, published.groupId,
       (ids) => fetchPublishedPoolResults(ids, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS),
       (found) => fetchPoolSheetLineups(
         found, { groups, divisions, matchDays, games, teams, clubs, players, gameSelections },
@@ -393,7 +393,10 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
   // Pressing « Enregistrer » straight from a field leaves it too, without the
   // field hearing of it: the side typed last decides, as on leaving it.
   const typed = h !== null && a !== null ? { home: h, away: a } : null
-  const pair = typed && scoreFitsTotal(typed, total) ? typed : lastEdited ? deduced(lastEdited) : null
+  // What the federation published stands, its total short of the division's included.
+  const official = !!typed && [fetched.state === 'found' ? fetched.score : null, locked ? score : null]
+    .some((s) => s?.home === typed.home && s.away === typed.away)
+  const pair = typed && (official || scoreFitsTotal(typed, total)) ? typed : lastEdited ? deduced(lastEdited) : null
   const forfeitSide = forfeitSideOf(pair)
   const fault = faultFields({ forfeit: forfeited ? forfeitSide : null, penalty })
   const save = () => {
@@ -518,7 +521,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
             </View>
           ) : null}
           {fetched.state !== 'idle' && fetched.state !== 'loading' ? (
-            <Text style={styles.ffttStatus} testID="score-fftt-status">{resultsFetchMessage(fetched, total, published.source)}</Text>
+            <Text style={styles.ffttStatus} testID="score-fftt-status">{resultsFetchMessage(fetched, published.source)}</Text>
           ) : null}
           {sheet.sheetUnreachable ? <Text style={styles.ffttStatus}>{SHEET_UNREACHABLE_NOTE}</Text> : null}
           {sheet.lineups.map((line) => {

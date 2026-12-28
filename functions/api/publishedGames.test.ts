@@ -87,11 +87,13 @@ describe('POST /groups/:id/published-games (#840), on a migrated D1', () => {
     expect(w.games()).toHaveLength(1)
   })
 
-  it('creates one without a score that does not make the total, and refuses one that is sent', async () => {
+  it('takes a score as published, its total short of the division’s included, or none', async () => {
     const w = await world()
-    expect((await w.post('cap-rix', [{ ...kembsIllzach, score: { home: 5, away: 0 } }])).status).toBe(400)
-    expect((await w.post('cap-rix', [{ ...kembsIllzach, score: null }])).status).toBe(200)
-    expect(w.games().find((g) => g.id === 'game-md1-t2-t3')?.home_score).toBeNull()
+    expect((await w.post('cap-rix', [{ ...kembsIllzach, score: { home: 6, away: 3 } }])).status).toBe(200)
+    expect(w.games().find((g) => g.id === 'game-md1-t2-t3')?.home_score).toBe(6)
+    const none = await world()
+    expect((await none.post('cap-rix', [{ ...kembsIllzach, score: null }])).status).toBe(200)
+    expect(none.games().find((g) => g.id === 'game-md1-t2-t3')?.home_score).toBeNull()
   })
 
   it('refuses a team outside the poule, and a journée to create without a date', async () => {

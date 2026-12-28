@@ -13,8 +13,8 @@ import {
   RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, fetchPoolSheetLineups, fetchPublishedPoolResults, mayImportPoolResults, missingGameLines,
   poolResultLines, resultsSourceOf, resultsSourceSubject, resultsToConfirm, type PoolResultLine,
 } from '@shared/lib/poolResults'
-import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
-import { firstLegOf, poolStandings, standingsFederationOf, standingsNote } from '@shared/lib/poolStandings'
+import { formatScore } from '@shared/lib/gameScore'
+import { firstLegOf, poolStandings, STANDINGS_RECORD, standingsFederationOf, standingsNote } from '@shared/lib/poolStandings'
 import { poolTitle } from '@shared/lib/poolLabel'
 import { isWholeSheet, sheetLineupsToConfirm, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
@@ -54,7 +54,7 @@ type Import =
  * A poule's standings (#806), computed from the scores we hold — the web's
  * `PoolStandings`, from the same rule (`poolStandings`). Rank, team, points,
  * played and parties; the team on screen stands out, and the poule's
- * federation counts (#831). V / N / D join them once the card is wide enough
+ * federation counts (#831). G / N / D / P / F join them once the card is wide enough
  * (`STANDINGS_RECORD_MIN_WIDTH`) — a phone turned sideways, a tablet. Says how many played fixtures still lack a score,
  * and offers to fetch them from their source — the FFTT, the AGR's
  * — to whoever runs a team of the poule (`mayImportPoolResults`).
@@ -110,8 +110,6 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     ...(firstGroup && mayImportPoolResults(user, firstGroup, { teams, divisions, competitions }) ? [firstGroup.id] : []), groupId,
   ]
   const who = source ? RESULTS_SOURCE_ARTICLE[source] : ''
-  // Only where there is one: a column of zeros on every other poule says nothing.
-  const showForfeits = standings.rows.some((row) => row.forfeits > 0)
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
@@ -122,11 +120,12 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     const published = await fetchPublishedPoolResults(
       importIds, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
     if (!published) return setFetch({ state: 'unreachable' })
-    const lines = poolResultLines(published.results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
-    const fresh = lines.filter((l) => l.status === 'new')
+    const lines = poolResultLines(published.results, games)
+    // What we imported and the source has corrected since is brought up to date unasked.
+    const fresh = lines.filter((l) => l.status === 'new' || l.status === 'updated')
     // What the source confirms is written again too: imported, it is locked (#866).
     for (const line of [...fresh, ...resultsToConfirm(lines)]) void setGameScore(line.game.id, line.score, true)
-    const missing = missingGameLines(published.missing, { matchDays, groups, divisions })
+    const missing = missingGameLines(published.missing, matchDays)
     const created = missing.length ? await createPublishedGames(missing) : 0
     // Only the viewer's own club's teams: a line-up across the table is that club's.
     const manages = (teamId: string) => {
@@ -255,10 +254,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
         <Text style={[styles.num, styles.headTxt]}>J</Text>
         {showRecord ? (
           <>
-            <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-won">V</Text>
-            <Text style={[styles.num, styles.headTxt]}>N</Text>
-            <Text style={[styles.num, styles.headTxt]}>D</Text>
-            {showForfeits ? <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-forfeits">P</Text> : null}
+            {STANDINGS_RECORD.map((c) => (
+              <Text key={c.key} style={[styles.record, styles.headTxt]} testID={`pool-standings-head-${c.key}`}>{c.letter}</Text>
+            ))}
           </>
         ) : null}
         <Text style={[styles.parties, styles.headTxt]}>Parties</Text>
@@ -274,8 +272,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             accessibilityLabel={[
               `${row.rank === 1 ? '1er' : `${row.rank}e`}, ${nameOf(row.teamId)}`,
               count(row.points, 'point'), count(row.played, 'joué'),
-              count(row.won, 'victoire'), count(row.drawn, 'nul'), count(row.lost, 'défaite'),
-              ...(row.forfeits > 0 ? [`dont ${row.forfeits} par forfait ou pénalité`] : []),
+              ...STANDINGS_RECORD
+                .filter((c) => row[c.key] > 0 || (c.key !== 'penalties' && c.key !== 'forfeits'))
+                .map((c) => count(row[c.key], c.one)),
             ].join(', ')}
           >
             <Text style={[styles.rank, styles.cell]}>{shared ? '' : row.rank}</Text>
@@ -284,10 +283,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             <Text style={[styles.num, styles.cell]}>{row.played}</Text>
             {showRecord ? (
               <>
-                <Text style={[styles.num, styles.cell]}>{row.won}</Text>
-                <Text style={[styles.num, styles.cell]}>{row.drawn}</Text>
-                <Text style={[styles.num, styles.cell]}>{row.lost}</Text>
-                {showForfeits ? <Text style={[styles.num, styles.cell]}>{row.forfeits}</Text> : null}
+                {STANDINGS_RECORD.map((c) => (
+                  <Text key={c.key} style={[styles.record, styles.cell]}>{row[c.key]}</Text>
+                ))}
               </>
             ) : null}
             <Text style={[styles.parties, styles.cell]}>{row.partiesFor}–{row.partiesAgainst}</Text>
@@ -443,6 +441,7 @@ const styles = StyleSheet.create({
   rank: { width: 22, textAlign: 'right', color: colors.textSecondary },
   team: { flex: 1, minWidth: 0 },
   num: { width: 28, textAlign: 'right' },
+  record: { width: 22, textAlign: 'right' },
   points: { fontFamily: fonts.semiBold },
   parties: { width: 52, textAlign: 'right' },
   note: { fontSize: 12, color: colors.textSecondary, paddingHorizontal: 16, paddingTop: 8 },

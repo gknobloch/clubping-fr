@@ -243,7 +243,8 @@ export function agrScore(raw: string): GameScore | null {
     const penalty = /p/i.test(raw) ? { penalty: true } : {}
     return home === null ? { home: 0, away: won, forfeit: 'home', ...penalty } : { home: won, away: 0, forfeit: 'away', ...penalty }
   }
-  return isScoreValue(home) && isScoreValue(away) ? { home, away } : null
+  // 0–0 is no match: every one is played in at least five parties.
+  return isScoreValue(home) && isScoreValue(away) && home + away > 0 ? { home, away } : null
 }
 
 const ROUND_RE = /(\d+)\s*(?:ère|ere|ème|eme|e)\s+phase\s*-\s*journée\s*(\d+)/i

@@ -4,7 +4,7 @@ import type { Competition, Division, Game, Group, MatchDay, Phase, Team } from '
 import { divisionNameKey } from './divisionNames'
 import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID, federationOfDivision, federationOfPhase } from './federations'
 import { isAgrResultsGroup } from './agrResults'
-import type { GameScore } from './gameScore'
+import { faultFields, type GameScore } from './gameScore'
 
 // ---------------------------------------------------------------------------
 // A poule's standings, computed from the scores we hold (#806) — not read from
@@ -41,8 +41,9 @@ import type { GameScore } from './gameScore'
 // whose winner takes the best win's, with every party of it: the AGR's own
 // standings say so (« 14 - F », 5 and 0). The score alone would give the side
 // at fault the point of a defeat, so the game says which side it is
-// (`Game.forfeit`). A penalty (`Game.penalty`) counts exactly the same. Both are
-// defeats, as the AGR's « Perdus » has them, and are counted apart as well.
+// (`Game.forfeit`). A penalty (`Game.penalty`) counts exactly the same. In
+// every federation, each has its own column, as in the FFTT's table, and is
+// not among the defeats: G + N + D + P + F is J.
 //
 // A return leg goes on from its first one (#852). Where the AGR plays phase 2
 // as phase 1 reversed — the same division, the same teams —, phase 2's
@@ -85,13 +86,23 @@ export interface StandingRow {
   played: number
   won: number
   drawn: number
+  /** Defeats played: neither a penalty nor a forfeit, which give no point. */
   lost: number
-  /** Among `lost`: by forfeit or by penalty, for no point. */
+  penalties: number
   forfeits: number
   /** Parties won and lost over the poule. */
   partiesFor: number
   partiesAgainst: number
 }
+
+/** A team's record, column by column, in the order every table shows it. */
+export const STANDINGS_RECORD = [
+  { key: 'won', letter: 'G', title: 'Gagnés', one: 'gagné' },
+  { key: 'drawn', letter: 'N', title: 'Nuls', one: 'nul' },
+  { key: 'lost', letter: 'D', title: 'Défaites', one: 'défaite' },
+  { key: 'penalties', letter: 'P', title: 'Pénalités', one: 'pénalité' },
+  { key: 'forfeits', letter: 'F', title: 'Forfaits', one: 'forfait' },
+] as const
 
 export interface PoolStandings {
   rows: StandingRow[]
@@ -102,7 +113,7 @@ export interface PoolStandings {
 interface StandingData {
   groups: Pick<Group, 'id' | 'teamIds'>[]
   matchDays: Pick<MatchDay, 'id' | 'groupId' | 'date'>[]
-  games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'forfeit' | 'date'>[]
+  games: Pick<Game, 'id' | 'matchDayId' | 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'forfeit' | 'penalty' | 'date'>[]
 }
 
 type StandingsContext = {
@@ -204,7 +215,7 @@ export function standingsNote(missing: number, federationId: string, firstLeg: F
   return firstLeg ? `Phase retour : le classement continue celui de la phase 1. ${counted}` : counted
 }
 
-type Scored = { home: string; away: string; hs: number; as: number; forfeit?: GameScore['forfeit'] }
+type Scored = { home: string; away: string; hs: number; as: number } & Pick<GameScore, 'forfeit' | 'penalty'>
 type Tallied = Omit<StandingRow, 'rank'>
 
 /**
@@ -246,7 +257,7 @@ const AGR_RULES: Rules = {
 
 function tally(teamIds: string[], scored: Scored[], rules: Rules): Map<string, Tallied> {
   const rows = new Map(teamIds.map((teamId) => [teamId, {
-    teamId, points: 0, played: 0, won: 0, drawn: 0, lost: 0, forfeits: 0, partiesFor: 0, partiesAgainst: 0,
+    teamId, points: 0, played: 0, won: 0, drawn: 0, lost: 0, penalties: 0, forfeits: 0, partiesFor: 0, partiesAgainst: 0,
   }]))
   for (const g of scored) {
     const home = rows.get(g.home)
@@ -257,8 +268,8 @@ function tally(teamIds: string[], scored: Scored[], rules: Rules): Map<string, T
       row.partiesFor += mine
       row.partiesAgainst += theirs
       row.points += !g.forfeit ? rules.points(mine, theirs) : g.forfeit === side ? 0 : rules.forfeitWin
-      if (g.forfeit === side) row.forfeits += 1
-      if (mine > theirs) row.won += 1
+      if (g.forfeit === side) row[g.penalty ? 'penalties' : 'forfeits'] += 1
+      else if (mine > theirs) row.won += 1
       else if (mine === theirs) row.drawn += 1
       else row.lost += 1
     }
@@ -332,7 +343,7 @@ export function poolStandings(
   const fixtures = data.games.filter((g) => days.has(g.matchDayId))
   const scored: Scored[] = fixtures
     .filter((g) => g.homeScore != null && g.awayScore != null)
-    .map((g) => ({ home: now(g.homeTeamId), away: now(g.awayTeamId), hs: g.homeScore!, as: g.awayScore!, forfeit: g.forfeit }))
+    .map((g) => ({ home: now(g.homeTeamId), away: now(g.awayTeamId), hs: g.homeScore!, as: g.awayScore!, ...faultFields(g) }))
   const missing = fixtures.filter((g) => {
     if (g.homeScore != null && g.awayScore != null) return false
     const date = g.date ?? days.get(g.matchDayId)?.date

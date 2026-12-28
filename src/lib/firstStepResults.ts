@@ -47,7 +47,10 @@ export function firstStepResults(viewer: AskingViewer, today: string, data: {
     const source = resultsSourceOf(group, data)
     if (!group || !source || !mayImportPoolResults(viewer, group, data)) continue
     played++
-    if (!gameScore(game) || sides.some((id) => !composed.has(`${game.id}|${id}`))) missing++
+    const score = gameScore(game)
+    // Nobody played a forfeit: its result is all there is to import.
+    const unplayed = !!score?.forfeit && !score.penalty
+    if (!score || (!unplayed && sides.some((id) => !composed.has(`${game.id}|${id}`)))) missing++
     sources.set(source, (sources.get(source) ?? new Set()).add(group.id))
   }
   return played === 0 ? null : { played, missing, sources: [...sources].map(([source, ids]) => ({ source, groupIds: [...ids] })) }

@@ -264,11 +264,11 @@ describe('a forfeit in the standings (#858)', () => {
     expect(of('fftt')).toEqual([['A', 3, 1, 14, 0], ['C', 3, 1, 14, 0], ['D', 1, 1, 0, 14], ['B', 0, 1, 0, 14]])
   })
 
-  it('counts a penalty the same, and both apart from a defeat played', () => {
+  it('counts a penalty the same, and each in its own column, apart from a defeat played', () => {
     const lost = [...games, { ...game('j1', 'B', 'C', [0, 14]), forfeit: 'home' as const, penalty: true }]
     const rows = poolStandings('g', { groups: [group], matchDays: days, games: lost }, '2026-12-31', 'agr').rows
-    expect(rows.map((r) => [r.teamId, r.points, r.lost, r.forfeits]))
-      .toEqual([['C', 10, 0, 0], ['A', 5, 0, 0], ['D', 1, 1, 0], ['B', 0, 2, 2]])
+    expect(rows.map((r) => [r.teamId, r.points, r.lost, r.penalties, r.forfeits]))
+      .toEqual([['C', 10, 0, 0, 0], ['A', 5, 0, 0, 0], ['D', 1, 1, 0, 0], ['B', 0, 0, 1, 1]])
   })
 })
 
