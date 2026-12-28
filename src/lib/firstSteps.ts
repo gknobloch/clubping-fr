@@ -82,7 +82,7 @@ export interface FirstStepsInput {
   adminIds: readonly string[]
   players: ReadonlyArray<Pick<Player, 'id' | 'clubId' | 'status'> & Partial<Pick<Player, 'licenseNumber' | 'licences'>>>
   teams: readonly Team[]
-  phases: ReadonlyArray<Pick<Phase, 'id' | 'status' | 'federationId'>>
+  phases: ReadonlyArray<Pick<Phase, 'id' | 'name' | 'seasonId' | 'status' | 'federationId'>>
   games: ReadonlyArray<Pick<Game, 'homeTeamId' | 'awayTeamId'>>
   /** For naming a team whose number two championships share (#855). */
   divisions?: ReadonlyArray<Pick<Division, 'id' | 'competitionId'>>
@@ -103,6 +103,11 @@ export const THE_FEDERATION: Readonly<Record<string, string>> = { [FFTT_FEDERATI
  * The steps, and which are done. A club of two federations has two lists of
  * licensees and two sets of teams to bring in, so a step is done once it is for
  * each — less a federation with no active phase, whose teams have nowhere to go.
+ *
+ * Teams and calendar are read in the active phase, or in one the season has
+ * already been through when that is where the club was brought in: the FFTT
+ * opens phase 2 weeks before it says who plays there, and a club that has
+ * imported phase 1 has nothing left to do.
  */
 export function firstSteps(input: FirstStepsInput): FirstStep[] {
   const { state, club } = input
@@ -117,9 +122,18 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
 
   const isDated = (t: Team) => (matches.get(t.id) ?? 0) > 1
 
-  const teamsIn = (f: string) => {
-    const phases = new Set(active.filter((p) => !several || federationOfPhase(p) === f).map((p) => p.id))
-    return input.teams.filter((t) => t.clubId === club.id && !t.isArchived && phases.has(t.phaseId))
+  const teamsOf = (phases: ReadonlyArray<{ id: string }>) =>
+    input.teams.filter((t) => t.clubId === club.id && !t.isArchived && phases.some((p) => p.id === t.phaseId))
+  const teamsIn = (f: string): Team[] => {
+    const current = active.filter((p) => !several || federationOfPhase(p) === f)
+    const earlier = input.phases
+      .filter((p) => current.some((c) =>
+        c.seasonId === p.seasonId && federationOfPhase(c) === federationOfPhase(p) && p.name < c.name))
+      .sort((a, b) => b.name.localeCompare(a.name))
+    const byPhase = [teamsOf(current), ...earlier.map((p) => teamsOf([p]))]
+    return byPhase.find((teams) => teams.length > 0 && teams.every((t) => isSetUp(t) && isDated(t)))
+      ?? byPhase.find((teams) => teams.some(isSetUp))
+      ?? byPhase[0]
   }
   const hasCalendar = (f: string) => {
     const teams = teamsIn(f)
@@ -164,8 +178,11 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
     calendar: listed('Pas encore de calendrier', [FFTT_FEDERATION_ID], (teams) => others(teams, isDated)),
   }
   const [reminder] = listed('Capitaine à désigner', teamFederations, (teams) => teams.filter((t) => isSetUp(t) && !t.captainId))
+  // Journées opens on the active phase, and imports the calendar of the one it shows.
+  const played = teamsIn(FFTT_FEDERATION_ID)[0]?.phaseId
   const paths: Partial<Record<FirstStepId, string>> = {
-    club: '/club', members: '/joueurs', teams: '/equipes', calendar: '/journees',
+    club: '/club', members: '/joueurs', teams: '/equipes',
+    calendar: played && !active.some((p) => p.id === played) ? `/journees?phase=${encodeURIComponent(played)}` : '/journees',
   }
   const titles = firstStepTitles(federationIds)
   return firstStepOrder(federationIds).map((id) => {

@@ -52,6 +52,30 @@ describe('the first steps of an invited club (#852)', () => {
       done: false, missing: ['Pas encore de calendrier : équipe 1 (Jeunes), équipe 3 (Masculin).'],
     })
   })
+  // The FFTT opens phase 2 before it has engaged anybody in it.
+  it('counts the phase the club was brought in for, while the next one has no teams', () => {
+    const phases = [
+      { id: 'p1', name: 'Phase 1', seasonId: '27', status: 'archived' }, { id: 'p2', name: 'Phase 2', seasonId: '27', status: 'active' },
+      { id: 'old', name: 'Phase 1', seasonId: '26', status: 'archived' },
+    ] as Phase[]
+    const first = team({ phaseId: 'p1', gameLocationId: 'hall' })
+    const games = [{ homeTeamId: 't1', awayTeamId: 'z' }, { homeTeamId: 'y', awayTeamId: 't1' }] as Game[]
+    const whole = ['teams', 'calendar']
+    expect(done(input({ phases, games, teams: [first] }))).toEqual(whole)
+    // Nor do phase 2's teams reopen it, as they come in or as opponents.
+    for (const o of [{}, { gameLocationId: 'hall' }]) {
+      expect(done(input({ phases, games, teams: [first, team({ id: 't2', phaseId: 'p2', ...o })] }))).toEqual(whole)
+    }
+    // What phase 1 still lacks is said; last season, or a phase to come, is no answer.
+    expect(firstSteps(input({ phases, teams: [first, team({ id: 't2', number: 2, phaseId: 'p1' })] })).find((s) => s.id === 'teams'))
+      .toMatchObject({ done: false, missing: ['Reste à importer : équipe 2.'] })
+    // And its calendar is imported from that phase's journées.
+    expect(firstSteps(input({ phases, teams: [first] })).find((s) => s.id === 'calendar'))
+      .toMatchObject({ done: false, path: '/journees?phase=p1' })
+    expect(done(input({ phases, games, teams: [{ ...first, phaseId: 'old' }] }))).toEqual([])
+    const starting = [{ ...phases[0], status: 'active' }, { ...phases[1], status: 'archived' }] as Phase[]
+    expect(done(input({ phases: starting, games, teams: [{ ...first, phaseId: 'p2' }] }))).toEqual([])
+  })
   it('is not fooled by a team another club’s calendar brought in', () => {
     // One match, against that club, and no captain: this club has done nothing yet.
     const known = input({ teams: [team()], games: [{ homeTeamId: 'z', awayTeamId: 't1' } as Game] })

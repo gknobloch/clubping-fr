@@ -3203,6 +3203,10 @@ invisible dans le diff comme dans la revue.
   chacune** (« Fait pour la FFTT, reste l'AGR ») : les licenciés par leur
   licence, les équipes par la phase active de la fédération — celle qui n'en a
   pas n'attend aucune équipe.
+- **La phase active, ou celle par laquelle le club est arrivé** : la FFTT ouvre sa
+  phase 2 des semaines avant d'y engager une équipe, et un club qui a importé la
+  phase 1 n'a plus rien à faire. Les phases déjà passées de la saison comptent
+  donc, jamais une phase à venir ni la saison d'avant.
 - **« Importer les résultats » y est facultatif** (`firstStepResults`, à part de
   `firstSteps`) : sans numéro, jamais compté dans ce qui reste, et **absent tant
   qu'aucun match n'a été joué** — une étape que personne ne peut faire ne doit pas
