@@ -282,7 +282,7 @@ export interface Group {
  * name, a licence, a phone, a club and a status, where a `User` — a general
  * admin, say — need not.
  */
-export type Player = Omit<User, 'role' | 'isPlayer'> &
+export type Player = Omit<User, 'role' | 'isPlayer' | 'adminFederations'> &
   Required<Pick<User, 'firstName' | 'lastName' | 'licenseNumber' | 'phone' | 'status' | 'clubId'>>
 
 export interface Team {
@@ -534,6 +534,8 @@ export interface ClubFirstSteps {
   shared: boolean
   /** Finished, or put away by the admin. It does not come back. */
   done: boolean
+  /** The federations whose administrators have put theirs away (#877). */
+  doneFederations?: string[]
 }
 
 /**
@@ -641,6 +643,11 @@ export interface User {
   status?: PlayerStatus
   /** The person's club (players have one; club_admins administer it). */
   clubId?: string
+  /**
+   * A club admin's federations (#877), read through `src/lib/adminScope.ts`.
+   * Absent = the whole club; never sent for anybody else.
+   */
+  adminFederations?: string[]
   /**
    * ISO timestamp of the member's last visit — absent when they have never
    * signed in, and absent for every row when the reader is not entitled to it

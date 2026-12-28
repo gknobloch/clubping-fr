@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 import { useAuth } from '@/contexts/AuthContext'
-import { invitationLinksCsv, type InvitationLink } from '@/lib/clubInvitations'
+import { clubForInvitee, invitationLinksCsv, type InvitationLink } from '@/lib/clubInvitations'
 import { townFromClubName } from '@/lib/clubTown'
 import { downloadFile } from '@/lib/downloadFile'
 import { clubNameFromFederation } from '@/lib/ffttNames'
@@ -58,7 +58,7 @@ export function InvitationLinks({ links, refused = [], onSent, onClose }: {
     save(text)
   }
   const messageFor = (l: InvitationLink) => fillInvitationMessage(template, {
-    clubName: clubNameFromFederation(l.draft.clubName), firstName: l.person.firstName, url: l.url,
+    clubName: clubForInvitee(clubNameFromFederation(l.draft.clubName), l.person), firstName: l.person.firstName, url: l.url,
   })
 
   const [copied, setCopied] = useState('')
@@ -105,7 +105,7 @@ export function InvitationLinks({ links, refused = [], onSent, onClose }: {
             {links.map((l) => (
               <li key={l.url} className="flex items-center gap-3 px-3 py-2">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-slate-800">{l.draft.clubName}</span>
+                  <span className="block truncate text-sm font-medium text-slate-800">{clubForInvitee(l.draft.clubName, l.person)}</span>
                   <span className="block break-words text-xs text-slate-600">
                     {[personLabel(l.person), l.person.email].filter(Boolean).join(' · ')}
                   </span>

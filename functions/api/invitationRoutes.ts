@@ -6,17 +6,19 @@ import {
   invitationAcceptedEmail, invitationCodeEmail, invitationDeclinedEmail, invitationEmail, welcomeEmail,
 } from './invitationEmails'
 import { UNNAMED_HALL } from '../../src/lib/address'
-import { canAddClubAdmin, isClubAdminOf, MAX_CLUB_ADMINS } from '../../src/lib/clubAdmins'
+import { pinAdminsTo } from './pinAdmins'
+import { scopeOverClub } from '../../src/lib/adminScope'
+import { canAddClubAdmin, clubAdminsOf, isClubAdminOf, MAX_CLUB_ADMINS, scopeAfterAdding, type AdminCandidate } from '../../src/lib/clubAdmins'
 import { fetchAgrDirectoryDirect, isAgrDirectoryRef, parseAgrPlayersPage } from '../../src/lib/agrDirectory'
 import { agrSiteOf } from '../../src/lib/agrSites'
 import { isPlausibleLicenceNumber } from '../../src/lib/clubAdminRequests'
 import {
-  agrOrganizationId, DECLINE_REASON_MAX, draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, INVITATION_TTL_MS,
+  administeredFederations, agrOrganizationId, clubForInvitee, DECLINE_REASON_MAX, draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, INVITATION_TTL_MS,
   invitationStatus, invitationUrl, invitedFederations, inviteeStatus, isOpenInvitation,
   planInvitedPerson, sameInvitedClub,
   type ClubInvitation, type InvitationRefusal, type InvitationStoredStatus, type InvitationVenue, type InvitedClub,
 } from '../../src/lib/clubInvitations'
-import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID } from '../../src/lib/federations'
+import { AGR_FEDERATION_ID, clubFederationIds, FFTT_FEDERATION_ID } from '../../src/lib/federations'
 import { clubNameFromFederation, isShouting } from '../../src/lib/ffttNames'
 import { firstStepOrder, firstStepTitles } from '../../src/lib/firstSteps'
 import { INVITATION_MESSAGE_MAX } from '../../src/lib/invitationMessage'
@@ -69,6 +71,8 @@ interface InviteeRow {
   email: string
   first_name: string
   last_name: string
+  /** JSON; NULL = every federation of the invitation (#877). */
+  federations: string | null
   token_hash: string
   emailed_at: number | null
   accepted_at: number | null
@@ -140,11 +144,14 @@ clubInvitationsApp.use('*', async (c, next) => {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
+const federationsField = (p: Pick<InviteeRow, 'federations'>): { federations?: string[] } =>
+  (p.federations ? { federations: JSON.parse(p.federations) as string[] } : {})
+
 const invitationFromRow = (r: InvitationRow, people: readonly InviteeRow[], now: number): ClubInvitation => ({
   id: r.id, ...invitedClubOf(r),
   // A refusal leaves the rows without an address: there is nobody to show.
   people: people.filter((p) => p.invitation_id === r.id && p.email).map((p) => ({
-    email: p.email, firstName: p.first_name, lastName: p.last_name,
+    email: p.email, firstName: p.first_name, lastName: p.last_name, ...federationsField(p),
     ...(p.emailed_at ? { emailedAt: iso(p.emailed_at) } : {}),
     ...(p.accepted_at ? { acceptedAt: iso(p.accepted_at) } : {}),
   })),
@@ -168,10 +175,13 @@ clubInvitationsApp.get('/', async (c) => {
   return c.json({ invitations: rows.map((r) => invitationFromRow(r, people.results, now)) })
 })
 
+const scopeJson = (federations: string[] | undefined) => (federations ? JSON.stringify(federations) : null)
+
 /** The people of a line, as far as they can be written to. */
 const peopleOf = (v: unknown): InvitedPerson[] =>
   reachablePeople((Array.isArray(v) ? v : []).slice(0, MAX_CLUB_ADMINS).map((p: Record<string, unknown> | null) => ({
     email: text(p?.email, 160), firstName: text(p?.firstName, 80), lastName: text(p?.lastName, 80),
+    ...(Array.isArray(p?.federations) ? { federations: p.federations.filter((f): f is string => typeof f === 'string') } : {}),
   })))
 
 /**
@@ -227,9 +237,12 @@ clubInvitationsApp.post('/', async (c) => {
     for (const [i, p] of people.entries()) {
       const token = randomToken()
       inserts.push(db.prepare(
-        `INSERT INTO club_invitees (id, invitation_id, position, email, first_name, last_name, token_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(`${id}-${i + 1}`, id, i, p.email, p.firstName, p.lastName, await sha256Hex(token)))
+        `INSERT INTO club_invitees (id, invitation_id, position, email, first_name, last_name, federations, token_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        `${id}-${i + 1}`, id, i, p.email, p.firstName, p.lastName,
+        scopeJson(scopeOverClub(administeredFederations(p, invited), invitedFederations(invited))), await sha256Hex(token),
+      ))
       links.push({ email: p.email, token })
     }
     // Two lines for one club in the same file: the second finds the first.
@@ -262,7 +275,7 @@ clubInvitationsApp.post('/:id/send', async (c) => {
     ? (await db.prepare('SELECT email FROM profiles WHERE id = ?').bind(viewer.id).first<{ email: string | null }>())?.email
     : null
   const delivered = await sendEmails(c.env, [invitationEmail(person.email, {
-    clubName: clubNameFromFederation(row.club_name), message, ...(replyTo ? { replyTo } : {}),
+    clubName: clubForInvitee(clubNameFromFederation(row.club_name), federationsField(person)), message, ...(replyTo ? { replyTo } : {}),
   })])
   if (delivered.length === 0) return refuse(c, 'send_failed')
   await db.prepare('UPDATE club_invitees SET emailed_at = ? WHERE id = ?').bind(Date.now(), person.id).run()
@@ -341,6 +354,38 @@ async function openInvitation(db: D1Database, token: unknown): Promise<Found | I
 }
 
 /**
+ * The club's members with the federations each runs, once the club has those of
+ * the invitation: who ran the whole of it ran what it was, not the federation it
+ * is about to gain (#877).
+ */
+function membersOf(rows: ReadonlyArray<Pick<MemberRow, 'id' | 'role' | 'status' | 'admin_federations'>>, club: Club, invited: InvitedClub): AdminCandidate[] {
+  const before = pinnedTo(club, invited)
+  return rows.map((m) => {
+    const scope = m.admin_federations ? JSON.parse(m.admin_federations) as string[] : before
+    return { id: m.id, role: m.role, clubId: club.id, status: m.status, ...(m.role === 'club_admin' && scope ? { adminFederations: scope } : {}) }
+  })
+}
+
+/** What the club was in, when the invitation adds a federation to it. */
+function pinnedTo(club: Club, invited: InvitedClub): string[] | undefined {
+  const before = clubFederationIds(club)
+  return before.length > 0 && invitedFederations(invited).some((f) => !before.includes(f)) ? before : undefined
+}
+
+/** What accepting gives this person: `administers` absent = the whole club. */
+function scopeOf({ row, person }: Found, club: Club | undefined, members: AdminCandidate[]) {
+  const invited = invitedClubOf(row)
+  const theirs = administeredFederations(federationsField(person), invited)
+  const clubFederations = [...new Set([...(club ? clubFederationIds(club) : []), ...invitedFederations(invited)])]
+  const run = (f: string) => !!club && clubAdminsOf(members, club.id, f).length > 0
+  return {
+    theirs, clubFederations, administers: scopeOverClub(theirs, clubFederations),
+    /** Theirs that nobody runs: the first steps are for those. */
+    toSetUp: theirs.filter((f) => !run(f)), alreadyRun: clubFederations.filter(run),
+  }
+}
+
+/**
  * The page's first question: what is this link, and can it be answered? The
  * address comes masked and no name does: a link can be forwarded.
  */
@@ -358,16 +403,19 @@ invitationsApp.post('/open', async (c) => {
   const clubs = await knownClubs(db)
   const match = findInvitedClub(invited, clubs)
   const club = match.kind === 'found' ? clubs.find((k) => k.id === match.clubId) : undefined
-  const admin = club
-    ? await db.prepare("SELECT 1 AS ok FROM users WHERE role = 'club_admin' AND club_id = ? LIMIT 1").bind(club.id).first()
-    : null
+  const members = club ? membersOf((await db.prepare(
+    "SELECT id, role, status, admin_federations FROM users WHERE role = 'club_admin' AND club_id = ?",
+  ).bind(club.id).all<MemberRow>()).results, club, invited) : []
+  const { administers, toSetUp } = scopeOf(found, club, members)
   return c.json({
     status: status === 'sent' ? 'opened' : status,
     clubName: club?.displayName ?? clubNameFromFederation(row.club_name),
     federations: invitedFederations(invited).map((id) => ({
       id, number: id === FFTT_FEDERATION_ID ? row.fftt_number : row.agr_number,
     })),
-    hasAdmin: !!admin,
+    ...(administers ? { administers } : {}),
+    hasAdmin: members.length > 0,
+    setsUp: toSetUp.length > 0,
     email: maskEmail(person.email),
     ...(match.kind === 'duplicates' ? { blocked: 'duplicate_clubs' } : match.kind === 'conflict' ? { blocked: 'number_conflict' } : {}),
   })
@@ -478,6 +526,7 @@ interface MemberRow {
   first_name: string | null
   last_name: string | null
   email: string | null
+  admin_federations: string | null
 }
 
 /**
@@ -513,7 +562,7 @@ invitationsApp.post('/accept', async (c) => {
 
   // Who is it, and may they?
   const here = club
-    ? (await db.prepare('SELECT id, role, status, person_id, first_name, last_name, email FROM profiles WHERE club_id = ?')
+    ? (await db.prepare('SELECT id, role, status, person_id, first_name, last_name, email, admin_federations FROM profiles WHERE club_id = ?')
       .bind(clubId).all<MemberRow>()).results
     : []
   const person = await personByEmail(db, email)
@@ -555,11 +604,10 @@ invitationsApp.post('/accept', async (c) => {
 
   // Fixed by the link: a request replayed writes the same row or none.
   const userId = plan.kind === 'promote' ? plan.userId : `user-${invitee.id}`
-  const members = here.map((m) => ({ id: m.id, role: m.role, clubId, status: m.status }))
-  const decision = canAddClubAdmin(
-    members, clubId, members.find((m) => m.id === userId) ?? { id: userId, role: 'player', status: 'active' },
-    { role: 'general_admin' },
-  )
+  const members = club ? membersOf(here, club, invited) : []
+  const { theirs, clubFederations, administers, toSetUp, alreadyRun } = scopeOf(found, club, members)
+  const candidate: AdminCandidate = members.find((m) => m.id === userId) ?? { id: userId, role: 'player', status: 'active' }
+  const decision = canAddClubAdmin(members, clubId, candidate, { role: 'general_admin' }, theirs)
   // Already an administrator here: nothing to change, and nothing wrong.
   if (!decision.ok && decision.reason !== 'already_admin') return refuse(c, decision.reason === 'full' ? 'full' : 'archived')
 
@@ -614,10 +662,20 @@ invitationsApp.post('/accept', async (c) => {
        SELECT ?, ?, ?, ?, ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM club_addresses WHERE club_id = ?)`,
     ).bind(`addr-${row.id}`, clubId, venue.label || UNNAMED_HALL, venue.street, venue.postalCode, venue.city, clubId))
   }
-  // A club somebody already runs is past its first steps.
-  if (!here.some((m) => m.role === 'club_admin')) {
-    stmts.push(db.prepare('INSERT OR IGNORE INTO club_first_steps (club_id, started_at) VALUES (?, ?)').bind(clubId, now))
+  // What somebody already runs is past its first steps, and opens again for
+  // nobody: only the federations this person is the first to run do.
+  if (toSetUp.length > 0) {
+    stmts.push(db.prepare(
+      `INSERT INTO club_first_steps (club_id, started_at, done_federations) VALUES (?, ?, ?)
+       ON CONFLICT(club_id) DO UPDATE SET
+         done_federations = CASE WHEN done_at IS NOT NULL THEN excluded.done_federations ELSE done_federations END,
+         done_at = NULL`,
+    ).bind(clubId, now, alreadyRun.length > 0 ? JSON.stringify(alreadyRun) : null))
   }
+  // Whoever ran the whole club keeps what it was.
+  const before = club && pinnedTo(club, invited)
+  if (before) stmts.push(pinAdminsTo(db, clubId, before))
+  const scope = scopeJson(scopeOverClub(scopeAfterAdding(candidate, theirs), clubFederations))
 
   const personId = plan.kind === 'new_person' ? `person-${userId}` : plan.personId
   if (plan.kind === 'new_person') {
@@ -634,17 +692,17 @@ invitationsApp.post('/accept', async (c) => {
   const isPlayer = ffttLicence || agrLicence ? 1 : 0
   if (plan.kind === 'promote') {
     stmts.push(db.prepare(
-      `UPDATE users SET role = 'club_admin',
+      `UPDATE users SET role = 'club_admin', admin_federations = ?,
          license_number = CASE WHEN COALESCE(license_number, '') = '' THEN ? ELSE license_number END,
          is_player = CASE WHEN ? = 1 THEN 1 ELSE is_player END
        WHERE id = ?`,
-    ).bind(ffttLicence, isPlayer, userId))
+    ).bind(scope, ffttLicence, isPlayer, userId))
   } else {
     // A licence makes them a player, so the import finds them by it (#474).
     stmts.push(db.prepare(
-      `INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id)
-       VALUES (?, 'club_admin', ?, ?, 'active', ?, ?)`,
-    ).bind(userId, isPlayer, ffttLicence, clubId, personId))
+      `INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id, admin_federations)
+       VALUES (?, 'club_admin', ?, ?, 'active', ?, ?, ?)`,
+    ).bind(userId, isPlayer, ffttLicence, clubId, personId, scope))
   }
   if (agrLicence) {
     stmts.push(db.prepare('INSERT OR IGNORE INTO federation_licences (user_id, federation_id, number) VALUES (?, ?, ?)')
@@ -660,13 +718,13 @@ invitationsApp.post('/accept', async (c) => {
   }
 
   const origin = new URL(c.req.url).origin
-  const federationIds = invitedFederations(invited)
-  const titles = firstStepTitles(federationIds)
+  const titles = firstStepTitles(theirs)
+  const forClub = clubForInvitee(clubName, { federations: administers })
   const admins = await generalAdminEmails(db)
   await sendEmails(c.env, [
-    welcomeEmail(email, { firstName, clubName, origin, steps: firstStepOrder(federationIds).map((id) => titles[id].title) }),
+    welcomeEmail(email, { firstName, clubName: forClub, origin, steps: firstStepOrder(theirs).map((id) => titles[id].title) }),
     ...admins.map((to) => invitationAcceptedEmail(to, {
-      name: `${firstName} ${lastName}`, email, clubName, clubUrl: `${origin}/clubs/${encodeURIComponent(clubId)}`,
+      name: `${firstName} ${lastName}`, email, clubName: forClub, clubUrl: `${origin}/clubs/${encodeURIComponent(clubId)}`,
     })),
   ])
   return signInAs(c, userId)

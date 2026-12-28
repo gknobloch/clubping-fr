@@ -5,7 +5,7 @@ import type { Competition, Division, Game, GameSelection, Group, MatchDay, Phase
 import { gameScore } from './gameScore'
 import { gameDate } from './matchdays'
 import { mayImportPoolResults, resultsSourceOf, type ResultsSource } from './poolResults'
-import type { AuthorityViewer } from './teamAuthority'
+import type { AskingViewer } from './teamAuthority'
 
 export interface FirstStepResults {
   /** The club's matches played, and those of them without a result or a line-up. */
@@ -21,7 +21,7 @@ export interface FirstStepResults {
  * nothing to import: no match before today, or none whose results are
  * published. A step nobody can do yet is not shown as one left to do.
  */
-export function firstStepResults(viewer: AuthorityViewer, today: string, data: {
+export function firstStepResults(viewer: AskingViewer, today: string, data: {
   teams: Team[]
   phases: ReadonlyArray<Pick<Phase, 'id' | 'seasonId' | 'status'>>
   games: readonly Game[]

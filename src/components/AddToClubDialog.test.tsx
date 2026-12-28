@@ -27,6 +27,7 @@ const data = vi.hoisted(() => ({
   federations: [] as Federation[],
 }))
 vi.mock('@/contexts/DataContext', () => ({ useAppData: () => data }))
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { role: 'general_admin' } }) }))
 
 beforeEach(() => {
   data.federations = federations

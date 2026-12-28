@@ -49,6 +49,7 @@ import { isAgrPlayerList, parseAgrPlayerListLines } from '@shared/lib/agrPlayerL
 import { readPdfLines } from '@/utils/api'
 import { pickPdf as pickPdfFile } from '@/utils/documentPicker'
 import type { ImportFederation } from '@shared/lib/ffttPlayers'
+import { coversFederation } from '@shared/lib/adminScope'
 
 // ---------------------------------------------------------------------------
 // Importer les licenciés FFTT, au doigt (#555)
@@ -128,6 +129,7 @@ export default function ImportPlayersScreen() {
     : undefined
   const onSite = fromPdf && agrSiteOfAffiliation(affiliation) !== null
   const mayImport = !!user && !!club && canManageClub(user, club.id)
+    && coversFederation(user, fromPdf ? federationParam! : 'fftt')
     && (fromPdf ? !!affiliation : !!club.affiliationNumber)
 
   // The phase the points land on, stated rather than chosen. The web offers a

@@ -18,6 +18,7 @@ import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outc
 import { SCORE_LOCKED_NOTE, isLineupLocked, isScoreLocked, typedScoreWarning } from '@shared/lib/importedResults'
 import { sheetSquadRows, squadRowKey, squadRowLabel, squadsToSave, unknownRowLabel } from '@shared/lib/squadSuggestions'
 import { isWholeSheet, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
+import { viewerInPhase } from '@shared/lib/adminScope'
 import {
   REPLACE_LINEUP_LABEL, RESULTS_SOURCE_ARTICLE, SHEET_UNREACHABLE_NOTE, fetchGameImport, fetchPoolSheetLineups,
   fetchPublishedPoolResults, fetchScoreLabel, lineupReplaceable, lineupsToSave, mayImportLineup, replacesByDefault,
@@ -133,12 +134,12 @@ export function GameResult({ game, teamId, date, large = false }: {
   large?: boolean
 }) {
   const { user } = useAuth()
-  const { teams, matchDays, groups, divisions, competitions, gameSelections } = useAppData()
+  const { teams, matchDays, groups, divisions, competitions, gameSelections, phases } = useAppData()
   const [entering, setEntering] = useState<false | 'type' | 'fetch'>(false)
   const score = gameScore(game)
   const side = game.homeTeamId === teamId ? 'home' : 'away'
   const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
-  const runs = !!user && mayEnterScore(user, fixture)
+  const runs = !!user && mayEnterScore(viewerInPhase(user, fixture[0]?.phaseId, phases), fixture)
   // An imported result is the federation's: only another import changes it (#866).
   const canEdit = runs && !isScoreLocked(game)
   // Civil dates on both sides (#561).
@@ -286,7 +287,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
 }) {
   const { user } = useAuth()
   const {
-    teams, clubs, matchDays, groups, divisions, competitions, games, players, gameSelections, setGameScore, setGameSelection,
+    teams, clubs, phases, matchDays, groups, divisions, competitions, games, players, gameSelections, setGameScore, setGameSelection,
     updateTeam,
   } = useAppData()
   const score = gameScore(game)
@@ -356,7 +357,10 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
       (ids) => fetchPublishedPoolResults(ids, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS),
       (found) => fetchPoolSheetLineups(
         found, { groups, divisions, matchDays, games, teams, clubs, players, gameSelections },
-        (id) => mayImportLineup(user, teams.find((t) => t.id === id), teamId), RESULTS_FETCHERS),
+        (id) => {
+        const team = teams.find((t) => t.id === id)
+        return !!user && mayImportLineup(viewerInPhase(user, team?.phaseId, phases), team, teamId)
+      }, RESULTS_FETCHERS),
     )
     if (result.state === 'found') {
       // What was entered by hand, before the fields take the published score (#866).

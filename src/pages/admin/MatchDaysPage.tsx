@@ -7,7 +7,7 @@ import { FFTT_FEDERATION_ID } from '@/lib/federations'
 import { useAuth } from '@/contexts/AuthContext'
 import { importableGroupIds as importableGroupIdsFor } from '@/lib/importScope'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { computeBrulage, isPlayerEligibleForTeam } from '@/lib/brulage'
 import {
   gameDate,
@@ -48,6 +48,7 @@ import { ImportPoolResultsModal } from '@/components/ImportPoolResultsModal'
 import { PoolStandingsModal } from '@/components/PoolStandingsModal'
 import { teamsWithStandings } from '@/lib/poolStandings'
 import { RESULTS_SOURCE_NAME, mayImportPoolResults, resultsSourceOf } from '@/lib/poolResults'
+import { coversFederation, viewerInPhase } from '@/lib/adminScope'
 import { ModalShell } from '@/components/ModalShell'
 import { DownloadIcon, ImportIcon, ShareIcon, TrophyIcon } from '@/components/icons'
 import { PhasePager } from '@/components/PhasePager'
@@ -219,7 +220,6 @@ export function MatchDaysPage() {
   } = useAppData()
   const hasClubScope = (user?.role === 'club_admin' || user?.role === 'player') && !!user?.clubId
   const scopedClub = hasClubScope ? clubs.find((c) => c.id === user?.clubId) : undefined
-  const isAdmin = user?.role === 'general_admin' || user?.role === 'club_admin'
   // Deep link into one fixture (#347). Read once: the params stay in the URL so
   // the view survives a reload, but re-applying them would fight the user's own
   // navigation afterwards.
@@ -235,7 +235,12 @@ export function MatchDaysPage() {
   // active phases. A link naming a phase opens on that phase's federation.
   const openedPhase = openedPhaseId ? phases.find((p) => p.id === openedPhaseId) : undefined
   const [chosenFederation, setChosenFederation] = useFederationInUse(openedPhase && federationOfPhase(openedPhase))
-  const scope = phaseScope({ federations, phases, club: scopedClub, chosen: chosenFederation })
+  const ownFederationIds = useOwnFederations(scopedClub)
+  // A link may open the club's other federation: it is then offered, with the way back.
+  const own = ownFederationIds && openedPhase ? [...ownFederationIds, federationOfPhase(openedPhase)] : ownFederationIds
+  const scope = phaseScope({ federations, phases, club: scopedClub, own, chosen: chosenFederation })
+  // An administrator of the club's other federation is a member here (#877).
+  const isAdmin = !!user && coversFederation(user, scope.federationId)
 
   // Opens on the federation's active phase, or the one a link names; a deep
   // link to a fixture overrides it below.
@@ -542,7 +547,7 @@ export function MatchDaysPage() {
   const authority = (playerId: string, teamId: string) => {
     const team = teams.find((t) => t.id === teamId)
     const player = players.find((p) => p.id === playerId)
-    return user && team && player ? { user, team, player } : null
+    return user && team && player ? { user: viewerInPhase(user, team.phaseId, phases), team, player } : null
   }
 
   /** Only player (self), captain (their team), or club_admin (their club). Global admin has no edit. */
@@ -559,7 +564,7 @@ export function MatchDaysPage() {
   /** Captain (their team), club admin (their club), or a general admin. */
   const canEditGameSelection = (teamId: string): boolean => {
     const team = teams.find((t) => t.id === teamId)
-    return !!user && !!team && mayManageTeam(user, team)
+    return !!user && !!team && mayManageTeam(viewerInPhase(user, team.phaseId, phases), team)
   }
 
   /** Which team (home or away) this player is selected for in this game; null if none. */
@@ -787,7 +792,7 @@ export function MatchDaysPage() {
   // The date, the time and the opponent belong to whoever receives (#294) — as
   // the form now says, so they open once « Domicile » is chosen.
   const canMoveEditedGame = !!user && !!gameEditModal && mayMoveGame(
-    user, teams.find((t) => t.id === (gameEditForm.isHome ? gameEditModal.teamId : gameEditForm.opponentTeamId)),
+    viewerInPhase(user, selectedPhaseId, phases), teams.find((t) => t.id === (gameEditForm.isHome ? gameEditModal.teamId : gameEditForm.opponentTeamId)),
   )
 
   const handleSaveGameEdit = () => {
@@ -867,7 +872,7 @@ export function MatchDaysPage() {
   // Another federation is another set of phases: open on its own default.
   const handleFederationChange = (federationId: string) => {
     setChosenFederation(federationId)
-    const next = phaseScope({ federations, phases, club: scopedClub, chosen: federationId }).defaultPhase
+    const next = phaseScope({ federations, phases, club: scopedClub, own, chosen: federationId }).defaultPhase
     if (next) handlePhaseChange(next.id)
     else setSelectedPhaseId('')
   }
@@ -1366,7 +1371,7 @@ export function MatchDaysPage() {
                           // match now takes place at home, which the form keeps
                           // to. Creating one stays a general admin's.
                           const canEditSlot = !!user && maySwapGameSides(
-                            user,
+                            viewerInPhase(user, selectedPhaseId, phases),
                             game ? teams.find((t) => t.id === game.homeTeamId) : undefined,
                             game ? teams.find((t) => t.id === game.awayTeamId) : undefined,
                           )

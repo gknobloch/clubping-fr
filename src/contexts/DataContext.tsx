@@ -100,6 +100,8 @@ import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
 import type { SheetSide } from '@/lib/matchSheet'
 import { gameScore, withScore, withSides, type GameScore } from '@/lib/gameScore'
+import { scopeOverClub } from '@/lib/adminScope'
+import { scopeAfterAdding, scopeAfterRemoving } from '@/lib/clubAdmins'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
   type MemberGroupResult,
@@ -807,9 +809,9 @@ interface DataContextValue extends DataState {
   updatePlayer: (id: string, patch: Partial<Player>) => void
   addPlayer: (data: Omit<Player, 'id'> & { id?: string }) => Player
   /** Appoint a club admin — at most 5 per club, decided by the API (#474). */
-  addClubAdmin: (clubId: string, target: ClubAdminTarget) => Promise<ClubAdminResult>
+  addClubAdmin: (clubId: string, target: ClubAdminTarget, federationId?: string) => Promise<ClubAdminResult>
   /** Stand one down; refused for the last admin a club has (#474). */
-  removeClubAdmin: (clubId: string, userId: string) => Promise<ClubAdminResult>
+  removeClubAdmin: (clubId: string, userId: string, federationId?: string) => Promise<ClubAdminResult>
   /** Upsert points for (phase, player) — the FFTT import's only write (#384). */
   setPlayerPhasePoints: (updates: PlayerPhasePoints[]) => void
   playerSeasonCategories: PlayerSeasonCategory[]
@@ -903,7 +905,7 @@ interface DataProviderProps {
 }
 
 export function DataProvider({ children, initialData }: DataProviderProps) {
-  const { token, logout, user, loading: authLoading } = useAuth()
+  const { token, logout, user, loading: authLoading, refreshProfiles } = useAuth()
   const [divisions, setDivisions] = useState<Division[]>(initialData?.divisions ?? [])
   const [competitions, setCompetitions] = useState<Competition[]>(initialData?.competitions ?? [])
   const [federations, setFederations] = useState<Federation[]>(initialData?.federations ?? [])
@@ -1973,15 +1975,19 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       ],
     }))
     if (persist) {
-      api(`/clubs/${clubId}/affiliations/${affiliation.federationId}`, {
+      const declared = api(`/clubs/${clubId}/affiliations/${affiliation.federationId}`, {
         method: 'PUT',
         body: JSON.stringify({
           affiliationNumber: affiliation.affiliationNumber, name: affiliation.name ?? null,
           organizationId: affiliation.organizationId ?? null,
         }),
       })
+      // Declaring it makes it theirs to run (#877), which the session has to hear.
+      if (user?.adminFederations && !user.adminFederations.includes(affiliation.federationId)) {
+        void declared.then(() => refreshProfiles?.())
+      }
     }
-  }, [persist])
+  }, [persist, user?.adminFederations, refreshProfiles])
 
   const removeClubAffiliation = useCallback((clubId: string, federationId: string) => {
     setClubs((prev) => prev.map((c) => c.id !== clubId ? c : {
@@ -2602,16 +2608,20 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   )
 
   const addClubAdmin = useCallback(
-    async (clubId: string, target: ClubAdminTarget): Promise<ClubAdminResult> => {
+    async (clubId: string, target: ClubAdminTarget, federationId?: string): Promise<ClubAdminResult> => {
+      // For one of the club's federations (#877), or the whole club.
       const result = await clubAdminRequest(`/clubs/${encodeURIComponent(clubId)}/admins`, {
         method: 'POST',
-        body: JSON.stringify(target),
+        body: JSON.stringify({ ...target, ...(federationId ? { federationId } : {}) }),
       })
       if (!result.ok) return result
+      const club = clubs.find((c) => c.id === clubId)
+      const scopeOf = (u: Pick<User, 'role' | 'adminFederations'>) =>
+        scopeOverClub(scopeAfterAdding(u, federationId ? [federationId] : undefined), club ? clubFederationIds(club) : [])
       setUsers((prev) => {
         if ('userId' in target) {
           return prev.map((u) =>
-            u.id === target.userId ? { ...u, role: 'club_admin', clubId } : u,
+            u.id === target.userId ? { ...u, role: 'club_admin', clubId, adminFederations: scopeOf(u) } : u,
           )
         }
         // The invited member is not a player, so they belong here and nowhere
@@ -2622,27 +2632,35 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
             id: nextId('user'), role: 'club_admin', isPlayer: false, clubId,
             firstName: target.firstName, lastName: target.lastName,
             email: target.email, phone: target.phone ?? '', status: 'active',
+            adminFederations: scopeOf({ role: 'player' }),
           },
         ]
       })
       return result
     },
-    [clubAdminRequest],
+    [clubAdminRequest, clubs],
   )
 
   const removeClubAdmin = useCallback(
-    async (clubId: string, adminId: string): Promise<ClubAdminResult> => {
+    async (clubId: string, adminId: string, federationId?: string): Promise<ClubAdminResult> => {
       const result = await clubAdminRequest(
-        `/clubs/${encodeURIComponent(clubId)}/admins/${encodeURIComponent(adminId)}`,
+        `/clubs/${encodeURIComponent(clubId)}/admins/${encodeURIComponent(adminId)}${federationId ? `?federation=${encodeURIComponent(federationId)}` : ''}`,
         { method: 'DELETE' },
       )
       if (!result.ok) return result
       // Only the role goes: they stay a member of the club, and a player if
       // that is what they were.
-      setUsers((prev) => prev.map((u) => (u.id === adminId ? { ...u, role: 'player' } : u)))
+      const club = clubs.find((c) => c.id === clubId)
+      setUsers((prev) => prev.map((u) => {
+        if (u.id !== adminId) return u
+        const left = scopeAfterRemoving(u, federationId ? [federationId] : undefined, club ? clubFederationIds(club) : [])
+        return left ? { ...u, adminFederations: left } : { ...u, role: 'player', adminFederations: undefined }
+      }))
+      // Standing oneself down changes what this session may do.
+      if (adminId === user?.id) void refreshProfiles?.()
       return result
     },
-    [clubAdminRequest],
+    [clubAdminRequest, clubs, user?.id, refreshProfiles],
   )
 
   // --- Player phase points (#384) ---
@@ -2753,9 +2771,15 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   )
 
   const markFirstStep = useCallback((clubId: string, mark: FirstStepMark) => {
-    setClubFirstSteps((prev) => prev.map((s) => (s.clubId === clubId ? { ...s, [mark]: true } : s)))
+    setClubFirstSteps((prev) => prev.map((s) => {
+      if (s.clubId !== clubId) return s
+      // One side of the club put away leaves the other its own steps (#877).
+      return mark === 'done' && user?.adminFederations
+        ? { ...s, doneFederations: [...new Set([...s.doneFederations ?? [], ...user.adminFederations])] }
+        : { ...s, [mark]: true }
+    }))
     if (persist) api(`/clubs/${clubId}/first-steps`, { method: 'POST', body: JSON.stringify({ mark }) })
-  }, [persist])
+  }, [persist, user?.adminFederations])
 
   const deleteMemberGroup = useCallback((clubId: string, groupId: string) => {
     setMemberGroups((prev) => prev.filter((g) => g.id !== groupId))

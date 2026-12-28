@@ -4,10 +4,11 @@ import { Link } from 'react-router-dom'
 import type { Club, Team } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { sortByName } from '@/lib/sortByName'
 import { pointsFor } from '@/lib/phasePoints'
 import { phaseScope } from '@/lib/phaseScope'
+import { coversFederation } from '@/lib/adminScope'
 import { rankingLabel } from '@/lib/ranking'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { CaptainIcon, ClockIcon, FileIcon, ImportIcon, PlusIcon, WhatsAppIcon } from '@/components/icons'
@@ -67,7 +68,6 @@ export function TeamsPage() {
   const [returnLegNotice, setReturnLegNotice] = useState<{ ok: boolean; text: string } | null>(null)
 
   const isClubAdmin = user?.role === 'club_admin'
-  const isAdmin = user?.role === 'general_admin' || isClubAdmin
   const hasClubScope = (user?.role === 'club_admin' || user?.role === 'player') && !!user?.clubId
   const scopedClub = hasClubScope ? clubs.find((c) => c.id === user?.clubId) : undefined
 
@@ -97,7 +97,11 @@ export function TeamsPage() {
   // The federation first, then its phases (#645) — defaults to its active
   // phase, chronological order (#432). A club of one federation is not asked.
   const [chosenFederation, setChosenFederation] = useFederationInUse()
-  const scope = phaseScope({ federations, phases, club: scopedClub, chosen: chosenFederation })
+  const scope = phaseScope({
+    federations, phases, club: scopedClub, own: useOwnFederations(scopedClub), chosen: chosenFederation,
+  })
+  // An administrator of the club's other federation only reads here (#877).
+  const isAdmin = !!user && coversFederation(user, scope.federationId)
   const orderedPhases = scope.phases
   const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
   const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
@@ -177,12 +181,13 @@ export function TeamsPage() {
   // the AGR alone was offered every GE and Nationale, and a club in two picks
   // the federation first — the same order as everywhere else in #642.
   const dialogClub = form.clubId ? clubs.find((c) => c.id === form.clubId) : undefined
-  const federationOptions = federationChoices(federations, dialogClub)
+  // Only those they administer it for (#877).
+  const federationOptions = federationChoices(federations, dialogClub, user?.adminFederations)
   const firstFederationOf = (club: Club | undefined) =>
-    federationChoices(federations, club)[0]?.id ?? FFTT_FEDERATION_ID
+    federationChoices(federations, club, user?.adminFederations)[0]?.id ?? FFTT_FEDERATION_ID
   /** The federation a club keeps when it is in it — the page's, or the one already picked — else its first. */
   const federationFor = (club: Club | undefined, preferred: string) =>
-    federationChoices(federations, club).some((f) => f.id === preferred) ? preferred : firstFederationOf(club)
+    federationChoices(federations, club, user?.adminFederations).some((f) => f.id === preferred) ? preferred : firstFederationOf(club)
   /** One federation's phases for the dialog — a team's phase is its federation's (#645). */
   const phasesIn = (federationId: string) =>
     phaseScope({ federations, phases, chosen: federationId }).phases

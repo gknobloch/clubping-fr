@@ -24,20 +24,22 @@ export interface PhaseScope<F> {
 }
 
 export function phaseScope<F extends Pick<Federation, 'id'>>({
-  federations, phases, club, chosen,
+  federations, phases, club, own, chosen,
 }: {
   federations: ReadonlyArray<F>
   phases: Phase[]
   /** The club in view — absent for a general admin, who sees every federation. */
   club?: Pick<Club, 'affiliationNumber' | 'affiliations'>
+  /** The federations of that club the member is part of (#877); absent = all of them. */
+  own?: readonly string[]
   chosen?: string
 }): PhaseScope<F> {
-  const options = federationChoices(federations, club)
+  const options = federationChoices(federations, club, own)
   const federationId = chosen && options.some((f) => f.id === chosen)
     ? chosen
     : options[0]?.id ?? FFTT_FEDERATION_ID
-  const own = phasesOfFederation(phases, federationId)
-  return { options, federationId, phases: orderPhases(own), defaultPhase: defaultPhase(own) }
+  const itsPhases = phasesOfFederation(phases, federationId)
+  return { options, federationId, phases: orderPhases(itsPhases), defaultPhase: defaultPhase(itsPhases) }
 }
 
 /**

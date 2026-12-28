@@ -18,6 +18,7 @@ import { firstLegOf, poolStandings, standingsFederationOf, standingsNote } from 
 import { poolTitle } from '@shared/lib/poolLabel'
 import { isWholeSheet, sheetLineupsToConfirm, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
+import { viewerInPhase } from '@shared/lib/adminScope'
 import {
   SQUAD_CANDIDATES_NOTE, SQUAD_CANDIDATES_TITLE, addPlayersLabel, playersAddedSentence, regularKeys,
   squadCandidateLabel, squadCandidates, squadRowKey, squadsToSave, type SquadCandidate,
@@ -128,7 +129,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     // Only the viewer's own club's teams: a line-up across the table is that club's.
     const manages = (teamId: string) => {
       const team = teams.find((t) => t.id === teamId)
-      return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(user, team)
+      return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(viewerInPhase(user, team.phaseId, phases), team)
     }
     if (published.ffttFixtures.length || published.agrFixtures.length) setFetch({ state: 'loading', step: 'sheets' })
     const sheets = await fetchPoolSheetLineups(

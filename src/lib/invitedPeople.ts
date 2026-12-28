@@ -16,6 +16,8 @@ export interface InvitedPerson {
   email: string
   firstName: string
   lastName: string
+  /** The federations they are invited to run (#877); absent = every one of the invitation. */
+  federations?: string[]
 }
 
 type Name = Pick<InvitedPerson, 'firstName' | 'lastName'>
@@ -122,7 +124,7 @@ export function reachablePeople(people: readonly InvitedPerson[]): InvitedPerson
     const [email] = parseEmails(p.email)
     if (!email || seen.has(email.toLowerCase())) return []
     seen.add(email.toLowerCase())
-    return [{ email, firstName: p.firstName.trim(), lastName: p.lastName.trim() }]
+    return [{ email, firstName: p.firstName.trim(), lastName: p.lastName.trim(), ...(p.federations ? { federations: p.federations } : {}) }]
   })
 }
 

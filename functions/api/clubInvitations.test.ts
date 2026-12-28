@@ -329,6 +329,60 @@ describe('accepting one (#852)', () => {
     expect((await w.call(`/club-invitations/${id}/renew`, {}, 'ga')).body.error).toBe('accepted')
   })
 
+  describe('one side of a club of two federations (#877)', () => {
+    const CLUB = 'club-fftt-06680901'
+    const SIDES = {
+      ...FFTT, agrNumber: '680901', agrName: 'VALMONT ASL', organizationId: 'agr-68',
+      people: [{ ...FFTT.people[0], federations: ['fftt'] }, { email: 'paul@example.fr', firstName: 'Paul', lastName: 'Simon', federations: ['agr', 'nope'] }],
+    }
+    const scopes = (w: Awaited<ReturnType<typeof world>>) =>
+      w.rows("SELECT first_name AS who, admin_federations AS scope FROM profiles WHERE role = 'club_admin' ORDER BY first_name")
+    const steps = (w: Awaited<ReturnType<typeof world>>) => w.rows('SELECT done_federations AS put_away, done_at FROM club_first_steps')
+
+    it('each administers theirs, and both have its first steps', async () => {
+      const w = await world()
+      const { tokens: [lea, paul] } = await w.invite(SIDES)
+      expect((await w.call('/club-invitations', undefined, 'ga')).body.invitations[0].people.map((p: { federations?: string[] }) => p.federations))
+        .toEqual([['fftt'], ['agr']])
+      expect((await w.call('/invitations/open', { token: lea })).body).toMatchObject({ administers: ['fftt'], setsUp: true })
+      const done = await w.accept(lea, LEA)
+      expect(done.body.user).toMatchObject({ role: 'club_admin', adminFederations: ['fftt'] })
+      expect((await w.call('/invitations/open', { token: paul })).body).toMatchObject({ administers: ['agr'], hasAdmin: true, setsUp: true })
+      expect((await w.accept(paul, PAUL)).status).toBe(200)
+      expect(scopes(w)).toEqual([{ who: 'Léa', scope: '["fftt"]' }, { who: 'Paul', scope: '["agr"]' }])
+      expect(steps(w)).toEqual([{ put_away: null, done_at: null }])
+    })
+
+    it('one person for both runs the whole club', async () => {
+      const w = await world()
+      const { token } = await w.invite({ ...SIDES, people: [{ ...FFTT.people[0], federations: ['agr', 'fftt'] }] })
+      expect((await w.call('/invitations/open', { token })).body).not.toHaveProperty('administers')
+      await w.accept(token, LEA)
+      expect(scopes(w)).toEqual([{ who: 'Léa', scope: null }])
+    })
+
+    it('the AGR joining a club run for the FFTT leaves its administrator there', async () => {
+      const w = await world()
+      w.exec(`INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('${CLUB}', '06680901', 'Valmont TT', 0)`)
+      w.exec(`INSERT INTO club_first_steps (club_id, started_at, done_at) VALUES ('${CLUB}', 1, 2)`)
+      addMember(w.exec, { id: 'boss', firstName: 'Inès', email: 'ines@example.fr', clubId: CLUB, role: 'club_admin' })
+      const { token } = await w.invite({ ...SIDES, people: [SIDES.people[1]] })
+      expect((await w.accept(token, PAUL)).status).toBe(200)
+      expect(scopes(w)).toEqual([{ who: 'Inès', scope: '["fftt"]' }, { who: 'Paul', scope: '["agr"]' }])
+      // Her steps stay put away; his begin.
+      expect(steps(w)).toEqual([{ put_away: '["fftt"]', done_at: null }])
+    })
+
+    it('an administrator invited for the other side runs both', async () => {
+      const w = await world()
+      w.exec(`INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ('${CLUB}', '06680901', 'Valmont TT', 0)`)
+      addMember(w.exec, { id: 'boss', firstName: 'Paul', lastName: 'Simon', email: 'paul@example.fr', clubId: CLUB, role: 'club_admin' })
+      const { token } = await w.invite({ ...SIDES, people: [SIDES.people[1]] })
+      expect((await w.accept(token, PAUL)).status).toBe(200)
+      expect(scopes(w)).toEqual([{ who: 'Paul', scope: null }])
+    })
+  })
+
   it('two people accepting at the same moment both get in', async () => {
     const w = await world()
     const { tokens } = await w.invite(TWO)

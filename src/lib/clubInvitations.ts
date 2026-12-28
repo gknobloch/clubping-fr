@@ -235,6 +235,21 @@ export function invitedFederations(invited: Pick<InvitedClub, 'ffttNumber' | 'ag
   ]
 }
 
+/** What this person administers once they accept (#877): what was ticked for them, or all of it. */
+export function administeredFederations(
+  person: Pick<InvitedPerson, 'federations'>, invited: Pick<InvitedClub, 'ffttNumber' | 'agrNumber'>,
+): string[] {
+  const all = invitedFederations(invited)
+  const theirs = all.filter((f) => person.federations?.includes(f))
+  return theirs.length > 0 ? theirs : all
+}
+
+/** « Benfeld (AGR) » for whoever administers one side of it only. */
+export const clubForInvitee = (clubName: string, person: Pick<InvitedPerson, 'federations'>) =>
+  (person.federations?.length ? `${clubName} (${federationNames(person.federations)})` : clubName)
+
+export const federationNames = (ids: readonly string[]) => ids.map((id) => id.toUpperCase()).join(' et ')
+
 // ---------------------------------------------------------------------------
 // Who is it?
 // ---------------------------------------------------------------------------
@@ -459,9 +474,9 @@ const csvCell = (v: string) => (/[";\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"
 /** One line per person, for a mail merge. The BOM is what makes Excel read UTF-8. */
 export function invitationLinksCsv(links: readonly InvitationLink[]): string {
   const rows = [
-    ['club', 'n_fftt', 'n_agr', 'prenom', 'nom', 'email', 'lien', 'remarque'],
+    ['club', 'n_fftt', 'n_agr', 'prenom', 'nom', 'email', 'administre', 'lien', 'remarque'],
     ...links.map(({ draft: d, person: p, url, overridden }) => [
-      d.clubName, d.ffttNumber, d.agrNumber, p.firstName, p.lastName, p.email, url,
+      d.clubName, d.ffttNumber, d.agrNumber, p.firstName, p.lastName, p.email, federationNames(administeredFederations(p, d)), url,
       overridden ? 'A demandé à ne plus être contacté' : '',
     ]),
   ]

@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { RowActions } from '@/components/RowActions'
 import { useConfirm } from '@/components/useConfirm'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 import { FFTT_FEDERATION_ID, federationOptionLabel } from '@/lib/federations'
+import { coversFederation } from '@/lib/adminScope'
 import type { Club, ClubAffiliation } from '@/types'
 
 const INPUT_CLASS =
@@ -22,6 +24,7 @@ const INPUT_CLASS =
  * Says nothing while the FFTT is the only federation there is.
  */
 export function ClubAffiliations({ club, canEdit, idPrefix }: { club: Club; canEdit: boolean; idPrefix: string }) {
+  const { user } = useAuth()
   const { federations, organizations = [], setClubAffiliation, removeClubAffiliation } = useAppData()
   // A federation's organisations (#692) — the AGR's Haut-Rhin and Bas-Rhin.
   const organizationsOf = (federationId: string) => organizations.filter((o) => o.federationId === federationId)
@@ -97,7 +100,8 @@ export function ClubAffiliations({ club, canEdit, idPrefix }: { club: Club; canE
                 {organizationName(a.organizationId) && <span className="text-slate-500"> · {organizationName(a.organizationId)}</span>}
                 {a.name && <span className="block truncate text-slate-500">{a.name}</span>}
               </div>
-              {canEdit && (
+              {/* An affiliation is its federation's administrators' (#877). */}
+              {canEdit && user && coversFederation(user, a.federationId) && (
                 <RowActions
                   label={`Actions — ${shortName(a.federationId)}`}
                   actions={[

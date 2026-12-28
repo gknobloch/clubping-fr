@@ -14,7 +14,9 @@ import { hasVisited } from './lastSeen'
 import { gameDate } from './matchdays'
 import { playersRequired } from './phaseAvailability'
 import { clubLicences } from './seasonLicences'
-import { mayManageTeam, type AuthorityViewer } from './teamAuthority'
+import { coversFederation, coversMember, viewerInPhase } from './adminScope'
+import { FFTT_FEDERATION_ID } from './federations'
+import { mayManageTeam, type AskingViewer } from './teamAuthority'
 
 /**
  * How far ahead an incomplete line-up becomes something to do: the week the
@@ -85,10 +87,10 @@ export interface AccueilMember {
 }
 
 export interface AccueilTodoInput {
-  viewer: AuthorityViewer
+  viewer: AskingViewer
   today: string
   teams: readonly Team[]
-  phases: ReadonlyArray<Pick<Phase, 'id' | 'status'>>
+  phases: ReadonlyArray<Pick<Phase, 'id' | 'status' | 'federationId'>>
   games: readonly Game[]
   matchDays: readonly MatchDay[]
   groups: Group[]
@@ -117,14 +119,15 @@ function plusDays(date: string, days: number): string {
  * admin, with no club, oversees everything and is asked about nothing here.
  */
 export function managedTeams(
-  viewer: AuthorityViewer,
+  viewer: AskingViewer,
   teams: readonly Team[],
-  phases: ReadonlyArray<Pick<Phase, 'id' | 'status'>>,
+  phases: ReadonlyArray<Pick<Phase, 'id' | 'status' | 'federationId'>>,
 ): Team[] {
   if (!viewer.clubId) return []
   const active = new Set(phases.filter((p) => p.status === 'active').map((p) => p.id))
   return teams
-    .filter((t) => t.clubId === viewer.clubId && !t.isArchived && active.has(t.phaseId) && mayManageTeam(viewer, t))
+    .filter((t) => t.clubId === viewer.clubId && !t.isArchived && active.has(t.phaseId)
+      && mayManageTeam(viewerInPhase(viewer, t.phaseId, phases), t))
     .sort((a, b) => a.number - b.number)
 }
 
@@ -204,10 +207,11 @@ export function accueilTodos(input: AccueilTodoInput): AccueilTodo[] {
   // whoever administers the member (#406), so for anyone else every member
   // would read as « never signed in ».
   if (viewer.role === 'club_admin' && viewer.clubId) {
-    const roster = input.members.filter((m) => m.clubId === viewer.clubId && m.status === 'active')
+    const roster = input.members.filter((m) => m.clubId === viewer.clubId && m.status === 'active' && coversMember(viewer, m))
     const { statusOf } = clubLicences(input.playerSeasonLicences, input.seasonId, roster)
     const missing = roster.filter((m) => statusOf(m.id) === 'missing').length
-    if (missing > 0) club.push({ kind: 'licence', count: missing })
+    // « Sans licence » is the FFTT's word (#644): nothing to whoever runs another side.
+    if (missing > 0 && coversFederation(viewer, FFTT_FEDERATION_ID)) club.push({ kind: 'licence', count: missing })
     const never = roster.filter((m) => !hasVisited(m.lastSeenAt)).length
     if (never > 0) club.push({ kind: 'signIn', count: never })
   }

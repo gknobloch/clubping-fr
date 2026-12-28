@@ -42,6 +42,7 @@ import { teamNeighbours } from '@shared/lib/teamNeighbours'
 import { pointsFor } from '@shared/lib/phasePoints'
 import { formatRankingShort } from '@shared/lib/ranking'
 import { federationOfPhase } from '@shared/lib/federations'
+import { viewerInPhase } from '@shared/lib/adminScope'
 
 function openUrl(url: string) {
   Linking.openURL(url).catch(() => {
@@ -92,7 +93,7 @@ export function TeamDetail({
   const division = divisions.find((d) => d.id === team?.divisionId)
   const pool = team ? poolLabel(team, groups, { divisions, competitions }) : undefined
   const group = groups.find((g) => g.id === team?.groupId)
-  const isCaptain = !!(user && team && mayManageTeam(user, team))
+  const isCaptain = !!(user && team && mayManageTeam(viewerInPhase(user, team.phaseId, phases), team))
 
   // The FFTT did not list these licences this season (#488): a squad list is
   // exactly where a captain would otherwise not notice.

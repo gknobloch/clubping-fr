@@ -53,6 +53,9 @@ import {
   type TrainingDraft, type TrainingResult,
 } from '@shared/lib/trainings'
 import { deriveMatchDayDate } from '@shared/lib/matchdays'
+import { scopeOverClub } from '@shared/lib/adminScope'
+import { scopeAfterAdding, scopeAfterRemoving } from '@shared/lib/clubAdmins'
+import { clubFederationIds } from '@shared/lib/federations'
 import { apiUrl } from '@/constants/api'
 import { dataHeaders, getSessionToken, getSessionUserId, onSessionChange } from '@/utils/api'
 import { noteOwnYes } from '@/utils/storeReview'
@@ -263,8 +266,8 @@ interface DataContextValue extends DataState {
    * (#474). Awaited: the cap and the never-zero rule are the API's, and its
    * French refusal is what the screen shows.
    */
-  addClubAdmin: (clubId: string, userId: string) => Promise<ClubAdminResult>
-  removeClubAdmin: (clubId: string, userId: string) => Promise<ClubAdminResult>
+  addClubAdmin: (clubId: string, userId: string, federationId?: string) => Promise<ClubAdminResult>
+  removeClubAdmin: (clubId: string, userId: string, federationId?: string) => Promise<ClubAdminResult>
   /** Answer for a guided session (#608); `null` withdraws the answer. */
   setTrainingAvailability: (
     trainingId: string, date: string, playerId: string, status: AvailabilityStatus | null,
@@ -300,6 +303,11 @@ const DataContext = createContext<DataContextValue | null>(null)
 // ---------------------------------------------------------------------------
 // Provider
 // ---------------------------------------------------------------------------
+const federationsOf = (clubs: Club[], clubId: string) => {
+  const club = clubs.find((c) => c.id === clubId)
+  return club ? clubFederationIds(club) : []
+}
+
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<DataState>(emptyState)
   const [loading, setLoading] = useState(true)
@@ -1029,12 +1037,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const addClubAdmin = useCallback(
-    async (clubId: string, userId: string): Promise<ClubAdminResult> => {
-      const result = await clubAdminRequest(`/clubs/${encodeURIComponent(clubId)}/admins`, 'POST', { userId })
+    async (clubId: string, userId: string, federationId?: string): Promise<ClubAdminResult> => {
+      // For one of the club's federations (#877), or the whole club.
+      const result = await clubAdminRequest(
+        `/clubs/${encodeURIComponent(clubId)}/admins`, 'POST', { userId, ...(federationId ? { federationId } : {}) },
+      )
       if (result.ok) {
         setState((prev) => ({
           ...prev,
-          users: prev.users.map((u) => (u.id === userId ? { ...u, role: 'club_admin', clubId } : u)),
+          users: prev.users.map((u) => (u.id === userId ? {
+            ...u, role: 'club_admin', clubId,
+            adminFederations: scopeOverClub(
+              scopeAfterAdding(u, federationId ? [federationId] : undefined), federationsOf(prev.clubs, clubId),
+            ),
+          } : u)),
         }))
       }
       return result
@@ -1043,16 +1059,21 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const removeClubAdmin = useCallback(
-    async (clubId: string, userId: string): Promise<ClubAdminResult> => {
+    async (clubId: string, userId: string, federationId?: string): Promise<ClubAdminResult> => {
       const result = await clubAdminRequest(
-        `/clubs/${encodeURIComponent(clubId)}/admins/${encodeURIComponent(userId)}`, 'DELETE',
+        `/clubs/${encodeURIComponent(clubId)}/admins/${encodeURIComponent(userId)}${federationId ? `?federation=${encodeURIComponent(federationId)}` : ''}`,
+        'DELETE',
       )
       // Only the role goes: they stay a member of the club, and a player if
       // that is what they were.
       if (result.ok) {
         setState((prev) => ({
           ...prev,
-          users: prev.users.map((u) => (u.id === userId ? { ...u, role: 'player' } : u)),
+          users: prev.users.map((u) => {
+            if (u.id !== userId) return u
+            const left = scopeAfterRemoving(u, federationId ? [federationId] : undefined, federationsOf(prev.clubs, clubId))
+            return left ? { ...u, adminFederations: left } : { ...u, role: 'player', adminFederations: undefined }
+          }),
         }))
       }
       return result

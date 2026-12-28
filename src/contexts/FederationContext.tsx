@@ -1,6 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { useAppData } from '@/contexts/DataContext'
-import { federationOfPhase } from '@/lib/federations'
+import { useAuth } from '@/contexts/AuthContext'
+import { clubPageFederations, ownFederations } from '@/lib/adminScope'
+import { clubFederationIds, federationChoices, federationOfPhase } from '@/lib/federations'
+import type { Club, Federation } from '@/types'
 
 /**
  * The federation the member is looking at, one for the whole site (#852).
@@ -65,4 +68,36 @@ export function useViewedPhase(phaseId: string | undefined) {
   useEffect(() => {
     if (federationId) setCurrent(federationId)
   }, [federationId, setCurrent])
+}
+
+/**
+ * The federations of their club the member is part of (#877): what `phaseScope`
+ * and `federationChoices` narrow the switch to. Undefined = all the club's.
+ */
+export function useOwnFederations(club: Club | undefined): string[] | undefined {
+  const { user } = useAuth()
+  const { players = [], teams = [], phases = [] } = useAppData()
+  return useMemo(
+    () => ownFederations(user, club, { members: players, teams, phases }),
+    [user, club, players, teams, phases],
+  )
+}
+
+/**
+ * Which federation's side of a club its page shows — its administrators, its
+ * competitions (#877). `federationId` is undefined for a club of one
+ * federation, where there is nothing to tell apart.
+ */
+export function useClubFederation(club: Club | undefined): {
+  options: Federation[]
+  federationId: string | undefined
+  choose: (federationId: string) => void
+} {
+  const { user } = useAuth()
+  const { users = [], players = [], teams = [], phases = [], federations = [] } = useAppData()
+  const [chosen, choose] = useFederationInUse()
+  if (!club || clubFederationIds(club).length < 2) return { options: [], federationId: undefined, choose }
+  const own = clubPageFederations(user, club, { users, members: players, teams, phases })
+  const options = federationChoices(federations, club, own)
+  return { options, federationId: (options.find((f) => f.id === chosen) ?? options[0])?.id, choose }
 }

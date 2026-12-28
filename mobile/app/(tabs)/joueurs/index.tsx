@@ -12,7 +12,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppData } from '@/contexts/DataContext'
 import { useAuth } from '@/contexts/AuthContext'
-import { useFederationInUse } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { colors } from '@/constants/colors'
 import { LIST_PANE_WIDTH, useLayout } from '@/constants/layout'
 import { usePaneSelection } from '@/utils/paneSelection'
@@ -38,6 +38,7 @@ import { clubMemberGroups, memberGroupFilter, type GroupMatch } from '@shared/li
 import { MEMBER_FOLLOW_UP_LABELS, matchesFollowUp, memberFollowUpFromParam } from '@shared/lib/accueilTodos'
 import { clubLicences } from '@shared/lib/seasonLicences'
 import { activeSeasonId } from '@shared/lib/season'
+import { coversFederation } from '@shared/lib/adminScope'
 import { LicenceTag } from '@/components/LicenceTag'
 
 const STATUS_LABELS = {
@@ -74,9 +75,8 @@ export default function JoueursScreen() {
   // member here for a group or a follow-up, whose count is of the whole club.
   const [chosenFederation, chooseFederation] = useFederationInUse()
   const [everyone, setEveryone] = useState(() => !!(params.groupes || params.suivi))
-  const federationOptions = federationChoices(
-    federations, user?.role === 'general_admin' ? undefined : clubs.find((c) => c.id === user?.clubId),
-  )
+  const viewerClub = user?.role === 'general_admin' ? undefined : clubs.find((c) => c.id === user?.clubId)
+  const federationOptions = federationChoices(federations, viewerClub, useOwnFederations(viewerClub))
   const federationId = !everyone && federationOptions.length > 1
     && federationOptions.some((f) => f.id === chosenFederation) ? chosenFederation : undefined
   const selectFederation = (id: string) => {
@@ -91,10 +91,11 @@ export default function JoueursScreen() {
   // Each federation's import is offered on its own licensees, both on « Tous ».
   const canImport =
     !!user && !!ownClub && canManageClub(user, ownClub.id) && !!ownClub.affiliationNumber
+    && coversFederation(user, FFTT_FEDERATION_ID)
     && (!federationId || federationId === FFTT_FEDERATION_ID)
   // The club's federations without an API, whose own list it imports (#681, #857).
   const listFederations = !!user && !!ownClub && canManageClub(user, ownClub.id)
-    ? federations.filter((f) => !f.isImported && (!federationId || f.id === federationId)
+    ? federations.filter((f) => !f.isImported && coversFederation(user, f.id) && (!federationId || f.id === federationId)
       && clubAffiliations(ownClub).some((a) => a.federationId === f.id))
     : []
   // The fiche beside the list rather than pushed over it (#466).

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { agr67Page } from '@/lib/__fixtures__/agrBasRhin'
 import { AGR_CLUB, agrPage } from '@/lib/__fixtures__/agrDirectory'
@@ -130,9 +130,11 @@ describe('InviteClubDialog', () => {
   it('unticked, it covers the federation picked and no other', async () => {
     kembs('Léa', 'DUBOIS', 'lea@example.fr')
     const user = await inviteKembs()
-    expect(await screen.findByText(/de tout le club, FFTT et AGR/)).toBeInTheDocument()
+    // Named by both, so they run both.
+    expect(await screen.findByRole('checkbox', { name: 'AGR' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'FFTT' })).toBeChecked()
     await user.click(screen.getByRole('checkbox', { name: /les deux fédérations/ }))
-    expect(screen.getByText(/devient administratrice du club\./)).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'AGR' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Créer le lien' }))
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({ ffttNumber: '06680140', agrNumber: '', agrName: '', organizationId: '' })
   })
@@ -168,8 +170,11 @@ describe('InviteClubDialog', () => {
     expect(await screen.findByText(
       'Adresses publiées par la FFTT et l’AGR. Correspondants : Léa Dubois (FFTT), Paul Morel (AGR).',
     )).toBeInTheDocument()
-    // Named by one federation each, administrators of the whole club both.
-    expect(screen.getByText(/devient administratrice de tout le club, FFTT et AGR\./)).toBeInTheDocument()
+    // Each runs the side that names them (#877), until ticked otherwise.
+    const paul = screen.getByRole('group', { name: 'Administre 2' })
+    expect(within(paul).getByRole('checkbox', { name: 'AGR' })).toBeChecked()
+    expect(within(paul).getByRole('checkbox', { name: 'AGR' })).toBeDisabled()
+    expect(within(paul).getByRole('checkbox', { name: 'FFTT' })).not.toBeChecked()
     // One of them taken off is said, and can be put back.
     await user.click(screen.getByRole('button', { name: 'Retirer paul.morel@example.fr' }))
     expect(screen.getByText('Correspondant à l’AGR : Paul Morel, sans invitation pour l’instant.')).toBeInTheDocument()
@@ -177,8 +182,24 @@ describe('InviteClubDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
     expect(api.createInvitations.mock.calls[0][0][0]).toMatchObject({
       clubId: 'club-fftt-06680140', ffttNumber: '06680140', agrNumber: '680032',
-      people: [{ email: 'lea@example.fr', firstName: 'Léa' }, { email: 'paul.morel@example.fr', firstName: 'Paul' }],
+      people: [
+        { email: 'lea@example.fr', firstName: 'Léa', federations: ['fftt'] },
+        { email: 'paul.morel@example.fr', firstName: 'Paul', federations: ['agr'] },
+      ],
     })
+    // The links say whose each is.
+    expect(screen.getByText('Kembs TT (AGR)')).toBeInTheDocument()
+  })
+
+  it('ticked for the other side too, one of them runs the whole club', async () => {
+    kembs('Paul', 'MOREL', 'paul.morel@example.fr')
+    const user = userEvent.setup()
+    render(<InviteClubDialog club={kembsOfOurs} onClose={() => {}} />)
+    const lea = await screen.findByRole('group', { name: 'Administre 1' })
+    await user.click(within(lea).getByRole('checkbox', { name: 'AGR' }))
+    await user.click(screen.getByRole('button', { name: 'Créer les 2 liens' }))
+    expect(people()[0]).not.toHaveProperty('federations')
+    expect(people()[1]).toMatchObject({ federations: ['agr'] })
   })
 
   it('and one alone when both name the same person', async () => {

@@ -11,7 +11,8 @@
 // written. Writes go through `POST /games/:id/score`, one game at a time.
 
 import type { Club, Competition, Division, Game, Group, MatchDay, Team } from '../types'
-import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
+import { viewerIn } from './adminScope'
+import { mayManageTeam, type AskingViewer, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
 import { fetchFfttPublished, isFfttResultsGroup, type FfttFixtureMatch } from './ffttResults'
 import { fetchAgrPublished, isAgrResultsGroup, type AgrFetchPage } from './agrResults'
 import type { AgrSheetFetch } from './agrGameSheet'
@@ -73,12 +74,14 @@ export function resultsGroupOf(
  * which its standings need (#806, `mayEnterPoolScore`).
  */
 export function mayImportPoolResults(
-  viewer: AuthorityViewer | null | undefined,
+  viewer: AskingViewer | null | undefined,
   group: Pick<Group, 'id' | 'divisionId'> | undefined,
   data: { teams: (AuthorityTeam & Pick<Team, 'groupId' | 'isArchived'>)[] } & SourceData,
 ): boolean {
-  return !!viewer && !!group && resultsSourceOf(group, data) !== null
-    && data.teams.some((t) => t.groupId === group.id && !t.isArchived && mayManageTeam(viewer, t))
+  const source = group && resultsSourceOf(group, data)
+  // The source is the poule's federation (#877).
+  const judged = viewer && source ? viewerIn(viewer, source) : null
+  return !!judged && data.teams.some((t) => t.groupId === group?.id && !t.isArchived && mayManageTeam(judged, t))
 }
 
 // ---------------------------------------------------------------------------
@@ -244,7 +247,7 @@ export function playedGameMessage(fetch: PlayedGameFetch, source: ResultsSource)
 export function sheetScoreFill(
   game: Pick<Game, 'matchDayId' | 'homeScore' | 'awayScore'>,
   fetch: PlayedGameFetch,
-  viewer: AuthorityViewer | null | undefined,
+  viewer: AskingViewer | null | undefined,
   data: {
     matchDays: Pick<MatchDay, 'id' | 'groupId'>[]
     groups: Pick<Group, 'id' | 'divisionId'>[]

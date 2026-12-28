@@ -366,6 +366,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!realUser) return
     try {
       const me = await fetchMe(realToken ?? undefined)
+      // Their role and its federations too (#877): both can change under a session.
+      setRealUser(me.user)
+      storage.set(USER_KEY, JSON.stringify(me.user))
       setProfiles(me.profiles)
     } catch {
       // Offline keeps the list it had: a stale switcher is better than none.

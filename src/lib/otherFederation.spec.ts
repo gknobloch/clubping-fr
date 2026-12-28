@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { agrPage } from './__fixtures__/agrDirectory'
-import { holderOf, knownNumbers, leftOut, namedByBoth, peopleOfBoth, readOtherFederation, type PublishedRecord } from './otherFederation'
+import { federationsNaming, holderOf, knownNumbers, leftOut, namedByBoth, peopleOfBoth, readOtherFederation, type PublishedRecord } from './otherFederation'
 
 const fetchers = (search = '<liste/>') => ({
   agr: vi.fn(async (ref: { page: string }) => agrPage(ref)),
@@ -63,6 +63,12 @@ describe('whom to invite of a club known in both (#852)', () => {
     expect(peopleOfBoth([of('FFTT', [lea]), of('AGR', [paul])])).toEqual([lea, paul])
     expect(peopleOfBoth([of('FFTT', [lea]), of('AGR', [{ ...lea, email: 'autre@example.fr' }, box])])).toEqual([lea])
     expect(peopleOfBoth([of('FFTT', [lea])])).toEqual([lea])
+  })
+  it('has each run the side that names them, and nobody guessed for somebody typed in (#877)', () => {
+    const both = [of('FFTT', [lea]), of('AGR', [paul])]
+    expect([lea, paul].map((p) => federationsNaming(p, both))).toEqual([['fftt'], ['agr']])
+    expect(federationsNaming(lea, [both[0], of('AGR', [{ ...lea, email: 'autre@example.fr' }])])).toEqual(['fftt', 'agr'])
+    expect(federationsNaming(box, both)).toBeUndefined()
   })
   it('takes the address from the federation that publishes one', () => {
     expect(peopleOfBoth([of('FFTT', [], lea), of('AGR', [lea])])).toEqual([lea])

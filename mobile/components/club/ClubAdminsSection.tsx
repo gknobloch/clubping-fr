@@ -3,11 +3,14 @@ import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Sheet } from '@/components/Sheet'
 import { SelectionList, SelectionSearch, selection } from '@/components/Selection'
 import { colors } from '@/constants/colors'
-import { MAX_CLUB_ADMINS, canManageClubAdmins, clubAdminsOf } from '@shared/lib/clubAdmins'
+import {
+  MAX_CLUB_ADMINS, canManageClubAdmins, canRemoveClubAdmin, clubAdminsOf, isClubAdminOf, refusalMessage, scopeAfterRemoving,
+} from '@shared/lib/clubAdmins'
+import { clubFederationIds } from '@shared/lib/federations'
 import { hasVisited, lastSeenSentence } from '@shared/lib/lastSeen'
 import { PLAYER_SEARCH_THRESHOLD, matchesSearch } from '@shared/lib/playerSearch'
 import { sortByName } from '@shared/lib/sortByName'
-import type { Club, User } from '@shared/types'
+import type { Club, Federation, User } from '@shared/types'
 import type { ClubAdminResult } from '@/contexts/DataContext'
 import { ClubSection, RowIcon, section } from './ClubSection'
 
@@ -30,31 +33,41 @@ export function ClubAdminsSection({
   club,
   viewer,
   users,
+  federationId,
+  federations = [],
   onAdd,
   onRemove,
 }: {
   club: Club
   viewer: User | null
   users: User[]
+  /** Whose administrators (#877): one federation's, on the page of a club of two. */
+  federationId?: string
+  federations?: Federation[]
   onAdd: (userId: string) => Promise<ClubAdminResult>
   onRemove: (userId: string) => Promise<ClubAdminResult>
 }) {
   const [picking, setPicking] = useState(false)
-  const canManage = canManageClubAdmins(viewer, club.id)
+  const asked = federationId ? [federationId] : undefined
+  const canManage = canManageClubAdmins(viewer, club.id, users, asked ?? viewer?.adminFederations)
+  const shortName = (id: string) => federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase()
+  const side = federationId && shortName(federationId)
 
   const admins = useMemo(
-    () => sortByName(clubAdminsOf(users, club.id).map((u) => ({ ...u, firstName: u.firstName ?? '', lastName: u.lastName ?? '' }))),
-    [users, club.id],
+    () => sortByName(clubAdminsOf(users, club.id, federationId).map((u) => ({ ...u, firstName: u.firstName ?? '', lastName: u.lastName ?? '' }))),
+    [users, club.id, federationId],
   )
   // Members of the club who could be appointed: active players who are not
-  // admins already — the picker offers nothing the API would refuse.
+  // admins already, and whoever runs the club's other side (#877) — the picker
+  // offers nothing the API would refuse.
   const promotable = useMemo(
     () => sortByName(
       users
-        .filter((u) => u.clubId === club.id && u.isPlayer && u.status !== 'archived' && u.role !== 'club_admin')
+        .filter((u) => u.clubId === club.id && (u.isPlayer || u.role === 'club_admin')
+          && u.status !== 'archived' && u.role !== 'general_admin' && !isClubAdminOf(u, club.id, federationId))
         .map((u) => ({ ...u, firstName: u.firstName ?? '', lastName: u.lastName ?? '' })),
     ),
-    [users, club.id],
+    [users, club.id, federationId],
   )
   const full = admins.length >= MAX_CLUB_ADMINS
 
@@ -65,15 +78,23 @@ export function ClubAdminsSection({
   const confirmRemove = (admin: User) => {
     // The last-admin rule is the API's, but saying it before the tap spares a
     // member a refusal they can do nothing about.
-    if (admins.length <= 1) {
-      Alert.alert('Dernier administrateur', "Désignez-en un autre avant de le retirer.")
+    const clubFederations = clubFederationIds(club)
+    const decision = canRemoveClubAdmin(users, club.id, admin.id, viewer, asked, clubFederations)
+    if (!decision.ok) {
+      Alert.alert(decision.reason === 'last_admin' ? 'Dernier administrateur' : 'Impossible', refusalMessage(decision.reason))
       return
     }
+    const kept = side ? scopeAfterRemoving(admin, asked, clubFederations) : null
     Alert.alert(
-      `Retirer ${nameOf(admin)} des administrateurs ?`,
-      admin.isPlayer
-        ? 'Cette personne reste joueuse du club, avec son équipe et ses disponibilités.'
-        : "Cette personne reste membre du club mais n'aura plus accès à rien tant qu'elle n'est pas à nouveau désignée.",
+      `Retirer ${nameOf(admin)} des administrateurs${side ? ` ${side}` : ''} ?`,
+      [
+        kept
+          ? `Cette personne administre toujours le club pour l’autre fédération : ${kept.map(shortName).join(', ')}.`
+          : admin.isPlayer
+            ? 'Cette personne reste joueuse du club, avec son équipe et ses disponibilités.'
+            : "Cette personne reste membre du club mais n'aura plus accès à rien tant qu'elle n'est pas à nouveau désignée.",
+        ...(side && admins.length === 1 ? [`Personne d’autre n’administre le club pour la fédération ${side}.`] : []),
+      ].join(' '),
       [
         { text: 'Annuler', style: 'cancel' },
         { text: 'Retirer', style: 'destructive', onPress: async () => refused(await onRemove(admin.id)) },
@@ -83,7 +104,7 @@ export function ClubAdminsSection({
 
   return (
     <ClubSection
-      title={`Administrateurs · ${admins.length} / ${MAX_CLUB_ADMINS}`}
+      title={`Administrateurs${side ? ` ${side}` : ''} · ${admins.length} / ${MAX_CLUB_ADMINS}`}
       testID="club-admins"
       action={canManage && !full
         ? { label: '+ Désigner', onPress: () => setPicking(true), testID: 'club-admin-new' }
@@ -91,7 +112,9 @@ export function ClubAdminsSection({
     >
       {canManage && (
         <Text style={section.hint}>
-          Les administrateurs gèrent le club, ses équipes et ses joueurs. {MAX_CLUB_ADMINS} au maximum, et au moins un.
+          {side
+            ? `Ils gèrent la fiche du club, et ses équipes et ses licenciés ${side} seulement. ${MAX_CLUB_ADMINS} au maximum.`
+            : `Les administrateurs gèrent le club, ses équipes et ses joueurs. ${MAX_CLUB_ADMINS} au maximum, et au moins un.`}
         </Text>
       )}
       {admins.length === 0 && <Text style={section.empty}>Aucun administrateur.</Text>}
@@ -135,7 +158,9 @@ export function ClubAdminsSection({
           members={promotable}
           onPick={(u) => {
             setPicking(false)
-            Alert.alert(`Désigner ${nameOf(u)} administrateur ?`, 'Cette personne pourra gérer le club, ses équipes et ses joueurs.', [
+            Alert.alert(`Désigner ${nameOf(u)} administrateur${side ? ` ${side}` : ''} ?`, side
+              ? `Cette personne pourra gérer la fiche du club, et ses équipes et ses licenciés ${side}.`
+              : 'Cette personne pourra gérer le club, ses équipes et ses joueurs.', [
               { text: 'Annuler', style: 'cancel' },
               { text: 'Désigner', onPress: async () => refused(await onAdd(u.id)) },
             ])

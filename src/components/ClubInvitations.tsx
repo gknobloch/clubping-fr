@@ -8,7 +8,7 @@ import { RowActions } from '@/components/RowActions'
 import { useConfirm } from '@/components/useConfirm'
 import { useAuth } from '@/contexts/AuthContext'
 import {
-  awaitsSomeone, EMPTY_DRAFT, INVITATION_STATUS_LABELS, linksOf,
+  awaitsSomeone, EMPTY_DRAFT, federationNames, INVITATION_STATUS_LABELS, linksOf,
   type ClubInvitation, type InvitationLink, type InvitationStatus,
 } from '@/lib/clubInvitations'
 import { personLabel } from '@/lib/invitedPeople'
@@ -152,7 +152,7 @@ export function ClubInvitations() {
                       {i.people.map((p) => (
                         <li key={p.email} className="break-words">
                           {[
-                            personLabel(p), p.email,
+                            personLabel(p), p.email, p.federations && `pour ${federationNames(p.federations)}`,
                             p.acceptedAt ? `acceptée le ${day(p.acceptedAt)}`
                               : p.emailedAt && awaitsSomeone(i, Date.now()) && `envoyée par e-mail le ${day(p.emailedAt)}`,
                           ].filter(Boolean).join(' · ')}

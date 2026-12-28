@@ -12,12 +12,15 @@ import {
 import {
   MAX_CLUB_ADMINS,
   canManageClubAdmins,
+  canRemoveClubAdmin,
   clubAdminsOf,
+  refusalMessage,
   remainingClubAdminSlots,
+  scopeAfterRemoving,
 } from '@/lib/clubAdmins'
 import { lastSeenSentence, hasVisited } from '@/lib/lastSeen'
 import { sortByName } from '@/lib/sortByName'
-import { AGR_FEDERATION_ID } from '@/lib/federations'
+import { AGR_FEDERATION_ID, clubFederationIds } from '@/lib/federations'
 import { fetchClubDetailXmlFromBrowser, fetchClubSearchXmlFromBrowser } from '@/lib/ffttClub'
 import { holderOf, knownNumbers, namedByBoth, organizationOf, readOtherFederation } from '@/lib/otherFederation'
 import type { Player, User } from '@/types'
@@ -41,10 +44,16 @@ import type { Player, User } from '@/types'
  */
 export function ClubAdmins({
   clubId,
+  federationId,
   idPrefix = 'club',
   variant = 'panel',
 }: {
   clubId: string
+  /**
+   * Whose administrators (#877): one federation's, on the page of a club of
+   * two. Absent for a club of one, where the role is the club's.
+   */
+  federationId?: string
   idPrefix?: string
   /**
    * Which page's furniture to wear. The two club screens do not share a card
@@ -56,7 +65,7 @@ export function ClubAdmins({
 }) {
   const { user } = useAuth()
   const {
-    users, players, clubs = [], clubFirstSteps = [], addClubAdmin, removeClubAdmin, fetchAgrDirectory, setClubAffiliation, updateClub,
+    users, players, clubs = [], federations = [], clubFirstSteps = [], addClubAdmin, removeClubAdmin, fetchAgrDirectory, setClubAffiliation, updateClub,
   } = useAppData()
   const [confirm, confirmDialog] = useConfirm()
   const [inviting, setInviting] = useState(false)
@@ -64,16 +73,18 @@ export function ClubAdmins({
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
 
-  const canManage = canManageClubAdmins(user, clubId)
+  const asked = federationId ? [federationId] : undefined
+  const canManage = canManageClubAdmins(user, clubId, users, asked ?? user?.adminFederations)
+  const side = federationId && (federations.find((f) => f.id === federationId)?.shortName ?? federationId.toUpperCase())
 
   const admins = useMemo(() => {
-    const rows = clubAdminsOf(users, clubId)
+    const rows = clubAdminsOf(users, clubId, federationId)
     return sortByName(
       rows.map((u) => ({ ...u, lastName: u.lastName ?? '', firstName: u.firstName ?? '' })),
     )
-  }, [users, clubId])
+  }, [users, clubId, federationId])
 
-  const slotsLeft = remainingClubAdminSlots(users, clubId)
+  const slotsLeft = remainingClubAdminSlots(users, clubId, federationId)
   const isFull = slotsLeft === 0
 
   // Members of the club who could be promoted: everyone but the current
@@ -81,10 +92,17 @@ export function ClubAdmins({
   // picker should not offer what the API will refuse.
   const promotable: Player[] = useMemo(() => {
     const already = new Set(admins.map((a) => a.id))
-    return sortByName(
-      players.filter((p) => p.clubId === clubId && p.status === 'active' && !already.has(p.id)),
-    )
-  }, [players, clubId, admins])
+    const members = players.filter((p) => p.clubId === clubId && p.status === 'active' && !already.has(p.id))
+    // And whoever runs the club's other side without a licence (#877): on no
+    // list of players, and inviting them again is refused as the same address.
+    const others = clubAdminsOf(users, clubId)
+      .filter((u) => !already.has(u.id) && !members.some((p) => p.id === u.id))
+      .map((u): Player => ({
+        ...u, clubId, firstName: u.firstName ?? '', lastName: u.lastName ?? '', licenseNumber: u.licenseNumber ?? '',
+        phone: u.phone ?? '', status: 'active',
+      }))
+    return sortByName([...members, ...others])
+  }, [players, users, clubId, admins])
 
   const run = async (action: () => Promise<{ ok: true } | { ok: false; message: string }>) => {
     setBusy(true)
@@ -128,27 +146,31 @@ export function ClubAdmins({
   const handlePromote = async (playerId: string) => {
     setNote('')
     const person = players.find((p) => p.id === playerId)
-    if (await run(() => addClubAdmin(clubId, { userId: playerId })) && person) await coverOtherFederation(person)
+    if (await run(() => addClubAdmin(clubId, { userId: playerId }, federationId)) && person) await coverOtherFederation(person)
   }
 
   const handleRemove = async (admin: User) => {
     const name = displayName(admin)
     // The last-admin rule is the API's, but saying it before the click spares a
     // member a refusal they can do nothing about from this dialog.
-    if (admins.length <= 1) {
-      setError(
-        "C'est le dernier administrateur du club. Désignez-en un autre avant de le retirer.",
-      )
-      return
-    }
+    const club = clubs.find((c) => c.id === clubId)
+    const clubFederations = club ? clubFederationIds(club) : []
+    const decision = canRemoveClubAdmin(users, clubId, admin.id, user, asked, clubFederations)
+    if (!decision.ok) return setError(refusalMessage(decision.reason))
+    const kept = side ? scopeAfterRemoving(admin, asked, clubFederations) : null
     const ok = await confirm({
-      title: `Retirer ${name} des administrateurs ?`,
-      message: admin.isPlayer
-        ? 'Cette personne reste joueuse du club, avec son équipe et ses disponibilités.'
-        : "Cette personne reste membre du club mais n'aura plus accès à rien tant qu'elle n'est pas à nouveau désignée.",
+      title: `Retirer ${name} des administrateurs${side ? ` ${side}` : ''} ?`,
+      message: [
+        kept
+          ? `Cette personne administre toujours le club pour l’autre fédération : ${kept.map((id) => federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase()).join(', ')}.`
+          : admin.isPlayer
+            ? 'Cette personne reste joueuse du club, avec son équipe et ses disponibilités.'
+            : "Cette personne reste membre du club mais n'aura plus accès à rien tant qu'elle n'est pas à nouveau désignée.",
+        ...(side && admins.length === 1 ? [`Personne d’autre n’administre le club pour la fédération ${side}.`] : []),
+      ].join(' '),
       confirmLabel: 'Retirer',
     })
-    if (ok) await run(() => removeClubAdmin(clubId, admin.id))
+    if (ok) await run(() => removeClubAdmin(clubId, admin.id, federationId))
   }
 
   const isSection = variant === 'section'
@@ -172,11 +194,11 @@ export function ClubAdmins({
             id={`${idPrefix}-admins-title`}
             className="text-xs font-semibold uppercase tracking-wide text-slate-500"
           >
-            Administrateurs
+            Administrateurs{side && ` ${side}`}
           </h3>
         ) : (
           <h2 id={`${idPrefix}-admins-title`} className="font-display text-lg font-semibold text-slate-800">
-            Administrateurs
+            Administrateurs{side && ` ${side}`}
           </h2>
         )}
         <span className="text-sm tabular-nums text-slate-500">
@@ -187,8 +209,9 @@ export function ClubAdmins({
           own club page, where most readers can only look, it is noise. */}
       {(!isSection || canManage) && (
         <p className="mt-2 text-sm text-slate-600">
-          Les administrateurs gèrent le club, ses équipes et ses joueurs. {MAX_CLUB_ADMINS} au
-          maximum, et au moins un.
+          {side
+            ? `Ils gèrent la fiche du club, et ses équipes et ses licenciés ${side} seulement. ${MAX_CLUB_ADMINS} au maximum.`
+            : `Les administrateurs gèrent le club, ses équipes et ses joueurs. ${MAX_CLUB_ADMINS} au maximum, et au moins un.`}
         </p>
       )}
 
@@ -203,7 +226,9 @@ export function ClubAdmins({
       <ul className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
         {admins.length === 0 && (
           <li className="text-sm text-slate-500">
-            Aucun administrateur. Ce club ne peut être géré par personne.
+            {side
+              ? `Aucun administrateur ${side}. Un administrateur du club peut en désigner un.`
+              : 'Aucun administrateur. Ce club ne peut être géré par personne.'}
           </li>
         )}
         {admins.map((admin) => (
@@ -278,7 +303,7 @@ export function ClubAdmins({
           busy={busy}
           onClose={() => setInviting(false)}
           onSubmit={async (form) => {
-            const ok = await run(() => addClubAdmin(clubId, form))
+            const ok = await run(() => addClubAdmin(clubId, form, federationId))
             if (!ok) return
             setInviting(false)
             setNote('')

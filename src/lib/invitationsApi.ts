@@ -32,7 +32,11 @@ export interface OpenedInvitation {
   status: InvitationStatus
   clubName: string
   federations: Array<{ id: string; number: string }>
+  /** The federations this person will run, when not the whole club (#877). */
+  administers?: string[]
   hasAdmin: boolean
+  /** Whether one of them has nobody yet: the first steps come next. */
+  setsUp: boolean
   /** Whose link it is, masked: « l•••@example.fr ». */
   email: string
   /** The club cannot be told from another yet: ours to settle first. */

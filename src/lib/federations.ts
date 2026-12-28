@@ -156,15 +156,19 @@ export function clubIsIn(club: Pick<Club, 'affiliationNumber' | 'affiliations'>,
  * FFTT first — a Landser admin never picks the FFTT, a Kembs admin picks one
  * of two (#660). Every federation when no club narrows it, which is a general
  * admin's view, and also for a club carrying no number at all: offering
- * nothing would leave such a club unable to add anything.
+ * nothing would leave such a club unable to add anything. `own` narrows them to
+ * the member's (#877, `ownFederations`): somebody who only plays in the FFTT for
+ * a club of both is asked nothing.
  */
 export function federationChoices<F extends Pick<Federation, 'id'>>(
   federations: ReadonlyArray<F>,
   club?: Pick<Club, 'affiliationNumber' | 'affiliations'>,
+  own?: readonly string[],
 ): F[] {
-  const own = club ? clubFederationIds(club) : []
-  if (own.length === 0) return [...federations]
-  return own.flatMap((id) => federations.filter((f) => f.id === id))
+  const ofClub = club ? clubFederationIds(club) : []
+  if (ofClub.length === 0) return [...federations]
+  const theirs = own ? ofClub.filter((id) => own.includes(id)) : []
+  return (theirs.length ? theirs : ofClub).flatMap((id) => federations.filter((f) => f.id === id))
 }
 
 /**

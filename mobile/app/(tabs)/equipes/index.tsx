@@ -2,7 +2,7 @@ import { View, Text, TouchableOpacity, StyleSheet, FlatList, RefreshControl } fr
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { poolLabel } from '@shared/lib/poolLabel'
 import { compareTeamsByCompetition, teamCompetitionTag } from '@shared/lib/teamCompetition'
 import { phaseScope } from '@shared/lib/phaseScope'
@@ -59,7 +59,9 @@ export default function EquipesScreen() {
   // switcher (chronological by name), its active one by default.
   const viewerClub = user?.role === 'general_admin' ? undefined : clubs.find((c) => c.id === user?.clubId)
   const [chosenFederation, setChosenFederation] = useFederationInUse()
-  const scope = phaseScope({ federations, phases, club: viewerClub, chosen: chosenFederation })
+  const scope = phaseScope({
+    federations, phases, club: viewerClub, own: useOwnFederations(viewerClub), chosen: chosenFederation,
+  })
   const orderedPhases = scope.phases
   const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
   const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase

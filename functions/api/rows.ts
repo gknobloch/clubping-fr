@@ -340,7 +340,19 @@ export interface UserRow {
    * default. Read through `parsePreferences`.
    */
   notification_preferences: string | null
+  /**
+   * A club admin's federations (#877), a JSON array; NULL = the whole club.
+   * Optional because a session read before 0086 has no such column.
+   */
+  admin_federations?: string | null
 }
+
+/**
+ * `adminFederations` as `src/lib/adminScope.ts` reads it, for a club admin of
+ * some federations only. An unreadable value is none of them, never all.
+ */
+export const adminScopeField = (r: Pick<UserRow, 'role' | 'admin_federations'>): { adminFederations?: string[] } =>
+  (r.role === 'club_admin' && r.admin_federations ? { adminFederations: jsonParseIds(r.admin_federations) } : {})
 
 /** A club's own group of members (#602). */
 export interface MemberGroupRow {

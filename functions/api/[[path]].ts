@@ -2,7 +2,11 @@ import { Hono } from 'hono'
 import { handle } from 'hono/cloudflare-pages'
 import { authApp, requestToken, userFromToken, type Env } from './auth'
 import { needsSession } from './authGuard'
-import { jsonParseCategories, jsonParseIds, trainingFromRow } from './rows'
+import { adminScopeField, jsonParseCategories, jsonParseIds, trainingFromRow } from './rows'
+import { pinAdminsTo } from './pinAdmins'
+import {
+  coversFederation, coversMember, coversWholeMember, scopeOverClub, viewerIn, type ScopedViewer, type ViewerIn,
+} from '../../src/lib/adminScope'
 import type { Address, AvailabilityOverriddenBy, AvailabilityStatus, ClubAffiliation, ClubChannel, Competition, DataState, FederationLicence } from '../../src/types'
 import type {
   SeasonRow, PhaseRow, DivisionRow, ClubRow, ClubAddressRow, ClubChannelRow, GroupRow, TeamRow, PlayerPhasePointsRow, MatchDayRow, GameRow, GameAvailabilityRow, GameSelectionRow, UserRow,
@@ -26,7 +30,7 @@ import { fetchAgrSheetDirect, isAgrSheetRef } from '../../src/lib/agrGameSheet'
 import { fetchAgrDirectoryDirect, isAgrDirectoryRef } from '../../src/lib/agrDirectory'
 import {
   fixtureOverride, mayAnswerOnFixture, mayManageTeam,
-  type AuthorityPlayer, type AuthorityTeam, type AuthorityViewer,
+  type AuthorityPlayer, type AuthorityTeam,
 } from '../../src/lib/teamAuthority'
 import { seasonIdFromName, seasonNumber } from '../../src/lib/season'
 import { addressTakenMessage } from '../../src/lib/addressOwner'
@@ -43,7 +47,7 @@ import {
   smartpingContestsUrl, smartpingDivisionsUrl,
 } from '../../src/lib/ffttSmartping'
 import { clubIdFromAffiliation, freeTeamId, gameIdFor, homeGameDate } from '../../src/lib/entityIds'
-import { clubIdForAffiliation } from '../../src/lib/federations'
+import { clubFederationIds, clubIdForAffiliation } from '../../src/lib/federations'
 import { licenceOf } from '../../src/lib/licences'
 import { transferEffect } from '../../src/lib/licenceTransfer'
 import { pickByCompetition, pickTeamOfPoule } from '../../src/lib/teamCompetition'
@@ -61,7 +65,7 @@ import {
   type ExistingGameRef, type SourceRound,
 } from '../../src/lib/poolChanges'
 import {
-  canAddClubAdmin, canRemoveClubAdmin, refusalMessage,
+  canAddClubAdmin, canRemoveClubAdmin, refusalMessage, scopeAfterAdding, scopeAfterRemoving,
   type AddRefusal, type RemoveRefusal,
 } from '../../src/lib/clubAdmins'
 import {
@@ -190,12 +194,49 @@ function memberGroupsVisibleTo(viewer: UserRow | undefined): (clubId: string) =>
  * there would hide the feature from local development and protect nothing, so
  * a missing viewer stands in as a general admin.
  */
-const managingViewer = (c: { get: (k: 'user') => UserRow | undefined }) => {
+const managingViewer = (c: { get: (k: 'user') => UserRow | undefined }): ManagingViewer => {
   const u = c.get('user')
-  return u ? { role: u.role, clubId: u.club_id ?? undefined } : { role: 'general_admin' }
+  return u ? { role: u.role, clubId: u.club_id ?? undefined, ...adminScopeField(u) } : { role: 'general_admin' }
 }
 
-type ManagingViewer = ReturnType<typeof managingViewer>
+interface ManagingViewer extends ScopedViewer { clubId?: string }
+
+/** How to find the federations of what a request names, through its phase (#645). */
+const FEDERATIONS_OF = {
+  phases: (holes: string) => `SELECT DISTINCT p.federation_id AS id FROM phases p WHERE p.id IN (${holes})`,
+  teams: (holes: string) =>
+    `SELECT DISTINCT p.federation_id AS id FROM teams t JOIN phases p ON p.id = t.phase_id WHERE t.id IN (${holes})`,
+  groups: (holes: string) =>
+    `SELECT DISTINCT p.federation_id AS id FROM groups g JOIN divisions d ON d.id = g.division_id
+       JOIN phases p ON p.id = d.phase_id WHERE g.id IN (${holes})`,
+  games: (holes: string) =>
+    `SELECT DISTINCT p.federation_id AS id FROM games x JOIN match_days m ON m.id = x.match_day_id
+       JOIN groups g ON g.id = m.group_id JOIN divisions d ON d.id = g.division_id
+       JOIN phases p ON p.id = d.phase_id WHERE x.id IN (${holes})`,
+} as const
+
+/**
+ * The viewer as the federation of these teams, poules, games or phases sees
+ * them (#877): an administrator of the club's other side is a member there. The
+ * rules below take only a viewer judged this way, so a route that forgets to
+ * ask does not compile. Whoever runs the whole club costs no query.
+ */
+async function judgedFor<V extends ScopedViewer>(
+  db: D1Database, viewer: V, what: keyof typeof FEDERATIONS_OF, ids: ReadonlyArray<string | null | undefined>,
+): Promise<ViewerIn<V>> {
+  const scope = viewer.role === 'club_admin' ? viewer.adminFederations : undefined
+  const named = [...new Set(ids.filter((id): id is string => typeof id === 'string' && !!id))]
+  for (let i = 0; scope && i < named.length; i += 90) {
+    const chunk = named.slice(i, i + 90)
+    const found = await db.prepare(FEDERATIONS_OF[what](chunk.map(() => '?').join(',')))
+      .bind(...chunk).all<{ id: string | null }>()
+    const outside = found.results.map((r) => r.id ?? 'fftt').find((id) => !coversFederation(viewer, id))
+    if (outside) return viewerIn(viewer, outside)
+  }
+  const judged = { ...viewer }
+  delete judged.adminFederations
+  return judged as ViewerIn<V>
+}
 
 /**
  * Whether `viewer` administers `clubId` (#558) — a general admin everywhere, a
@@ -205,8 +246,12 @@ type ManagingViewer = ReturnType<typeof managingViewer>
  * the licence set of #488, and the player routes, whose only guard used to be
  * the browser's own `canEditPlayers`. A screen deciding what it may write is
  * not an authorisation, and since #555 there are two of them.
+ *
+ * On its own it is about the CLUB — its details, its groups, its trainings —
+ * which any of its administrators runs. What belongs to one federation asks it
+ * of a viewer judged for that federation (#877): `viewerIn`, or `judgedFor`.
  */
-const administers = (viewer: ManagingViewer, clubId: string | null | undefined) =>
+const administers = (viewer: { role: string; clubId?: string }, clubId: string | null | undefined) =>
   viewer.role === 'general_admin' ||
   (viewer.role === 'club_admin' && !!clubId && viewer.clubId === clubId)
 
@@ -228,7 +273,7 @@ const notFound = { error: 'not_found' } as const
  * An empty list therefore admits nobody but a general admin, which is the right
  * answer for a poule no club has entered yet.
  */
-const administersAny = (viewer: ManagingViewer, clubIds: string[]) =>
+const administersAny = (viewer: ViewerIn<ManagingViewer>, clubIds: string[]) =>
   viewer.role === 'general_admin' || clubIds.some((id) => administers(viewer, id))
 
 /** Chunked at 90: D1 binds one parameter per id, as `clearGamesByIds` does. */
@@ -341,9 +386,9 @@ const samePerson = (u: string, o: string) =>
  * — hiding the feature from local development, which is exactly what #138's
  * escape hatch exists to prevent.
  */
-const authorityViewer = (c: { get: (k: 'user') => UserRow | undefined }): AuthorityViewer | null => {
+const authorityViewer = (c: { get: (k: 'user') => UserRow | undefined }): (ManagingViewer & { id: string }) | null => {
   const u = c.get('user')
-  return u ? { id: u.id, role: u.role, clubId: u.club_id ?? undefined } : null
+  return u ? { id: u.id, ...managingViewer(c) } : null
 }
 
 /** Both sides of a fixture — no availability request names a team (#569). */
@@ -435,8 +480,8 @@ app.get('/data', async (c) => {
         WHERE federation_id != 'fftt' OR id IN (SELECT organization_id FROM divisions WHERE organization_id IS NOT NULL)
         ORDER BY federation_id, name`,
     ).all<OrganizationRow>(),
-    db.prepare('SELECT club_id, checked_at, shared_at, done_at FROM club_first_steps')
-      .all<{ club_id: string; checked_at: number | null; shared_at: number | null; done_at: number | null }>(),
+    db.prepare('SELECT club_id, checked_at, shared_at, done_at, done_federations FROM club_first_steps')
+      .all<{ club_id: string; checked_at: number | null; shared_at: number | null; done_at: number | null; done_federations: string | null }>(),
   ])
   const avatarUpdatedAt = new Map(
     avatarsR.results.map((r) => [r.user_id as string, r.updated_at as string]),
@@ -619,7 +664,10 @@ app.get('/data', async (c) => {
     // A club that came in by an invitation (#852), to its own administrators.
     clubFirstSteps: firstStepsR.results
       .filter((r) => administers(managingViewer(c), r.club_id))
-      .map((r) => ({ clubId: r.club_id, checked: !!r.checked_at, shared: !!r.shared_at, done: !!r.done_at })),
+      .map((r) => ({
+        clubId: r.club_id, checked: !!r.checked_at, shared: !!r.shared_at, done: !!r.done_at,
+        ...(r.done_federations ? { doneFederations: jsonParseIds(r.done_federations) } : {}),
+      })),
     trainings: visibleTrainings.map(trainingFromRow),
     trainingSessions: trainingSessionsR.results
       .filter((r) => visibleTrainingIds.has(r.training_id))
@@ -675,6 +723,7 @@ app.get('/data', async (c) => {
       ...(r.birth_place ? { birthPlace: r.birth_place } : {}),
       ...(r.status ? { status: r.status } : {}),
       ...(r.club_id ? { clubId: r.club_id } : {}),
+      ...adminScopeField(r),
       ...lastSeenField(r, canSeeLastSeen),
       // Every member, players or not (#741): a general admin's profile shows
       // the person's photo in the header too.
@@ -1675,7 +1724,7 @@ type TeamImportOverride = { id: string; gameLocationId: string; defaultDay: stri
 app.post('/teams/import', async (c) => {
   const b = await c.req.json()
   const clubId = typeof b.clubId === 'string' ? b.clubId : ''
-  if (!administers(managingViewer(c), clubId)) return c.json(notAllowed, 403)
+  if (!administers(viewerIn(managingViewer(c), 'fftt'), clubId)) return c.json(notAllowed, 403)
   const requested: TeamImportOverride[] = Array.isArray(b.teams)
     ? b.teams.filter((t: unknown): t is TeamImportOverride =>
         !!t && typeof t === 'object' &&
@@ -2513,7 +2562,7 @@ app.post('/games/import', async (c) => {
   // Every poule the import touches must be one the caller plays in (#577), not
   // merely one of them: the run writes both sides of every fixture it creates,
   // and `removeObsolete` can delete a whole calendar.
-  const importViewer = managingViewer(c)
+  const importViewer = await judgedFor(c.env.DB, managingViewer(c), 'groups', groupIds)
   for (const groupId of groupIds) {
     if (!administersAny(importViewer, await clubsInGroups(c.env.DB, [groupId]))) {
       return c.json(notAllowed, 403)
@@ -3008,7 +3057,7 @@ app.post('/schedule-documents/import', async (c) => {
   // Two rules in one route (#577). A schedule filed into an existing poule is
   // that poule's clubs' business; one that would mint a division or a group is
   // the competition's skeleton, and #576 says who builds that.
-  const docViewer = managingViewer(c)
+  const docViewer = await judgedFor(c.env.DB, managingViewer(c), 'groups', schedules.map((x) => x.groupId))
   for (const schedule of schedules) {
     if (!schedule.divisionId || !schedule.groupId) {
       if (!isGeneralAdmin(c)) return c.json(notAllowed, 403)
@@ -3646,7 +3695,7 @@ app.post('/federation-schedules/import', async (c) => {
 
   // Who: the general admin, or the admin of a club of this federation that
   // the calendar names (see the note above).
-  const viewer = managingViewer(c)
+  const viewer = viewerIn(managingViewer(c), input.federationId)
   if (!isGeneralAdmin(c)) {
     const ownClub = viewer.clubId
     const affiliated = ownClub
@@ -4345,7 +4394,8 @@ app.post('/groups/:id/return-leg', async (c) => {
   const clubs = await db.prepare(
     `SELECT DISTINCT t.club_id FROM teams t JOIN groups g ON g.id = ? WHERE t.id IN (SELECT value FROM json_each(g.team_ids))`,
   ).bind(id).all<{ club_id: string }>()
-  if (!administersAny(managingViewer(c), clubs.results.map((r) => r.club_id))) return c.json(notAllowed, 403)
+  const viewer = await judgedFor(db, managingViewer(c), 'groups', [id])
+  if (!administersAny(viewer, clubs.results.map((r) => r.club_id))) return c.json(notAllowed, 403)
   const result = await mirrorReturnLeg(db, id)
   if (!result.ok) {
     const messages: Record<string, string> = {
@@ -4703,10 +4753,11 @@ app.put('/clubs/:clubId/competitions/:competitionId/group', async (c) => {
   if (groupId !== null && typeof groupId !== 'string') return c.json({ error: 'bad_request' }, 400)
 
   const competition = await db
-    .prepare('SELECT id FROM competitions WHERE id = ?')
+    .prepare('SELECT id, federation_id FROM competitions WHERE id = ?')
     .bind(competitionId)
-    .first<{ id: string }>()
+    .first<{ id: string; federation_id: string | null }>()
   if (!competition) return c.json(notFound, 404)
+  if (!coversFederation(managingViewer(c), competition.federation_id ?? 'fftt')) return c.json(notAllowed, 403)
 
   if (groupId === null) {
     await db
@@ -4764,10 +4815,41 @@ app.post('/clubs', async (c) => {
   return c.json({ ok: true })
 })
 
+/**
+ * Whether the viewer may write the club's place in this federation (#877): one
+ * they run, or one the club is only now declared in — which is then theirs,
+ * as they are the one who declares it. `null`: they may not. `add`: the write
+ * that makes it theirs, to go with the declaration itself.
+ */
+async function affiliationWrite(
+  c: { get: (k: 'user') => UserRow | undefined; env: { DB: D1Database } }, clubId: string, federationId: string,
+): Promise<{ add: D1PreparedStatement[] } | null> {
+  const viewer = managingViewer(c)
+  if (coversFederation(viewer, federationId)) return { add: [] }
+  if ((await federationsOfClub(c.env.DB, clubId)).includes(federationId)) return null
+  return {
+    add: [c.env.DB.prepare('UPDATE users SET admin_federations = ? WHERE id = ?')
+      .bind(jsonStr([...viewer.adminFederations ?? [], federationId]), c.get('user')?.id ?? '')],
+  }
+}
+
 app.patch('/clubs/:id', async (c) => {
   if (!administers(managingViewer(c), c.req.param('id'))) return c.json(notAllowed, 403)
   const id = c.req.param('id')
   const p = await c.req.json()
+  const scoped = managingViewer(c).adminFederations
+  if (scoped && 'isArchived' in p && !(await federationsOfClub(c.env.DB, id)).every((f) => scoped.includes(f))) {
+    return c.json(notAllowed, 403)
+  }
+  if (scoped && 'affiliationNumber' in p) {
+    const held = await c.env.DB.prepare('SELECT affiliation_number FROM clubs WHERE id = ?').bind(id).first<{ affiliation_number: string | null }>()
+    // The form sends every field: only a number that changes is judged.
+    if ((held?.affiliation_number ?? '') !== (p.affiliationNumber ?? '')) {
+      const allowed = await affiliationWrite(c, id, 'fftt')
+      if (!allowed) return c.json(notAllowed, 403)
+      if (allowed.add.length) await c.env.DB.batch(allowed.add)
+    }
+  }
   const s: string[] = [], v: unknown[] = []
   if ('affiliationNumber' in p) { s.push('affiliation_number = ?'); v.push(p.affiliationNumber) }
   if ('displayName' in p) { s.push('display_name = ?'); v.push(p.displayName) }
@@ -4785,6 +4867,17 @@ app.post('/clubs/:id/first-steps', async (c) => {
   if (!administers(managingViewer(c), c.req.param('id'))) return c.json(notAllowed, 403)
   const { mark } = await c.req.json<{ mark?: unknown }>().catch(() => ({ mark: undefined }))
   if (!isFirstStepMark(mark)) return c.json({ error: 'bad_request' }, 400)
+  const viewer = managingViewer(c)
+  // Put away by somebody who runs one side: the other side's stay (#877).
+  if (mark === 'done' && viewer.adminFederations) {
+    await c.env.DB.prepare(
+      `UPDATE club_first_steps SET done_federations = (
+         SELECT json_group_array(value) FROM (
+           SELECT value FROM json_each(COALESCE(done_federations, '[]')) UNION SELECT value FROM json_each(?)))
+       WHERE club_id = ?`,
+    ).bind(jsonStr(viewer.adminFederations), c.req.param('id')).run()
+    return c.json({ ok: true })
+  }
   const column = { checked: 'checked_at', shared: 'shared_at', done: 'done_at' }[mark]
   await c.env.DB.prepare(`UPDATE club_first_steps SET ${column} = COALESCE(${column}, ?) WHERE club_id = ?`)
     .bind(Date.now(), c.req.param('id')).run()
@@ -4809,6 +4902,8 @@ app.put('/clubs/:clubId/affiliations/:federationId', async (c) => {
   const federationId = c.req.param('federationId')
   if (!administers(managingViewer(c), clubId)) return c.json(notAllowed, 403)
   if (federationId === 'fftt') return c.json({ error: 'bad_request' }, 400)
+  const allowed = await affiliationWrite(c, clubId, federationId)
+  if (!allowed) return c.json(notAllowed, 403)
   const d = await c.req.json<{ affiliationNumber?: unknown; name?: unknown; organizationId?: unknown }>()
   if (!(await federationExists(db, federationId))) return c.json(notFound, 404)
   const club = await db.prepare('SELECT id FROM clubs WHERE id = ?').bind(clubId).first<{ id: string }>()
@@ -4825,6 +4920,7 @@ app.put('/clubs/:clubId/affiliations/:federationId', async (c) => {
      ON CONFLICT (club_id, federation_id) DO UPDATE
        SET affiliation_number = excluded.affiliation_number, name = excluded.name, organization_id = excluded.organization_id`,
   ).bind(clubId, federationId, String(d.affiliationNumber ?? '').trim(), cleanName(d.name), organizationId).run()
+  if (allowed.add.length) await db.batch(allowed.add)
   return c.json({ ok: true })
 })
 
@@ -4835,7 +4931,7 @@ app.put('/clubs/:clubId/affiliations/:federationId', async (c) => {
  */
 app.delete('/clubs/:clubId/affiliations/:federationId', async (c) => {
   const clubId = c.req.param('clubId')
-  if (!administers(managingViewer(c), clubId)) return c.json(notAllowed, 403)
+  if (!administers(viewerIn(managingViewer(c), c.req.param('federationId')), clubId)) return c.json(notAllowed, 403)
   await c.env.DB
     .prepare('DELETE FROM club_federations WHERE club_id = ? AND federation_id = ?')
     .bind(clubId, c.req.param('federationId'))
@@ -4928,7 +5024,14 @@ app.post('/clubs/:id/merge-into', async (c) => {
   const fromRemoved = (col: string) =>
     `(SELECT NULLIF(r.${col}, '') FROM club_federations r WHERE r.club_id = ? AND r.federation_id = club_federations.federation_id)`
   const move = (table: string) => db.prepare(`UPDATE ${table} SET club_id = ? WHERE club_id = ?`).bind(keepId, removeId)
+  // Whoever ran one of the two runs what it had, not what the other brings (#877).
+  const union = new Set([...clubFederationIds(keep), ...clubFederationIds(remove)])
+  const pinned = [keep, remove].flatMap((x) => {
+    const had = clubFederationIds(x)
+    return had.length > 0 && had.length < union.size ? [pinAdminsTo(db, x.id, had)] : []
+  })
   await db.batch([
+    ...pinned,
     // The kept club keeps its default address; the incoming ones arrive as others.
     db.prepare(
       `UPDATE club_addresses SET is_default = 0
@@ -5017,7 +5120,8 @@ app.post('/clubs/:clubId/fftt-venue', async (c) => {
     const ownAdmin = await db
       .prepare("SELECT id FROM profiles WHERE role = 'club_admin' AND club_id = ? LIMIT 1")
       .bind(clubId).first()
-    if (ownAdmin || !administersAny(viewer, await clubsSharingAPoule(db, clubId))) {
+    // A hall is the club's, whichever federation the poule is of.
+    if (ownAdmin || !(await clubsSharingAPoule(db, clubId)).some((id) => administers(viewer, id))) {
       return c.json(notAllowed, 403)
     }
   }
@@ -5885,7 +5989,37 @@ const clubOfPlayer = async (db: D1Database, id: string) =>
 const isForeignPlayer = async (db: D1Database, viewer: ManagingViewer, id: string) => {
   if (viewer.role === 'general_admin') return false
   const club = await clubOfPlayer(db, id)
-  return club !== undefined && !administers(viewer, club)
+  return club !== undefined && !(administers(viewer, club) && (!viewer.adminFederations || coversMember(viewer, await licencesHeld(db, id))))
+}
+
+/** Every licence a member holds, as `licencesOf` reads them. */
+async function licencesHeld(db: D1Database, id: string): Promise<{ licenseNumber: string; licences: FederationLicence[] }> {
+  const [user, others] = await Promise.all([
+    db.prepare('SELECT license_number FROM users WHERE id = ?').bind(id).first<{ license_number: string | null }>(),
+    db.prepare('SELECT federation_id, number FROM federation_licences WHERE user_id = ?').bind(id)
+      .all<{ federation_id: string; number: string }>(),
+  ])
+  return {
+    licenseNumber: user?.license_number ?? '',
+    licences: others.results.map((r) => ({ federationId: r.federation_id, number: r.number })),
+  }
+}
+
+/**
+ * The federations a request would change this licence set in (#877), an absent
+ * field changing nothing: the forms send every licence, and only the ones that
+ * move are judged.
+ */
+function licencesChanged(
+  held: { licenseNumber: string; licences: FederationLicence[] }, p: { licenseNumber?: unknown; licences?: unknown },
+): string[] {
+  const wanted = Array.isArray(p.licences) ? wantedLicences(p.licences) : null
+  const other = wanted
+    ? [...new Set([...wanted.keys(), ...held.licences.map((l) => l.federationId)])]
+      .filter((id) => (wanted.get(id) ?? '') !== (held.licences.find((l) => l.federationId === id)?.number ?? ''))
+    : []
+  const fftt = 'licenseNumber' in p && String(p.licenseNumber ?? '').trim() !== held.licenseNumber.trim()
+  return [...(fftt ? ['fftt'] : []), ...other]
 }
 
 /**
@@ -5976,7 +6110,9 @@ app.post('/players', async (c) => {
   const d = await c.req.json()
   // The club is named by the body, so there is nothing to look up: a club admin
   // fills their own roster, a general admin anyone's (#558).
-  if (!administers(managingViewer(c), d.clubId)) return c.json(notAllowed, 403)
+  const viewer = managingViewer(c)
+  if (!administers(viewer, d.clubId)) return c.json(notAllowed, 403)
+  if (!licencesChanged(NO_LICENCE, d).every((f) => coversFederation(viewer, f))) return c.json(notAllowed, 403)
   // A new licensee is a new person (#655); a second club for someone who
   // already exists goes through POST /players/:id/profiles instead. And a new
   // person cannot take another's address (4 bis).
@@ -5996,6 +6132,20 @@ app.post('/players', async (c) => {
   return c.json({ ok: true })
 })
 
+const NO_LICENCE = { licenseNumber: '', licences: [] }
+
+/** A payload's licences outside the FFTT, by federation. */
+function wantedLicences(licences: unknown): Map<string, string> {
+  const list = (Array.isArray(licences) ? licences : []) as Array<Record<string, unknown>>
+  const wanted = new Map<string, string>()
+  for (const l of list) {
+    const federationId = typeof l.federationId === 'string' ? l.federationId : ''
+    const number = typeof l.number === 'string' ? l.number.trim() : ''
+    if (federationId && federationId !== 'fftt' && number) wanted.set(federationId, number)
+  }
+  return wanted
+}
+
 /**
  * Replace a member's licences outside the FFTT with `licences` (#644): a
  * replacement, like the groups of a member (#602), so two admins saving at once
@@ -6004,13 +6154,7 @@ app.post('/players', async (c) => {
  * written as it always was (see 0062).
  */
 async function replaceLicences(db: D1Database, userId: string, licences: unknown): Promise<void> {
-  const list = (Array.isArray(licences) ? licences : []) as Array<Record<string, unknown>>
-  const wanted = new Map<string, string>()
-  for (const l of list) {
-    const federationId = typeof l.federationId === 'string' ? l.federationId : ''
-    const number = typeof l.number === 'string' ? l.number.trim() : ''
-    if (federationId && federationId !== 'fftt' && number) wanted.set(federationId, number)
-  }
+  const wanted = wantedLicences(licences)
   await db.batch([
     db.prepare('DELETE FROM federation_licences WHERE user_id = ?').bind(userId),
     // The SELECT drops a federation that does not exist, without a lookup first.
@@ -6041,7 +6185,14 @@ app.patch('/players/:id', async (c) => {
   // they join, so both have to be the caller's.
   const db = c.env.DB
   const viewer = managingViewer(c)
-  const manages =
+  // An administrator of one of the club's federations (#877): their own
+  // licensees, the licences of their federation, and the profile as a whole
+  // only when it is theirs alone.
+  const held = viewer.adminFederations ? await licencesHeld(db, id) : null
+  const inScope = !held || (coversMember(viewer, held)
+    && licencesChanged(held, p).every((f) => coversFederation(viewer, f))
+    && (!('status' in p || 'clubId' in p) || coversWholeMember(viewer, held)))
+  const manages = inScope &&
     (viewer.role === 'general_admin' || administers(viewer, await clubOfPlayer(db, id))) &&
     (!('clubId' in p) || administers(viewer, p.clubId))
 
@@ -6150,7 +6301,10 @@ app.post('/players/:id/profiles', async (c) => {
   const sourceId = c.req.param('id')
   const d = await c.req.json<{ id?: unknown; clubId?: unknown; licenseNumber?: unknown; licences?: unknown; transfer?: unknown }>()
   const clubId = typeof d.clubId === 'string' ? d.clubId : ''
-  if (!clubId || !administers(managingViewer(c), clubId)) return c.json(notAllowed, 403)
+  const viewer = managingViewer(c)
+  if (!clubId || !administers(viewer, clubId)) return c.json(notAllowed, 403)
+  if (![...licencesChanged(NO_LICENCE, d), ...(typeof d.transfer === 'string' && d.transfer ? [d.transfer] : [])]
+    .every((f) => coversFederation(viewer, f))) return c.json(notAllowed, 403)
 
   const source = await db.prepare('SELECT * FROM profiles WHERE id = ?').bind(sourceId).first<UserRow>()
   if (!source || !bool(source.is_player)) return c.json(notFound, 404)
@@ -6344,9 +6498,12 @@ type DelegationContext = { get: (k: 'user') => UserRow | undefined; env: { DB: D
 
 async function administersPerson(c: DelegationContext, personId: string): Promise<boolean> {
   const viewer = managingViewer(c)
-  const clubs = (await c.env.DB.prepare('SELECT DISTINCT club_id FROM profiles WHERE person_id = ?')
-    .bind(personId).all<{ club_id: string | null }>()).results.map((r) => r.club_id)
-  return clubs.length > 0 && clubs.every((club) => !!club && administers(viewer, club))
+  const profiles = (await c.env.DB.prepare('SELECT id, club_id FROM profiles WHERE person_id = ?')
+    .bind(personId).all<{ id: string; club_id: string | null }>()).results
+  if (!profiles.length || !profiles.every((r) => !!r.club_id && administers(viewer, r.club_id))) return false
+  if (!viewer.adminFederations) return true
+  const held = await Promise.all(profiles.map((r) => licencesHeld(c.env.DB, r.id)))
+  return held.some((m) => coversMember(viewer, m))
 }
 
 /** Who may see and change a person's delegations: themselves, the general admin, or their club's admin. */
@@ -6556,14 +6713,27 @@ app.post('/people/:personId/merge-into', async (c) => {
 /** Members shaped for the rules: role, club and status are all they read. */
 async function clubAdminCandidates(db: D1Database) {
   const r = await db
-    .prepare('SELECT id, role, club_id, status FROM profiles')
-    .all<Pick<UserRow, 'id' | 'role' | 'club_id' | 'status'>>()
+    .prepare('SELECT id, role, club_id, status, admin_federations FROM profiles')
+    .all<Pick<UserRow, 'id' | 'role' | 'club_id' | 'status' | 'admin_federations'>>()
   return r.results.map((u) => ({
     id: u.id,
     role: u.role,
     clubId: u.club_id ?? undefined,
     status: u.status,
+    ...adminScopeField(u),
   }))
+}
+
+/**
+ * The federations an appointment is about (#877): the one named, which must be
+ * the club's, else the caller's own — the whole club, for whoever runs it all,
+ * which is what every app before 1.13 means by naming none.
+ */
+function appointedFederations(
+  viewer: ManagingViewer, asked: unknown, clubFederations: readonly string[],
+): string[] | undefined | null {
+  if (typeof asked !== 'string' || !asked) return viewer.adminFederations
+  return clubFederations.includes(asked) ? [asked] : null
 }
 
 /**
@@ -6583,23 +6753,31 @@ app.post('/clubs/:clubId/admins', async (c) => {
     lastName?: string
     email?: string
     phone?: string
+    federationId?: string
   }>()
 
   const club = await db.prepare('SELECT id FROM clubs WHERE id = ?').bind(clubId).first()
   if (!club) return c.json({ error: 'club_not_found' }, 404)
 
   const users = await clubAdminCandidates(db)
+  const clubFederations = await federationsOfClub(db, clubId)
+  const federations = appointedFederations(viewer, body.federationId, clubFederations)
+  if (federations === null) return c.json({ error: 'unknown_federation' }, 400)
+  const scopeFor = (candidate: { role: string; adminFederations?: string[] }) => {
+    const scope = scopeOverClub(scopeAfterAdding(candidate, federations), clubFederations)
+    return scope ? jsonStr(scope) : null
+  }
 
   // Path 1: promote a member who already exists — a player of the club, or
   // someone invited earlier and stood down since.
   if (body.userId) {
     const candidate = users.find((u) => u.id === body.userId)
     if (!candidate) return c.json({ error: 'user_not_found' }, 404)
-    const decision = canAddClubAdmin(users, clubId, candidate, viewer)
+    const decision = canAddClubAdmin(users, clubId, candidate, viewer, federations)
     if (!decision.ok) return c.json(refuse(decision.reason), decision.reason === 'not_allowed' ? 403 : 409)
     await db
-      .prepare("UPDATE users SET role = 'club_admin', club_id = ? WHERE id = ?")
-      .bind(clubId, body.userId)
+      .prepare("UPDATE users SET role = 'club_admin', club_id = ?, admin_federations = ? WHERE id = ?")
+      .bind(clubId, scopeFor(candidate), body.userId)
       .run()
     return c.json({ ok: true, userId: body.userId })
   }
@@ -6616,7 +6794,7 @@ app.post('/clubs/:clubId/admins', async (c) => {
   // The rules are asked about the person we are about to create, so both paths
   // meet the same cap and the same permission check.
   const fresh = { id: newId('user'), role: 'player', clubId: undefined, status: 'active' }
-  const decision = canAddClubAdmin(users, clubId, fresh, viewer)
+  const decision = canAddClubAdmin(users, clubId, fresh, viewer, federations)
   if (!decision.ok) return c.json(refuse(decision.reason), decision.reason === 'not_allowed' ? 403 : 409)
 
   // One address, one person (#655, 4 bis). Someone the address already names
@@ -6636,10 +6814,10 @@ app.post('/clubs/:clubId/admins', async (c) => {
   })
   await db
     .prepare(
-      `INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id)
-       VALUES (?, 'club_admin', 0, '', 'active', ?, ?)`,
+      `INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id, admin_federations)
+       VALUES (?, 'club_admin', 0, '', 'active', ?, ?, ?)`,
     )
-    .bind(fresh.id, clubId, personId)
+    .bind(fresh.id, clubId, personId, scopeFor(fresh))
     .run()
   return c.json({ ok: true, userId: fresh.id })
 })
@@ -6650,7 +6828,12 @@ app.delete('/clubs/:clubId/admins/:userId', async (c) => {
   const db = c.env.DB
   const users = await clubAdminCandidates(db)
 
-  const decision = canRemoveClubAdmin(users, clubId, userId, managingViewer(c))
+  const viewer = managingViewer(c)
+  const clubFederations = await federationsOfClub(db, clubId)
+  const federations = appointedFederations(viewer, c.req.query('federation'), clubFederations)
+  if (federations === null) return c.json({ error: 'unknown_federation' }, 400)
+
+  const decision = canRemoveClubAdmin(users, clubId, userId, viewer, federations, clubFederations)
   if (!decision.ok) {
     const status = decision.reason === 'not_allowed' ? 403 : decision.reason === 'not_an_admin' ? 404 : 409
     return c.json(refuse(decision.reason), status)
@@ -6665,7 +6848,10 @@ app.delete('/clubs/:clubId/admins/:userId', async (c) => {
   // person because their role changed is a larger action than "Retirer"
   // promises, and it is what makes re-appointing them later possible; they can
   // do nothing in the app until then.
-  await db.prepare("UPDATE users SET role = 'player' WHERE id = ?").bind(userId).run()
+  const left = scopeAfterRemoving(users.find((u) => u.id === userId) ?? {}, federations, clubFederations)
+  await (left
+    ? db.prepare('UPDATE users SET admin_federations = ? WHERE id = ?').bind(jsonStr(left), userId)
+    : db.prepare("UPDATE users SET role = 'player', admin_federations = NULL WHERE id = ?").bind(userId)).run()
   return c.json({ ok: true })
 })
 
@@ -7136,6 +7322,12 @@ app.patch('/onboarding/requests/:id', async (c) => {
       .run()
   }
 
+  // The FFTT's record is what the request was checked against: in a club that
+  // is in the AGR too, that is the side it opens (#877).
+  if (existing?.role !== 'club_admin' && (await federationsOfClub(db, clubId)).some((f) => f !== 'fftt')) {
+    await db.prepare('UPDATE users SET admin_federations = ? WHERE id = ?').bind(jsonStr(['fftt']), candidate.id).run()
+  }
+
   await db
     .prepare("UPDATE club_admin_requests SET status = 'approved', club_id = ?, decided_at = ?, decided_by = ?, decision_note = ? WHERE id = ?")
     .bind(clubId, Date.now(), decidedBy, note, id)
@@ -7231,7 +7423,7 @@ app.post('/teams', async (c) => {
   const d = await c.req.json()
   // The club is named by the body, so there is nothing to look up (#577),
   // exactly as for `POST /players` in #558.
-  if (!administers(managingViewer(c), d.clubId)) return c.json(notAllowed, 403)
+  if (!administers(await judgedFor(c.env.DB, managingViewer(c), 'phases', [d.phaseId]), d.clubId)) return c.json(notAllowed, 403)
   await c.env.DB.prepare(
     `INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, whatsapp_link, is_archived, team_id)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -7310,14 +7502,18 @@ app.patch('/teams/:id', async (c) => {
   const id = c.req.param('id')
   const p = await c.req.json()
   const db = c.env.DB
-  const viewer = authorityViewer(c)
-  if (viewer) {
+  const asking = authorityViewer(c)
+  if (asking) {
     const team = await authorityTeam(db, id)
     if (!team) return c.json(notFound, 404)
+    const viewer = await judgedFor(db, asking, 'teams', [id])
     if (!mayManageTeam(viewer, team)) return c.json(notAllowed, 403)
     const structural = TEAM_STRUCTURAL_FIELDS.some((f) => f in p)
     if (structural && !administers(viewer, team.clubId)) return c.json(notAllowed, 403)
     if ('clubId' in p && !administers(viewer, p.clubId)) return c.json(notAllowed, 403)
+    // Nor into the other federation's calendar.
+    if (structural && ((await judgedFor(db, asking, 'groups', [p.groupId])).role !== asking.role
+      || (await judgedFor(db, asking, 'phases', [p.phaseId])).role !== asking.role)) return c.json(notAllowed, 403)
   }
   // A pool change is a move, not a field edit (#422) — read the pool the team
   // is in before the update, so the work below only runs when it differs.
@@ -7354,7 +7550,7 @@ app.patch('/teams/:id', async (c) => {
 app.delete('/teams/:id', async (c) => {
   const db = c.env.DB
   const id = c.req.param('id')
-  const viewer = managingViewer(c)
+  const viewer = await judgedFor(db, managingViewer(c), 'teams', [id])
   const owner = await authorityTeam(db, id)
   if (!owner) return c.json(notFound, 404)
   if (!administers(viewer, owner.clubId)) return c.json(notAllowed, 403)
@@ -7381,7 +7577,7 @@ app.post('/teams/batch', async (c) => {
   // All or nothing, like #558's batches: a legitimate caller never names a team
   // of another club, so the refusal is nothing a club meets — and half a batch
   // of rosters is the worse answer to one that does.
-  const viewer = managingViewer(c)
+  const viewer = await judgedFor(c.env.DB, managingViewer(c), 'teams', updates.map((u) => u.id))
   const owners = await clubsOfTeams(c.env.DB, updates.map((u) => u.id))
   if (!owners.every((clubId) => administers(viewer, clubId))) return c.json(notAllowed, 403)
   const stmts = updates.map((u: { id: string; playerIds: string[] }) =>
@@ -7401,7 +7597,9 @@ app.post('/player-phase-points/batch', async (c) => {
     updates?: Array<{ phaseId: string; playerId: string; points: string }>
   }
   if (!updates?.length) return c.json({ ok: true })
-  if (!(await mayWritePlayers(c.env.DB, managingViewer(c), updates.map((u) => u.playerId)))) {
+  const viewer = managingViewer(c)
+  const judged = await judgedFor(c.env.DB, viewer, 'phases', updates.map((u) => u.phaseId))
+  if (judged.role !== viewer.role || !(await mayWritePlayers(c.env.DB, viewer, updates.map((u) => u.playerId)))) {
     return c.json(notAllowed, 403)
   }
   await c.env.DB.batch(updates.map((u) =>
@@ -7425,10 +7623,8 @@ app.put('/clubs/:clubId/seasons/:seasonId/licences', async (c) => {
   const db = c.env.DB
   const clubId = c.req.param('clubId')
   const seasonId = c.req.param('seasonId')
-  const viewer = managingViewer(c)
-  if (viewer.role !== 'general_admin' && !(viewer.role === 'club_admin' && viewer.clubId === clubId)) {
-    return c.json({ error: 'not_allowed' }, 403)
-  }
+  // The FFTT's list, whatever else the club plays.
+  if (!administers(viewerIn(managingViewer(c), 'fftt'), clubId)) return c.json(notAllowed, 403)
   const { playerIds } = await c.req.json<{ playerIds?: string[] }>()
   if (!Array.isArray(playerIds)) return c.json({ error: 'bad_request' }, 400)
 
@@ -7497,7 +7693,7 @@ app.delete('/player-season-categories/:seasonId/:playerId', async (c) => {
  */
 app.post('/match-days', async (c) => {
   const d = await c.req.json()
-  if (!administersAny(managingViewer(c), await clubsInGroups(c.env.DB, [d.groupId]))) {
+  if (!administersAny(await judgedFor(c.env.DB, managingViewer(c), 'groups', [d.groupId]), await clubsInGroups(c.env.DB, [d.groupId]))) {
     return c.json(notAllowed, 403)
   }
   await c.env.DB.prepare(
@@ -7510,10 +7706,10 @@ app.patch('/match-days/:id', async (c) => {
   const id = c.req.param('id')
   const p = await c.req.json()
   // Moving a journée between poules is judged at both ends, for #558's reason.
-  const viewer = managingViewer(c)
   const from = await groupOfMatchDay(c.env.DB, id)
   if (!from) return c.json(notFound, 404)
   const groups = 'groupId' in p && p.groupId ? [from, p.groupId] : [from]
+  const viewer = await judgedFor(c.env.DB, managingViewer(c), 'groups', groups)
   for (const groupId of groups) {
     if (!administersAny(viewer, await clubsInGroups(c.env.DB, [groupId]))) {
       return c.json(notAllowed, 403)
@@ -7533,7 +7729,8 @@ app.post('/games', async (c) => {
   const db = c.env.DB
   // Either of the two teams named (#577), which is also what an import does
   // when it creates a club's fixture against a visitor it does not administer.
-  if (!administersAny(managingViewer(c), await clubsOfTeams(db, [d.homeTeamId, d.awayTeamId]))) {
+  const viewer = await judgedFor(db, managingViewer(c), 'teams', [d.homeTeamId, d.awayTeamId])
+  if (!administersAny(viewer, await clubsOfTeams(db, [d.homeTeamId, d.awayTeamId]))) {
     return c.json(notAllowed, 403)
   }
   await db.prepare(
@@ -7547,9 +7744,9 @@ app.patch('/games/:id', async (c) => {
   const id = c.req.param('id')
   const p = await c.req.json()
   const db = c.env.DB
-  const viewer = managingViewer(c)
   const playing = await clubsOfGame(db, id)
   if (!playing.length) return c.json(notFound, 404)
+  const viewer = await judgedFor(db, managingViewer(c), 'games', [id])
   if (!administersAny(viewer, playing)) return c.json(notAllowed, 403)
   // Re-pointing a fixture at another team is judged at both ends: the sides it
   // leaves and the sides it joins (#558's rule, applied to a fixture).
@@ -7642,8 +7839,9 @@ app.post('/games/:id/score', async (c) => {
   }>()
   if (!fixture) return c.json(notFound, 404)
   const published = publishesPoolResults(fixture.federation_id, fixture.organization_id)
-  const viewer = authorityViewer(c)
-  if (viewer) {
+  const asking = authorityViewer(c)
+  if (asking) {
+    const viewer = await judgedFor(c.env.DB, asking, 'games', [id])
     const teams = await fixtureTeams(c.env.DB, id)
     if (!teams.length) return c.json(notFound, 404)
     // The poule's teams, read only when the fixture's own sides do not
@@ -7759,8 +7957,9 @@ app.post('/groups/:groupId/published-games', async (c) => {
   ).bind(groupId, JSON.stringify(composition)).all<{
     id: string; club_id: string; captain_id: string | null; group_id: string | null; is_archived: number; default_day: string | null
   }>()).results
-  const viewer = authorityViewer(c)
-  if (viewer) {
+  const asking = authorityViewer(c)
+  if (asking) {
+    const viewer = await judgedFor(db, asking, 'groups', [groupId])
     const running = teamRows
       .filter((t) => t.group_id === groupId && !t.is_archived)
       .map((t) => ({ id: t.id, clubId: t.club_id, captainId: t.captain_id ?? '' }))
@@ -7903,12 +8102,13 @@ app.post('/game-availabilities/set', async (c) => {
   // makes a screen say "répondu par le capitaine". The request's value is only
   // honoured under AUTH_GUARD_DISABLED, where there is nobody to derive it
   // from.
-  const viewer = authorityViewer(c)
+  const asking = authorityViewer(c)
   let overriddenBy: AvailabilityOverriddenBy | null = d.overriddenBy ?? null
-  if (viewer) {
-    const [teams, player] = await Promise.all([
+  if (asking) {
+    const [teams, player, viewer] = await Promise.all([
       fixtureTeams(c.env.DB, d.gameId),
       authorityPlayer(c.env.DB, d.playerId),
+      judgedFor(c.env.DB, asking, 'games', [d.gameId]),
     ])
     if (!teams.length || !player) return c.json(notFound, 404)
     if (!mayAnswerOnFixture(viewer, teams, player)) return c.json(notAllowed, 403)
@@ -7945,11 +8145,12 @@ app.post('/game-availabilities/set', async (c) => {
 app.post('/game-availabilities/clear', async (c) => {
   const { gameId, playerId } = await c.req.json()
   // Withdrawing an answer is answering (#569): same rule as setting one.
-  const viewer = authorityViewer(c)
-  if (viewer) {
-    const [teams, player] = await Promise.all([
+  const asking = authorityViewer(c)
+  if (asking) {
+    const [teams, player, viewer] = await Promise.all([
       fixtureTeams(c.env.DB, gameId),
       authorityPlayer(c.env.DB, playerId),
+      judgedFor(c.env.DB, asking, 'games', [gameId]),
     ])
     if (!teams.length || !player) return c.json(notFound, 404)
     if (!mayAnswerOnFixture(viewer, teams, player)) return c.json(notAllowed, 403)
@@ -7971,11 +8172,13 @@ app.post('/game-availabilities/clear', async (c) => {
  */
 async function mayWriteLineUps(
   db: D1Database,
-  viewer: AuthorityViewer | null,
+  asking: ReturnType<typeof authorityViewer>,
   teamIds: string[],
 ): Promise<boolean> {
-  if (!viewer) return true
+  if (!asking) return true
   const unique = [...new Set(teamIds)]
+  // Judged on each team: a captain's own line-up is theirs in either federation.
+  const viewer = await judgedFor(db, asking, 'teams', unique)
   const teams = await Promise.all(unique.map((id) => authorityTeam(db, id)))
   return teams.every((team) => team !== null && mayManageTeam(viewer, team))
 }

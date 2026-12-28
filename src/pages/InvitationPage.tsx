@@ -11,6 +11,7 @@ import {
   type OpenedInvitation,
 } from '@/lib/invitationsApi'
 import { fetchClubLicencesFromBrowser } from '@/lib/ffttPlayers'
+import { THE_FEDERATION } from '@/lib/firstSteps'
 import { licencesOfName, mergeLicences, personLabel, type ListedLicence } from '@/lib/invitedPeople'
 
 /**
@@ -135,7 +136,7 @@ export function InvitationPage() {
       licences: Object.fromEntries(fields.map((f) => [f.id, f.shown.trim()])),
     })
     // Together: the session arriving first would unmount this page mid-step.
-    navigate(invitation?.hasAdmin ? '/club' : '/premiers-pas', { replace: true })
+    navigate(invitation?.setsUp ? '/premiers-pas' : '/club', { replace: true })
     adoptSession(session)
   })
   const decline = run(async () => {
@@ -145,6 +146,8 @@ export function InvitationPage() {
 
   const go = (to: Step) => { setError(''); setStep(to) }
   const club = invitation?.clubName ?? ''
+  /** « pour l’AGR », when it is one side of the club (#877). */
+  const side = invitation?.administers ? ` pour ${invitation.administers.map((f) => THE_FEDERATION[f] ?? f).join(' et ')}` : ''
 
   return (
     <Layout title={step === 'decline' || step === 'declined' ? 'Ne plus être contacté' : 'Votre club est invité'}>
@@ -174,7 +177,7 @@ export function InvitationPage() {
           <p className="mt-3 text-sm text-slate-600">
             Club Ping réunit le calendrier, les disponibilités et les compositions de vos équipes. En
             acceptant, vous administrez votre club sur Club Ping
-            {(invitation?.federations.length ?? 0) > 1 && ', pour la FFTT comme pour l’AGR'} : ses
+            {side || ((invitation?.federations.length ?? 0) > 1 && ', pour la FFTT comme pour l’AGR')} : ses
             licenciés, ses équipes et ses matchs.
           </p>
           {invitation?.hasAdmin && (
@@ -235,7 +238,7 @@ export function InvitationPage() {
             />
           ))}
           <p className="mt-4 text-sm text-slate-600">
-            Je confirme vouloir administrer <span className="font-medium text-slate-800">{club}</span> sur Club Ping.
+            Je confirme vouloir administrer <span className="font-medium text-slate-800">{club}</span>{side} sur Club Ping.
           </p>
           <Failure message={error} />
           <button type="submit" disabled={busy} className={SUBMIT_CLASS}>

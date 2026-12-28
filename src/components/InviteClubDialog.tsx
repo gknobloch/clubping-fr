@@ -6,14 +6,14 @@ import { ModalShell } from '@/components/ModalShell'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import {
-  agrOrganizationId, draftRefusal, EMPTY_DRAFT, INVITATION_REFUSAL_MESSAGES, linksOf, possibleClub,
+  administeredFederations, agrOrganizationId, draftRefusal, invitedFederations, EMPTY_DRAFT, INVITATION_REFUSAL_MESSAGES, linksOf, possibleClub,
   type InvitationDraft, type InvitationLink,
 } from '@/lib/clubInvitations'
 import { clubAdminsOf, MAX_CLUB_ADMINS } from '@/lib/clubAdmins'
 import type { FoundClub } from '@/lib/clubSearch'
 import { agrSiteOf } from '@/lib/agrSites'
 import { isValidAffiliationNumber } from '@/lib/clubAdminRequests'
-import { AGR_FEDERATION_ID, clubAffiliations } from '@/lib/federations'
+import { AGR_FEDERATION_ID, clubAffiliations, FFTT_FEDERATION_ID } from '@/lib/federations'
 import {
   fetchClubDetailXmlFromBrowser, fetchClubSearchXmlFromBrowser, parseClubDetailXml, type FfttClubDetail,
 } from '@/lib/ffttClub'
@@ -22,7 +22,7 @@ import {
 } from '@/lib/invitedPeople'
 import { createInvitations, type InvitationError } from '@/lib/invitationsApi'
 import {
-  holderOf, leftOut, namedByBoth, organizationOf, peopleOfBoth, readOtherFederation, recordOfAgr, recordOfFftt,
+  federationsNaming, holderOf, leftOut, namedByBoth, organizationOf, peopleOfBoth, readOtherFederation, recordOfAgr, recordOfFftt,
   type PublishedRecord, type PublishedSource,
 } from '@/lib/otherFederation'
 import type { Club } from '@/types'
@@ -45,6 +45,10 @@ import type { Club } from '@/types'
  * apart, unless invited here too (`otherFederation.ts`). A club that has both
  * numbers is known to be one: both records are read, and both correspondents
  * proposed.
+ *
+ * Each administers the side of the club their federation names them for (#877),
+ * and both when both do; the boxes under their name say so, and are the admin's
+ * to change.
  */
 export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; onClose: () => void; onCreated?: () => void }) {
   const { token } = useAuth()
@@ -186,13 +190,21 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
   // Known by its AGR name until the FFTT's record of it is read: that one prevails.
   const ffttName = [...records, ...(covered ? [covered] : [])].find((x) => x.source === 'FFTT')?.name
   const clubName = (picked && !picked.clubId && !picked.ffttNumber && form.clubName === picked.clubName && ffttName) || form.clubName
+  const naming = [...records, ...(covered ? [covered] : [])]
+  /** What was ticked for them, or what the federations say of them. */
+  const runs = (p: InvitedPerson) =>
+    administeredFederations({ federations: p.federations ?? federationsNaming(p, naming) }, { ffttNumber, agrNumber })
+  const sides = invitedFederations({ ffttNumber, agrNumber })
   const venue = records.find((x) => x.venue && (x.venue.street || x.venue.city))?.venue
   const draft: InvitationDraft = {
     ...EMPTY_DRAFT, clubName: clubName.trim(), ffttNumber, agrNumber,
     agrName: agr?.name || picked?.agrName || [...records, ...(covered ? [covered] : [])].find((x) => x.source === 'AGR')?.name || '',
     organizationId: (agr?.organizationId ?? picked?.organizationId)
       || (covered?.source === 'AGR' ? organizationOf(covered) : agrNumber ? agrOrganizationId('', agrNumber) : ''),
-    people: invited,
+    people: invited.map(({ federations: _ticked, ...p }) => {
+      const theirs = runs({ ...p, ...(_ticked ? { federations: _ticked } : {}) })
+      return theirs.length < sides.length ? { ...p, federations: theirs } : p
+    }),
     ...(venue ? { venue } : {}),
   }
   // The same club under a name the numbers do not reach: asked, not assumed.
@@ -264,9 +276,8 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
             <fieldset>
               <legend className="text-sm font-medium text-slate-700">Personnes invitées</legend>
               <p className="text-xs text-slate-500">
-                Chacune reçoit son propre lien et devient administratrice{' '}
-                {/* One club, one role: the AGR's correspondent runs the FFTT's side too. */}
-                {ffttNumber && agrNumber ? 'de tout le club, FFTT et AGR' : 'du club'}. Seul le
+                Chacune reçoit son propre lien et devient administratrice du club
+                {sides.length > 1 && ', pour les fédérations cochées sous son nom'}. Seul le
                 propriétaire de l’adresse peut accepter.
               </p>
               {addressNote && <p role="status" className="mt-2 text-sm text-slate-600">{addressNote}</p>}
@@ -283,6 +294,25 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
                         <PersonField label={`Prénom${n}`} value={p.firstName} autoComplete="off" onChange={(e) => editPerson(i, { firstName: e.target.value })} />
                         <PersonField label={`Nom${n}`} value={p.lastName} autoComplete="off" onChange={(e) => editPerson(i, { lastName: e.target.value })} />
                       </div>
+                      {sides.length > 1 && (
+                        <div role="group" aria-label={`Administre${n}`} className="flex flex-wrap items-center gap-x-4 text-sm text-slate-700">
+                          Administre :
+                          {sides.map((f) => {
+                            const theirs = runs(p)
+                            const on = theirs.includes(f)
+                            return (
+                              <label key={f} className="flex min-h-11 items-center gap-2 md:min-h-0">
+                                {/* The last one stays: a link that gives nothing is no invitation. */}
+                                <input
+                                  type="checkbox" checked={on} disabled={on && theirs.length === 1} className="h-5 w-5 md:h-4 md:w-4"
+                                  onChange={() => editPerson(i, { federations: on ? theirs.filter((x) => x !== f) : [...theirs, f] })}
+                                />
+                                {f === FFTT_FEDERATION_ID ? 'FFTT' : 'AGR'}
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
                       {people.length > 1 && (
                         <button
                           type="button" onClick={() => setPeople((list) => list.filter((_, k) => k !== i))}
@@ -420,7 +450,7 @@ function OtherFederation({ record, holder, shared, listed, both, onBoth, canAdd,
       </p>
       {canAdd && record.people.length > 0 && (
         <button type="button" onClick={onAdd} className={`mt-1 text-left font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}>
-          C’est le même club : l’inviter aussi, pour les deux
+          C’est le même club : l’inviter aussi, pour l{record.source === 'AGR' ? '’AGR' : 'a FFTT'}
         </button>
       )}
     </div>

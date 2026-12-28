@@ -7,7 +7,7 @@ import { FileIcon, ImportIcon, PlusIcon } from '@/components/icons'
 import { FFTT_FEDERATION_ID, clubFederationIds, clubIsIn, federationChoices } from '@/lib/federations'
 import { isLicenseeOf } from '@/lib/licences'
 import { FederationSwitch } from '@/components/FederationSwitch'
-import { useFederationInUse } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { ImportFederationPlayersModal } from '@/components/ImportFederationPlayersModal'
 import { ImportPlayersModal } from '@/components/ImportPlayersModal'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
@@ -32,6 +32,7 @@ import { GroupMatchToggle, MemberGroupFilter } from '@/components/MemberGroupFil
 import { clubMemberGroups, memberGroupFilter, type GroupMatch } from '@/lib/memberGroups'
 import { LicenceNumbers } from '@/components/LicenceNumbers'
 import { linkedProfiles, mayEditPerson } from '@/lib/linkedProfiles'
+import { coversFederation, coversMember, coversWholeMember } from '@/lib/adminScope'
 
 const STATUS_LABELS: Record<PlayerType['status'], string> = {
   active: 'Actif',
@@ -99,15 +100,19 @@ export function PlayersPage() {
     const club = clubs.find((c) => c.id === form.clubId)
     return club ? clubFederationIds(club) : [FFTT_FEDERATION_ID]
   })()
-  const showFfttLicence = formFederationIds.includes(FFTT_FEDERATION_ID) || form.licenseNumber.trim() !== ''
+  // A licence of the club's other federation is shown, not theirs to change (#877).
+  const covers = (federationId: string) => !!user && coversFederation(user, federationId)
+  const showFfttLicence = (formFederationIds.includes(FFTT_FEDERATION_ID) && (!!editing || covers(FFTT_FEDERATION_ID)))
+    || form.licenseNumber.trim() !== ''
   const otherLicenceIds = [...new Set([
-    ...formFederationIds.filter((id) => id !== FFTT_FEDERATION_ID),
+    ...formFederationIds.filter((id) => id !== FFTT_FEDERATION_ID && (!!editing || covers(id))),
     ...Object.keys(form.otherLicences).filter((id) => form.otherLicences[id].trim()),
   ])]
   // Name and coordinates belong to the PERSON, shared by every club profile of
   // theirs (#655): on someone who also plays elsewhere, they are the person's
   // own to change, or a general admin's — the rule PATCH /players/:id applies.
   const personLocked = !!editing && !mayEditPerson(editing, user, allPlayers)
+  const statusLocked = !!editing && !!user && !coversWholeMember(user, editing)
   const otherClubNames = editing
     ? linkedProfiles(editing, allPlayers)
       .map((p) => clubs.find((c) => c.id === p.clubId)?.displayName ?? p.clubId).join(', ')
@@ -142,7 +147,7 @@ export function PlayersPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [chosenFederation, chooseFederation] = useFederationInUse()
   const [everyone, setEveryone] = useState(() => searchParams.has('groupes') || searchParams.has('suivi'))
-  const federationOptions = federationChoices(federations, scopedClub)
+  const federationOptions = federationChoices(federations, scopedClub, useOwnFederations(scopedClub))
   const federationShown = !everyone && federationOptions.length > 1
     && federationOptions.some((f) => f.id === chosenFederation) ? chosenFederation : undefined
   const selectFederation = (id: string) => {
@@ -225,18 +230,20 @@ export function PlayersPage() {
       : clubs
 
   const canEditPlayers = user?.role === 'general_admin' || isClubAdmin
+  // An administrator of one of the club's federations corrects its licensees (#877).
+  const canEditPlayer = (p: PlayerType) => canEditPlayers && !!user && coversMember(user, p)
 
   // The import writes into one club, so it needs the page to be scoped to one
   // — a general admin sees every club here and has no target to import into.
   // Back on this list since #604: it brings the roster in, and this is where
   // a club checks what it brought. Each federation's is offered on its own
   // licensees, and both on « Tous ».
-  const canImport = canEditPlayers && !!scopedClub?.affiliationNumber
+  const canImport = canEditPlayers && !!user && coversFederation(user, FFTT_FEDERATION_ID) && !!scopedClub?.affiliationNumber
     && (!federationShown || federationShown === FFTT_FEDERATION_ID)
   // A federation without an API publishes its player lists as PDFs (#648):
   // one import per such federation the club is in — the AGR for Landser and Kembs.
-  const listFederations = canEditPlayers && scopedClub
-    ? federations.filter((f) => !f.isImported && clubIsIn(scopedClub, f.id) && (!federationShown || f.id === federationShown))
+  const listFederations = canEditPlayers && user && scopedClub
+    ? federations.filter((f) => !f.isImported && coversFederation(user, f.id) && clubIsIn(scopedClub, f.id) && (!federationShown || f.id === federationShown))
     : []
   const [importingList, setImportingList] = useState<string | null>(null)
 
@@ -326,7 +333,8 @@ export function PlayersPage() {
         }),
         licenseNumber: form.licenseNumber,
         licences: licencesOfForm(),
-        status: form.status,
+        // Archiving takes them from every federation they play in (#877).
+        ...(statusLocked ? {} : { status: form.status }),
       })
       saveCategory(editing.id)
       closeModal()
@@ -531,7 +539,7 @@ export function PlayersPage() {
                   on the card — two accent-coloured links pulling the eye off
                   the name. They stay on the player's own page, where calling
                   and writing belong. The desktop table still has both columns. */}
-              {canEditPlayers && (
+              {canEditPlayer(player) && (
                 <button
                   type="button"
                   onClick={() => openEdit(player)}
@@ -627,7 +635,7 @@ export function PlayersPage() {
                   </td>
                 )}
                 <td className="px-4 py-3 text-right">
-                  {canEditPlayers && (
+                  {canEditPlayer(player) && (
                     <button
                       type="button"
                       onClick={() => openEdit(player)}
@@ -704,8 +712,9 @@ export function PlayersPage() {
                     id="player-licenseNumber"
                     type="text"
                     value={form.licenseNumber}
+                    readOnly={!covers(FFTT_FEDERATION_ID)}
                     onChange={(e) => setForm((f) => ({ ...f, licenseNumber: e.target.value }))}
-                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 read-only:bg-slate-50 read-only:text-slate-600"
                   />
                 </div>
               )}
@@ -719,10 +728,11 @@ export function PlayersPage() {
                     type="text"
                     inputMode="numeric"
                     value={form.otherLicences[federationId] ?? ''}
+                    readOnly={!covers(federationId)}
                     onChange={(e) => setForm((f) => ({
                       ...f, otherLicences: { ...f.otherLicences, [federationId]: e.target.value },
                     }))}
-                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 read-only:bg-slate-50 read-only:text-slate-600"
                   />
                 </div>
               ))}
@@ -812,6 +822,7 @@ export function PlayersPage() {
                   <select
                     id="player-status"
                     value={form.status}
+                    disabled={statusLocked}
                     onChange={(e) =>
                       setForm((f) => ({ ...f, status: e.target.value as PlayerType['status'] }))
                     }

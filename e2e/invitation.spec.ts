@@ -14,7 +14,7 @@ const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
 /** The API as one invitation meets it; `sent` collects what the page posts. */
-async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAdmin = false, licences: Record<string, unknown[]> = {}, played: { clubs?: unknown[] } & Record<string, unknown[]> = {}) {
+async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAdmin = false, licences: Record<string, unknown[]> = {}, played: { clubs?: unknown[] } & Record<string, unknown[]> = {}, side: { administers?: string[]; setsUp?: boolean } = {}) {
   const sent: Record<string, Record<string, unknown>> = {}
   let signedIn = false
   const clubId = federations[0].id === 'fftt' ? 'club-fftt-06680901' : 'club-agr-680901'
@@ -47,7 +47,7 @@ async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAd
     const step = r.request().url().split('/').pop()!
     const body = r.request().postDataJSON() as Record<string, unknown>
     sent[step] = body
-    if (step === 'open') return json(r, { status: 'opened', clubName: 'Valmont TT', federations, hasAdmin, email: 'l•••@example.fr' })
+    if (step === 'open') return json(r, { status: 'opened', clubName: 'Valmont TT', federations, hasAdmin, setsUp: !hasAdmin, ...side, email: 'l•••@example.fr' })
     if (step === 'licences') return json(r, { licences })
     if (step === 'accept') {
       signedIn = true
@@ -102,6 +102,18 @@ test.describe('Invitation d’un club (#852)', () => {
       await expect(page.getByTestId('first-step-club').getByText('fait')).toBeAttached()
     })
   }
+
+  test('un club des deux, invité pour l’AGR seule (#877)', async ({ page }) => {
+    await mockInvitation(page, [FFTT, AGR], true, {}, {}, { administers: ['agr'], setsUp: true })
+    await page.goto(`/invitation/${TOKEN}`)
+    await expect(page.getByText(/votre club sur Club Ping pour l’AGR : ses licenciés/)).toBeVisible()
+    await expect(page.getByText(/a un administrateur\. Vous le deviendrez aussi/)).toBeVisible()
+    await proveAddress(page)
+    await expect(page.getByText('Je confirme vouloir administrer Valmont TT pour l’AGR sur Club Ping.')).toBeVisible()
+    await page.getByRole('button', { name: 'Je confirme' }).click()
+    // Somebody runs the FFTT's side; this one is still to set up.
+    await expect(page).toHaveURL('/premiers-pas')
+  })
 
   test('ce qui reste se lit sur l’accueil et sur le club', async ({ page }) => {
     await mockInvitation(page, [FFTT])
@@ -419,6 +431,9 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
     await pick()
     await expect(dialog.getByText('Correspondants : Léa Dubois (FFTT), Paul Morel (AGR).')).toBeVisible()
     await expect(dialog.getByLabel('Adresse e-mail 2')).toHaveValue('paul@example.fr')
+    // Each for the federation that names them (#877).
+    await expect(dialog.getByRole('group', { name: 'Administre 2' }).getByRole('checkbox', { name: 'AGR' })).toBeChecked()
+    await expect(dialog.getByRole('group', { name: 'Administre 2' }).getByRole('checkbox', { name: 'FFTT' })).not.toBeChecked()
 
     // Two clubs after all: one of them unticked, and nothing asks again.
     await agr.uncheck()

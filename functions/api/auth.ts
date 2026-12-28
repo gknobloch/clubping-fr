@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import type { UserRow } from './rows'
+import { adminScopeField, type UserRow } from './rows'
 import { sendEmail } from './email'
 import { profileReaches, reaches } from './reach'
 import { parsePreferences } from '../../src/lib/notificationPreferences'
@@ -241,6 +241,7 @@ function serializeUser(r: UserRow) {
     ...(r.birth_place ? { birthPlace: r.birth_place } : {}),
     ...(r.status ? { status: r.status } : {}),
     ...(r.club_id ? { clubId: r.club_id } : {}),
+    ...adminScopeField(r),
     // The person behind this club profile (#655) — what « Mon compte » manages
     // delegations for.
     ...(r.person_id ? { personId: r.person_id } : {}),

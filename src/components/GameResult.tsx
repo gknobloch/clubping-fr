@@ -19,6 +19,7 @@ import {
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@/lib/outcomeGlyphs'
 import { getTeamName } from '@/lib/teamName'
 import { todayIso } from '@/lib/weeks'
+import { viewerInPhase } from '@/lib/adminScope'
 import type { Game, Team } from '@/types'
 
 // A match's result (#793, laid out again in #801): one line under the
@@ -121,12 +122,12 @@ export function GameResult({ game, teamId, date, large = false, dialogZ = 30 }: 
   dialogZ?: 30 | 40 | 50
 }) {
   const { user } = useAuth()
-  const { teams, matchDays, groups, divisions, competitions, gameSelections } = useAppData()
+  const { teams, matchDays, groups, divisions, competitions, gameSelections, phases } = useAppData()
   const [entering, setEntering] = useState<false | 'type' | 'fetch'>(false)
   const score = gameScore(game)
   const side = game.homeTeamId === teamId ? 'home' : 'away'
   const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
-  const runs = !!user && mayEnterScore(user, fixture)
+  const runs = !!user && mayEnterScore(viewerInPhase(user, fixture[0]?.phaseId, phases), fixture)
   // An imported result is the federation's: only another import changes it (#866).
   const canEdit = runs && !isScoreLocked(game)
   // Civil dates on both sides (#561): toISOString() would read the first
@@ -274,7 +275,7 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
 }) {
   const { user } = useAuth()
   const {
-    teams, clubs, matchDays, groups, divisions, competitions, players, setGameScore, setGameSelection, updateTeam,
+    teams, clubs, phases, matchDays, groups, divisions, competitions, players, setGameScore, setGameSelection, updateTeam,
     fetchPublishedPoolResults, fetchPoolSheetLineups,
   } = useAppData()
   const titleId = useId()
@@ -328,7 +329,10 @@ export function GameScoreDialog({ game, teamId, z = 30, fetchOnOpen = false, onC
     setRefused(false)
     const { result, lineups, sheetUnreachable } = await fetchGameImport(
       game, published.groupId, total, fetchPublishedPoolResults,
-      (found) => fetchPoolSheetLineups(found, (id) => mayImportLineup(user, teams.find((t) => t.id === id), teamId)),
+      (found) => fetchPoolSheetLineups(found, (id) => {
+        const team = teams.find((t) => t.id === id)
+        return !!user && mayImportLineup(viewerInPhase(user, team?.phaseId, phases), team, teamId)
+      }),
     )
     if (result.state === 'found') {
       // What was entered by hand, before the fields take the published score (#866).

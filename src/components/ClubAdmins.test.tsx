@@ -114,7 +114,7 @@ describe('appointing (#474)', () => {
     render(<ClubAdmins clubId={CLUB} />)
     await user.click(screen.getByRole('button', { name: '+ Désigner un membre' }))
     await user.click(screen.getByRole('button', { name: /Quentin Colle/ }))
-    expect(data.addClubAdmin).toHaveBeenCalledWith(CLUB, { userId: 'p1' })
+    expect(data.addClubAdmin).toHaveBeenCalledWith(CLUB, { userId: 'p1' }, undefined)
   })
 
   it('does not offer someone who already administers the club', async () => {
@@ -136,7 +136,7 @@ describe('appointing (#474)', () => {
     await user.click(screen.getByRole('button', { name: 'Inviter' }))
     expect(data.addClubAdmin).toHaveBeenCalledWith(CLUB, {
       firstName: 'Virginie', lastName: 'Barlinge', email: 'v@example.com',
-    })
+    }, undefined)
   })
 
   it('will not submit an invitation without a name and an address', async () => {
@@ -176,7 +176,7 @@ describe('standing down (#474)', () => {
     // The row button and the dialog's confirm share a label, so scope to the dialog.
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Retirer' }))
-    expect(data.removeClubAdmin).toHaveBeenCalledWith(CLUB, 'a1')
+    expect(data.removeClubAdmin).toHaveBeenCalledWith(CLUB, 'a1', undefined)
   })
 
   it('refuses the last one without even asking the API', async () => {

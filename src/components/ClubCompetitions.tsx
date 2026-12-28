@@ -17,9 +17,10 @@ import {
   playerEligibility,
   type EligiblePlayer,
 } from '@/lib/competitionEligibility'
-import { clubFederationIds, competitionFederationTag } from '@/lib/federations'
+import { clubFederationIds, competitionFederationTag, federationOfCompetition } from '@/lib/federations'
 import { assignmentSummary, assignmentsByPlayer, type CompetitionAssignment } from '@/lib/competitionAssignments'
 import { clubMemberGroups, mayManageMemberGroups } from '@/lib/memberGroups'
+import { coversFederation } from '@/lib/adminScope'
 import type { Competition, MemberGroup } from '@/types'
 
 type ClubPlayer = EligiblePlayer & { firstName: string; lastName: string }
@@ -43,10 +44,13 @@ type ClubPlayer = EligiblePlayer & { firstName: string; lastName: string }
  */
 export function ClubCompetitions({
   clubId,
+  federationId,
   idPrefix = 'club',
   variant = 'panel',
 }: {
   clubId: string
+  /** One federation's competitions, on the page of a club of two (#877). */
+  federationId?: string
   idPrefix?: string
   /** Which page's furniture to wear — see ClubAdmins for why this exists. */
   variant?: 'panel' | 'section'
@@ -61,15 +65,20 @@ export function ClubCompetitions({
 
   // Reserving a competition is choosing among the club's groups, so it is
   // theirs to do who manage those groups: the club's admins, and a general admin.
-  const canManage = mayManageMemberGroups(user, clubId)
+  // For a competition of the federation they run (#877).
+  const mayReserve = mayManageMemberGroups(user, clubId)
   const groups = clubMemberGroups(memberGroups, clubId)
 
   // The folded list only offers the club's own federations' championships (#643).
   const club = clubs.find((c) => c.id === clubId)
   const federationIds = useMemo(() => (club ? clubFederationIds(club) : []), [club])
   const { played, others } = useMemo(
-    () => competitionsOfClub(clubId, competitions, teams, divisions, competitionGroups, federationIds),
-    [clubId, competitions, teams, divisions, competitionGroups, federationIds],
+    () => competitionsOfClub(
+      clubId,
+      federationId ? competitions.filter((c) => federationOfCompetition(c) === federationId) : competitions,
+      teams, divisions, competitionGroups, federationIds,
+    ),
+    [clubId, federationId, competitions, teams, divisions, competitionGroups, federationIds],
   )
 
   // The category is a fact about a season (#482); the one that decides who may
@@ -142,7 +151,7 @@ export function ClubCompetitions({
       groups={groups}
       players={clubPlayers}
       engaged={engagedIn(competition.id)}
-      canManage={canManage}
+      canManage={mayReserve && !!user && coversFederation(user, federationOfCompetition(competition))}
       federationTag={competitionFederationTag(competition, federations)}
       onChoose={(groupId) => choose(competition, groupId)}
       onFile={(group, ids, add) => file(competition, group, ids, add)}
@@ -184,7 +193,7 @@ export function ClubCompetitions({
             Chaque compétition admet certaines catégories. Le club peut la réserver à l'un de ses
             groupes : seuls ses membres de ces catégories y sont alors proposés.
           </p>
-          {canManage && groups.length === 0 && (
+          {mayReserve && groups.length === 0 && (
             <p className="mt-2 text-sm text-slate-500">
               Le club n'a encore aucun groupe : créez-en un dans la section Groupes ci-dessus.
             </p>

@@ -139,10 +139,10 @@ describe('the CSV of clubs to invite (#852)', () => {
     const draft = { ...EMPTY_DRAFT, clubName: 'A;B', ffttNumber: '06680901', people }
     const links = linksOf('https://x.fr', 'i', draft, [{ email: 'a@example.fr', token: 't' }, { email: 'b@example.fr', token: 'u' }], true)
     const [header, ...lines] = invitationLinksCsv(links).trimEnd().split('\r\n')
-    expect(header).toBe('\uFEFFclub;n_fftt;n_agr;prenom;nom;email;lien;remarque')
+    expect(header).toBe('\uFEFFclub;n_fftt;n_agr;prenom;nom;email;administre;lien;remarque')
     expect(lines).toEqual([
-      '"A;B";06680901;;Léa;Dubois;a@example.fr;https://x.fr/invitation/t;A demandé à ne plus être contacté',
-      '"A;B";06680901;;;;b@example.fr;https://x.fr/invitation/u;A demandé à ne plus être contacté',
+      '"A;B";06680901;;Léa;Dubois;a@example.fr;FFTT;https://x.fr/invitation/t;A demandé à ne plus être contacté',
+      '"A;B";06680901;;;;b@example.fr;FFTT;https://x.fr/invitation/u;A demandé à ne plus être contacté',
     ])
   })
 })

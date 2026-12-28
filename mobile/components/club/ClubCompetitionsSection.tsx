@@ -10,7 +10,7 @@ import {
   competitionGroupOf, competitionsOfClub, engagedOutsideGroup, isPlayerEligible, playerEligibility,
   type EligiblePlayer,
 } from '@shared/lib/competitionEligibility'
-import { clubFederationIds, competitionFederationTag } from '@shared/lib/federations'
+import { clubFederationIds, competitionFederationTag, federationOfCompetition } from '@shared/lib/federations'
 import { assignmentSummary, assignmentsByPlayer } from '@shared/lib/competitionAssignments'
 import { categoriesSummary, categoryDisplay } from '@shared/lib/playerCategories'
 import { withSeasonCategory } from '@shared/lib/seasonCategories'
@@ -58,6 +58,7 @@ const askLeaving = (title: string, leaving: ClubPlayer[], confirmLabel: string) 
 
 export function ClubCompetitionsSection({
   club,
+  federationId,
   canManage,
   groups,
   players,
@@ -73,6 +74,8 @@ export function ClubCompetitionsSection({
   onSetMembers,
 }: {
   club: Club
+  /** One federation's competitions, on the page of a club of two (#877). */
+  federationId?: string
   canManage: boolean
   groups: MemberGroup[]
   players: Player[]
@@ -91,8 +94,12 @@ export function ClubCompetitionsSection({
   // The folded list only offers the club's own federations' championships (#643).
   const federationIds = useMemo(() => clubFederationIds(club), [club])
   const { played, others } = useMemo(
-    () => competitionsOfClub(club.id, competitions, teams, divisions, competitionGroups, federationIds),
-    [club.id, competitions, teams, divisions, competitionGroups, federationIds],
+    () => competitionsOfClub(
+      club.id,
+      federationId ? competitions.filter((c) => federationOfCompetition(c) === federationId) : competitions,
+      teams, divisions, competitionGroups, federationIds,
+    ),
+    [club.id, federationId, competitions, teams, divisions, competitionGroups, federationIds],
   )
   const seasonId = activeSeasonId(seasons)
   const clubPlayers = useMemo(

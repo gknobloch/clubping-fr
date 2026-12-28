@@ -9,8 +9,8 @@ const EMPTY = [
   'trainingSessions', 'trainingAvailabilities', 'gameAvailabilities', 'gameSelections', 'organizations', 'games',
 ]
 
-async function signIn(page: Page) {
-  const user = { id: 'lea', role: 'club_admin', isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', clubId: CLUB }
+async function signIn(page: Page, over: Record<string, unknown> = {}) {
+  const user = { id: 'lea', role: 'club_admin', isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', clubId: CLUB, ...over }
   const of = (fed: string) => (fed === 'agr' ? 'phase-agr-27-1' : 'phase-27-1')
   const feds = ['fftt', 'agr']
   const data = {
@@ -103,4 +103,37 @@ test('la liste des joueurs, une fiche et une équipe suivent la même fédérati
   await expect(page.getByTestId('federation-tag')).toHaveText('FFTT')
   await page.getByRole('link', { name: 'Joueurs', exact: true }).click()
   await expect(page.getByRole('radio', { name: 'FFTT' })).toBeChecked()
+})
+
+// #877 — somebody who runs the FFTT's side of a club has nothing to do on its
+// AGR side, and no switch to it.
+test('un administrateur pour la FFTT seulement n’a pas l’autre côté du club', async ({ page }) => {
+  await signIn(page, { adminFederations: ['fftt'] })
+  await page.goto('/equipes')
+  await expect(page.getByText('GE 5').first()).toBeVisible()
+  await expect(page.getByRole('radio', { name: 'AGR' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Importer depuis la FFTT' })).toBeVisible()
+  await page.goto('/joueurs')
+  await expect(page.getByRole('link', { name: /Max Colin/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Importer la liste AGR' })).toHaveCount(0)
+  // A team of the other side opened by a link reads as it does for a member.
+  await page.goto('/equipes/t-agr')
+  await expect(page.getByRole('heading', { name: 'Valmont TT 1' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Modifier/ })).toHaveCount(0)
+})
+
+test('la page du club nomme les administrateurs d’une fédération à la fois', async ({ page }) => {
+  await signIn(page)
+  await page.goto('/club')
+  const admins = page.getByRole('region', { name: 'Administrateurs FFTT' })
+  await expect(admins.getByText('Léa Dubois')).toBeVisible()
+  await page.getByRole('radio', { name: 'AGR' }).click()
+  const theirs = page.getByRole('region', { name: 'Administrateurs AGR' })
+  await expect(theirs.getByText('1 / 5')).toBeVisible()
+  await theirs.getByRole('button', { name: '+ Désigner un membre' }).click()
+  const [request] = await Promise.all([
+    page.waitForRequest((r) => r.url().endsWith(`/clubs/${CLUB}/admins`) && r.method() === 'POST'),
+    page.getByRole('dialog').getByRole('button', { name: /Max Colin/ }).click(),
+  ])
+  expect(request.postDataJSON()).toEqual({ userId: 'max', federationId: 'agr' })
 })

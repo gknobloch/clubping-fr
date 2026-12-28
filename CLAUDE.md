@@ -1517,6 +1517,42 @@ invisible dans le diff comme dans la revue.
   l'interrupteur commence par « Tous » : Kembs est des deux. Les deux
   contrôles partagent contour et hauteur (`TOOLBAR_PILL_CLASS`, #706).
 
+### Administrateur d'une fédération du club (#877)
+- **Un club de deux fédérations reste un club, avec son interrupteur ; son
+  administrateur ne l'est que des fédérations qu'il tient.** Qui dirige le côté
+  FFTT peut jouer à l'AGR ailleurs : il n'a rien à faire dans les équipes AGR
+  d'ici. `users.admin_federations` (0086), **absent = tout le club**, ce qu'était
+  chaque administrateur avant. Personne n'a deux profils dans un club pour cela.
+- `src/lib/adminScope.ts` est la règle, web, app et API. **Ce qui est à une
+  fédération** — équipes, compositions, calendrier, résultats, import, licence,
+  points — se demande d'un spectateur **déjà jugé pour elle** : `viewerIn`,
+  `viewerInPhase`, et `judgedFor` dans l'API, qui lit la phase de ce qui est
+  écrit. De l'autre côté il est un membre comme un autre : encore capitaine de
+  son équipe. Le type `ViewerIn` porte la règle : `mayManageTeam` et les siens ne
+  prennent pas un `User` brut, donc **un écran ou une route qui oublie la question
+  ne compile pas**.
+- **Ce qui est au club** — sa fiche, ses salles, ses canaux, ses groupes, ses
+  entraînements — reste à n'importe lequel de ses administrateurs.
+- **Un licencié est à qui tient une de ses licences** (`coversMember`), ou à tout
+  administrateur s'il n'en a aucune. Seule la licence **qui change** est jugée :
+  le formulaire les renvoie toutes. L'archiver ou le changer de club demande de
+  tenir toutes les siennes (`coversWholeMember`).
+- **Désigner se fait par fédération** : « Administrateurs FFTT », cinq au plus
+  chacune. On désigne pour ce qu'on tient, et pour une fédération que personne ne
+  tient. Un côté peut rester sans administrateur, le club non. Sans fédération
+  dans la requête — les apps d'avant —, c'est la portée de qui demande.
+- **Une fédération qui arrive ne revient pas d'office à qui était là** : par une
+  invitation ou une fusion (#730), « tout le club » devient ce que le club était
+  (`pinAdminsTo`). Qui déclare lui-même une affiliation la tient.
+- **L'interrupteur n'offre que ses fédérations** (`ownFederations`) : celles
+  qu'on administre, dont on a la licence, ou dont on est dans une équipe. Une
+  seule : pas d'interrupteur, sur aucun écran. Il est aussi sur la page du club
+  (`useClubFederation`), au-dessus des administrateurs et des compétitions.
+- **Les premiers pas sont ceux de ses fédérations** : `done_federations` dit
+  lesquelles les ont rangés. Le second côté d'un club déjà là a les siens.
+- **Les apps jusqu'à 1.12.0 ne connaissent pas la portée** : elles montrent
+  encore les contrôles de l'autre côté, et l'API les refuse.
+
 ### Division parente (#236, #694)
 - **Une division ne se classe jamais au-dessus de sa parente** : les chevrons
   grisés sur Divisions sont ce verrou (`canMoveDivisionUp/Down`), pas une panne.
@@ -3085,8 +3121,11 @@ invisible dans le diff comme dans la revue.
   (`peopleOfBoth`), que le second numéro vienne de notre fiche ou soit tapé. En
   retirer un se dit (`leftOut`), et rien ne se crée pendant la lecture : la
   première version ne lisait que la FFTT et invitait la moitié du club.
-  Chacun administre **tout le club** : le rôle est celui du club, jamais d'une
-  fédération, et la fenêtre comme la page du lien le disent.
+  **Chacun administre le côté qui le nomme** (#877, `federationsNaming`) : les
+  cases « Administre : FFTT, AGR » sous son nom le disent, se changent, et la
+  dernière ne se décoche pas. Nommé par les deux, ou tapé à la main : les deux.
+  Le lien, le message, la page et la liste de `/demandes` disent la fédération
+  (« Benfeld (AGR) »).
 - **Une ville trouve aussi les clubs de l'AGR**, dont l'annuaire ne donne que
   des noms : « STBG » se lit Strasbourg, « WILLER/THUR » se trouve par « Willer
   sur Thur », et les trois clubs dont le nom ne dit pas la ville la portent dans

@@ -8,6 +8,7 @@
 // the data says is read off the data; the two steps only a person can vouch for — the club's
 // details are right, the app has been shared — are marked by hand.
 import type { Club, ClubFirstSteps, Competition, Division, Game, Phase, Player, Team, User } from '../types'
+import { coversFederation, type ScopedViewer } from './adminScope'
 import { AGR_FEDERATION_ID, clubFederationIds, federationOfPhase, FFTT_FEDERATION_ID } from './federations'
 import { licenceOf } from './licences'
 import { teamCompetitionTag } from './teamCompetition'
@@ -75,6 +76,8 @@ export function firstStepOrder(federationIds: readonly string[]): FirstStepId[] 
 export interface FirstStepsInput {
   state: ClubFirstSteps
   club: Club
+  /** The federations whose steps these are (#877); absent = the club's. */
+  federationIds?: readonly string[]
   /** The club's administrators: the invitation made them, so they are no list of licensees. */
   adminIds: readonly string[]
   players: ReadonlyArray<Pick<Player, 'id' | 'clubId' | 'status'> & Partial<Pick<Player, 'licenseNumber' | 'licences'>>>
@@ -94,7 +97,7 @@ export interface FirstStepsInput {
  */
 const isSetUp = (t: Team) => !!t.captainId || !!t.gameLocationId || (t.playerIds ?? []).length > 0
 
-const THE_FEDERATION: Readonly<Record<string, string>> = { [FFTT_FEDERATION_ID]: 'la FFTT', [AGR_FEDERATION_ID]: 'l’AGR' }
+export const THE_FEDERATION: Readonly<Record<string, string>> = { [FFTT_FEDERATION_ID]: 'la FFTT', [AGR_FEDERATION_ID]: 'l’AGR' }
 
 /**
  * The steps, and which are done. A club of two federations has two lists of
@@ -103,8 +106,9 @@ const THE_FEDERATION: Readonly<Record<string, string>> = { [FFTT_FEDERATION_ID]:
  */
 export function firstSteps(input: FirstStepsInput): FirstStep[] {
   const { state, club } = input
-  const federationIds = clubFederationIds(club)
-  const several = federationIds.length > 1
+  const federationIds = input.federationIds ?? clubFederationIds(club)
+  // The club's, not the viewer's: its other side still has to be told apart.
+  const several = clubFederationIds(club).length > 1
   const active = input.phases.filter((p) => p.status === 'active')
   // One match is what another club's calendar leaves of an opponent; a team's
   // own has a phase of them.
@@ -205,7 +209,7 @@ export function shareAppText(clubName: string, links: { web: string; appStore: s
  * general admin oversees every club and is asked about none here.
  */
 export function viewerFirstSteps(
-  viewer: { id: string; role: string; clubId?: string | null } | null | undefined,
+  viewer: (ScopedViewer & { id: string; clubId?: string | null }) | null | undefined,
   data: {
     clubs: readonly Club[]
     users: ReadonlyArray<Pick<User, 'id' | 'clubId' | 'role'>>
@@ -222,9 +226,14 @@ export function viewerFirstSteps(
   const club = data.clubs.find((c) => c.id === viewer.clubId)
   const state = data.clubFirstSteps?.find((s) => s.clubId === viewer.clubId)
   if (!club || !state) return null
+  // Each side of the club is set up, and put away, by whoever runs it (#877).
+  const mine = clubFederationIds(club).filter((f) => coversFederation(viewer, f))
+  const left = mine.filter((f) => !state.doneFederations?.includes(f))
   const adminIds = [viewer.id, ...data.users.filter((u) => u.clubId === club.id && u.role !== 'player').map((u) => u.id)]
   return {
-    state, club, adminIds, players: data.players, teams: data.teams, phases: data.phases, games: data.games,
+    state: { ...state, done: state.done || (mine.length > 0 && left.length === 0) },
+    federationIds: left.length > 0 ? left : mine,
+    club, adminIds, players: data.players, teams: data.teams, phases: data.phases, games: data.games,
     divisions: data.divisions, competitions: data.competitions,
   }
 }

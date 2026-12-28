@@ -3,6 +3,8 @@ import { UNNAMED_HALL } from '@/lib/address'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAppData } from '@/contexts/DataContext'
 import { ClubDetailView } from '@/components/ClubDetailView'
+import { FederationSwitch } from '@/components/FederationSwitch'
+import { useClubFederation } from '@/contexts/FederationContext'
 import { ClubAdmins } from '@/components/ClubAdmins'
 import { ClubMemberGroups } from '@/components/ClubMemberGroups'
 import { ClubCompetitions } from '@/components/ClubCompetitions'
@@ -26,6 +28,8 @@ export function ClubDetailPage() {
   const navigate = useNavigate()
   const { clubs, teams, players, archiveClub, updateClub, deleteClub, addClubAddress, updateClubAddress } = useAppData()
   const club = clubId != null ? clubs.find((c) => c.id === clubId) ?? null : null
+  // Its administrators and its competitions are one federation's (#877).
+  const side = useClubFederation(club ?? undefined)
   const [confirm, confirmDialog] = useConfirm()
 
   const [syncState, setSyncState] = useState<SyncState>('idle')
@@ -135,6 +139,9 @@ export function ClubDetailPage() {
             </span>
           )}
         </h1>
+        {side.federationId && (
+          <FederationSwitch options={side.options} value={side.federationId} onChange={side.choose} />
+        )}
       </div>
       {/* The URL is the club id, so editing the affiliation number no longer
           invalidates it and no post-save re-navigation is needed (#275). */}
@@ -147,9 +154,9 @@ export function ClubDetailPage() {
 
       {/* Who runs this club (#474). Archived clubs keep the list visible but
           not editable — the same reasoning as the detail view above. */}
-      <ClubAdmins clubId={club.id} idPrefix="admin-club" />
+      <ClubAdmins clubId={club.id} federationId={side.federationId} idPrefix="admin-club" />
       <ClubMemberGroups clubId={club.id} idPrefix="admin-club" />
-      <ClubCompetitions clubId={club.id} idPrefix="admin-club" />
+      <ClubCompetitions clubId={club.id} federationId={side.federationId} idPrefix="admin-club" />
       <ClubTrainings clubId={club.id} idPrefix="admin-club" />
 
       {/* Not for a club only in another federation: it has no FFTT number to

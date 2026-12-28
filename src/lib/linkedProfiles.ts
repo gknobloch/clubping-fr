@@ -8,7 +8,8 @@
 // profiles of ONE PERSON (#655): Gilles at Rixheim and at Landser. The person
 // is what links them — never the address, which a parent and a child may share
 // while being two people.
-import type { Club, Player, Role } from '../types'
+import type { Club, Player } from '../types'
+import { coversMember, type ScopedViewer } from './adminScope'
 
 type Linkable = Pick<Player, 'id' | 'email' | 'personId'>
 
@@ -35,13 +36,14 @@ export function linkedProfiles<P extends Linkable>(player: P, players: readonly 
  * (#600). The rule `PATCH /players/:id` applies.
  */
 export function mayEditPerson(
-  player: Linkable & Pick<Player, 'clubId'>,
-  viewer: { role: Role; clubId?: string } | null | undefined,
+  player: Linkable & Pick<Player, 'clubId'> & Partial<Pick<Player, 'licenseNumber' | 'licences'>>,
+  viewer: (ScopedViewer & { clubId?: string }) | null | undefined,
   players: ReadonlyArray<Linkable & Pick<Player, 'clubId'>>,
 ): boolean {
   if (!viewer) return false
   if (viewer.role === 'general_admin') return true
-  if (viewer.role !== 'club_admin') return false
+  // An administrator of the club's other federation is not theirs (#877).
+  if (viewer.role !== 'club_admin' || !coversMember(viewer, player)) return false
   const clubs = [player, ...linkedProfiles(player, players)].map((p) => p.clubId)
   return clubs.every((club) => club === viewer.clubId)
 }
@@ -54,7 +56,7 @@ export function mayEditPerson(
  */
 export function clubsToAddTo(
   player: Linkable & Pick<Player, 'clubId'>,
-  viewer: { role: Role; clubId?: string } | null | undefined,
+  viewer: (ScopedViewer & { clubId?: string }) | null | undefined,
   clubs: readonly Club[],
   players: ReadonlyArray<Linkable & Pick<Player, 'clubId'>>,
 ): Club[] {

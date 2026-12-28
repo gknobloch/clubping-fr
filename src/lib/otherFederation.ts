@@ -139,6 +139,17 @@ export function leftOut(invited: readonly InvitedPerson[], records: readonly Pub
   return namedByBoth<Someone>(records.filter((x) => x !== r).map((x) => x.contact), r).length > 0 ? null : r
 }
 
+/**
+ * What a person of a club of both federations is invited to run (#877): the
+ * federations that name them. Undefined when none does — somebody typed in,
+ * who may be there for either.
+ */
+export function federationsNaming(person: Someone, records: readonly PublishedRecord[]): string[] | undefined {
+  const ids = records.filter((r) => namedByBoth([person], r).length > 0)
+    .map((r) => (r.source === 'AGR' ? AGR_FEDERATION_ID : FFTT_FEDERATION_ID))
+  return ids.length > 0 ? ids : undefined
+}
+
 /** The club of ours that already holds this record's number. */
 export function holderOf<C extends Pick<Club, 'affiliationNumber' | 'affiliations'>>(
   record: Pick<PublishedRecord, 'source' | 'number'>, clubs: readonly C[],

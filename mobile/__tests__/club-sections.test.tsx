@@ -122,8 +122,40 @@ describe('Administrateurs', () => {
     render(<ClubScreen />)
     fireEvent.press(screen.getByTestId('club-admin-new'))
     await act(async () => { fireEvent.press(screen.getByTestId('admin-pick-p1')) })
-    expect(fns.addClubAdmin).toHaveBeenCalledWith('c1', 'p1')
+    expect(fns.addClubAdmin).toHaveBeenCalledWith('c1', 'p1', undefined)
     alert.mockRestore()
+  })
+
+  // #877 — a club of two federations: one side's administrators at a time.
+  describe('par fédération', () => {
+    beforeEach(() => {
+      mockData.clubs = [{ ...club, affiliations: [{ federationId: 'agr', affiliationNumber: '680901' }] }]
+      mockData.federations = [{ id: 'fftt', shortName: 'FFTT', displayName: 'FFTT' }, { id: 'agr', shortName: 'AGR', displayName: 'AGR' }]
+      mockData.phases = []
+      mockData.users = [admin('a1', 'Virginie', 'Barlinge'), { ...admin('a2', 'Grégory', 'Canaque'), adminFederations: ['fftt'] },
+        ...PLAYERS.map((p): User => ({ ...p, role: 'player', isPlayer: true }))]
+    })
+
+    it('liste et désigne pour celle à l’écran', async () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, b) => b?.find((x) => x.text === 'Désigner')?.onPress?.())
+      render(<ClubScreen />)
+      expect(within(screen.getByTestId('club-admins')).getByText('Administrateurs FFTT · 2 / 5')).toBeTruthy()
+      fireEvent.press(screen.getByTestId('federation-agr'))
+      const section = screen.getByTestId('club-admins')
+      expect(within(section).getByText('Administrateurs AGR · 1 / 5')).toBeTruthy()
+      expect(within(section).queryByText('Grégory Canaque')).toBeNull()
+      fireEvent.press(screen.getByTestId('club-admin-new'))
+      await act(async () => { fireEvent.press(screen.getByTestId('admin-pick-p1')) })
+      expect(fns.addClubAdmin).toHaveBeenCalledWith('c1', 'p1', 'agr')
+      alert.mockRestore()
+    })
+
+    it('un administrateur d’un seul côté, tenu par un autre de l’autre, n’a pas d’interrupteur', () => {
+      mockAuth.user = { id: 'a2', role: 'club_admin', isPlayer: false, clubId: 'c1', adminFederations: ['fftt'] }
+      render(<ClubScreen />)
+      expect(screen.queryByTestId('federation-switch')).toBeNull()
+      expect(within(screen.getByTestId('club-admins')).getByText('Administrateurs FFTT · 2 / 5')).toBeTruthy()
+    })
   })
 
   // The API's sentence, not one the screen made up.

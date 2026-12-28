@@ -82,7 +82,7 @@ describe('POST /clubs/:clubId/admins — promoting a member (#474)', () => {
     expect(res.status).toBe(200)
     const write = writes.find((w) => /UPDATE users/.test(w.sql))
     expect(write?.sql).toContain("role = 'club_admin'")
-    expect(write?.params).toEqual([CLUB, 'p1'])
+    expect(write?.params).toEqual([CLUB, null, 'p1'])
   })
 
   // The promotion must not touch is_player: a player who becomes an admin is
@@ -152,7 +152,7 @@ describe('POST /clubs/:clubId/admins — inviting a non-licensee (#474)', () => 
     expect(person?.params.slice(1, 5)).toEqual(['Virginie', 'Barlinge', 'v@example.com', '0686839957'])
     // The profile carries the club and the person — the name and the address
     // are the person's alone since 0066.
-    expect(insert?.params).toEqual([expect.any(String), CLUB, person?.params[0]])
+    expect(insert?.params).toEqual([expect.any(String), CLUB, person?.params[0], null])
   })
 
   it('refuses to invite again someone the address already names (#640)', async () => {

@@ -11,6 +11,7 @@ import { formatScore, gameScoreTotal, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
 import { isWholeSheet, sheetLineupsToConfirm, sheetLineupsToWrite, type SheetLineupLine } from '@/lib/ffttGameSheet'
 import { mayManageTeam } from '@/lib/teamAuthority'
+import { viewerIn } from '@/lib/adminScope'
 import {
   SQUAD_CANDIDATES_NOTE, SQUAD_CANDIDATES_TITLE, addPlayersLabel, playersAddedSentence, regularKeys,
   squadCandidateLabel, squadCandidates, squadRowKey, squadsToSave, type SquadCandidate,
@@ -100,7 +101,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
       const scorable = games.filter((g) => {
         const groupId = groupOf.get(g.matchDayId)
         return !!user && !!groupId && groupIds.includes(groupId) && mayEnterPoolScore(
-          user,
+          viewerIn(user, source),
           teams.filter((t) => t.id === g.homeTeamId || t.id === g.awayTeamId),
           // The poules handed here are published ones (`resultsSourceOf`).
           { teams: teams.filter((t) => t.groupId === groupId), published: true },
@@ -117,7 +118,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
       // and a line-up across the table is that club's to write.
       const manages = (teamId: string) => {
         const team = teams.find((t) => t.id === teamId)
-        return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(user, team)
+        return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(viewerIn(user, source), team)
       }
       setState({ phase: 'loading', step: 'sheets' })
       const sheets = await fetchPoolSheetLineups(published, manages)
