@@ -76,14 +76,14 @@ EXPO_PUBLIC_API_URL=http://localhost:8788
 ### Testing a pull request (#452)
 
 A PR's preview deployment is the same backend the web PR is reviewed on: the
-anonymised `dev-clubping-fr` database, with dev login enabled. Point the app at
+anonymised `clubping-fr-dev` database, with dev login enabled. Point the app at
 it by PR number — no `.env` to edit, and nothing to remember to undo:
 
 ```bash
 PR=451 npm run start:pr
 ```
 
-That is `EXPO_PUBLIC_API_URL=https://pr-451.dev-clubping-fr.pages.dev expo start
+That is `EXPO_PUBLIC_API_URL=https://pr-451.clubping-fr-dev.pages.dev expo start
 --clear`. Sign in with "Connexion dev (test)" and pick one of the anonymised
 profiles; the e-mail codes are of no use here, since those accounts' addresses
 are `@example.invalid` and nothing is ever sent to them.

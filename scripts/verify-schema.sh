@@ -7,7 +7,7 @@
 # worth proving the schema really is what the history says it should be.
 #
 #   ./scripts/verify-schema.sh clubping-fr-prod
-#   ./scripts/verify-schema.sh dev-clubping-fr --env preview
+#   ./scripts/verify-schema.sh clubping-fr-dev --env preview
 #
 # The dev database is in its own Cloudflare account (#871): for that one, run it
 # with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID set to the dev pair.

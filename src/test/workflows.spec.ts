@@ -73,8 +73,8 @@ describe('workflows — old deployments are deleted (#321, #875)', () => {
 
   it('keeps two previews of an open PR, and none of a closed one', () => {
     expect(prunes('preview.yml')).toEqual([
-      `--project=dev-clubping-fr --env=preview ${branch} --keep=0 --apply`,
-      `--project=dev-clubping-fr --env=preview ${branch} --keep=2 --apply`,
+      `--project=clubping-fr-dev --env=preview ${branch} --keep=0 --apply`,
+      `--project=clubping-fr-dev --env=preview ${branch} --keep=2 --apply`,
     ])
     const [cleanup, preview] = read('preview.yml').split('\n  preview:\n')
     expect(cleanup).toContain("if: github.event.action == 'closed'")
@@ -219,7 +219,7 @@ describe('workflows — migrations fail loudly (#312)', () => {
 describe('workflows — database targets (#296, #313)', () => {
   it('runs preview migrations against the dev database, never production', () => {
     const preview = read('preview.yml')
-    expect(preview).toContain('dev-clubping-fr')
+    expect(preview).toContain('clubping-fr-dev')
     expect(preview).not.toContain('clubping-fr-prod')
   })
 
@@ -239,8 +239,9 @@ describe('Cloudflare accounts — previews never share production’s (#871)', (
     const secrets = secretsOf('preview.yml')
     expect(secrets.length).toBeGreaterThan(0)
     for (const secret of secrets) expect(secret).toMatch(/^CLUBPING_FR_DEV_CLOUDFLARE_/)
-    expect(read('preview.yml')).toContain('--project-name=dev-clubping-fr ')
-    expect(read('preview.yml')).not.toContain('--project=clubping-fr')
+    expect(read('preview.yml')).toContain('--project-name=clubping-fr-dev ')
+    // Production's project is the same name without its suffix.
+    expect(read('preview.yml')).not.toMatch(/--project(-name)?=clubping-fr(?!-dev\b)/)
   })
 
   it.each(['deploy.yml', 'cron-worker.yml', 'store-versions.yml'])('%s uses production’s only', (name) => {
