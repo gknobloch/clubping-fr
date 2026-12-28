@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agrMatchPoints, hasStandings, poolStandings, standingsFederationOf, teamsWithStandings } from './poolStandings'
+import { agrMatchPoints, firstLegOf, hasStandings, poolStandings, standingsFederationOf, standingsNote, teamsWithStandings } from './poolStandings'
 import { parseAgrResultsPage } from './agrResults'
 import { EXCELLENCE_A_PHASE_1, PROM_HONNEUR_A_PHASE_1 } from './__fixtures__/agrResultsPages'
 
@@ -159,13 +159,13 @@ describe('hasStandings (#806, #831)', () => {
     { id: 'd3', competitionId: 'agr-ph', organizationId: 'agr-67' },
     { id: 'd4', competitionId: 'agr-ph' },
   ]
-  it('is an FFTT poule’s, and an AGR one’s in the Haut-Rhin, whose results are published', () => {
+  it('is an FFTT poule’s, and an AGR one’s in either département, whose results are published', () => {
     expect(standingsFederationOf({ divisionId: 'd1' }, { divisions, competitions })).toBe('fftt')
     expect(standingsFederationOf({ divisionId: 'd2' }, { divisions, competitions })).toBe('agr')
     expect(hasStandings({ divisionId: 'd2' }, { divisions, competitions })).toBe(true)
+    expect(standingsFederationOf({ divisionId: 'd3' }, { divisions, competitions })).toBe('agr')
   })
-  it('is no other AGR poule’s: the Bas-Rhin has no results to read, nor a division of no organisation', () => {
-    expect(hasStandings({ divisionId: 'd3' }, { divisions, competitions })).toBe(false)
+  it('is no other AGR poule’s: a division of no organisation has no site to read', () => {
     expect(hasStandings({ divisionId: 'd4' }, { divisions, competitions })).toBe(false)
     expect(hasStandings(undefined, { divisions: [], competitions })).toBe(false)
   })
@@ -249,10 +249,33 @@ describe('poolStandings, AGR rules (#831)', () => {
   })
 })
 
+// #858 — a forfeit is played, all its parties counted, and gives no point.
+describe('a forfeit in the standings (#858)', () => {
+  const games = [
+    { ...game('j1', 'A', 'B', [14, 0]), forfeit: 'away' as const },
+    game('j1', 'C', 'D', [14, 0]),
+  ]
+  const of = (federation: 'fftt' | 'agr') =>
+    poolStandings('g', { groups: [group], matchDays: days, games }, '2026-12-31', federation).rows
+      .map((r) => [r.teamId, r.points, r.played, r.partiesFor, r.partiesAgainst])
+
+  it('is worth nothing to the side at fault, and the best win to the other', () => {
+    expect(of('agr')).toEqual([['A', 5, 1, 14, 0], ['C', 5, 1, 14, 0], ['D', 1, 1, 0, 14], ['B', 0, 1, 0, 14]])
+    expect(of('fftt')).toEqual([['A', 3, 1, 14, 0], ['C', 3, 1, 14, 0], ['D', 1, 1, 0, 14], ['B', 0, 1, 0, 14]])
+  })
+
+  it('counts a penalty the same, and each in its own column, apart from a defeat played', () => {
+    const lost = [...games, { ...game('j1', 'B', 'C', [0, 14]), forfeit: 'home' as const, penalty: true }]
+    const rows = poolStandings('g', { groups: [group], matchDays: days, games: lost }, '2026-12-31', 'agr').rows
+    expect(rows.map((r) => [r.teamId, r.points, r.lost, r.penalties, r.forfeits]))
+      .toEqual([['C', 10, 0, 0, 0], ['A', 5, 0, 0, 0], ['D', 1, 1, 0, 0], ['B', 0, 0, 1, 1]])
+  })
+})
+
 describe('teamsWithStandings', () => {
   const data = {
     groups: [{ id: 'gF', divisionId: 'dF' }, { id: 'gA', divisionId: 'dA' }],
-    divisions: [{ id: 'dF' }, { id: 'dA', competitionId: 'agr', organizationId: 'agr-67' }],
+    divisions: [{ id: 'dF' }, { id: 'dA', competitionId: 'agr' }],
     competitions: [{ id: 'agr', federationId: 'agr' }],
   }
   it('keeps the active teams of a poule with standings, by number', () => {
@@ -264,5 +287,62 @@ describe('teamsWithStandings', () => {
       { id: 'none', number: 5, groupId: '', isArchived: false },
     ]
     expect(teamsWithStandings(teams, data).map((t) => t.id)).toEqual(['a', 'b'])
+  })
+})
+
+// #852 — phase 2 as phase 1 reversed goes on from it; anything else does not.
+describe('a return leg’s standings', () => {
+  const clubs = ['A', 'B', 'C']
+  const base = {
+    phases: [
+      { id: 'p1', seasonId: '27', name: 'Phase 1', federationId: 'agr' }, { id: 'p2', seasonId: '27', name: 'Phase 2', federationId: 'agr' },
+      { id: 'f1', seasonId: '27', name: 'Phase 1' }, { id: 'f2', seasonId: '27', name: 'Phase 2' },
+    ],
+    competitions: [{ id: 'agr', federationId: 'agr' }, { id: 'fftt', federationId: 'fftt' }],
+    divisions: [
+      { id: 'd1', phaseId: 'p1', displayName: 'Prom. EXCELLENCE', competitionId: 'agr', organizationId: 'agr-67' },
+      { id: 'd2', phaseId: 'p2', displayName: 'Promotion Excellence', competitionId: 'agr', organizationId: 'agr-67' },
+    ],
+    groups: [
+      { id: 'g1', divisionId: 'd1', teamIds: ['A1', 'B1', 'C1'] },
+      { id: 'g2', divisionId: 'd2', teamIds: ['C2', 'A2', 'B2'] },
+    ],
+    teams: [1, 2].flatMap((p) => clubs.map((c) => ({ id: `${c}${p}`, clubId: c, number: 1 }))),
+  }
+  const matchDays = [
+    { id: 'j1', groupId: 'g1', date: '2026-09-20' }, { id: 'j8', groupId: 'g2', date: '2027-01-08' },
+  ]
+  const first = game('j1', 'A1', 'B1', [12, 8])
+  const back = game('j8', 'B2', 'A2', [16, 4])
+
+  it('starts from where phase 1 ended, whose own stay as they were', () => {
+    const data = { groups: base.groups, matchDays, games: [first, back] }
+    const leg = firstLegOf('g2', base)
+    expect(leg?.groupId).toBe('g1')
+    const s = poolStandings('g2', data, '2027-01-31', 'agr', leg)
+    // B: 2 then 5; A: 4 then 1. C has played nothing and is listed.
+    expect(s.rows.map((r) => [r.teamId, r.points, r.played, r.partiesFor])).toEqual([['B2', 7, 2, 24], ['A2', 5, 2, 16], ['C2', 0, 0, 0]])
+    expect(firstLegOf('g1', base)).toBeNull()
+    expect(poolStandings('g1', data, '2027-01-31', 'agr').rows.map((r) => [r.teamId, r.points])).toEqual([['A1', 4], ['B1', 2], ['C1', 0]])
+  })
+
+  it('follows a phase-1 result that comes in late, and says so meanwhile', () => {
+    const leg = firstLegOf('g2', base)
+    const late = { ...first, homeScore: undefined, awayScore: undefined }
+    const before = poolStandings('g2', { groups: base.groups, matchDays, games: [late] }, '2027-01-02', 'agr', leg)
+    expect(before.missing).toBe(1)
+    expect(standingsNote(before.missing, 'agr', leg)).toMatch(/^Phase retour : le classement continue celui de la phase 1\. 1 rencontre jouée/)
+    expect(poolStandings('g2', { groups: base.groups, matchDays, games: [first] }, '2027-01-02', 'agr', leg).rows[0])
+      .toMatchObject({ teamId: 'A2', points: 4 })
+  })
+
+  it('is a poule of its own with another club, another division, or at the FFTT', () => {
+    expect(firstLegOf('g2', { ...base, teams: base.teams.map((t) => (t.id === 'C2' ? { ...t, clubId: 'D' } : t)) })).toBeNull()
+    expect(firstLegOf('g2', { ...base, teams: base.teams.map((t) => (t.id === 'C2' ? { ...t, number: 2 } : t)) })).toBeNull()
+    expect(firstLegOf('g2', { ...base, divisions: [base.divisions[0], { ...base.divisions[1], displayName: 'Excellence' }] })).toBeNull()
+    expect(firstLegOf('g2', { ...base, divisions: [{ ...base.divisions[0], organizationId: 'agr-68' }, base.divisions[1]] })).toBeNull()
+    expect(firstLegOf('g2', {
+      ...base, divisions: base.divisions.map((d, i) => ({ ...d, competitionId: 'fftt', phaseId: i ? 'f2' : 'f1' })),
+    })).toBeNull()
   })
 })

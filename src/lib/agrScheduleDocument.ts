@@ -72,9 +72,9 @@ const SEASON_RE = /Saison\s+(\d{4})-(\d{4})\s+-\s+Calendrier\s+de\s+(\d+)\s*(?:�
 const JOURNEE_RE = /^Journée\s+(\d+)\s*$/i
 const MATCH_RE = /^(Lun|Mar|Mer|Jeu|Ven|Sam|Dim)\.?\s+(\d{2})-(\d{2})-(\d{4})\s+(\d{1,2})\s*h\s*(\d{2})?\s+(.+)$/i
 // Two sides: « <club> <n> <club> <n> ». The home side is the shortest prefix
-// ending in a team number — a club name holds no standalone number (« KIRCHBERG-
-// NIEDERBRUCK 4 » does not; its number is the team's).
-const SIDES_RE = /^(.+?)\s+(\d{1,2})\s+(.+?)\s+(\d{1,2})$/
+// ending in a team number that no other number follows: a club may hold one of
+// its own (« GUNDERSHOFFEN PONGISTE 79 1 », #858), and none starts with one.
+const SIDES_RE = /^(.+?)\s+(\d{1,2})\s+(?!\d{1,2}\s)(.+?)\s+(\d{1,2})$/
 const FOOTER_END_RE = /^Impression du\b/i
 
 /** A letter as a number: A → 1. */

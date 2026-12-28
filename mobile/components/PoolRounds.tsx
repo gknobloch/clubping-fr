@@ -10,6 +10,7 @@ import { useAppData } from '@/contexts/DataContext'
 import { formatMatchDayRange } from '@/utils/matchdays'
 import { RESULTS_FETCHERS } from '@/utils/poolResultsFetchers'
 import { getTeamName } from '@/utils/roles'
+import { faultLabel, sideScore } from '@shared/lib/gameScore'
 import type { PlayedGame, PlayedGameFetch } from '@shared/lib/ffttGameSheet'
 import { fetchPlayedGameFrom, mayImportPoolResults, playedGameMessage, resultsSourceOf, sheetScoreFill } from '@shared/lib/poolResults'
 import { missingRoundGames, poolGameWhen, poolRounds, type PoolRoundGame } from '@shared/lib/poolRounds'
@@ -73,14 +74,14 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
     const { game, score } = entry
     return (
       <View style={styles.teams}>
-        {([[game.homeTeamId, score?.home, score?.away], [game.awayTeamId, score?.away, score?.home]] as const)
-          .map(([id, own, other]) => {
-            const won = own !== undefined && other !== undefined && own > other
+        {([[game.homeTeamId, 'home', 'away'], [game.awayTeamId, 'away', 'home']] as const)
+          .map(([id, side, across]) => {
+            const won = !!score && score[side] > score[across]
             const ours = !!clubId && teamOf(id)?.clubId === clubId
             return (
               <View key={id} style={styles.teamRow}>
                 <Text style={[styles.team, won && styles.won, ours && styles.ours]} numberOfLines={1}>{nameOf(id)}</Text>
-                {own !== undefined ? <Text style={[styles.score, won && styles.won]}>{own}</Text> : null}
+                {score ? <Text style={[styles.score, won && styles.won]}>{sideScore(score, side)}</Text> : null}
               </View>
             )
           })}
@@ -91,7 +92,7 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
   const spoken = (entry: PoolRoundGame) => {
     const { game, score } = entry
     const teamsLine = score
-      ? `${nameOf(game.homeTeamId)} ${score.home}, ${nameOf(game.awayTeamId)} ${score.away}`
+      ? `${nameOf(game.homeTeamId)} ${score.home}, ${nameOf(game.awayTeamId)} ${score.away}${score.forfeit ? `, par ${faultLabel(score)!.toLowerCase()}` : ''}`
       : `${nameOf(game.homeTeamId)}, ${nameOf(game.awayTeamId)}`
     return `${teamsLine}, ${poolGameWhen(entry.schedule)}`
   }

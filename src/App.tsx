@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { DataProvider } from '@/contexts/DataContext'
+import { FederationProvider } from '@/contexts/FederationContext'
 import { AppShell } from '@/components/AppShell'
 import { ScrollToTop } from '@/components/ScrollToTop'
 import { LoginPage } from '@/pages/LoginPage'
@@ -25,6 +26,8 @@ import { TrainingsPage } from '@/pages/TrainingsPage'
 import { PrivacyPage } from '@/pages/PrivacyPage'
 import { JoinPage } from '@/pages/JoinPage'
 import { ConfirmRequestPage } from '@/pages/ConfirmRequestPage'
+import { InvitationPage } from '@/pages/InvitationPage'
+import { FirstStepsPage } from '@/pages/FirstStepsPage'
 import { RequestsPage } from '@/pages/admin/RequestsPage'
 import { DeleteAccountPage } from '@/pages/DeleteAccountPage'
 import { SharedGamePage } from '@/pages/SharedGamePage'
@@ -81,6 +84,7 @@ export default function App() {
       <ScrollToTop />
       <AuthProvider>
         <DataProvider>
+          <FederationProvider>
           <Routes>
           <Route path="/login" element={<PublicRoute />} />
           {/* Public and outside the auth guard on purpose: store reviewers fetch
@@ -92,6 +96,8 @@ export default function App() {
           {/* The club's confirmation step. Public because a correspondent has
               no account: the token in the link is their authorisation (#474). */}
           <Route path="/confirmer-demande" element={<ConfirmRequestPage />} />
+          {/* A club invited by a link (#852): public, the token being the way in. */}
+          <Route path="/invitation/:token" element={<InvitationPage />} />
           <Route path="/confidentialite" element={<PrivacyPage />} />
           {/* Public for the same reason, and for one more: Google Play prints
               this URL on the listing, and a member who can no longer sign in
@@ -124,11 +130,13 @@ export default function App() {
                 universal links claim. */}
             <Route path="match/:gameId" element={<SharedGamePage />} />
             <Route path="club" element={<MyClubPage />} />
+            <Route path="premiers-pas" element={<FirstStepsPage />} />
             <Route path="entrainements" element={<TrainingsPage />} />
             <Route path="compte" element={<ComptePage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </FederationProvider>
         </DataProvider>
       </AuthProvider>
     </BrowserRouter>

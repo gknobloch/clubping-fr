@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { DataProvider, useAppData } from '@/contexts/DataContext'
 import {
@@ -38,7 +38,7 @@ const TOURS = [
 ]
 
 function Scores() {
-  const { games, gameSelections } = useAppData()
+  const { games, gameSelections, teams } = useAppData()
   return (
     <>
       <ul aria-label="scores">
@@ -51,11 +51,12 @@ function Scores() {
           <li key={s.gameId}>{`${s.gameId}:${s.playerIds.join(',')}${s.imported ? '*' : ''}`}</li>
         ))}
       </ul>
+      <p data-testid="squad">{teams.find((t) => t.id === 'team-1')?.playerIds.join(',')}</p>
     </>
   )
 }
 
-function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames, { agr = false, players = mockPlayers } = {}) {
+function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames, { agr = false, players = mockPlayers, teams = mockTeams } = {}) {
   authState.user = user
   // The same poule, played in the AGR's Haut-Rhin (#831).
   const divisions = agr
@@ -69,7 +70,7 @@ function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames, {
       <DataProvider initialData={{
         divisions, clubs: mockClubs, seasons: mockSeasons, phases: mockPhases,
         competitions, competitionGroups: [], federations: [],
-        groups: mockGroups, teams: mockTeams, players,
+        groups: mockGroups, teams, players,
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
@@ -128,11 +129,20 @@ describe('ImportPoolResultsModal (#804)', () => {
     expect(scores()).toContain('g1-3:7-7*')
   })
 
-  it('never writes a score the total cannot hold', async () => {
-    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['0', '0'])])
+  it('imports a score short of the division’s total as published', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['7', '6'])])
     renderAs(clubAdmin)
-    expect(await screen.findByText('À saisir à la main')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Importer/ })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Importer 1 résultat' }))
+    expect(scores()).toContain('g1-1:7-6*')
+  })
+
+  it('brings up to date, unasked, a result it had imported', async () => {
+    stubDafunker([tour(1, '6490001', ETIVAL_1, RIXHEIM_1, ['14', ''])])
+    renderAs(clubAdmin, fixtureGames.map((g) => g.id === 'g1-1' ? { ...g, homeScore: 13, awayScore: 1, scoreImported: true } : g))
+    expect(await screen.findByText('1 résultat importé à mettre à jour')).toBeInTheDocument()
+    expect(screen.getByText('14 – F')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat' }))
+    expect(scores()).toContain('g1-1:14-0*')
   })
 
   it('imports the poule’s other fixtures too, which its standings need (#806)', async () => {
@@ -157,13 +167,13 @@ describe('ImportPoolResultsModal (#804)', () => {
     expect(scores()).toContain('game-g1-1-opp-etival-1-opp-rosenau-1:6-8')
   })
 
-  it('adds one whose score does not make the total without it, to be typed by hand (#840)', async () => {
-    stubDafunker([tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['5', '0'])])
+  it('adds one whose score does not make the total, as published (#840)', async () => {
+    stubDafunker([tour(1, '6490009', ETIVAL_1, ROSENAU_1, ['7', '5'])])
     renderAs(clubAdmin)
-    expect(await screen.findByText('5 – 0 · sans résultat, à saisir à la main')).toBeInTheDocument()
+    expect(await screen.findByText('7 – 5')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat' }))
     expect(await screen.findByText('1 rencontre ajoutée au calendrier.')).toBeInTheDocument()
-    expect(scores()).toContain('game-g1-1-opp-etival-1-opp-rosenau-1:---')
+    expect(scores()).toContain('game-g1-1-opp-etival-1-opp-rosenau-1:7-5')
   })
 
   it('adds nothing for a member who runs no team of the poule (#840)', async () => {
@@ -217,6 +227,30 @@ describe('ImportPoolResultsModal — compositions from the sheets (#844)', () =>
     expect(screen.getByRole('status')).toHaveTextContent('1 résultat importé. 1 composition remplie d’après la feuille de match.')
     expect(lineupOf('g1-3')).toBe('p2-player-5,p2-player-3,p2-player-4,p2-player-1*')
     expect(lineupOf('g1-1')).toBe('p2-player-5,p2-player-1,p2-player-2,p2-player-3')
+  })
+
+  // #852 — Canaque plays all three, Colle and Szulc two, Lach, Lotz and Cunin fewer.
+  it('offers whoever is in no team to the squad, the regulars ticked', async () => {
+    stubDafunker(TOURS, SHEETS)
+    const squad = ['p2-player-5', 'p2-player-3', 'p2-player-4']
+    renderAs(clubAdmin, fixtureGames, { teams: mockTeams.map((t) => t.id === 'team-1' ? { ...t, playerIds: squad } : t) })
+    const section = await screen.findByRole('region', { name: 'Joueurs sans équipe' })
+    const box = (name: RegExp) => within(section).getByRole('checkbox', { name })
+    expect(within(section).getAllByRole('checkbox')).toHaveLength(2)
+    expect(box(/^Grégory Canaque : 3 matchs · Ajouter à l'équipe 1$/)).toBeChecked()
+    expect(box(/^Quentin Colle : 2 matchs/)).not.toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat et 1 composition' }))
+    expect(screen.getByRole('status')).toHaveTextContent('1 joueur ajouté à son équipe.')
+    expect(screen.getByTestId('squad')).toHaveTextContent([...squad, 'p2-player-1'].join(','))
+  })
+
+  it('adds nobody unticked, and offers nobody already in a team', async () => {
+    stubDafunker(TOURS, SHEETS)
+    renderAs(clubAdmin, fixtureGames, { teams: mockTeams.map((t) => t.id === 'team-1' ? { ...t, playerIds: ['p2-player-5', 'p2-player-2', 'p2-player-3', 'p2-player-4'] } : t) })
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Grégory Canaque/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Importer 1 résultat et 1 composition' }))
+    expect(screen.getByTestId('squad')).not.toHaveTextContent('p2-player-1')
   })
 
   it('replaces a different line-up when asked', async () => {

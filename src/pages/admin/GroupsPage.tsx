@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
+import { divisionTitle } from '@/lib/agrSites'
 import type { Group, Organization } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { ModalShell } from '@/components/ModalShell'
 import { ImportGroupsModal } from '@/components/ImportGroupsModal'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
@@ -20,12 +22,12 @@ import { divisionIdsOfOrganization, filtersLocally, localOrganizationOptions } f
 import { useConfirm } from '@/components/useConfirm'
 import { FFTT_FEDERATION_ID, divisionsOfFederation, federationChoices, federationOfDivision } from '@/lib/federations'
 import { phaseScope } from '@/lib/phaseScope'
+import { coversFederation } from '@/lib/adminScope'
 import { isLetteredDivision, poolName, poolTitle } from '@/lib/poolLabel'
 import { poolLetterOf } from '@/lib/agrScheduleDocument'
 
 export function GroupsPage() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'general_admin' || user?.role === 'club_admin'
   const {
     groups: allGroups, divisions, phases, teams, clubs, competitions = [], federations = [], organizations = [],
     updateGroup, addGroup, archiveGroup, deleteGroup, resetGroupGames,
@@ -37,19 +39,21 @@ export function GroupsPage() {
   // general admin picks among all of them, a club admin among their club's
   // (#660). Without it the division picker mixed "GE 3" with "Excellence".
   const viewerClub = user?.role === 'general_admin' ? undefined : clubs.find((c) => c.id === user?.clubId)
-  const federationOptions = useMemo(() => federationChoices(federations, viewerClub), [federations, viewerClub])
-  const [chosenFederationId, setChosenFederationId] = useState('')
-  const federationId = federationOptions.some((f) => f.id === chosenFederationId)
+  const own = useOwnFederations(viewerClub)
+  const federationOptions = useMemo(() => federationChoices(federations, viewerClub, own), [federations, viewerClub, own])
+  const [chosenFederationId, setChosenFederationId] = useFederationInUse()
+  const federationId = chosenFederationId && federationOptions.some((f) => f.id === chosenFederationId)
     ? chosenFederationId
     : federationOptions[0]?.id ?? FFTT_FEDERATION_ID
   const isFftt = federationId === FFTT_FEDERATION_ID
+  // An administrator of the club's other federation only reads here (#877).
+  const isAdmin = !!user && coversFederation(user, federationId)
 
   // Phase switcher — that federation's phases (#645), its active one by
   // default, chronological order (#237).
-  const scope = phaseScope({ federations, phases, club: viewerClub, chosen: federationId })
+  const scope = phaseScope({ federations, phases, club: viewerClub, own, chosen: federationId })
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
-  const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse(scope)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
 
   // Organization — optional filter narrowing the division picker to one FFTT
@@ -271,7 +275,7 @@ export function GroupsPage() {
           <FederationSwitch
             options={federationOptions}
             value={federationId}
-            onChange={(id) => { setChosenFederationId(id); setOrganizationId(''); setPhaseId(undefined) }}
+            onChange={(id) => { setChosenFederationId(id); setOrganizationId('') }}
           />
           {phase && (
             <PhasePager
@@ -322,7 +326,7 @@ export function GroupsPage() {
           >
             <option value="">Choisir une division…</option>
             {divisionsInPhase.map((d) => (
-              <option key={d.id} value={d.id}>{d.displayName}</option>
+              <option key={d.id} value={d.id}>{divisionTitle(d)}</option>
             ))}
           </select>
         </div>
@@ -425,7 +429,7 @@ export function GroupsPage() {
         <ImportGroupsModal
           onClose={() => setImportOpen(false)}
           divisionId={division.id}
-          divisionName={division.displayName}
+          divisionName={divisionTitle(division)}
         />
       )}
 
@@ -490,7 +494,7 @@ export function GroupsPage() {
                 >
                   {dialogDivisions.length === 0 && <option value="">Aucune division</option>}
                   {dialogDivisions.map((d) => (
-                    <option key={d.id} value={d.id}>{d.displayName}</option>
+                    <option key={d.id} value={d.id}>{divisionTitle(d)}</option>
                   ))}
                 </select>
               </div>

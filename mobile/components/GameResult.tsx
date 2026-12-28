@@ -11,13 +11,14 @@ import { SelectionActions, selection } from '@/components/Selection'
 import { getTeamName } from '@/utils/roles'
 import { todayIso } from '@/utils/weeks'
 import {
-  formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
-  scoreFitsTotal, type GameOutcome, type GameScore,
+  faultFields, faultLabel, forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  sameScore, scoreFitsTotal, spokenScore, type GameOutcome, type GameScore,
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
 import { SCORE_LOCKED_NOTE, isLineupLocked, isScoreLocked, typedScoreWarning } from '@shared/lib/importedResults'
 import { sheetSquadRows, squadRowKey, squadRowLabel, squadsToSave, unknownRowLabel } from '@shared/lib/squadSuggestions'
 import { isWholeSheet, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
+import { viewerInPhase } from '@shared/lib/adminScope'
 import {
   REPLACE_LINEUP_LABEL, RESULTS_SOURCE_ARTICLE, SHEET_UNREACHABLE_NOTE, fetchGameImport, fetchPoolSheetLineups,
   fetchPublishedPoolResults, fetchScoreLabel, lineupReplaceable, lineupsToSave, mayImportLineup, replacesByDefault,
@@ -72,7 +73,7 @@ export function ScoreLine({ score, side, large = false, locked = false, onEdit }
   onEdit?: () => void
 }) {
   const outcome = outcomeFor(score, side)
-  const label = `${OUTCOME_LABELS[outcome]}, ${formatScore(score)}`
+  const label = `${OUTCOME_LABELS[outcome]}, ${spokenScore(score)}`
   if (!large) {
     return (
       <View style={styles.line} accessible accessibilityLabel={label} testID="game-score">
@@ -86,6 +87,7 @@ export function ScoreLine({ score, side, large = false, locked = false, onEdit }
     <>
       <OutcomeIcon outcome={outcome} size={34} />
       <Text style={styles.scoreLarge}>{formatScore(score)}</Text>
+      {score.forfeit ? <Text style={styles.forfeitTag}>{faultLabel(score)}</Text> : null}
       {onEdit ? <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} style={styles.pencil} /> : null}
       {locked ? (
         <View testID="score-locked">
@@ -132,12 +134,12 @@ export function GameResult({ game, teamId, date, large = false }: {
   large?: boolean
 }) {
   const { user } = useAuth()
-  const { teams, matchDays, groups, divisions, competitions, gameSelections } = useAppData()
+  const { teams, matchDays, groups, divisions, competitions, gameSelections, phases } = useAppData()
   const [entering, setEntering] = useState<false | 'type' | 'fetch'>(false)
   const score = gameScore(game)
   const side = game.homeTeamId === teamId ? 'home' : 'away'
   const fixture = teams.filter((t) => t.id === game.homeTeamId || t.id === game.awayTeamId)
-  const runs = !!user && mayEnterScore(user, fixture)
+  const runs = !!user && mayEnterScore(viewerInPhase(user, fixture[0]?.phaseId, phases), fixture)
   // An imported result is the federation's: only another import changes it (#866).
   const canEdit = runs && !isScoreLocked(game)
   // Civil dates on both sides (#561).
@@ -263,7 +265,9 @@ function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
  * Entering a result: one row per club, its points at the end. The total is
  * the division's (#801) — 10, 14 or 20 games for three, four or six players —
  * so leaving one field fills in the other (3 → 11), whichever was typed last;
- * a total that still does not add up is said, and not saved.
+ * a total that still does not add up is said, and not saved. Nothing for one
+ * side may be a forfeit (#858): the sheet then asks, since the standings give
+ * it no point.
  *
  * Where a poule's results are published, « Récupérer depuis la FFTT » (#804)
  * or « … depuis l'AGR » (#831) fills both fields with the published score,
@@ -283,7 +287,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
 }) {
   const { user } = useAuth()
   const {
-    teams, clubs, matchDays, groups, divisions, competitions, games, players, gameSelections, setGameScore, setGameSelection,
+    teams, clubs, phases, matchDays, groups, divisions, competitions, games, players, gameSelections, setGameScore, setGameSelection,
     updateTeam,
   } = useAppData()
   const score = gameScore(game)
@@ -311,6 +315,9 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
     return p ? `${p.firstName} ${p.lastName}` : '?'
   }
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
+  const [forfeited, setForfeited] = useState(!!score?.forfeit)
+  /** A penalty is only ever the federation's: read, never typed. */
+  const [penalty, setPenalty] = useState(!!score?.penalty)
   const [refused, setRefused] = useState(false)
   // The field that has just been entered keeps its whole value selected until
   // a key is typed, so a digit replaces the score rather than joining it.
@@ -348,20 +355,25 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
     setWarning(null)
     setRefused(false)
     const { result, lineups, sheetUnreachable } = await fetchGameImport(
-      game, published.groupId, total,
+      game, published.groupId,
       (ids) => fetchPublishedPoolResults(ids, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS),
       (found) => fetchPoolSheetLineups(
         found, { groups, divisions, matchDays, games, teams, clubs, players, gameSelections },
-        (id) => mayImportLineup(user, teams.find((t) => t.id === id), teamId), RESULTS_FETCHERS),
+        (id) => {
+        const team = teams.find((t) => t.id === id)
+        return !!user && mayImportLineup(viewerInPhase(user, team?.phaseId, phases), team, teamId)
+      }, RESULTS_FETCHERS),
     )
     if (result.state === 'found') {
       // What was entered by hand, before the fields take the published score (#866).
-      const typed = h !== null && a !== null ? { home: h, away: a } : score
-      if (!locked) setWarning(typedScoreWarning(typed, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
+      const entered = typed ? { ...typed, ...fault } : score
+      if (!locked) setWarning(typedScoreWarning(entered, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
       setSelecting(null)
+      setForfeited(!!result.score.forfeit)
+      setPenalty(!!result.score.penalty)
     }
     setSheet({ lineups, sheetUnreachable })
     setReplace(new Set(lineups.filter(replacesByDefault).map((l) => l.teamId)))
@@ -380,20 +392,24 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
 
   // Pressing « Enregistrer » straight from a field leaves it too, without the
   // field hearing of it: the side typed last decides, as on leaving it.
+  const typed = h !== null && a !== null ? { home: h, away: a } : null
+  // What the federation published stands, its total short of the division's included.
+  const official = !!typed && [fetched.state === 'found' ? fetched.score : null, locked ? score : null]
+    .some((s) => s?.home === typed.home && s.away === typed.away)
+  const pair = typed && (official || scoreFitsTotal(typed, total)) ? typed : lastEdited ? deduced(lastEdited) : null
+  const forfeitSide = forfeitSideOf(pair)
+  const fault = faultFields({ forfeit: forfeited ? forfeitSide : null, penalty })
   const save = () => {
     const joining = sheet.lineups.flatMap((l) => sheetSquadRows(l, teams)).filter((r) => join.has(squadRowKey(r)))
-    const typed = h !== null && a !== null ? { home: h, away: a } : null
-    const pair = typed && scoreFitsTotal(typed, total)
-      ? typed
-      : lastEdited ? deduced(lastEdited) : null
     if (!pair) {
       setRefused(true)
       return
     }
+    const result = { ...pair, ...fault }
     // Saved as published, it is imported (#866); changed since, it is typed.
-    const imported = fetched.state === 'found' && fetched.score.home === pair.home && fetched.score.away === pair.away
+    const imported = fetched.state === 'found' && sameScore(fetched.score, result)
     // An imported result only gives way to another import.
-    if (imported || !locked) void setGameScore(game.id, pair, imported)
+    if (imported || !locked) void setGameScore(game.id, result, imported)
     for (const line of lineupsToSave(sheet.lineups, replace)) {
       // The app's setter takes the team first.
       void setGameSelection(line.teamId, game.id, line.playedIds, isWholeSheet(line), line.letters)
@@ -441,6 +457,8 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
                 onChangeText={(t) => {
                   row.set(t.replace(/\D/g, ''))
                   setLastEdited(row.side)
+                  setForfeited(false)
+                  setPenalty(false)
                   setRefused(false)
                   setSelecting(null)
                 }}
@@ -463,6 +481,25 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
         })}
       </View>
 
+      {forfeitSide ? (
+        <TouchableOpacity
+          style={styles.forfeit}
+          disabled={locked}
+          onPress={() => setForfeited((v) => !v)}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: forfeited, disabled: locked }}
+          testID="score-forfeit"
+        >
+          <Ionicons
+            name={forfeited ? 'checkbox' : 'square-outline'} size={22}
+            color={forfeited ? colors.accent : colors.textSecondary}
+          />
+          <Text style={styles.forfeitTxt}>
+            {penalty ? 'Pénalité' : 'Forfait'} de {nameOf(forfeitSide === 'home' ? game.homeTeamId : game.awayTeamId)}
+          </Text>
+        </TouchableOpacity>
+      ) : null}
+
       {published ? (
         <View style={styles.fftt}>
           <TouchableOpacity
@@ -484,7 +521,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
             </View>
           ) : null}
           {fetched.state !== 'idle' && fetched.state !== 'loading' ? (
-            <Text style={styles.ffttStatus} testID="score-fftt-status">{resultsFetchMessage(fetched, total, published.source)}</Text>
+            <Text style={styles.ffttStatus} testID="score-fftt-status">{resultsFetchMessage(fetched, published.source)}</Text>
           ) : null}
           {sheet.sheetUnreachable ? <Text style={styles.ffttStatus}>{SHEET_UNREACHABLE_NOTE}</Text> : null}
           {sheet.lineups.map((line) => {
@@ -566,6 +603,9 @@ const styles = StyleSheet.create({
     flex: 1, fontSize: 24, fontFamily: fonts.bold, color: colors.primary,
     fontVariant: ['tabular-nums'],
   },
+  forfeitTag: { fontSize: 13, color: colors.textSecondary },
+  forfeit: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, marginTop: -6, marginBottom: 6 },
+  forfeitTxt: { flex: 1, fontSize: 15, color: colors.textPrimary },
   pencil: { padding: 12 },
   warning: {
     flexDirection: 'row', alignItems: 'center', gap: 10,

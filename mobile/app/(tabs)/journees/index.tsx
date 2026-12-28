@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { phaseScope } from '@shared/lib/phaseScope'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { getTeamName } from '@/utils/roles'
@@ -47,6 +48,7 @@ import { fonts } from '@/constants/typography'
 import { federationOfTeam, licenceOf } from '@shared/lib/licences'
 import { FFTT_FEDERATION_ID, federationOfPhase } from '@shared/lib/federations'
 import { activeSeasonId } from '@shared/lib/season'
+import { viewerIn } from '@shared/lib/adminScope'
 
 // ---------------------------------------------------------------------------
 // Match card — consistent with the Accueil next-match header
@@ -140,6 +142,8 @@ export default function JourneesScreen() {
       playerSeasonLicences,
       activeSeasonId(seasons),
       players.filter((p) => p.clubId === user?.clubId),
+      // Each row then says it only under an FFTT team.
+      FFTT_FEDERATION_ID,
     ),
     [playerSeasonLicences, seasons, players, user?.clubId],
   )
@@ -156,16 +160,18 @@ export default function JourneesScreen() {
   // The federation first, then its phases (#645) — the phase a link names
   // opens on its own federation. Ordered for the < > switcher, active first.
   const myClub = clubs.find((c) => c.id === user?.clubId)
-  const [chosenFederation, setChosenFederation] = useState<string | undefined>(() => {
-    const openedPhase = opened.phase ? phases.find((p) => p.id === opened.phase) : undefined
-    return openedPhase ? federationOfPhase(openedPhase) : undefined
-  })
+  const openedPhase = opened.phase ? phases.find((p) => p.id === opened.phase) : undefined
+  const [chosenFederation, setChosenFederation] = useFederationInUse(openedPhase && federationOfPhase(openedPhase))
+  const ownFederationIds = useOwnFederations(myClub)
+  // A link may open the club's other federation: it is then offered, with the way back.
+  const own = ownFederationIds && openedPhase ? [...ownFederationIds, federationOfPhase(openedPhase)] : ownFederationIds
   const scope = phaseScope({
-    federations, phases, club: user?.role === 'general_admin' ? undefined : myClub, chosen: chosenFederation,
+    federations, phases, club: user?.role === 'general_admin' ? undefined : myClub, own, chosen: chosenFederation,
   })
+  // An administrator of the club's other federation is a member here (#877).
+  const viewer = user && viewerIn(user, scope.federationId)
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(opened.phase || undefined)
-  const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse(scope, openedPhase?.id)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
 
   const clubTeams = useMemo(
@@ -225,6 +231,13 @@ export default function JourneesScreen() {
   const [mdNumber, setMdNumber] = useState<number | null>(
     opened.journee && Number.isFinite(Number(opened.journee)) ? Number(opened.journee) : null,
   )
+  // The tab stays mounted while another screen changes the phase (#852): a
+  // journée number of the one left is not this one's.
+  const [numberedIn, setNumberedIn] = useState(phase?.id)
+  if (numberedIn !== phase?.id) {
+    setNumberedIn(phase?.id)
+    if (numberedIn) setMdNumber(null)
+  }
   // Default (and re-default on phase change) to the active match-day.
   const effectiveMdNumber = mdNumber ?? activeMatchDayNumber(matchDayGroups)
   const mdIndex = matchDayGroups.findIndex((g) => g.number === effectiveMdNumber)
@@ -293,14 +306,7 @@ export default function JourneesScreen() {
   function selectPhase(next: number) {
     const p = orderedPhases[next]
     if (!p) return
-    setPhaseId(p.id)
-    setMdNumber(null) // reset to the new phase's active match-day
-  }
-
-  function selectFederation(federationId: string) {
-    setChosenFederation(federationId)
-    setPhaseId(undefined)
-    setMdNumber(null)
+    setPhaseId(p.id) // the journée follows, on the new phase's active one
   }
 
   // Division / playersPerGame helpers
@@ -460,12 +466,12 @@ export default function JourneesScreen() {
         brulage: burnedInto ? { teamNumber: burnedInto.number, color: burnedInto.color } : undefined,
         cells: days.map((day, i) => ({
           status: day.game ? availabilityOf(player.id, day.game.id) : undefined,
-          canEdit: !!user && mayAnswerFor(user, team, player),
+          canEdit: !!viewer && mayAnswerFor(viewer, team, player),
           selectedTeam: selectedTeamFor(player.id, i),
           // The line-up rule, not the availability one. `mayManageTeam` is what
           // the match screen asks before it lets anybody compose, and asking a
           // different question here would make the same action mean two things.
-          canCompose: !!user && mayManageTeam(user, team) && !pickLocked(player.id, visibleGroups[i]),
+          canCompose: !!viewer && mayManageTeam(viewer, team) && !pickLocked(player.id, visibleGroups[i]),
         })),
       }
     })
@@ -524,7 +530,7 @@ export default function JourneesScreen() {
     const composable = visibleGroups.map((group) =>
       clubTeams.some((t) => {
         const { game } = teamGame(t, group.matchDays)
-        return !!game && !!user && mayManageTeam(user, t) && !isLineupLocked(gameSelections, game.id, t.id)
+        return !!game && !!viewer && mayManageTeam(viewer, t) && !isLineupLocked(gameSelections, game.id, t.id)
       }),
     )
     // Nobody's team: the club's teams of this phase decide (#644).
@@ -650,10 +656,10 @@ export default function JourneesScreen() {
     const target = clubTeams.find((t) => t.id === targetTeamId)
     const targetGame = target ? teamGame(target, group.matchDays).game : undefined
     const player = players.find((p) => p.id === playerId)
-    if (target && targetGame && player && user && playerId !== user.id
+    if (target && targetGame && player && viewer && playerId !== viewer.id
       && selectedTeamIdFor(playerId, group) !== target.id
       && availabilityOf(playerId, targetGame.id) === 'unavailable'
-      && mayAnswerFor(user, target, player)) {
+      && mayAnswerFor(viewer, target, player)) {
       const q = declinedPickQuestion(`${player.firstName} ${player.lastName}`)
       const confirmed = await new Promise<boolean>((resolve) => {
         Alert.alert(q.title, q.message, [
@@ -662,7 +668,7 @@ export default function JourneesScreen() {
         ], { cancelable: true, onDismiss: () => resolve(false) })
       })
       if (confirmed) {
-        await setAvailability(playerId, targetGame.id, 'available', answerOverride(user, target, player))
+        await setAvailability(playerId, targetGame.id, 'available', answerOverride(viewer, target, player))
       }
     }
     await writeLineUps(group, playerId, targetTeamId)
@@ -688,11 +694,11 @@ export default function JourneesScreen() {
   }
 
   async function answer(status: AvailabilityStatus | null) {
-    if (!editing || !user) return
+    if (!editing || !viewer) return
     const { player, team, game } = editing
     setEditing(null)
     if (status === null) await clearAvailability(player.id, game.id)
-    else await setAvailability(player.id, game.id, status, answerOverride(user, team, player))
+    else await setAvailability(player.id, game.id, status, answerOverride(viewer, team, player))
   }
 
   function renderCard({ team, game }: { team: Team; game: Game }) {
@@ -739,7 +745,7 @@ export default function JourneesScreen() {
   }
 
   const federationSwitch = (
-    <FederationSwitch options={scope.options} value={scope.federationId} onChange={selectFederation} />
+    <FederationSwitch options={scope.options} value={scope.federationId} onChange={setChosenFederation} />
   )
   const seasonSwitcher = (withStandings: boolean) => phase ? (
     <Switcher

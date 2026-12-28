@@ -11,7 +11,7 @@ import { addMember, migratedD1 } from './migratedD1.testkit'
 // #806 — a poule's standings are computed from every fixture's score, so a
 // captain of an FFTT poule may import the results of its other fixtures:
 // Rixheim 4's captain writes Kembs 1 – Illzach 2. Not from another poule; at
-// the AGR, only in the Haut-Rhin, whose results are published (#831).
+// the AGR, only where a département publishes its results (#831, #858).
 async function world(federation: 'fftt' | 'agr', organizationId: string | null = null) {
   const d1 = migratedD1()
   for (const [id, club] of [['cap-rix', 'c1'], ['cap-other', 'c4'], ['mate', 'c1']] as const) {
@@ -58,17 +58,17 @@ describe('POST /games/:id/score — a poule’s other fixtures (#806), on a migr
     expect(w.stored()).toBeNull()
   })
 
-  it('lets a captain of an AGR poule of the Haut-Rhin write them: its results are published (#831)', async () => {
-    const w = await world('agr', 'agr-68')
-    expect((await w.post('cap-rix')).status).toBe(200)
-    expect(w.stored()).toBe(9)
+  it('lets a captain of an AGR poule write them, in either département: its results are published (#831, #858)', async () => {
+    for (const org of ['agr-68', 'agr-67']) {
+      const w = await world('agr', org)
+      expect((await w.post('cap-rix')).status).toBe(200)
+      expect(w.stored()).toBe(9)
+    }
   })
 
-  it('not in another AGR poule: there a result is its own clubs’ to type', async () => {
-    for (const org of ['agr-67', null]) {
-      const w = await world('agr', org)
-      expect((await w.post('cap-rix')).status).toBe(403)
-      expect(w.stored()).toBeNull()
-    }
+  it('not in an AGR poule of no organisation: there a result is its own clubs’ to type', async () => {
+    const w = await world('agr', null)
+    expect((await w.post('cap-rix')).status).toBe(403)
+    expect(w.stored()).toBeNull()
   })
 })

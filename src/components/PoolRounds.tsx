@@ -4,6 +4,7 @@ import { useAppData } from '@/contexts/DataContext'
 import { PhaseSwitchButton } from '@/components/icons'
 import { PartiesList, SheetSideList } from '@/components/GameSheet'
 import type { PlayedGame, PlayedGameFetch } from '@/lib/ffttGameSheet'
+import { faultLabel, sideScore } from '@/lib/gameScore'
 import { formatMatchDayRange } from '@/lib/matchdays'
 import { mayImportPoolResults, playedGameMessage, resultsSourceOf, sheetScoreFill } from '@/lib/poolResults'
 import { missingRoundGames, poolGameWhen, poolRounds, type PoolRoundGame } from '@/lib/poolRounds'
@@ -67,17 +68,19 @@ export function PoolRounds({ groupId, clubId }: { groupId: string; clubId?: stri
     const { game, score } = entry
     return (
       <span className="min-w-0 flex-1 space-y-0.5">
-        {([[game.homeTeamId, score?.home, score?.away], [game.awayTeamId, score?.away, score?.home]] as const)
-          .map(([id, own, other]) => {
+        {([[game.homeTeamId, 'home', 'away'], [game.awayTeamId, 'away', 'home']] as const)
+          .map(([id, side, across]) => {
             const team = teamOf(id)
-            const won = own !== undefined && other !== undefined && own > other
+            const won = !!score && score[side] > score[across]
             return (
               <span key={id} className="flex items-baseline justify-between gap-3">
                 <span className={`min-w-0 truncate ${won ? 'font-semibold' : ''} ${clubId && team?.clubId === clubId ? 'text-accent-600' : won ? 'text-slate-900' : 'text-slate-700'}`}>
                   {team ? getTeamName(team, clubs) : '?'}
                 </span>
-                {own !== undefined && (
-                  <span className={`shrink-0 tabular-nums ${won ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>{own}</span>
+                {score && (
+                  <span className={`shrink-0 tabular-nums ${won ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>
+                    {score.forfeit === side ? <abbr title={faultLabel(score)!}>{sideScore(score, side)}</abbr> : sideScore(score, side)}
+                  </span>
                 )}
               </span>
             )

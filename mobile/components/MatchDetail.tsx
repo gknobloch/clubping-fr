@@ -17,7 +17,7 @@ import { MatchHeader } from '@/components/MatchHeader'
 import { GamePager } from '@/components/GamePager'
 import { usePagerSwipe } from '@/components/Pager'
 import { PlayerRow } from '@/components/PlayerRow'
-import { clubLicences } from '@shared/lib/seasonLicences'
+import { unlicensedIds } from '@shared/lib/seasonLicences'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
 import { CaptainSelectionSheet } from '@/components/CaptainSelectionSheet'
 import { MatchSheet } from '@/components/MatchSheet'
@@ -38,6 +38,7 @@ import { fonts } from '@/constants/typography'
 import { federationOfTeam, licenceOf } from '@shared/lib/licences'
 import { affiliationNumberIn } from '@shared/lib/federations'
 import { activeSeasonId } from '@shared/lib/season'
+import { viewerInPhase } from '@shared/lib/adminScope'
 
 // ---------------------------------------------------------------------------
 // Match detail — one team's view of a game: availabilities (editable by the
@@ -193,15 +194,13 @@ export function MatchDetail({
   // filter: an unvalidated licence is usually a renewal in flight.
   // Not memoised: this sits past the screen's early returns, where a hook may
   // not go, and it is one pass over the club.
-  const unlicensed = (() => {
-    const clubIds = allClubPlayers.map((p) => p.id)
-    const { statusOf } = clubLicences(
-      playerSeasonLicences,
-      activeSeasonId(seasons),
-      clubIds,
-    )
-    return new Set(clubIds.filter((playerId) => statusOf(playerId) === 'missing'))
-  })()
+  // Said under an FFTT team only: the listing is the FFTT's.
+  const unlicensed = unlicensedIds(
+    playerSeasonLicences,
+    activeSeasonId(seasons),
+    allClubPlayers,
+    federationOfTeam(team, divisions, competitions),
+  )
 
   const pickedUnlicensed = allClubPlayers
     .filter((p) => selection.includes(p.id) && unlicensed.has(p.id))
@@ -213,10 +212,12 @@ export function MatchDetail({
     { divisions: divisions ?? [], competitions: competitions ?? [] },
   )
 
-  const canManage = !!(user && mayManageTeam(user, team))
+  // An administrator of the club's other side is a member here (#877).
+  const viewer = user && viewerInPhase(user, team.phaseId, phases)
+  const canManage = !!(viewer && mayManageTeam(viewer, team))
   // Corrected by hand until the published sheet is imported (#866).
   const lineupLocked = isLineupLocked(gameSelections, game.id, team.id)
-  const canEditGame = !!(user && maySwapGameSides(user, homeTeam, teams.find((t) => t.id === game.awayTeamId)))
+  const canEditGame = !!(viewer && maySwapGameSides(viewer, homeTeam, teams.find((t) => t.id === game.awayTeamId)))
   const thisGameDate = gameDate(game, matchDay)
   // The receiving club's time (#287): the game's own, else the home team's
   // default, and none at all when that club's playing day is unknown.
@@ -234,12 +235,12 @@ export function MatchDetail({
   const declined = declinedPicks(selectedPlayers, (pid) => getAvail(pid))
   const mayConfirmPresence = (pid: string) => {
     const p = playerMap.get(pid)
-    return !!user && !!p && pid !== user.id && mayAnswerFor(user, team, p) && !gameDatePast
+    return !!viewer && !!p && pid !== viewer.id && mayAnswerFor(viewer, team, p) && !gameDatePast
   }
   const confirmPresence = (pids: string[]) => {
     for (const pid of pids) {
       const p = playerMap.get(pid)
-      if (p) void setAvailability(pid, game.id, 'available', user ? answerOverride(user, team, p) : undefined)
+      if (p) void setAvailability(pid, game.id, 'available', viewer ? answerOverride(viewer, team, p) : undefined)
     }
   }
 
@@ -384,7 +385,7 @@ export function MatchDetail({
           }
           // `canManage` is the line-up rule; answering has its own, which
           // stops one step short of a general administrator (#462).
-          const canEdit = !!user && mayAnswerFor(user, team, p) && !gameDatePast
+          const canEdit = !!viewer && mayAnswerFor(viewer, team, p) && !gameDatePast
           return (
             <PlayerRow
               key={p.id}
@@ -400,7 +401,7 @@ export function MatchDetail({
                   p.id,
                   game.id,
                   status,
-                  user ? answerOverride(user, team, p) : undefined,
+                  viewer ? answerOverride(viewer, team, p) : undefined,
                 )
               }
               onClear={() => clearAvailability(p.id, game.id)}

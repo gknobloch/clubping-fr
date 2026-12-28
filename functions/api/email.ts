@@ -21,6 +21,8 @@ export interface OutgoingEmail {
    *  short, transactional notes, and a club's mail client is not worth
    *  guessing at. */
   text: string
+  /** Who an answer goes to, for a message sent on somebody's behalf (#852). */
+  replyTo?: string
 }
 
 /**
@@ -88,6 +90,7 @@ export async function sendEmail(env: Env['Bindings'], email: OutgoingEmail): Pro
       to: [to],
       subject: email.subject,
       text,
+      ...(email.replyTo ? { reply_to: email.replyTo } : {}),
       ...(redirected ? { headers: { 'X-Original-Recipient': email.to } } : {}),
     }),
   })

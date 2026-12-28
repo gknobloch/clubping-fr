@@ -24,7 +24,7 @@ export function FederationSwitch({
         return (
           <TouchableOpacity
             key={f.id}
-            testID={`federation-${f.id}`}
+            testID={`federation-${f.id || 'all'}`}
             onPress={() => !on && onChange(f.id)}
             style={[styles.segment, on && styles.segmentOn]}
             accessibilityRole="radio"

@@ -20,11 +20,13 @@ import {
 } from '@shared/lib/playerSearch'
 import { colors } from '@/constants/colors'
 import { LicenceTag } from '@/components/LicenceTag'
+import { federationOfTeam } from '@shared/lib/licences'
 import { unlicensedIds } from '@shared/lib/seasonLicences'
 import { withSeasonCategory } from '@shared/lib/seasonCategories'
 import { rosterCandidates } from '@shared/lib/rosterCandidates'
 import { Screen, contentWidth } from '@/components/Screen'
 import { ClubLogo } from '@/components/ClubLogo'
+import { FederationTag } from '@/components/FederationTag'
 import { TeamColorBadge } from '@/components/TeamColorBadge'
 import { PlayerQuickView } from '@/components/PlayerQuickView'
 import { PoolRounds } from '@/components/PoolRounds'
@@ -40,6 +42,7 @@ import { teamNeighbours } from '@shared/lib/teamNeighbours'
 import { pointsFor } from '@shared/lib/phasePoints'
 import { formatRankingShort } from '@shared/lib/ranking'
 import { federationOfPhase } from '@shared/lib/federations'
+import { viewerInPhase } from '@shared/lib/adminScope'
 
 function openUrl(url: string) {
   Linking.openURL(url).catch(() => {
@@ -90,7 +93,7 @@ export function TeamDetail({
   const division = divisions.find((d) => d.id === team?.divisionId)
   const pool = team ? poolLabel(team, groups, { divisions, competitions }) : undefined
   const group = groups.find((g) => g.id === team?.groupId)
-  const isCaptain = !!(user && team && mayManageTeam(user, team))
+  const isCaptain = !!(user && team && mayManageTeam(viewerInPhase(user, team.phaseId, phases), team))
 
   // The FFTT did not list these licences this season (#488): a squad list is
   // exactly where a captain would otherwise not notice.
@@ -99,8 +102,10 @@ export function TeamDetail({
       playerSeasonLicences,
       activeSeasonId(seasons),
       players.filter((p) => p.clubId === team?.clubId),
+      // The listing is the FFTT's: it says nothing under an AGR team.
+      federationOfTeam(team, divisions, competitions),
     ),
-    [playerSeasonLicences, seasons, players, team?.clubId],
+    [playerSeasonLicences, seasons, players, team, divisions, competitions],
   )
 
   const members = useMemo(
@@ -256,12 +261,12 @@ export function TeamDetail({
           <TeamColorBadge color={team.color} number={team.number} size={48} />
           <View style={styles.identityText}>
             <Text style={styles.teamName} numberOfLines={1}>{getTeamName(team, clubs)}</Text>
-            {division && (
+            {/* A club of two federations has a team 1 in each (#852). */}
             <View style={styles.levelRow}>
-              <Text style={styles.levelBadge}>{division.displayName}</Text>
-              {pool ? <Text style={styles.levelBadge}>{pool}</Text> : null}
+              {phase && <FederationTag federationId={federationOfPhase(phase)} />}
+              {division && <Text style={styles.levelBadge}>{division.displayName}</Text>}
+              {division && pool ? <Text style={styles.levelBadge}>{pool}</Text> : null}
             </View>
-          )}
           </View>
           {!!team.whatsappLink && (
             <TouchableOpacity
@@ -525,7 +530,7 @@ const styles = StyleSheet.create({
   },
   identityText: { flex: 1, gap: 6 },
   teamName: { fontSize: 16, fontFamily: fonts.bold, color: colors.textPrimary },
-  levelRow: { flexDirection: 'row', gap: 4 },
+  levelRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   levelBadge: {
     alignSelf: 'flex-start',
     fontSize: 11,

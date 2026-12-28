@@ -6,6 +6,7 @@ import {
   requestStatusBadge,
   requestStatusLabel,
   isPlausibleEmail,
+  isPlausibleLicenceNumber,
   isValidAffiliationNumber,
   maskEmail,
   maskPhone,
@@ -178,5 +179,17 @@ describe('status labels never come back blank (#474)', () => {
   it('shows an unknown status as itself rather than as nothing', () => {
     expect(requestStatusLabel('pending_league')).toBe('pending_league')
     expect(requestStatusBadge('pending_league')).toMatch(/\S/)
+  })
+})
+
+describe('isPlausibleLicenceNumber', () => {
+  it('takes every length the federations write, a Corsican letter, and nothing at all', () => {
+    for (const n of ['6732', '68123', '681234', '6812345', '06812345', '2A123', '2b1234', '', undefined]) {
+      expect(isPlausibleLicenceNumber(n)).toBe(true)
+    }
+  })
+
+  it('refuses what is no licence', () => {
+    for (const n of ['67', 'Dubois', '68 1234', '681-234', '6812345678']) expect(isPlausibleLicenceNumber(n)).toBe(false)
   })
 })

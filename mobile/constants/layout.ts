@@ -49,11 +49,11 @@ export const CONTENT_MAX_WIDTH = 640
 export const TWO_COLUMNS_MIN_WIDTH = 760
 
 /**
- * From this width, a poule's standings show V / N / D beside J — the web's
+ * From this width, a poule's standings show G / N / D / P / F beside J — the web's
  * columns above `sm:`. Measured on the card, not the window: a phone turned
  * sideways gives it ~600 pt, a tablet's fiche beside the team list ~500, a
- * phone held upright 343 — where three more columns would cut every team
- * name. 460 leaves « Kirchberg-Niederbruck 4 » whole next to all eight.
+ * phone held upright 343 — where five more columns would cut every team
+ * name. 460 leaves « Kirchberg-Niederbruck 4 » whole next to all ten.
  */
 export const STANDINGS_RECORD_MIN_WIDTH = 460
 

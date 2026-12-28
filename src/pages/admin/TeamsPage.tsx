@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react'
+import { divisionTitle } from '@/lib/agrSites'
 import { Link } from 'react-router-dom'
 import type { Club, Team } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { sortByName } from '@/lib/sortByName'
 import { pointsFor } from '@/lib/phasePoints'
 import { phaseScope } from '@/lib/phaseScope'
+import { coversFederation } from '@/lib/adminScope'
 import { rankingLabel } from '@/lib/ranking'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { CaptainIcon, ClockIcon, FileIcon, ImportIcon, PlusIcon, WhatsAppIcon } from '@/components/icons'
@@ -30,6 +33,7 @@ import { compareTeamsByCompetition, pickByCompetition, teamCompetitionId, teamCo
 import { competitionOfDivision } from '@/lib/competitionEligibility'
 import { rosterCandidates } from '@/lib/rosterCandidates'
 import { activeSeasonId } from '@/lib/season'
+import { DEFAULT_TEAM_COLOR, newTeamColor } from '@/lib/teamColors'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import { licenceOf } from '@/lib/licences'
 import { federationOfCompetition } from '@/lib/federations'
@@ -64,7 +68,6 @@ export function TeamsPage() {
   const [returnLegNotice, setReturnLegNotice] = useState<{ ok: boolean; text: string } | null>(null)
 
   const isClubAdmin = user?.role === 'club_admin'
-  const isAdmin = user?.role === 'general_admin' || isClubAdmin
   const hasClubScope = (user?.role === 'club_admin' || user?.role === 'player') && !!user?.clubId
   const scopedClub = hasClubScope ? clubs.find((c) => c.id === user?.clubId) : undefined
 
@@ -93,16 +96,15 @@ export function TeamsPage() {
 
   // The federation first, then its phases (#645) — defaults to its active
   // phase, chronological order (#432). A club of one federation is not asked.
-  const [chosenFederation, setChosenFederation] = useState<string | undefined>(undefined)
-  const scope = phaseScope({ federations, phases, club: scopedClub, chosen: chosenFederation })
+  const [chosenFederation, setChosenFederation] = useFederationInUse()
+  const scope = phaseScope({
+    federations, phases, club: scopedClub, own: useOwnFederations(scopedClub), chosen: chosenFederation,
+  })
+  // An administrator of the club's other federation only reads here (#877).
+  const isAdmin = !!user && coversFederation(user, scope.federationId)
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
-  const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse(scope)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
-  const changeFederation = (federationId: string) => {
-    setChosenFederation(federationId)
-    setPhaseId(undefined)
-  }
 
   // What can be imported depends on the federation on screen: the FFTT's API
   // (#229) for a club in it — a general admin imports for any club —, a
@@ -142,7 +144,6 @@ export function TeamsPage() {
     color: '',
   })
 
-  const DEFAULT_TEAM_COLOR = '#e23b3b'
 
   const DAYS_OF_WEEK = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche']
   const HOURS = Array.from({ length: 13 }, (_, i) => i + 9) // 9..21
@@ -175,12 +176,13 @@ export function TeamsPage() {
   // the AGR alone was offered every GE and Nationale, and a club in two picks
   // the federation first — the same order as everywhere else in #642.
   const dialogClub = form.clubId ? clubs.find((c) => c.id === form.clubId) : undefined
-  const federationOptions = federationChoices(federations, dialogClub)
+  // Only those they administer it for (#877).
+  const federationOptions = federationChoices(federations, dialogClub, user?.adminFederations)
   const firstFederationOf = (club: Club | undefined) =>
-    federationChoices(federations, club)[0]?.id ?? FFTT_FEDERATION_ID
+    federationChoices(federations, club, user?.adminFederations)[0]?.id ?? FFTT_FEDERATION_ID
   /** The federation a club keeps when it is in it — the page's, or the one already picked — else its first. */
   const federationFor = (club: Club | undefined, preferred: string) =>
-    federationChoices(federations, club).some((f) => f.id === preferred) ? preferred : firstFederationOf(club)
+    federationChoices(federations, club, user?.adminFederations).some((f) => f.id === preferred) ? preferred : firstFederationOf(club)
   /** One federation's phases for the dialog — a team's phase is its federation's (#645). */
   const phasesIn = (federationId: string) =>
     phaseScope({ federations, phases, chosen: federationId }).phases
@@ -234,6 +236,14 @@ export function TeamsPage() {
       .map((t) => ({ ...t, competitionId: teamCompetitionId(t, divisions) }))
     return !!pickByCompetition(same, competitionId)
   }, [allTeams, divisions, form.clubId, form.phaseId, form.divisionId, form.number, editing?.id])
+
+  /** What a team created here wears unless another colour is picked (#852). */
+  const newColor = useMemo(() => newTeamColor(
+    { phaseId: form.phaseId, number: form.number, competitionId: teamCompetitionId(form, divisions) },
+    allTeams.filter((t) => t.clubId === form.clubId)
+      .map((t) => ({ phaseId: t.phaseId, number: t.number, color: t.color, competitionId: teamCompetitionId(t, divisions) }))
+      .sort((a, b) => a.phaseId.localeCompare(b.phaseId)),
+  ), [allTeams, divisions, form])
 
   /** Player IDs already assigned to another team in the same phase (excluding current team). */
   const playerIdsInOtherTeams = useMemo(() => {
@@ -407,7 +417,7 @@ export function TeamsPage() {
       captainId: form.captainId,
       playerIds: form.playerIds,
       whatsappLink: form.whatsappLink || undefined,
-      color: form.color || undefined,
+      color: form.color || newColor,
       isArchived: false,
     })
     const group = groups.find((g) => g.id === form.groupId)
@@ -477,7 +487,7 @@ export function TeamsPage() {
         }
         controls={
           <>
-          <FederationSwitch options={scope.options} value={scope.federationId} onChange={changeFederation} />
+          <FederationSwitch options={scope.options} value={scope.federationId} onChange={setChosenFederation} />
           {phase && (
             <PhasePager
               label={`Saison ${phase.displayName}`}
@@ -553,7 +563,7 @@ export function TeamsPage() {
                       </p>
                       {division && (
                         <p className="truncate text-xs font-medium text-slate-500">
-                          {competitionTag ? `${competitionTag} · ` : ''}{division.displayName}{poolLabel(team, groups, { divisions, competitions }) ? ` · ${poolLabel(team, groups, { divisions, competitions })}` : ''}
+                          {competitionTag ? `${competitionTag} · ` : ''}{divisionTitle(division)}{poolLabel(team, groups, { divisions, competitions }) ? ` · ${poolLabel(team, groups, { divisions, competitions })}` : ''}
                         </p>
                       )}
                       {team.isArchived && (
@@ -687,7 +697,7 @@ export function TeamsPage() {
                     <input
                       id="team-color"
                       type="color"
-                      value={form.color || DEFAULT_TEAM_COLOR}
+                      value={form.color || (creating ? newColor : DEFAULT_TEAM_COLOR)}
                       onChange={(e) => setForm((f) => ({ ...f, color: e.target.value }))}
                       className="h-11 w-14 shrink-0 cursor-pointer rounded border border-slate-300 p-1 md:h-9 md:w-12"
                     />
@@ -749,7 +759,7 @@ export function TeamsPage() {
                     className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
                   >
                     {divisionsInPhase.map((d) => (
-                      <option key={d.id} value={d.id}>{d.displayName}</option>
+                      <option key={d.id} value={d.id}>{divisionTitle(d)}</option>
                     ))}
                   </select>
                 </div>

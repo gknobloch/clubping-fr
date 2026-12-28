@@ -215,7 +215,7 @@ export const REQUEST_REFUSAL_MESSAGES: Record<RequestRefusal, string> = {
   missing_name: 'Renseignez votre nom et votre prénom.',
   already_pending: 'Une demande est déjà en attente pour ce club avec cette adresse.',
   already_admin: 'Cette adresse administre déjà ce club.',
-  invalid_licence: 'Le numéro de licence ne semble pas valide (5 à 8 chiffres).',
+  invalid_licence: 'Le numéro de licence ne semble pas valide. Vérifiez-le, ou laissez-le vide.',
 }
 
 /**
@@ -277,10 +277,12 @@ export const REQUEST_STATUS_BADGES: Record<ClubAdminRequestStatus, string> = {
 }
 
 /**
- * A licence number as FFTT writes it: digits, 5 to 8 of them. Optional on the
- * form, so an empty value is valid — only a malformed one is refused.
+ * A licence number as a federation writes it, or nothing: it is optional, and
+ * only a malformed one is refused. A length is no proof: the FFTT's start with
+ * a department and go on with a plain count, so a licensee of long ago has a
+ * short one (6732), and a Corsican one reads 2A123.
  */
 export function isPlausibleLicenceNumber(value: string | null | undefined): boolean {
   const v = (value ?? '').trim()
-  return v === '' || /^\d{5,8}$/.test(v)
+  return v === '' || /^\d[\dab]\d{1,7}$/i.test(v)
 }

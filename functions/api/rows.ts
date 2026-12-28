@@ -120,6 +120,10 @@ export interface DivisionRow {
   second_phase: string | null
   /** 0073 (#692): the organisation that runs it — an FFTT league or committee, the AGR's Haut-Rhin. */
   organization_id?: string | null
+  /** 0083 (#858): the AGR's sector, by its site's code. */
+  sector?: string | null
+  /** 0083 (#858): the parties of a match, where the players do not say it. */
+  score_total?: number | null
 }
 
 export interface CompetitionRow {
@@ -275,6 +279,10 @@ export interface GameRow {
   /** The result's points (#793); both null until entered. */
   home_score: number | null
   away_score: number | null
+  /** 0083 (#858): the side that forfeited; null for a match played. */
+  forfeit?: string | null
+  /** 0087: 1 when that side lost by penalty. */
+  penalty?: number
   /** 1 when the result was imported (#866). */
   score_imported: number
 }
@@ -334,7 +342,19 @@ export interface UserRow {
    * default. Read through `parsePreferences`.
    */
   notification_preferences: string | null
+  /**
+   * A club admin's federations (#877), a JSON array; NULL = the whole club.
+   * Optional because a session read before 0086 has no such column.
+   */
+  admin_federations?: string | null
 }
+
+/**
+ * `adminFederations` as `src/lib/adminScope.ts` reads it, for a club admin of
+ * some federations only. An unreadable value is none of them, never all.
+ */
+export const adminScopeField = (r: Pick<UserRow, 'role' | 'admin_federations'>): { adminFederations?: string[] } =>
+  (r.role === 'club_admin' && r.admin_federations ? { adminFederations: jsonParseIds(r.admin_federations) } : {})
 
 /** A club's own group of members (#602). */
 export interface MemberGroupRow {

@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
+import { coversFederation } from '@/lib/adminScope'
 import { FFTT_FEDERATION_ID, clubFederationIds } from '@/lib/federations'
 import type { Club, Player } from '@/types'
 
@@ -27,6 +29,7 @@ export function AddToClubDialog({
   onClose: () => void
 }) {
   const navigate = useNavigate()
+  const { user } = useAuth()
   const { federations = [], addProfileInClub } = useAppData()
   const sortedClubs = [...clubs].sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'))
   const [clubId, setClubId] = useState(sortedClubs[0].id)
@@ -35,7 +38,8 @@ export function AddToClubDialog({
   const [refusal, setRefusal] = useState<{ message: string; id?: string } | null>(null)
 
   const club = sortedClubs.find((c) => c.id === clubId) ?? sortedClubs[0]
-  const federationIds = clubFederationIds(club)
+  // Only the licences of the sides they run (#877): the API refuses the others.
+  const federationIds = clubFederationIds(club).filter((id) => !!user && coversFederation(user, id))
   const shortName = (id: string) => federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase()
 
   const save = async () => {

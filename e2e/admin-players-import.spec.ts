@@ -61,7 +61,7 @@ test.describe('Club admin — Joueurs FFTT import', () => {
     // "DU PONT-MARTIN" → "Du Pont-Martin": ffttClub's normalizer would have
     // left "DU" alone as a club abbreviation.
     await expect(dialog.getByText('Alain Du Pont-Martin')).toBeVisible()
-    await expect(dialog.getByText('Nouveau')).toBeVisible()
+    await expect(dialog.getByText('Nouveau', { exact: true })).toBeVisible()
     // Points come from `point` (803), not from apointm (788.34).
     await expect(dialog.getByText('803', { exact: false })).toBeVisible()
 
@@ -112,7 +112,7 @@ test.describe('Club admin — Joueurs FFTT import', () => {
     const dialog = await openImport(page)
     await dialog.getByRole('button', { name: 'Charger tous les licenciés du club' }).click()
 
-    await expect(dialog.getByText('Nouveau')).toBeVisible()
+    await expect(dialog.getByText('Nouveau', { exact: true })).toBeVisible()
     await expect(dialog.getByText('Modifié')).toBeVisible()
     // Everyone else in the seed is absent from this two-licence list, and is
     // reported rather than removed.

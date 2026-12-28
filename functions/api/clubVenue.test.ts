@@ -132,6 +132,16 @@ describe('POST /clubs/:clubId/fftt-venue (#613)', () => {
     expect(inserts).toEqual([])
   })
 
+  // A club that came in by an invitation has no poule yet (#852).
+  it('lets a club’s own administrator fill its blank, before any poule', async () => {
+    const alone = 'club-new'
+    const own = member({ id: 'ca-new', role: 'club_admin', club_id: alone })
+    const { db, inserts } = fakeDb({ users: [own], viewerId: 'ca-new', clubs: [alone] })
+
+    expect((await post(db, alone)).status).toBe(200)
+    expect(inserts).toHaveLength(1)
+  })
+
   it('refuses an admin whose club plays elsewhere', async () => {
     const { db, inserts } = fakeDb({ users: [farAdmin], viewerId: 'ca-far' })
 

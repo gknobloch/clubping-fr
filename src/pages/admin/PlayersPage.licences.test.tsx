@@ -9,12 +9,10 @@ import { PlayersPage } from './PlayersPage'
 // AGR alone, so its form asks for an AGR licence and no FFTT one; Kembs plays
 // both and asks for both.
 
+const auth = vi.hoisted(() => ({ user: {} as Record<string, unknown> }))
 vi.mock('@/contexts/AuthContext', () => ({
   DEV_LOGIN: true,
-  useAuth: () => ({
-    token: null, logout: vi.fn(),
-    user: { id: 'ga', email: 'ga@club.fr', role: 'general_admin', isPlayer: false },
-  }),
+  useAuth: () => ({ token: null, logout: vi.fn(), user: auth.user }),
 }))
 
 const federations: Federation[] = [
@@ -40,11 +38,14 @@ const both: Player = {
   phone: '', status: 'active', clubId: kembs.id,
 }
 
+const agrOnly: Player = { ...gilles, id: 'p-agr', firstName: 'Zoé', lastName: 'Valmont', clubId: kembs.id }
+const ffttOnly: Player = { ...both, id: 'p-fftt', firstName: 'Hugo', lastName: 'Beauval', licences: [] }
+
 const data = vi.hoisted(() => ({ updatePlayer: vi.fn(), addPlayer: vi.fn(() => ({ id: 'new' })) }))
 
 vi.mock('@/contexts/DataContext', () => ({
   useAppData: () => ({
-    players: [gilles, both],
+    players: [gilles, both, agrOnly, ffttOnly],
     clubs: [landser, kembs],
     federations,
     updatePlayer: data.updatePlayer,
@@ -58,6 +59,7 @@ vi.mock('@/contexts/DataContext', () => ({
 beforeEach(() => {
   cleanup()
   data.updatePlayer.mockReset()
+  auth.user = { id: 'ga', email: 'ga@club.fr', role: 'general_admin', isPlayer: false }
 })
 
 const renderPage = () => render(<MemoryRouter><PlayersPage /></MemoryRouter>)
@@ -106,5 +108,29 @@ describe('PlayersPage — a licence per federation (#644)', () => {
       licenseNumber: '6810333',
       licences: [{ federationId: 'agr', number: '1477519' }],
     }))
+  })
+})
+
+// #877 — whoever runs one side of the club gives its licence to a member the
+// other side alone knew, and touches nothing else of them.
+describe('PlayersPage — a member of the club’s other federation (#877)', () => {
+  it.each([
+    ['fftt', 'Zoé Valmont', 'FFTT', 'AGR', { licenseNumber: '6812345', licences: [{ federationId: 'agr', number: '1251178' }] }],
+    ['agr', 'Hugo Beauval', 'AGR', 'FFTT', { licenseNumber: '6810333', licences: [{ federationId: 'agr', number: '6812345' }] }],
+  ])('gives them the %s licence', async (side, name, own, other, patch) => {
+    auth.user = { id: 'a', role: 'club_admin', isPlayer: false, clubId: kembs.id, adminFederations: [side] }
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(editButtonOf(name))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText(new RegExp(`Licencié ${other} du club : saisissez sa licence ${own}`))).toBeInTheDocument()
+    expect(dialog.getByLabelText(`N° licence ${other}`)).toHaveAttribute('readonly')
+    expect(dialog.getByLabelText('Prénom')).toHaveAttribute('readonly')
+    expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+
+    await user.type(dialog.getByLabelText(`N° licence ${own}`), '6812345')
+    await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))
+    // The licence, and neither their name nor their status.
+    expect(data.updatePlayer.mock.calls[0][1]).toEqual(patch)
   })
 })

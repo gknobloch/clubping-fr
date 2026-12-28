@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAppData } from '@/contexts/DataContext'
+import { useViewedPhase } from '@/contexts/FederationContext'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { teamPhaseEntries } from '@/lib/teamPhases'
 import { getTeamName } from '@/lib/teamName'
+import { FederationTag } from '@/components/FederationTag'
 import { ClubLogo } from '@/components/ClubLogo'
 import { GameQuickView } from '@/components/GameQuickView'
 import { IdentityCard } from '@/components/IdentityCard'
@@ -18,6 +20,8 @@ import {
   phaseAvailabilityGrid,
   playersRequired,
 } from '@/lib/phaseAvailability'
+import { federationOfPhase } from '@/lib/federations'
+import { federationOfTeam } from '@/lib/licences'
 import { unlicensedIds } from '@/lib/seasonLicences'
 import { activeSeasonId } from '@/lib/season'
 import { poolTitle } from '@/lib/poolLabel'
@@ -60,8 +64,10 @@ export function TeamDetailPage() {
   const idx = ordered.findIndex((e) => e.phaseId === current?.phaseId)
 
   const team = teams.find((t) => t.id === current?.teamId) ?? baseTeam
+  useViewedPhase(team?.phaseId)
   const division = divisions.find((d) => d.id === team?.divisionId)
   const club = clubs.find((c) => c.id === team?.clubId)
+  const phase = phases.find((p) => p.id === team?.phaseId)
   // The poule of the phase on screen: each phase has its own (#718).
   const group = groups.find((g) => g.id === team?.groupId)
   const games_ = useMemo(() => current?.games ?? [], [current])
@@ -88,8 +94,10 @@ export function TeamDetailPage() {
         playerSeasonLicences,
         activeSeasonId(seasons),
         players.filter((p) => p.clubId === team?.clubId),
+        // The listing is the FFTT's: it says nothing under an AGR team.
+        federationOfTeam(team, divisions, competitions),
       ),
-    [playerSeasonLicences, seasons, players, team?.clubId],
+    [playerSeasonLicences, seasons, players, team, divisions, competitions],
   )
 
   if (!baseTeam || !team) {
@@ -124,7 +132,11 @@ export function TeamDetailPage() {
         title={getTeamName(team, clubs)}
         trailing={club && <ClubLogo clubId={club.id} logoUpdatedAt={club.logoUpdatedAt} sizeClass="h-11 w-11 sm:h-14 sm:w-14" />}
       >
-        {division && <p className="text-slate-500">{division.displayName}</p>}
+        {/* A club of two federations has a team 1 in each (#852). */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-500">
+          {phase && <FederationTag federationId={federationOfPhase(phase)} />}
+          {division && <p>{division.displayName}</p>}
+        </div>
       </IdentityCard>
 
       {/* Phase switcher */}

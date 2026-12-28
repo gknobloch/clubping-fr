@@ -3,6 +3,8 @@ import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useClubFederation } from '@/contexts/FederationContext'
+import { FederationSwitch } from '@/components/FederationSwitch'
 import { Screen, contentWidth } from '@/components/Screen'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
@@ -15,6 +17,7 @@ import { ClubCompetitionsSection } from '@/components/club/ClubCompetitionsSecti
 import { ClubTrainingsSection } from '@/components/club/ClubTrainingsSection'
 import { clubTrainings, mayManageTrainings } from '@shared/lib/trainings'
 import { clubMemberGroups, mayManageMemberGroups } from '@shared/lib/memberGroups'
+import { coversFederation } from '@shared/lib/adminScope'
 import { canManageClub } from '@/utils/roles'
 
 // ---------------------------------------------------------------------------
@@ -43,10 +46,10 @@ const SECTIONS: Array<{ id: SectionId; label: string; icon: keyof typeof Ionicon
 ]
 
 export default function ClubScreen() {
-  const { user } = useAuth()
+  const { user, refreshProfiles } = useAuth()
   const data = useAppData()
   const {
-    clubs, users, memberGroups, competitionGroups, competitions, players, teams, divisions,
+    clubs, users, memberGroups, competitionGroups, competitions, players, teams, divisions, federations = [],
     gameSelections, seasons, playerSeasonCategories, refreshing, refresh,
   } = data
   const router = useRouter()
@@ -54,6 +57,9 @@ export default function ClubScreen() {
   const params = useLocalSearchParams<{ section?: string }>()
 
   const club = user?.clubId ? clubs.find((c) => c.id === user.clubId) : undefined
+
+  // Its administrators and its competitions are one federation's (#877).
+  const side = useClubFederation(club)
 
   if (!club) {
     // The tab is hidden for a member with no club, so this is the transient
@@ -104,8 +110,15 @@ export default function ClubScreen() {
             club={club}
             viewer={user}
             users={users}
-            onAdd={(userId) => data.addClubAdmin(club.id, userId)}
-            onRemove={(userId) => data.removeClubAdmin(club.id, userId)}
+            federationId={side.federationId}
+            federations={federations}
+            onAdd={(userId) => data.addClubAdmin(club.id, userId, side.federationId)}
+            onRemove={async (userId) => {
+              const result = await data.removeClubAdmin(club.id, userId, side.federationId)
+              // Standing oneself down changes what this session may do.
+              if (result.ok && userId === user?.id) void refreshProfiles()
+              return result
+            }}
           />
         )
       case 'groupes':
@@ -143,11 +156,13 @@ export default function ClubScreen() {
         return (
           <ClubCompetitionsSection
             club={club}
-            canManage={canManageGroups}
+            canManage={canManageGroups && (!side.federationId || (!!user && coversFederation(user, side.federationId)))}
+            federationId={side.federationId}
             groups={groups}
             players={players}
             teams={teams}
             divisions={divisions}
+            federations={federations}
             competitions={competitions}
             competitionGroups={competitionGroups}
             gameSelections={gameSelections}
@@ -160,12 +175,17 @@ export default function ClubScreen() {
     }
   }
 
+  // Over the sections it changes, on either layout.
+  const federationSwitch = side.federationId && (
+    <FederationSwitch options={side.options} value={side.federationId} onChange={side.choose} />
+  )
   const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={refresh} />
 
   if (!isTwoPane) {
     return (
       <Screen>
         <ScrollView contentContainerStyle={[s.scroll, contentWidth()]} refreshControl={refreshControl}>
+          {federationSwitch}
           {sections.map((x) => <View key={x.id} style={s.stacked}>{render(x.id)}</View>)}
         </ScrollView>
       </Screen>
@@ -193,7 +213,10 @@ export default function ClubScreen() {
         })}
       </ScrollView>
       <ScrollView style={s.pane} contentContainerStyle={[s.scroll, contentWidth()]} refreshControl={refreshControl}>
-        <View style={s.stacked}>{render(selected)}</View>
+        <View style={s.stacked}>
+          {(selected === 'administrateurs' || selected === 'competitions') && federationSwitch}
+          {render(selected)}
+        </View>
       </ScrollView>
     </Screen>
   )

@@ -5,6 +5,7 @@ import { isPlayerEligibleForTeam } from '@/lib/brulage'
 import { mayPlayBothInRound } from '@/lib/matchdays'
 import { isLineupLocked } from '@/lib/importedResults'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@/lib/teamAuthority'
+import { viewerInPhase } from './adminScope'
 import type { AvailabilityStatus } from '@/types'
 
 /**
@@ -61,7 +62,7 @@ export function useMatchDayEditing(phaseId: string | null) {
   const authority = (playerId: string, teamId: string) => {
     const team = teams.find((t) => t.id === teamId)
     const player = players.find((p) => p.id === playerId)
-    return user && team && player ? { user, team, player } : null
+    return user && team && player ? { user: viewerInPhase(user, team.phaseId, phases), team, player } : null
   }
 
   /** Only the player themselves, their captain, or their club admin. Global admin has no edit. */
@@ -79,7 +80,7 @@ export function useMatchDayEditing(phaseId: string | null) {
   /** Captain (their team), club admin (their club), or a general admin. */
   const canEditGameSelection = (teamId: string): boolean => {
     const team = teams.find((t) => t.id === teamId)
-    return !!user && !!team && mayManageTeam(user, team)
+    return !!user && !!team && mayManageTeam(viewerInPhase(user, team.phaseId, phases), team)
   }
 
   const getSelectedTeamForGame = (gameId: string, playerId: string): string | null => {

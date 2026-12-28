@@ -45,6 +45,20 @@ export function pickByCompetition<T extends { competitionId?: string | null }>(
 }
 
 /**
+ * The team a calendar of this poule means: the poule's own first (#852), then
+ * `pickByCompetition`'s. Two divisions of one championship may each hold the
+ * club's team N — one was filed in the wrong championship, then put right —
+ * and the other division's is not this poule's.
+ */
+export function pickTeamOfPoule<T extends { competitionId?: string | null; groupId?: string }>(
+  candidates: readonly T[],
+  competitionId: CompetitionKey,
+  groupId: string | null | undefined,
+): T | null {
+  return (groupId ? candidates.find((t) => t.groupId === groupId) : undefined) ?? pickByCompetition(candidates, competitionId)
+}
+
+/**
  * The teams of `teams` that play in `team`'s competition — those a number
  * compares with, a brûlage counts across, a round number means the same date
  * in. Without divisions to read (an older caller), all of them.

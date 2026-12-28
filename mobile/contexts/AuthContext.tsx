@@ -263,7 +263,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const refreshProfiles = useCallback(async () => {
     if (!realToken) return
     try {
-      setProfiles((await fetchMe(realToken)).profiles)
+      const me = await fetchMe(realToken)
+      // Their role and its federations too (#877): both can change under a session.
+      setUser(me.user)
+      await AsyncStorage.setItem(USER_KEY, JSON.stringify(me.user))
+      setProfiles(me.profiles)
     } catch {
       /* offline or refused: the next start asks again */
     }

@@ -15,6 +15,7 @@ import { mayMoveGame } from '@shared/lib/teamAuthority'
 import { parseGameTime } from '@shared/lib/calendar'
 import { longDate } from '@shared/lib/pushNotifications'
 import { dateInSeason, seasonBounds } from '@shared/lib/seasonDates'
+import { viewerInPhase } from '@shared/lib/adminScope'
 import type { Game, MatchDay, Team } from '@shared/types'
 
 // ---------------------------------------------------------------------------
@@ -48,7 +49,7 @@ export function GameSlotSheet({
   matchup: string
   onClose: () => void
 }) {
-  const { moveGame, clubs } = useAppData()
+  const { moveGame, clubs, phases } = useAppData()
   const { user } = useAuth()
   const storedDate = gameDate(game, matchDay)
   const storedTime = toField(gameTime(game, matchDay, homeTeam))
@@ -63,7 +64,7 @@ export function GameSlotSheet({
   // Stored the way every import and the web write it: « 19h30 ».
   const slot = { date, ...(time ? { time: time.replace(':', 'h') } : {}) }
   const receiving = swapped ? awayTeam : homeTeam
-  const canMove = !!user && mayMoveGame(user, receiving)
+  const canMove = !!user && mayMoveGame(viewerInPhase(user, receiving?.phaseId, phases), receiving)
   // A date alone at a club whose playing day is unknown would still print as
   // « à confirmer » (#287): the hour is what makes it a slot.
   const slotChanged = canMove && (date !== storedDate || time !== storedTime)

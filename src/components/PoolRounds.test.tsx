@@ -73,6 +73,16 @@ const OTHERS = /Etival 1.*8.*Rosenau.*6/
 describe('PoolRounds (#865)', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
+  it('writes the F of a forfeit and the P of a penalty, as the match does (#858)', () => {
+    renderAs(mate, 'group-1', 'agr', games.map((g) =>
+      g.id === 'g1-1' ? { ...g, homeScore: 0, awayScore: 14, forfeit: 'home' as const, penalty: true }
+        : g.id === 'g1-x' ? { ...g, homeScore: 14, awayScore: 0, forfeit: 'away' as const } : g))
+    toFirstRound()
+    expect(within(section()).getByTitle('Pénalité')).toHaveTextContent('P')
+    expect(within(section()).getByTitle('Forfait')).toHaveTextContent('F')
+    expect(within(section()).getByRole('button', { name: /Etival 1.*P.*Rixheim 1.*14/ })).toBeInTheDocument()
+  })
+
   it('lists the other clubs’ rencontres, and leafs through the journées', () => {
     renderAs(mate)
     toFirstRound()

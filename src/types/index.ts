@@ -168,10 +168,20 @@ export interface Division {
   secondPhase?: 'return_leg' | 'new_groups'
   /**
    * The organisation that runs it (#692) — an FFTT league or committee, the
-   * AGR's Haut-Rhin. A division's and not a competition's: one FFTT
+   * AGR's Haut-Rhin or Bas-Rhin. A division's and not a competition's: one FFTT
    * championship spans a league's divisions and a committee's.
    */
   organizationId?: string
+  /**
+   * The AGR's sector, by its site's code (#858, `agrSectorOf`): the Bas-Rhin
+   * plays a « Division 1 » in each of four. Absent: not known, or none.
+   */
+  sector?: string
+  /**
+   * The parties a match is played in, where `playersPerGame` does not say it
+   * (#858) — `scoreTotalFor`. Absent: what the players give (#801).
+   */
+  scoreTotal?: number
 }
 
 /**
@@ -272,7 +282,7 @@ export interface Group {
  * name, a licence, a phone, a club and a status, where a `User` — a general
  * admin, say — need not.
  */
-export type Player = Omit<User, 'role' | 'isPlayer'> &
+export type Player = Omit<User, 'role' | 'isPlayer' | 'adminFederations'> &
   Required<Pick<User, 'firstName' | 'lastName' | 'licenseNumber' | 'phone' | 'status' | 'clubId'>>
 
 export interface Team {
@@ -489,6 +499,13 @@ export interface Game {
    */
   homeScore?: number
   awayScore?: number
+  /**
+   * The side that forfeited, or lost by penalty (#858): its score is 0 and the
+   * other's the whole match, but it takes no standings point. Absent: played.
+   */
+  forfeit?: 'home' | 'away'
+  /** `forfeit`'s side lost by penalty rather than by not playing: « P », not « F ». */
+  penalty?: boolean
   /** The result is the federation's, imported: no longer changed by hand (#866). */
   scoreImported?: boolean
 }
@@ -508,6 +525,19 @@ export interface GameSelection {
    * lot, so the two may differ.
    */
   sheetSide?: 'home' | 'away'
+}
+
+/** Where a club invited by a link stands (#852) — see src/lib/firstSteps.ts. */
+export interface ClubFirstSteps {
+  clubId: string
+  /** « Vérifier la fiche du club », marked by hand. */
+  checked: boolean
+  /** « Partager l'app aux membres », marked by hand. */
+  shared: boolean
+  /** Finished, or put away by the admin. It does not come back. */
+  done: boolean
+  /** The federations whose administrators have put theirs away (#877). */
+  doneFederations?: string[]
 }
 
 /**
@@ -553,6 +583,11 @@ export interface DataState {
    * people is nobody else's business.
    */
   memberGroups: MemberGroup[]
+  /**
+   * The first steps of the clubs the viewer administers that came in by an
+   * invitation (#852). Optional: absent from a cache written before it.
+   */
+  clubFirstSteps?: ClubFirstSteps[]
   /**
    * The viewer's own club's trainings (#608), scoped like `memberGroups`: a
    * club's training schedule, and who says they are coming, is its own.
@@ -610,6 +645,11 @@ export interface User {
   status?: PlayerStatus
   /** The person's club (players have one; club_admins administer it). */
   clubId?: string
+  /**
+   * A club admin's federations (#877), read through `src/lib/adminScope.ts`.
+   * Absent = the whole club; never sent for anybody else.
+   */
+  adminFederations?: string[]
   /**
    * ISO timestamp of the member's last visit — absent when they have never
    * signed in, and absent for every row when the reader is not entitled to it

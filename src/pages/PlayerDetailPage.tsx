@@ -55,7 +55,7 @@ export function PlayerDetailPage() {
     && clubLicences(
       playerSeasonLicences,
       seasonId,
-      players.filter((p) => p.clubId === player.clubId).map((p) => p.id),
+      players.filter((p) => p.clubId === player.clubId),
     ).statusOf(player.id) === 'missing'
   // The club's groups (#602), and the ones this member is in. The payload only
   // carries the viewer's own club's, so a member of another club reads none.

@@ -16,12 +16,37 @@ import { clubIdFromAffiliation } from './entityIds'
 
 export const FFTT_FEDERATION_ID = 'fftt'
 export const AGR_FEDERATION_ID = 'agr'
-/** The AGR's Haut-Rhin (#692): the organisation whose results are read (#831). */
+/** The AGR's two organisations (#692), each with its own site (#831, #858 — agrSites.ts). */
 export const AGR_68_ORGANIZATION_ID = 'agr-68'
+export const AGR_67_ORGANIZATION_ID = 'agr-67'
 
 /** The federation that runs a competition; the FFTT for none, or for one predating #643. */
 export function federationOfCompetition(competition: Pick<Competition, 'federationId'> | undefined): string {
   return competition?.federationId ?? FFTT_FEDERATION_ID
+}
+
+/**
+ * « FFTT », « AGR » — the label beside a name that does not say whose it is: a
+ * team's, a phase's, a championship's. Null while the app knows a single
+ * federation, like the clubs' labels (#767): it would say the same everywhere.
+ */
+export function federationTag(
+  federationId: string,
+  federations: ReadonlyArray<Pick<Federation, 'id' | 'shortName'>>,
+): string | null {
+  if (federations.length < 2) return null
+  return federations.find((f) => f.id === federationId)?.shortName ?? federationId.toUpperCase()
+}
+
+/**
+ * The same beside a championship, where a list mixes the two: neither
+ * « Championnat du Bas-Rhin » nor « … par Équipes Masculin » says whose it is.
+ */
+export function competitionFederationTag(
+  competition: Pick<Competition, 'federationId'>,
+  federations: ReadonlyArray<Pick<Federation, 'id' | 'shortName'>>,
+): string | null {
+  return federationTag(federationOfCompetition(competition), federations)
 }
 
 /** The federation a division plays in, through its competition. */
@@ -131,15 +156,19 @@ export function clubIsIn(club: Pick<Club, 'affiliationNumber' | 'affiliations'>,
  * FFTT first — a Landser admin never picks the FFTT, a Kembs admin picks one
  * of two (#660). Every federation when no club narrows it, which is a general
  * admin's view, and also for a club carrying no number at all: offering
- * nothing would leave such a club unable to add anything.
+ * nothing would leave such a club unable to add anything. `own` narrows them to
+ * the member's (#877, `ownFederations`): somebody who only plays in the FFTT for
+ * a club of both is asked nothing.
  */
 export function federationChoices<F extends Pick<Federation, 'id'>>(
   federations: ReadonlyArray<F>,
   club?: Pick<Club, 'affiliationNumber' | 'affiliations'>,
+  own?: readonly string[],
 ): F[] {
-  const own = club ? clubFederationIds(club) : []
-  if (own.length === 0) return [...federations]
-  return own.flatMap((id) => federations.filter((f) => f.id === id))
+  const ofClub = club ? clubFederationIds(club) : []
+  if (ofClub.length === 0) return [...federations]
+  const theirs = own ? ofClub.filter((id) => own.includes(id)) : []
+  return (theirs.length ? theirs : ofClub).flatMap((id) => federations.filter((f) => f.id === id))
 }
 
 /**

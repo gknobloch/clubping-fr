@@ -38,6 +38,7 @@ import { activeSeasonId } from '@shared/lib/season'
 import { activeTeamOf, NO_TEAM_BODY, NO_TEAM_TITLE } from '@shared/lib/activeTeam'
 import { clubTrainings } from '@shared/lib/trainings'
 import { availabilityToGiveLabel } from '@shared/lib/accueilTodos'
+import { viewerInPhase } from '@shared/lib/adminScope'
 import { AccueilTodoCard } from '@/components/AccueilTodoCard'
 
 // ---------------------------------------------------------------------------
@@ -73,11 +74,11 @@ export default function HomeScreen() {
   // of `mayAnswerFor` (#569), so it has to be looked up before asking.
   const answerableBy = (team: Team, playerId: string) => {
     const player = playerMap.get(playerId)
-    return !!user && !!player && mayAnswerFor(user, team, player)
+    return !!user && !!player && mayAnswerFor(viewerInPhase(user, team.phaseId, phases), team, player)
   }
   const overrideFor = (team: Team, playerId: string) => {
     const player = playerMap.get(playerId)
-    return user && player ? answerOverride(user, team, player) : undefined
+    return user && player ? answerOverride(viewerInPhase(user, team.phaseId, phases), team, player) : undefined
   }
   const mdMap = useMemo(() => new Map(matchDays.map((md) => [md.id, md])), [matchDays])
   const divMap = useMemo(() => new Map(divisions.map((d) => [d.id, d])), [divisions])
@@ -95,7 +96,7 @@ export default function HomeScreen() {
     [myPlayerId, teams, phases, games, mdMap, today],
   )
   const activePhase = phases.find((p) => p.id === myActiveTeam?.phaseId)
-  const isCaptain = !!(user && myActiveTeam && mayManageTeam(user, myActiveTeam))
+  const isCaptain = !!(user && myActiveTeam && mayManageTeam(viewerInPhase(user, myActiveTeam.phaseId, phases), myActiveTeam))
   const isPlayer = !!myPlayerId && !!myActiveTeam
 
   // The match card runs the width of the content and splits inside itself
