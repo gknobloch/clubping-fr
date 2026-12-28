@@ -20,7 +20,7 @@ import { groupNameTaken, normalizeGroupName } from '../../src/lib/memberGroups'
 import { buildTrainingEvent, isIsoDate, isTime, seriesCalendarDates, trainingEventUid } from '../../src/lib/trainings'
 import { toIcsMany } from '../../src/lib/ics'
 import { UNNAMED_HALL } from '../../src/lib/address'
-import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor, forfeitOf, type GameScore } from '../../src/lib/gameScore'
+import { isScoreValue, mayEnterPoolScore, mayEnterScore, publishesPoolResults, scoreFitsTotal, scoreTotalFor, faultFields, forfeitOf, type GameScore } from '../../src/lib/gameScore'
 import { agrFormatOf, agrSiteOf, isAgrSite, matchAgrDivision } from '../../src/lib/agrSites'
 import { sameOrder } from '../../src/lib/importedResults'
 import { isSheetSide, type SheetSide } from '../../src/lib/matchSheet'
@@ -696,7 +696,7 @@ app.get('/data', async (c) => {
       ...(r.home_score != null && r.away_score != null
         ? {
             homeScore: r.home_score, awayScore: r.away_score,
-            ...(r.forfeit === 'home' || r.forfeit === 'away' ? { forfeit: r.forfeit } : {}),
+            ...faultFields(r),
             ...(r.score_imported ? { scoreImported: true } : {}),
           } : {}),
     })),
@@ -7806,7 +7806,7 @@ app.patch('/games/:id', async (c) => {
 /**
  * Enter or clear a match's result: `{ homeScore, awayScore }`, or both `null`
  * to clear it; `forfeit` names the side that did not play it (#858), whose
- * score is 0. An app that does not send it says a result that was played. A
+ * score is 0, and `penalty` that it lost by penalty instead. An app that does not send it says a result that was played. A
  * captain or club admin of either side may (`mayEnterScore`), which is not the rule of PATCH /games/:id — moving a fixture is the club's
  * business, but the captain is the one at the table when the score is known.
  * Where a poule's results are published — every FFTT poule, the AGR's
@@ -7825,17 +7825,18 @@ app.patch('/games/:id', async (c) => {
  */
 app.post('/games/:id/score', async (c) => {
   const id = c.req.param('id')
-  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown; forfeit?: unknown; onlyIfEmpty?: unknown; imported?: unknown }>().catch(() => null)
+  const b = await c.req.json<{ homeScore?: unknown; awayScore?: unknown; forfeit?: unknown; penalty?: unknown; onlyIfEmpty?: unknown; imported?: unknown }>().catch(() => null)
   const clearing = b?.homeScore === null && b?.awayScore === null
   if (!b || (!clearing && !(isScoreValue(b.homeScore) && isScoreValue(b.awayScore)))) {
     return c.json({ error: 'invalid_params' }, 400)
   }
   const forfeit = clearing ? null : forfeitOf(b.forfeit, { home: b.homeScore as number, away: b.awayScore as number })
   if (forfeit === undefined) return c.json({ error: 'invalid_params' }, 400)
+  const penalty = forfeit && b.penalty === true ? 1 : 0
   const fixture = await c.env.DB.prepare(
     `SELECT m.group_id AS group_id, d.players_per_game AS players_per_game, d.score_total AS score_total,
             coalesce(co.federation_id, 'fftt') AS federation_id, d.organization_id AS organization_id,
-            g.home_score AS home_score, g.away_score AS away_score, g.forfeit AS forfeit, g.score_imported AS score_imported
+            g.home_score AS home_score, g.away_score AS away_score, g.forfeit AS forfeit, g.penalty AS penalty, g.score_imported AS score_imported
        FROM games g
        JOIN match_days m ON m.id = g.match_day_id
        LEFT JOIN groups gr ON gr.id = m.group_id
@@ -7844,7 +7845,7 @@ app.post('/games/:id/score', async (c) => {
       WHERE g.id = ?`,
   ).bind(id).first<{
     group_id: string; players_per_game: number | null; score_total: number | null; federation_id: string; organization_id: string | null
-    home_score: number | null; away_score: number | null; forfeit: string | null; score_imported: number
+    home_score: number | null; away_score: number | null; forfeit: string | null; penalty: number; score_imported: number
   }>()
   if (!fixture) return c.json(notFound, 404)
   const published = publishesPoolResults(fixture.federation_id, fixture.organization_id)
@@ -7877,14 +7878,14 @@ app.post('/games/:id/score', async (c) => {
   if (b.onlyIfEmpty === true && !clearing) {
     // The condition is in the UPDATE, so two of them cannot both land.
     await c.env.DB.prepare(
-      'UPDATE games SET home_score = ?, away_score = ?, forfeit = ?, score_imported = ? WHERE id = ? AND home_score IS NULL AND away_score IS NULL',
-    ).bind(b.homeScore, b.awayScore, forfeit, imported, id).run()
-    const held = await c.env.DB.prepare('SELECT home_score, away_score, forfeit, score_imported FROM games WHERE id = ?')
-      .bind(id).first<{ home_score: number | null; away_score: number | null; forfeit: string | null; score_imported: number }>()
+      'UPDATE games SET home_score = ?, away_score = ?, forfeit = ?, penalty = ?, score_imported = ? WHERE id = ? AND home_score IS NULL AND away_score IS NULL',
+    ).bind(b.homeScore, b.awayScore, forfeit, penalty, imported, id).run()
+    const held = await c.env.DB.prepare('SELECT home_score, away_score, forfeit, penalty, score_imported FROM games WHERE id = ?')
+      .bind(id).first<{ home_score: number | null; away_score: number | null; forfeit: string | null; penalty: number; score_imported: number }>()
     if (held && (held.home_score !== b.homeScore || held.away_score !== b.awayScore)) {
       return c.json({
         error: 'has_score', homeScore: held.home_score, awayScore: held.away_score,
-        ...(held.forfeit ? { forfeit: held.forfeit } : {}), scoreImported: !!held.score_imported,
+        ...faultFields(held), scoreImported: !!held.score_imported,
       }, 409)
     }
     return c.json({ ok: true })
@@ -7895,13 +7896,13 @@ app.post('/games/:id/score', async (c) => {
     if (same) return c.json({ ok: true })
     return c.json({
       error: 'score_imported', homeScore: fixture.home_score, awayScore: fixture.away_score,
-      ...(fixture.forfeit ? { forfeit: fixture.forfeit } : {}), scoreImported: true,
+      ...faultFields(fixture), scoreImported: true,
     }, 409)
   }
   // The lock is in the UPDATE too: an import may land between the two.
   await c.env.DB.prepare(
-    'UPDATE games SET home_score = ?, away_score = ?, forfeit = ?, score_imported = ? WHERE id = ? AND (score_imported = 0 OR ? = 1)',
-  ).bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, forfeit, imported, id, imported).run()
+    'UPDATE games SET home_score = ?, away_score = ?, forfeit = ?, penalty = ?, score_imported = ? WHERE id = ? AND (score_imported = 0 OR ? = 1)',
+  ).bind(clearing ? null : b.homeScore, clearing ? null : b.awayScore, forfeit, penalty, imported, id, imported).run()
   return c.json({ ok: true })
 })
 
@@ -8020,10 +8021,10 @@ app.post('/groups/:groupId/published-games', async (c) => {
       ...createdMatchDays.map((m) => db.prepare('INSERT OR IGNORE INTO match_days (id, group_id, number, date) VALUES (?, ?, ?, ?)')
         .bind(m.id, m.groupId, m.number, m.date)),
       ...createdGames.map((g) => db.prepare(
-        `INSERT OR IGNORE INTO games (id, match_day_id, home_team_id, away_team_id, time, date, game_id, source, home_score, away_score, forfeit, score_imported)
-         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO games (id, match_day_id, home_team_id, away_team_id, time, date, game_id, source, home_score, away_score, forfeit, penalty, score_imported)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(g.id, g.matchDayId, g.homeTeamId, g.awayTeamId, g.date, g.gameId, g.source,
-        g.score?.home ?? null, g.score?.away ?? null, g.score?.forfeit ?? null, g.score ? 1 : 0)),
+        g.score?.home ?? null, g.score?.away ?? null, g.score?.forfeit ?? null, g.score?.forfeit && g.score.penalty === true ? 1 : 0, g.score ? 1 : 0)),
       ...touched.map((id) => matchDayDateRecomputeStmt(db, id)),
     ])
   }
@@ -8039,7 +8040,7 @@ app.post('/groups/:groupId/published-games', async (c) => {
       id: g.id, matchDayId: g.matchDayId, homeTeamId: g.homeTeamId, awayTeamId: g.awayTeamId,
       ...(g.date ? { date: g.date } : {}), ...(g.gameId ? { gameId: g.gameId } : {}),
       ...(g.source ? { source: g.source } : {}),
-      ...(g.score ? { homeScore: g.score.home, awayScore: g.score.away, ...(g.score.forfeit ? { forfeit: g.score.forfeit } : {}), scoreImported: true } : {}),
+      ...(g.score ? { homeScore: g.score.home, awayScore: g.score.away, ...faultFields(g.score), scoreImported: true } : {}),
     })),
   })
 })

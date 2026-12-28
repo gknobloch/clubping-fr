@@ -7,7 +7,7 @@ import { FFTT_FEDERATION_ID } from '@/lib/federations'
 import { useAuth } from '@/contexts/AuthContext'
 import { importableGroupIds as importableGroupIdsFor } from '@/lib/importScope'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { computeBrulage, isPlayerEligibleForTeam } from '@/lib/brulage'
 import {
   gameDate,
@@ -242,11 +242,10 @@ export function MatchDaysPage() {
   // An administrator of the club's other federation is a member here (#877).
   const isAdmin = !!user && coversFederation(user, scope.federationId)
 
-  // Opens on the federation's active phase, or the one a link names; a deep
-  // link to a fixture overrides it below.
-  const [selectedPhaseId, setSelectedPhaseId] = useState<string>(
-    () => (openedPhaseId && phases.some((p) => p.id === openedPhaseId) ? openedPhaseId : scope.defaultPhase?.id ?? ''),
-  )
+  // Opens on the phase a link names, else the one last looked at, else the
+  // active one; a deep link to a fixture overrides it below.
+  const [selectedPhase, setSelectedPhaseId] = usePhaseInUse(scope, openedPhase?.id)
+  const selectedPhaseId = selectedPhase?.id ?? ''
   const [importGamesOpen, setImportGamesOpen] = useState(false)
   const [importResultsOpen, setImportResultsOpen] = useState(false)
   const [highlight, setHighlight] = useState<{ teamId: string; matchDayId: string } | null>(null)
@@ -853,14 +852,12 @@ export function MatchDaysPage() {
 
   const orderedPhases = scope.phases
   const selectedPhaseIndex = orderedPhases.findIndex((p) => p.id === selectedPhaseId)
-  const selectedPhase = orderedPhases[selectedPhaseIndex]
   const previousPhase = selectedPhaseIndex > 0 ? orderedPhases[selectedPhaseIndex - 1] : undefined
   const nextPhase =
     selectedPhaseIndex >= 0 ? orderedPhases[selectedPhaseIndex + 1] : undefined
 
-  const handlePhaseChange = (phaseId: string) => {
+  const repositionForPhase = () => {
     autoPositionedPhaseRef.current = null // allow auto-positioning for new phase
-    setSelectedPhaseId(phaseId)
     setMatchDayOffsetByTeamId({})
     setOtherMatchDayOffset(0)
     setGlobalMatchDayOffset(0)
@@ -868,13 +865,15 @@ export function MatchDaysPage() {
     // carrying over a number that may not exist there (#306).
     setMobileMatchDayNumber(null)
   }
+  const handlePhaseChange = (phaseId: string) => {
+    setSelectedPhaseId(phaseId)
+    repositionForPhase()
+  }
 
-  // Another federation is another set of phases: open on its own default.
+  // Another federation is another set of phases: its own last one, or its active one.
   const handleFederationChange = (federationId: string) => {
     setChosenFederation(federationId)
-    const next = phaseScope({ federations, phases, club: scopedClub, own, chosen: federationId }).defaultPhase
-    if (next) handlePhaseChange(next.id)
-    else setSelectedPhaseId('')
+    repositionForPhase()
   }
 
   const scrollToTeam = (teamId: string) => {

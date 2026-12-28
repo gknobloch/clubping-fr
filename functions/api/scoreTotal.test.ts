@@ -93,6 +93,17 @@ describe('POST /games/:id/score — a forfeit', () => {
     expect((await w.data()).games[0]).toMatchObject({ homeScore: 14, awayScore: 0, forfeit: 'away' })
   })
 
+  it('or lost by penalty, which goes when the score does', async () => {
+    const w = await world(4)
+    await w.post(0, 14, { forfeit: 'home', penalty: true })
+    expect((await w.data()).games[0]).toMatchObject({ awayScore: 14, forfeit: 'home', penalty: true })
+    // A forfeit is not one, and a match played is neither.
+    await w.post(0, 14, { forfeit: 'home' })
+    expect((await w.data()).games[0]).not.toHaveProperty('penalty')
+    await w.post(9, 5, { penalty: true })
+    expect((await w.data()).games[0]).not.toHaveProperty('penalty')
+  })
+
   it('only of a side with nothing, against a whole match', async () => {
     const w = await world(4)
     for (const [home, away, side] of [[14, 0, 'home'], [10, 4, 'away'], [14, 0, 'nobody']] as const) {

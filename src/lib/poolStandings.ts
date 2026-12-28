@@ -41,7 +41,8 @@ import type { GameScore } from './gameScore'
 // whose winner takes the best win's, with every party of it: the AGR's own
 // standings say so (« 14 - F », 5 and 0). The score alone would give the side
 // at fault the point of a defeat, so the game says which side it is
-// (`Game.forfeit`).
+// (`Game.forfeit`). A penalty (`Game.penalty`) counts exactly the same. Both are
+// defeats, as the AGR's « Perdus » has them, and are counted apart as well.
 //
 // A return leg goes on from its first one (#852). Where the AGR plays phase 2
 // as phase 1 reversed — the same division, the same teams —, phase 2's
@@ -72,8 +73,8 @@ export function agrMatchPoints(own: number, other: number): number {
 /** What a standings table says its points are, under it. */
 export function standingsPointsNote(federationId: string): string {
   return federationId === AGR_FEDERATION_ID
-    ? 'Victoire 5 ou 4 points, nul 3, défaite 2 ou 1, selon l’écart ; forfait 0.'
-    : 'Victoire 3 points, nul 2, défaite 1, forfait 0.'
+    ? 'Victoire 5 ou 4 points, nul 3, défaite 2 ou 1, selon l’écart ; forfait ou pénalité 0.'
+    : 'Victoire 3 points, nul 2, défaite 1, forfait ou pénalité 0.'
 }
 
 export interface StandingRow {
@@ -85,6 +86,8 @@ export interface StandingRow {
   won: number
   drawn: number
   lost: number
+  /** Among `lost`: by forfeit or by penalty, for no point. */
+  forfeits: number
   /** Parties won and lost over the poule. */
   partiesFor: number
   partiesAgainst: number
@@ -243,7 +246,7 @@ const AGR_RULES: Rules = {
 
 function tally(teamIds: string[], scored: Scored[], rules: Rules): Map<string, Tallied> {
   const rows = new Map(teamIds.map((teamId) => [teamId, {
-    teamId, points: 0, played: 0, won: 0, drawn: 0, lost: 0, partiesFor: 0, partiesAgainst: 0,
+    teamId, points: 0, played: 0, won: 0, drawn: 0, lost: 0, forfeits: 0, partiesFor: 0, partiesAgainst: 0,
   }]))
   for (const g of scored) {
     const home = rows.get(g.home)
@@ -254,6 +257,7 @@ function tally(teamIds: string[], scored: Scored[], rules: Rules): Map<string, T
       row.partiesFor += mine
       row.partiesAgainst += theirs
       row.points += !g.forfeit ? rules.points(mine, theirs) : g.forfeit === side ? 0 : rules.forfeitWin
+      if (g.forfeit === side) row.forfeits += 1
       if (mine > theirs) row.won += 1
       else if (mine === theirs) row.drawn += 1
       else row.lost += 1

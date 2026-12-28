@@ -100,7 +100,7 @@ import type { AgrSheetRef } from '@/lib/agrGameSheet'
 import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
 import type { SheetSide } from '@/lib/matchSheet'
-import { gameScore, withScore, withSides, type GameScore } from '@/lib/gameScore'
+import { gameScore, scoreBody, withScore, withSides, type GameScore } from '@/lib/gameScore'
 import { scopeOverClub } from '@/lib/adminScope'
 import { scopeAfterAdding, scopeAfterRemoving } from '@/lib/clubAdmins'
 import {
@@ -2984,7 +2984,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     void api(`/games/${id}/score`, {
       method: 'POST',
       body: JSON.stringify({
-        homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(score?.forfeit ? { forfeit: score.forfeit } : {}),
+        ...scoreBody(score),
         ...(imported ? { imported: true } : {}),
       }),
     }).then((res) => showHeldScore(id, res)).catch(console.error)
@@ -2995,7 +2995,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     if (!persist || !save) return
     void api(`/games/${id}/score`, {
       method: 'POST',
-      body: JSON.stringify({ homeScore: score.home, awayScore: score.away, onlyIfEmpty: true }),
+      body: JSON.stringify({ ...scoreBody(score), onlyIfEmpty: true }),
     }).then((res) => showHeldScore(id, res)).catch(console.error)
   }, [persist])
 

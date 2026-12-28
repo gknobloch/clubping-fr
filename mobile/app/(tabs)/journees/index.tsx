@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { phaseScope } from '@shared/lib/phaseScope'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { getTeamName } from '@/utils/roles'
@@ -171,8 +171,7 @@ export default function JourneesScreen() {
   // An administrator of the club's other federation is a member here (#877).
   const viewer = user && viewerIn(user, scope.federationId)
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(opened.phase || undefined)
-  const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse(scope, openedPhase?.id)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
 
   const clubTeams = useMemo(
@@ -232,12 +231,12 @@ export default function JourneesScreen() {
   const [mdNumber, setMdNumber] = useState<number | null>(
     opened.journee && Number.isFinite(Number(opened.journee)) ? Number(opened.journee) : null,
   )
-  // The tab stays mounted while another screen changes the federation (#852):
-  // a journée number of the one left is not this one's.
-  const [numberedIn, setNumberedIn] = useState(scope.federationId)
-  if (numberedIn !== scope.federationId) {
-    setNumberedIn(scope.federationId)
-    setMdNumber(null)
+  // The tab stays mounted while another screen changes the phase (#852): a
+  // journée number of the one left is not this one's.
+  const [numberedIn, setNumberedIn] = useState(phase?.id)
+  if (numberedIn !== phase?.id) {
+    setNumberedIn(phase?.id)
+    if (numberedIn) setMdNumber(null)
   }
   // Default (and re-default on phase change) to the active match-day.
   const effectiveMdNumber = mdNumber ?? activeMatchDayNumber(matchDayGroups)
@@ -307,14 +306,7 @@ export default function JourneesScreen() {
   function selectPhase(next: number) {
     const p = orderedPhases[next]
     if (!p) return
-    setPhaseId(p.id)
-    setMdNumber(null) // reset to the new phase's active match-day
-  }
-
-  function selectFederation(federationId: string) {
-    setChosenFederation(federationId)
-    setPhaseId(undefined)
-    setMdNumber(null)
+    setPhaseId(p.id) // the journée follows, on the new phase's active one
   }
 
   // Division / playersPerGame helpers
@@ -753,7 +745,7 @@ export default function JourneesScreen() {
   }
 
   const federationSwitch = (
-    <FederationSwitch options={scope.options} value={scope.federationId} onChange={selectFederation} />
+    <FederationSwitch options={scope.options} value={scope.federationId} onChange={setChosenFederation} />
   )
   const seasonSwitcher = (withStandings: boolean) => phase ? (
     <Switcher

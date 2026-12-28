@@ -4,7 +4,7 @@
 // rest of this folder.
 import type { Club, Division, Game, Group, MatchDay, Team } from '../types'
 import { divisionShortName } from './divisionNames'
-import { formatScore, gameScore, outcomeFor, type GameOutcome, type GameScore } from './gameScore'
+import { faultLabel, formatScore, gameScore, outcomeFor, type GameOutcome, type GameScore } from './gameScore'
 import { SHARE_ORIGIN, longDate } from './gameShare'
 import { gameSchedule } from './matchdays'
 import { getTeamName } from './teamName'
@@ -212,7 +212,7 @@ export function roundResultsMessage(round: RoundShare, url: string): string {
   const lines = round.games.map((g) => {
     const fixture = `${g.home} - ${g.away}`
     const result = g.score
-      ? `${g.score.home}-${g.score.away}${g.score.forfeit ? ' (forfait)' : ''}${g.outcome ? ` ${OUTCOME_EMOJI[g.outcome]}` : ''}`
+      ? `${g.score.home}-${g.score.away}${g.score.forfeit ? ` (${faultLabel(g.score)!.toLowerCase()})` : ''}${g.outcome ? ` ${OUTCOME_EMOJI[g.outcome]}` : ''}`
       : 'résultat à venir ⏳'
     return `• ${fixture} : ${result}`
   })

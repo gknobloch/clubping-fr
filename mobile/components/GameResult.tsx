@@ -11,7 +11,7 @@ import { SelectionActions, selection } from '@/components/Selection'
 import { getTeamName } from '@/utils/roles'
 import { todayIso } from '@/utils/weeks'
 import {
-  forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  faultFields, faultLabel, forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
   sameScore, scoreFitsTotal, spokenScore, type GameOutcome, type GameScore,
 } from '@shared/lib/gameScore'
 import { OUTCOME_COLORS, OUTCOME_GLYPHS, OUTCOME_LABELS } from '@shared/lib/outcomeGlyphs'
@@ -87,7 +87,7 @@ export function ScoreLine({ score, side, large = false, locked = false, onEdit }
     <>
       <OutcomeIcon outcome={outcome} size={34} />
       <Text style={styles.scoreLarge}>{formatScore(score)}</Text>
-      {score.forfeit ? <Text style={styles.forfeitTag}>Forfait</Text> : null}
+      {score.forfeit ? <Text style={styles.forfeitTag}>{faultLabel(score)}</Text> : null}
       {onEdit ? <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} style={styles.pencil} /> : null}
       {locked ? (
         <View testID="score-locked">
@@ -316,6 +316,8 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
   }
   const [lastEdited, setLastEdited] = useState<'home' | 'away' | null>(null)
   const [forfeited, setForfeited] = useState(!!score?.forfeit)
+  /** A penalty is only ever the federation's: read, never typed. */
+  const [penalty, setPenalty] = useState(!!score?.penalty)
   const [refused, setRefused] = useState(false)
   // The field that has just been entered keeps its whole value selected until
   // a key is typed, so a digit replaces the score rather than joining it.
@@ -364,13 +366,14 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
     )
     if (result.state === 'found') {
       // What was entered by hand, before the fields take the published score (#866).
-      const entered = typed ? { ...typed, ...(forfeited && forfeitSide ? { forfeit: forfeitSide } : {}) } : score
+      const entered = typed ? { ...typed, ...fault } : score
       if (!locked) setWarning(typedScoreWarning(entered, result.score, RESULTS_SOURCE_ARTICLE[published.source]))
       setHome(String(result.score.home))
       setAway(String(result.score.away))
       setLastEdited(null)
       setSelecting(null)
       setForfeited(!!result.score.forfeit)
+      setPenalty(!!result.score.penalty)
     }
     setSheet({ lineups, sheetUnreachable })
     setReplace(new Set(lineups.filter(replacesByDefault).map((l) => l.teamId)))
@@ -392,13 +395,14 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
   const typed = h !== null && a !== null ? { home: h, away: a } : null
   const pair = typed && scoreFitsTotal(typed, total) ? typed : lastEdited ? deduced(lastEdited) : null
   const forfeitSide = forfeitSideOf(pair)
+  const fault = faultFields({ forfeit: forfeited ? forfeitSide : null, penalty })
   const save = () => {
     const joining = sheet.lineups.flatMap((l) => sheetSquadRows(l, teams)).filter((r) => join.has(squadRowKey(r)))
     if (!pair) {
       setRefused(true)
       return
     }
-    const result = forfeited && forfeitSide ? { ...pair, forfeit: forfeitSide } : pair
+    const result = { ...pair, ...fault }
     // Saved as published, it is imported (#866); changed since, it is typed.
     const imported = fetched.state === 'found' && sameScore(fetched.score, result)
     // An imported result only gives way to another import.
@@ -451,6 +455,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
                   row.set(t.replace(/\D/g, ''))
                   setLastEdited(row.side)
                   setForfeited(false)
+                  setPenalty(false)
                   setRefused(false)
                   setSelecting(null)
                 }}
@@ -487,7 +492,7 @@ export function GameScoreSheet({ game, teamId, fetchOnOpen = false, onClose }: {
             color={forfeited ? colors.accent : colors.textSecondary}
           />
           <Text style={styles.forfeitTxt}>
-            Forfait de {nameOf(forfeitSide === 'home' ? game.homeTeamId : game.awayTeamId)}
+            {penalty ? 'Pénalité' : 'Forfait'} de {nameOf(forfeitSide === 'home' ? game.homeTeamId : game.awayTeamId)}
           </Text>
         </TouchableOpacity>
       ) : null}

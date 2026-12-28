@@ -442,6 +442,18 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(cells()).toEqual(['1', 'Rixheim PPA 3', '3', '1', '1', '0', '0', '10–4'])
   })
 
+  it('counts and writes a penalty apart from a defeat (#858)', () => {
+    mockData.games = mockData.games.map((g) => (g.id === 'gm1'
+      ? { ...g, homeScore: 14, awayScore: 0, forfeit: 'away' as const, penalty: true } : g))
+    render(<TeamDetailScreen />)
+    expect(screen.getByLabelText(/Mulhouse TT 6, 0 point, .*1 défaite, dont 1 par forfait ou pénalité$/)).toBeTruthy()
+    fireEvent.press(within(screen.getByTestId('pool-rounds')).getByLabelText('Journée précédente'))
+    expect(screen.getByTestId('pool-game-gm1').props.accessibilityLabel).toMatch(/14, Mulhouse TT 6 0, par pénalité,/)
+    expect(within(screen.getByTestId('pool-game-gm1')).getByText('P')).toBeTruthy()
+    fireEvent(screen.getByTestId('pool-standings'), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 300 } } })
+    expect(screen.getByTestId('pool-standings-head-forfeits')).toBeTruthy()
+  })
+
   it('lets the captain fetch the poule’s results, the other clubs’ fixture included', async () => {
     mockAuth.user = asUser(captain)
     global.fetch = jest.fn(async (url: string) => {

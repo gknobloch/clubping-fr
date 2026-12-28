@@ -26,7 +26,7 @@ import { AGR_FEDERATION_ID } from './federations'
 import { placeMissingGame, type MissingPoolGame } from './missingPoolGames'
 import { isScoreLocked } from './importedResults'
 import {
-  formatScore, gameScore, gameScoreTotal, sameScore, scoreFitsTotal, scoreTotalFor, type GameScore,
+  forfeitSideOf, formatScore, gameScore, gameScoreTotal, sameScore, scoreFitsTotal, scoreTotalFor, type GameScore,
 } from './gameScore'
 
 /** Who publishes a poule's results. */
@@ -242,7 +242,8 @@ export function playedGameMessage(fetch: PlayedGameFetch, source: ResultsSource)
  * results (`mayImportPoolResults`) — anyone else sees it on their own screen
  * only. Null when there is nothing to fill: a result we already hold is never
  * replaced, and one the division's total cannot hold (#801), a forfeit
- * usually, is left to be typed — the import's own rules.
+ * usually, is left to be typed — the import's own rules. An AGR sheet does not
+ * say that its 14–0 is a forfeit or a penalty (#858): the results page does.
  */
 export function sheetScoreFill(
   game: Pick<Game, 'matchDayId' | 'homeScore' | 'awayScore'>,
@@ -262,7 +263,9 @@ export function sheetScoreFill(
   const score = { home, away }
   if (!scoreFitsTotal(score, gameScoreTotal(game, data))) return null
   const groupId = data.matchDays.find((m) => m.id === game.matchDayId)?.groupId
-  return { score, save: mayImportPoolResults(viewer, data.groups.find((g) => g.id === groupId), data) }
+  const group = data.groups.find((g) => g.id === groupId)
+  if (forfeitSideOf(score) && resultsSourceOf(group, data) === 'agr') return null
+  return { score, save: mayImportPoolResults(viewer, group, data) }
 }
 
 // ---------------------------------------------------------------------------
@@ -279,7 +282,7 @@ export function sheetScoreFill(
  */
 export type PoolResultStatus = 'new' | 'same' | 'differs' | 'misfit'
 
-export interface PoolResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit'>> {
+export interface PoolResultLine<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit' | 'penalty'>> {
   game: G
   /** The source's, in the game's order. */
   score: GameScore
@@ -328,7 +331,7 @@ export function resultsToConfirm<G extends Pick<Game, 'id' | 'homeScore' | 'away
   return lines.filter((l) => l.status === 'same' && !isScoreLocked(l.game))
 }
 
-export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit'>>(
+export function poolResultLines<G extends Pick<Game, 'id' | 'homeScore' | 'awayScore' | 'forfeit' | 'penalty'>>(
   results: PoolGameResult[],
   games: G[],
   totalOf: (game: G) => number | null,

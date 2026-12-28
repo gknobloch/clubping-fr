@@ -124,6 +124,26 @@ describe('la fédération en vigueur suit le membre', () => {
     expect(screen.getByTestId('team-row-kembs-fftt')).toBeTruthy()
   })
 
+  // And the phase: a team opened in phase 1 leaves the list on phase 1.
+  it('keeps the phase chosen, and takes the one of a team opened from elsewhere', () => {
+    as('kembs')
+    mockData.phases.push({ ...phase('phase-27-2', '27'), name: 'Phase 2', displayName: '2026/2027 Phase 2', status: 'upcoming' })
+    mockData.teams.push(team('kembs-fftt-2', 'kembs', 'phase-27-2'))
+    const { rerender } = render(show('list'))
+    fireEvent.press(screen.getByLabelText('Phase suivante'))
+    // To the AGR and back, then another screen: still phase 2.
+    fireEvent.press(screen.getByTestId('federation-agr'))
+    fireEvent.press(screen.getByTestId('federation-fftt'))
+    rerender(show('none'))
+    rerender(show('list'))
+    expect(screen.getByTestId('team-row-kembs-fftt-2')).toBeTruthy()
+    setParams({ id: 'kembs-fftt' })
+    rerender(show('team'))
+    resetParams()
+    rerender(show('list'))
+    expect(screen.getByTestId('team-row-kembs-fftt')).toBeTruthy()
+  })
+
   it('takes the federation of a team opened from elsewhere', () => {
     as('kembs')
     setParams({ id: 'kembs-agr' })

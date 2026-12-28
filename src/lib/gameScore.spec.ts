@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  flipScore, forfeitOf, forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterPoolScore, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
-  sameScore, scoreFitsTotal, scoreTotalFor, spokenScore, withScore, withSides,
+  faultLabel, flipScore, forfeitOf, forfeitSideOf, formatScore, gameScore, gameScoreTotal, mayEnterPoolScore, mayEnterScore, otherSideScore, outcomeFor, parseScoreField,
+  sameScore, scoreBody, scoreFitsTotal, scoreTotalFor, spokenScore, withScore, withSides,
 } from './gameScore'
 
 describe('gameScore (#793)', () => {
@@ -128,6 +128,21 @@ describe('a forfeit (#858)', () => {
     expect([formatScore(forfeit), formatScore(flipScore(forfeit))]).toEqual(['14 – F', 'F – 14'])
     expect(spokenScore(forfeit)).toBe('14 – 0, par forfait')
     expect(spokenScore({ home: 14, away: 0 })).toBe('14 – 0')
+  })
+
+  // The AGR's « P - 14 »: the same count, but it is not a forfeit.
+  it('is told from a penalty, which follows its side too', () => {
+    const penalty = { ...forfeit, penalty: true }
+    expect([formatScore(penalty), formatScore(flipScore(penalty))]).toEqual(['14 – P', 'P – 14'])
+    expect(spokenScore(penalty)).toBe('14 – 0, par pénalité')
+    expect([faultLabel(forfeit), faultLabel(penalty), faultLabel({})]).toEqual(['Forfait', 'Pénalité', null])
+    expect([sameScore(penalty, forfeit), sameScore(penalty, { ...penalty })]).toEqual([false, true])
+    const game = withScore({ homeScore: 1, awayScore: 13 }, penalty, true)
+    expect(gameScore(game)).toEqual(penalty)
+    expect(scoreBody(penalty)).toEqual({ homeScore: 14, awayScore: 0, forfeit: 'away', penalty: true })
+    // Typed over, neither is left.
+    expect(withScore(game, { home: 9, away: 5 })).toEqual({ homeScore: 9, awayScore: 5 })
+    expect(scoreBody(null)).toEqual({ homeScore: null, awayScore: null })
   })
 
   it('is not the same result as a 14–0 played', () => {

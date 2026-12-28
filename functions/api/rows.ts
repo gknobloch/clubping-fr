@@ -281,6 +281,8 @@ export interface GameRow {
   away_score: number | null
   /** 0083 (#858): the side that forfeited; null for a match played. */
   forfeit?: string | null
+  /** 0087: 1 when that side lost by penalty. */
+  penalty?: number
   /** 1 when the result was imported (#866). */
   score_imported: number
 }

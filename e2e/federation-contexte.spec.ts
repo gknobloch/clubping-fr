@@ -9,7 +9,7 @@ const EMPTY = [
   'trainingSessions', 'trainingAvailabilities', 'gameAvailabilities', 'gameSelections', 'organizations', 'games',
 ]
 
-async function signIn(page: Page, over: Record<string, unknown> = {}) {
+async function signIn(page: Page, over: Record<string, unknown> = {}, held: Record<string, unknown> = {}) {
   const user = { id: 'lea', role: 'club_admin', isPlayer: false, firstName: 'Léa', lastName: 'Dubois', email: 'lea@example.fr', clubId: CLUB, ...over }
   const of = (fed: string) => (fed === 'agr' ? 'phase-agr-27-1' : 'phase-27-1')
   const feds = ['fftt', 'agr']
@@ -32,6 +32,7 @@ async function signIn(page: Page, over: Record<string, unknown> = {}) {
       captainId: '', playerIds: ['noe'], isArchived: false,
     })),
     matchDays: feds.map((f) => ({ id: `m-${f}`, groupId: `g-${f}`, number: 1, date: '2026-10-03' })),
+    ...held,
   }
   await page.route('**/api/**', (r) => r.fulfill({ json: { ok: true } }))
   await page.route('**/api/auth/me', (r) => r.fulfill({ json: { user, profiles: [] } }))
@@ -68,6 +69,37 @@ test('la fédération choisie suit d’un écran à l’autre, jusqu’à la sui
   await nav('Équipes')
   await chosen('FFTT')
   await expect(page.getByText('GE 5').first()).toBeVisible()
+})
+
+test('la phase choisie suit aussi, des Équipes aux Journées et à la fiche équipe', async ({ page }) => {
+  const phase = (n: number, status: string) => ({
+    id: `phase-27-${n}`, seasonId: '27', name: `Phase ${n}`, displayName: `2026/2027 Phase ${n}`, status, federationId: 'fftt',
+  })
+  const team = (n: number) => ({
+    id: `t-p${n}`, clubId: CLUB, phaseId: `phase-27-${n}`, number: 1, divisionId: 'd-fftt', groupId: 'g-fftt', gameLocationId: '',
+    defaultDay: '', defaultTime: '', captainId: '', playerIds: ['noe'], isArchived: false,
+  })
+  await signIn(page, {}, { phases: [phase(1, 'archived'), phase(2, 'active')], teams: [team(1), team(2)] })
+  const shows = (n: number) => expect(page.getByText(`Saison 2026/2027 Phase ${n}`).filter({ visible: true }).first()).toBeVisible()
+  const nav = (name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true }).click()
+
+  await page.goto('/equipes')
+  await shows(2)
+  await page.getByRole('button', { name: 'Phase précédente' }).click()
+  await shows(1)
+  await nav('Journées')
+  await expect(page).toHaveURL(/\/journees/)
+  await shows(1)
+  await page.reload()
+  await shows(1)
+
+  // Paged on a team's own page, it holds for the lists after it.
+  await nav('Équipes')
+  await page.getByRole('link', { name: /Valmont TT 1/ }).click()
+  await expect(page).toHaveURL('/equipes/t-p1')
+  await page.getByRole('button', { name: 'Phase suivante' }).click()
+  await page.getByRole('link', { name: /Équipes/ }).last().click()
+  await shows(2)
 })
 
 test('une équipe ouverte par un lien donne sa fédération aux écrans suivants', async ({ page }) => {

@@ -261,7 +261,7 @@ describe('fetchAgrPageDirect', () => {
 describe('agrScore', () => {
   it('reads a forfeit or a penalty as the whole match to the other side', () => {
     expect(agrScore('14 - F')).toEqual({ home: 14, away: 0, forfeit: 'away' })
-    expect(agrScore('P - 18')).toEqual({ home: 0, away: 18, forfeit: 'home' })
+    expect(agrScore('P - 18')).toEqual({ home: 0, away: 18, forfeit: 'home', penalty: true })
     expect(agrScore('14 - 0')).toEqual({ home: 14, away: 0 })
     expect([agrScore('---'), agrScore('F - F'), agrScore('0 - F'), agrScore('14 - X')]).toEqual([null, null, null, null])
   })
@@ -300,7 +300,7 @@ describe('a poule of a sector', () => {
     expect(matchAgrResults(fixtures, bas)).toEqual([
       { gameId: 'a', score: { home: 18, away: 0, forfeit: 'away' } },
       { gameId: 'b', score: { home: 10, away: 8 } },
-      { gameId: 'c', score: { home: 18, away: 0, forfeit: 'away' } },
+      { gameId: 'c', score: { home: 18, away: 0, forfeit: 'away', penalty: true } },
     ])
   })
 

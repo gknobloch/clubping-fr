@@ -92,6 +92,17 @@ describe('GameResult (#793, #801)', () => {
     expect(screen.getByText('1 – 13')).toBeInTheDocument()
   })
 
+  it('calls a penalty by its name, and keeps it as published (#858)', () => {
+    renderAs(captain, mockGames.map((g) =>
+      g.id === GAME_ID ? { ...g, homeScore: 0, awayScore: 14, forfeit: 'home' as const, penalty: true } : g))
+    expect(screen.getByText('P – 14')).toBeInTheDocument()
+    expect(screen.getByText('Pénalité')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /0 – 14, par pénalité — modifier le résultat/ }))
+    expect(within(dialog()).getByRole('checkbox', { name: /^Pénalité de / })).toBeChecked()
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Enregistrer' }))
+    expect(screen.getByText('P – 14')).toBeInTheDocument()
+  })
+
   it('saves straight from a field by deducing from the side typed last', () => {
     renderAs(clubAdmin, withScore)
     fireEvent.click(screen.getByRole('button', { name: /modifier le résultat/ }))

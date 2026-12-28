@@ -41,7 +41,7 @@ import type {
   User,
 } from '@shared/types'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
-import { gameScore, withScore, withSides, type GameScore } from '@shared/lib/gameScore'
+import { gameScore, scoreBody, withScore, withSides, type GameScore } from '@shared/lib/gameScore'
 import type { SheetSide } from '@shared/lib/matchSheet'
 import type { MissingGameLine } from '@shared/lib/poolResults'
 import {
@@ -608,7 +608,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           method: 'POST',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
-            homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(score?.forfeit ? { forfeit: score.forfeit } : {}),
+            ...scoreBody(score),
             ...(imported ? { imported: true } : {}),
           }),
         }).then(async (res) => {
@@ -633,7 +633,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         const res = await fetch(apiUrl(`/games/${encodeURIComponent(gameId)}/score`), {
           method: 'POST',
           headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ homeScore: score.home, awayScore: score.away, onlyIfEmpty: true }),
+          body: JSON.stringify({ ...scoreBody(score), onlyIfEmpty: true }),
         })
         // Somebody entered a result since this screen loaded: theirs stands.
         if (res.status !== 409) return

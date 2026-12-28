@@ -16,19 +16,42 @@ export interface GameScore {
    * count otherwise.
    */
   forfeit?: 'home' | 'away'
+  /** That side lost by penalty: counted the same, but written « P », not « F ». */
+  penalty?: boolean
+}
+
+/** The side at fault and how, as a score or a game carries it: neither key when the match was played. */
+export function faultFields(of: { forfeit?: string | null; penalty?: unknown }): Pick<GameScore, 'forfeit' | 'penalty'> {
+  return of.forfeit === 'home' || of.forfeit === 'away'
+    ? { forfeit: of.forfeit, ...(of.penalty ? { penalty: true } : {}) } : {}
+}
+
+/** « Forfait » or « Pénalité »; null for a match played. */
+export function faultLabel(score: Pick<GameScore, 'forfeit' | 'penalty'>): string | null {
+  return score.forfeit ? (score.penalty ? 'Pénalité' : 'Forfait') : null
+}
+
+/** One side's points as they are written: a number, or « F » / « P » for the side at fault. */
+export function sideScore(score: GameScore, side: 'home' | 'away'): string {
+  return score.forfeit === side ? (score.penalty ? 'P' : 'F') : String(score[side])
+}
+
+/** A result as the API's body takes it, both null for none. */
+export function scoreBody(score: GameScore | null) {
+  return { homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(score ? faultFields(score) : {}) }
 }
 
 /** The score as the other side writes it: a fixture held the other way round. */
 export function flipScore(score: GameScore): GameScore {
   return {
     home: score.away, away: score.home,
-    ...(score.forfeit ? { forfeit: score.forfeit === 'home' ? 'away' as const : 'home' as const } : {}),
+    ...(score.forfeit ? faultFields({ ...score, forfeit: score.forfeit === 'home' ? 'away' : 'home' }) : {}),
   }
 }
 
-/** The same result — a 14–0 played is not a 14–0 by forfeit. */
+/** The same result — a 14–0 played is not a 14–0 by forfeit, nor by penalty. */
 export function sameScore(a: GameScore, b: GameScore): boolean {
-  return a.home === b.home && a.away === b.away && a.forfeit === b.forfeit
+  return a.home === b.home && a.away === b.away && a.forfeit === b.forfeit && !a.penalty === !b.penalty
 }
 
 /** The side a score may be a forfeit of: the one with nothing, when the other has something. */
@@ -59,9 +82,9 @@ export function isScoreValue(n: unknown): n is number {
 }
 
 /** The game's result, when both sides' points are known. */
-export function gameScore(game: Pick<Game, 'homeScore' | 'awayScore' | 'forfeit'>): GameScore | null {
+export function gameScore(game: Pick<Game, 'homeScore' | 'awayScore' | 'forfeit' | 'penalty'>): GameScore | null {
   return isScoreValue(game.homeScore) && isScoreValue(game.awayScore)
-    ? { home: game.homeScore, away: game.awayScore, ...(game.forfeit ? { forfeit: game.forfeit } : {}) }
+    ? { home: game.homeScore, away: game.awayScore, ...faultFields(game) }
     : null
 }
 
@@ -71,14 +94,15 @@ export function outcomeFor(score: GameScore, side: 'home' | 'away'): GameOutcome
   return own > other ? 'V' : own < other ? 'D' : 'N'
 }
 
-/** « 7 – 7 », home first. The dash is an en dash, as on the flyer. A forfeit is « 14 – F ». */
+/** « 7 – 7 », home first. The dash is an en dash, as on the flyer. A forfeit is « 14 – F », a penalty « 14 – P ». */
 export function formatScore(score: GameScore): string {
-  return `${score.forfeit === 'home' ? 'F' : score.home} – ${score.forfeit === 'away' ? 'F' : score.away}`
+  return `${sideScore(score, 'home')} – ${sideScore(score, 'away')}`
 }
 
 /** The score as it is read out: « 14 – 0, par forfait », where an F alone says nothing. */
 export function spokenScore(score: GameScore): string {
-  return `${score.home} – ${score.away}${score.forfeit ? ', par forfait' : ''}`
+  const fault = faultLabel(score)
+  return `${score.home} – ${score.away}${fault ? `, par ${fault.toLowerCase()}` : ''}`
 }
 
 /**
@@ -182,18 +206,19 @@ export function otherSideScore(value: number | null, total: number | null): numb
 }
 
 /** `game` with `score` as its result — or with none, for `null`; `imported` when it is the federation's (#866). */
-export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'forfeit' | 'scoreImported'>>(
+export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'forfeit' | 'penalty' | 'scoreImported'>>(
   game: G, score: GameScore | null, imported = false,
 ): G {
   const next = { ...game }
   delete next.homeScore
   delete next.awayScore
   delete next.forfeit
+  delete next.penalty
   delete next.scoreImported
   return score
     ? {
         ...next, homeScore: score.home, awayScore: score.away,
-        ...(score.forfeit ? { forfeit: score.forfeit } : {}), ...(imported ? { scoreImported: true } : {}),
+        ...faultFields(score), ...(imported ? { scoreImported: true } : {}),
       }
     : next
 }
@@ -202,7 +227,7 @@ export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'forf
  * A fixture with its two sides swapped, or re-pointed at another team: the
  * result follows its teams (#793), forfeit included, as the API writes them.
  */
-export function withSides<G extends Pick<Game, 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'forfeit' | 'scoreImported'>>(
+export function withSides<G extends Pick<Game, 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'forfeit' | 'penalty' | 'scoreImported'>>(
   game: G,
   homeTeamId: string,
   awayTeamId: string,

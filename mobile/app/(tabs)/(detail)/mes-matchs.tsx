@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse } from '@/contexts/FederationContext'
+import { useFederationInUse, usePhaseInUse } from '@/contexts/FederationContext'
 import { poolBadge } from '@shared/lib/poolLabel'
 import { getTeamName } from '@/utils/roles'
 import { colors } from '@/constants/colors'
@@ -100,11 +100,9 @@ export default function MesMatchsScreen() {
     opening: activePhase && federationOfPhase(activePhase),
   })
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
-  const phase =
-    orderedPhases.find((p) => p.id === phaseId)
-    ?? orderedPhases.find((p) => p.id === activePhase?.id)
-    ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse({
+    ...scope, defaultPhase: orderedPhases.find((p) => p.id === activePhase?.id) ?? scope.defaultPhase,
+  })
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
 
   function selectPhase(i: number) {

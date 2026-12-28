@@ -2,7 +2,7 @@ import { View, Text, TouchableOpacity, StyleSheet, FlatList, RefreshControl } fr
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { poolLabel } from '@shared/lib/poolLabel'
 import { compareTeamsByCompetition, teamCompetitionTag } from '@shared/lib/teamCompetition'
 import { phaseScope } from '@shared/lib/phaseScope'
@@ -63,14 +63,8 @@ export default function EquipesScreen() {
     federations, phases, club: viewerClub, own: useOwnFederations(viewerClub), chosen: chosenFederation,
   })
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
-  const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse(scope)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
-
-  function selectFederation(federationId: string) {
-    setChosenFederation(federationId)
-    setPhaseId(undefined)
-  }
 
   function selectPhase(next: number) {
     const p = orderedPhases[next]
@@ -156,10 +150,12 @@ export default function EquipesScreen() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
       ListHeaderComponent={
         <View style={styles.header}>
-        <FederationSwitch options={scope.options} value={scope.federationId} onChange={selectFederation} />
+        <FederationSwitch options={scope.options} value={scope.federationId} onChange={setChosenFederation} />
         {phase ? (
           <Switcher
             title={`Saison ${phase.displayName}`}
+            prevLabel="Phase précédente"
+            nextLabel="Phase suivante"
             onPrev={phaseIndex > 0 ? () => selectPhase(phaseIndex - 1) : undefined}
             onNext={
               phaseIndex < orderedPhases.length - 1

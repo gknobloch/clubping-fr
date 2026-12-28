@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useAppData } from '@/contexts/DataContext'
+import { useViewedPhase } from '@/contexts/FederationContext'
 import { getTeamName } from '@/utils/roles'
 import { teamPhaseEntries } from '@shared/lib/teamPhases'
 import { gameDate, shortDate } from '@/utils/matchdays'
@@ -88,6 +89,7 @@ export default function PhaseGamesScreen() {
 
   // The team record for the selected phase — everything below keys off it.
   const team = teams.find((t) => t.id === currentEntry?.teamId)
+  useViewedPhase(team?.phaseId)
   const teamGames = currentEntry?.games ?? []
 
   // Lu sur la liste plutôt que gardé à part : le commutateur change de phase,

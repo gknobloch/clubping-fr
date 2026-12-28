@@ -3,7 +3,7 @@ import { AGR_67_SECTORS, DEPARTMENTAL_SECTOR, divisionTitle } from '@/lib/agrSit
 import { scoreTotalFor } from '@/lib/gameScore'
 import type { Division, Organization } from '@/types'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse } from '@/contexts/FederationContext'
+import { useFederationInUse, usePhaseInUse } from '@/contexts/FederationContext'
 import { ModalShell } from '@/components/ModalShell'
 import { ImportDivisionsModal } from '@/components/ImportDivisionsModal'
 import { PageHeader } from '@/components/PageHeader'
@@ -51,12 +51,10 @@ export function DivisionsPage() {
   const scope = phaseScope({ federations, phases, chosen: chosenFederation })
   const isFftt = scope.federationId === FFTT_FEDERATION_ID
   const orderedPhases = scope.phases
-  const [filterPhaseId, setFilterPhaseId] = useState<string | undefined>(undefined)
-  const filterPhase = orderedPhases.find((p) => p.id === filterPhaseId) ?? scope.defaultPhase
+  const [filterPhase, setFilterPhaseId] = usePhaseInUse(scope)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === filterPhase?.id)
   const changeFederation = (federationId: string) => {
     setChosenFederation(federationId)
-    setFilterPhaseId(undefined)
     setOrganizationId('')
   }
 

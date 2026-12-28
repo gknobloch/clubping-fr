@@ -35,7 +35,7 @@ const games: Game[] = [
   { id: 'g1-x', matchDayId: 'md-g1-1', homeTeamId: 'opp-etival-1', awayTeamId: 'opp-rosenau-1', homeScore: 8, awayScore: 6 },
 ]
 
-function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation: 'fftt' | 'agr' = 'fftt') {
+function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation: 'fftt' | 'agr' = 'fftt', held = games) {
   // The same poule, played in the AGR's Haut-Rhin (#831).
   const divisions = federation === 'agr'
     ? mockDivisions.map((d) => d.id === '198609' ? { ...d, competitionId: 'c-agr', organizationId: 'agr-68' } : d)
@@ -53,7 +53,7 @@ function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
-        games, gameAvailabilities: mockGameAvailabilities,
+        games: held, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
         <PoolStandings groupId={groupId} highlightTeamId="team-1" clubId={CLUB} />
@@ -101,6 +101,18 @@ describe('PoolStandings (#806)', () => {
 // #831 — the AGR Haut-Rhin's rules, and its results through our API.
 describe('PoolStandings in an AGR poule of the Haut-Rhin (#831)', () => {
   afterEach(() => { vi.unstubAllGlobals() })
+
+  it('has a column for forfeits and penalties, only where there is one (#858)', () => {
+    const { unmount } = renderAs(mate, 'group-1', 'agr')
+    expect(screen.queryByRole('columnheader', { name: 'F/P' })).toBeNull()
+    unmount()
+    renderAs(mate, 'group-1', 'agr', games.map((g) =>
+      g.id === 'g1-x' ? { ...g, homeScore: 14, awayScore: 0, forfeit: 'away' as const, penalty: true } : g))
+    const column = screen.getAllByRole('columnheader').findIndex((h) => h.textContent === 'F/P')
+    const rosenau = rows().find((r) => /Rosenau/.test(r.textContent!))!
+    // One of its defeats, for no point: the three it has are a draw's.
+    expect([2, column - 1, column].map((i) => within(rosenau).getAllByRole('cell')[i].textContent)).toEqual(['3', '1', '1'])
+  })
 
   it('counts the AGR’s points: 10–4 at 14 parties is 4, a draw 3', () => {
     renderAs(mate, 'group-1', 'agr')

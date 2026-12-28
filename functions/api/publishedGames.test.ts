@@ -44,7 +44,7 @@ async function world(federation: 'fftt' | 'agr' = 'fftt', organizationId: string
   const games = () => d1.rows<{ id: string; match_day_id: string; home_team_id: string; date: string | null; game_id: string | null; source: string | null; home_score: number | null; away_score: number | null }>(
     'SELECT id, match_day_id, home_team_id, date, game_id, source, home_score, away_score FROM games ORDER BY id')
   const matchDays = () => d1.rows<{ id: string; number: number; date: string }>('SELECT id, number, date FROM match_days ORDER BY number')
-  const forfeits = () => d1.rows<{ id: string; forfeit: string }>('SELECT id, forfeit FROM games WHERE forfeit IS NOT NULL')
+  const forfeits = () => d1.rows<{ id: string; forfeit: string; penalty: number }>('SELECT id, forfeit, penalty FROM games WHERE forfeit IS NOT NULL')
   return { post, games, matchDays, forfeits }
 }
 
@@ -118,9 +118,9 @@ describe('POST /groups/:id/published-games (#840), on a migrated D1', () => {
 
   it('keeps a forfeit, and refuses one its score contradicts (#858)', async () => {
     const w = await world('agr', 'agr-67')
-    const res = await w.post('cap-rix', [{ ...kembsIllzach, score: { home: 14, away: 0, forfeit: 'away' } }])
-    expect(await res.json()).toMatchObject({ games: [{ homeScore: 14, awayScore: 0, forfeit: 'away' }] })
-    expect(w.forfeits()).toEqual([{ id: 'game-md1-t2-t3', forfeit: 'away' }])
+    const res = await w.post('cap-rix', [{ ...kembsIllzach, score: { home: 14, away: 0, forfeit: 'away', penalty: true } }])
+    expect(await res.json()).toMatchObject({ games: [{ homeScore: 14, awayScore: 0, forfeit: 'away', penalty: true }] })
+    expect(w.forfeits()).toEqual([{ id: 'game-md1-t2-t3', forfeit: 'away', penalty: 1 }])
     expect((await w.post('cap-rix', [{ ...kembsIllzach, score: { home: 9, away: 5, forfeit: 'away' } }])).status).toBe(400)
   })
 })

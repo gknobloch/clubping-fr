@@ -3,7 +3,7 @@ import { divisionTitle } from '@/lib/agrSites'
 import type { Group, Organization } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { ModalShell } from '@/components/ModalShell'
 import { ImportGroupsModal } from '@/components/ImportGroupsModal'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
@@ -53,8 +53,7 @@ export function GroupsPage() {
   // default, chronological order (#237).
   const scope = phaseScope({ federations, phases, club: viewerClub, own, chosen: federationId })
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
-  const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse(scope)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
 
   // Organization — optional filter narrowing the division picker to one FFTT
@@ -276,7 +275,7 @@ export function GroupsPage() {
           <FederationSwitch
             options={federationOptions}
             value={federationId}
-            onChange={(id) => { setChosenFederationId(id); setOrganizationId(''); setPhaseId(undefined) }}
+            onChange={(id) => { setChosenFederationId(id); setOrganizationId('') }}
           />
           {phase && (
             <PhasePager

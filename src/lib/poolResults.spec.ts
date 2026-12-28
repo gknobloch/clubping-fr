@@ -81,6 +81,11 @@ describe('sheetScoreFill (#865)', () => {
     expect(sheetScoreFill(blank, read(5, 0), captain, data)).toBeNull()
     expect(sheetScoreFill(blank, read(8, null), captain, data)).toBeNull()
     expect(sheetScoreFill(blank, { state: 'not_played' }, captain, data)).toBeNull()
+    // An AGR sheet's 14–0 may be a penalty, which only the results page says (#858).
+    const agr = { ...data, groups: [{ id: 'g', divisionId: 'd-br' }] }
+    expect(sheetScoreFill(blank, read(0, 14), captain, agr)).toBeNull()
+    expect(sheetScoreFill(blank, read(1, 13), captain, agr)?.score).toEqual({ home: 1, away: 13 })
+    expect(sheetScoreFill(blank, read(0, 14), captain, data)?.score).toEqual({ home: 0, away: 14 })
   })
 })
 

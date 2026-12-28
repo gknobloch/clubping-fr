@@ -52,6 +52,8 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
   const importIds = [
     ...(firstGroup && mayImportPoolResults(user, firstGroup, { teams, divisions, competitions }) ? [firstGroup.id] : []), groupId,
   ]
+  // Only where there is one: a column of zeros on every other poule says nothing.
+  const showForfeits = standings.rows.some((row) => row.forfeits > 0)
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
@@ -83,6 +85,11 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
               <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell"><abbr title="Victoires">V</abbr></th>
               <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell"><abbr title="Nuls">N</abbr></th>
               <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell"><abbr title="Défaites">D</abbr></th>
+              {showForfeits && (
+                <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell">
+                  <abbr title="Forfaits et pénalités, comptés dans les défaites">F/P</abbr>
+                </th>
+              )}
               <th scope="col" className="whitespace-nowrap px-3 py-1.5 text-right font-medium sm:pr-5">Parties</th>
             </tr>
           </thead>
@@ -105,6 +112,7 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
                   <td className="hidden px-2 py-2 text-right sm:table-cell">{row.won}</td>
                   <td className="hidden px-2 py-2 text-right sm:table-cell">{row.drawn}</td>
                   <td className="hidden px-2 py-2 text-right sm:table-cell">{row.lost}</td>
+                  {showForfeits && <td className="hidden px-2 py-2 text-right sm:table-cell">{row.forfeits}</td>}
                   <td className="whitespace-nowrap px-3 py-2 text-right sm:pr-5">{row.partiesFor} – {row.partiesAgainst}</td>
                 </tr>
               )

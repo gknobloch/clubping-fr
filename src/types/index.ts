@@ -504,6 +504,8 @@ export interface Game {
    * other's the whole match, but it takes no standings point. Absent: played.
    */
   forfeit?: 'home' | 'away'
+  /** `forfeit`'s side lost by penalty rather than by not playing: « P », not « F ». */
+  penalty?: boolean
   /** The result is the federation's, imported: no longer changed by hand (#866). */
   scoreImported?: boolean
 }

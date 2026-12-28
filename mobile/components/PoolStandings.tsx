@@ -110,6 +110,8 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     ...(firstGroup && mayImportPoolResults(user, firstGroup, { teams, divisions, competitions }) ? [firstGroup.id] : []), groupId,
   ]
   const who = source ? RESULTS_SOURCE_ARTICLE[source] : ''
+  // Only where there is one: a column of zeros on every other poule says nothing.
+  const showForfeits = standings.rows.some((row) => row.forfeits > 0)
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
@@ -256,6 +258,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-won">V</Text>
             <Text style={[styles.num, styles.headTxt]}>N</Text>
             <Text style={[styles.num, styles.headTxt]}>D</Text>
+            {showForfeits ? <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-forfeits">F/P</Text> : null}
           </>
         ) : null}
         <Text style={[styles.parties, styles.headTxt]}>Parties</Text>
@@ -272,6 +275,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
               `${row.rank === 1 ? '1er' : `${row.rank}e`}, ${nameOf(row.teamId)}`,
               count(row.points, 'point'), count(row.played, 'joué'),
               count(row.won, 'victoire'), count(row.drawn, 'nul'), count(row.lost, 'défaite'),
+              ...(row.forfeits > 0 ? [`dont ${row.forfeits} par forfait ou pénalité`] : []),
             ].join(', ')}
           >
             <Text style={[styles.rank, styles.cell]}>{shared ? '' : row.rank}</Text>
@@ -283,6 +287,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
                 <Text style={[styles.num, styles.cell]}>{row.won}</Text>
                 <Text style={[styles.num, styles.cell]}>{row.drawn}</Text>
                 <Text style={[styles.num, styles.cell]}>{row.lost}</Text>
+                {showForfeits ? <Text style={[styles.num, styles.cell]}>{row.forfeits}</Text> : null}
               </>
             ) : null}
             <Text style={[styles.parties, styles.cell]}>{row.partiesFor}–{row.partiesAgainst}</Text>

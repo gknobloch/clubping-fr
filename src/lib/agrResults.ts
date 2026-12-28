@@ -231,7 +231,7 @@ export function agrTeamName(raw: string): AgrTeamName {
 /**
  * A score as the page prints it. « 14 - F » is a forfeit and « 14 - P » a match
  * lost by penalty (#858): both give the whole match to the other side and no
- * point to that one, so they are one thing here. « --- » is no score yet.
+ * point to that one, and are told apart by their letter. « --- » is no score yet.
  */
 export function agrScore(raw: string): GameScore | null {
   const m = raw.match(/^(\d{1,2}|[FP])\s*-\s*(\d{1,2}|[FP])$/i)
@@ -240,7 +240,8 @@ export function agrScore(raw: string): GameScore | null {
   if (home === null || away === null) {
     const won = home ?? away
     if (!won || !isScoreValue(won)) return null
-    return home === null ? { home: 0, away: won, forfeit: 'home' } : { home: won, away: 0, forfeit: 'away' }
+    const penalty = /p/i.test(raw) ? { penalty: true } : {}
+    return home === null ? { home: 0, away: won, forfeit: 'home', ...penalty } : { home: won, away: 0, forfeit: 'away', ...penalty }
   }
   return isScoreValue(home) && isScoreValue(away) ? { home, away } : null
 }

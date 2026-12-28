@@ -3,7 +3,7 @@ import { useAppData } from '@/contexts/DataContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { clubPageFederations, ownFederations } from '@/lib/adminScope'
 import { clubFederationIds, federationChoices, federationOfPhase } from '@/lib/federations'
-import type { Club, Federation } from '@/types'
+import type { Club, Federation, Phase } from '@/types'
 
 /**
  * The federation the member is looking at, one for the whole site (#852).
@@ -15,13 +15,31 @@ type FederationInUse = readonly [string | undefined, (federationId: string) => v
 
 const FederationContext = createContext<FederationInUse | null>(null)
 
+/** The phase last looked at in each federation, by federation id. */
+type ChosenPhases = readonly [Readonly<Record<string, string>>, (federationId: string, phaseId: string) => void]
+
+const PhaseContext = createContext<ChosenPhases | null>(null)
+
+const withPhase = (federationId: string, phaseId: string) => (prev: Readonly<Record<string, string>>) =>
+  prev[federationId] === phaseId ? prev : { ...prev, [federationId]: phaseId }
+
 const KEY = 'pp-club-federation'
+const PHASES_KEY = 'pp-club-phases'
 
 function stored(): string | undefined {
   try {
     return sessionStorage.getItem(KEY) ?? undefined
   } catch {
     return undefined
+  }
+}
+
+function storedPhases(): Record<string, string> {
+  try {
+    const held: unknown = JSON.parse(sessionStorage.getItem(PHASES_KEY) ?? '{}')
+    return held && typeof held === 'object' && !Array.isArray(held) ? held as Record<string, string> : {}
+  } catch {
+    return {}
   }
 }
 
@@ -36,7 +54,29 @@ export function FederationProvider({ children }: { children: React.ReactNode }) 
     }
   }, [])
   const value = useMemo(() => [current, setCurrent] as const, [current, setCurrent])
-  return <FederationContext.Provider value={value}>{children}</FederationContext.Provider>
+  const [phases, setPhases] = useState(storedPhases)
+  const setPhase = useCallback((federationId: string, phaseId: string) => setPhases(withPhase(federationId, phaseId)), [])
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(PHASES_KEY, JSON.stringify(phases))
+    } catch {
+      // As above.
+    }
+  }, [phases])
+  const chosenPhases = useMemo(() => [phases, setPhase] as const, [phases, setPhase])
+  return (
+    <FederationContext.Provider value={value}>
+      <PhaseContext.Provider value={chosenPhases}>{children}</PhaseContext.Provider>
+    </FederationContext.Provider>
+  )
+}
+
+function useChosenPhases(): ChosenPhases {
+  const shared = useContext(PhaseContext)
+  // A screen rendered on its own, in a test, keeps its choice to itself.
+  const [own, setOwn] = useState<Readonly<Record<string, string>>>({})
+  const choose = useCallback((federationId: string, phaseId: string) => setOwn(withPhase(federationId, phaseId)), [])
+  return shared ?? [own, choose]
 }
 
 /**
@@ -59,15 +99,48 @@ export function useFederationInUse(opening?: string): FederationInUse {
   return [pending ?? current, setCurrent]
 }
 
-/** Looking at a team or a match is looking at its federation: it stays in force after. */
+/** Looking at a team or a match is looking at its federation and its phase: both stay in force after. */
 export function useViewedPhase(phaseId: string | undefined) {
   const { phases } = useAppData()
   const [, setCurrent] = useFederationInUse()
+  const [, setPhase] = useChosenPhases()
   const phase = phaseId ? phases?.find((p) => p.id === phaseId) : undefined
   const federationId = phase && federationOfPhase(phase)
+  const viewed = phase?.id
   useEffect(() => {
-    if (federationId) setCurrent(federationId)
-  }, [federationId, setCurrent])
+    if (!federationId || !viewed) return
+    setCurrent(federationId)
+    setPhase(federationId, viewed)
+  }, [federationId, viewed, setCurrent, setPhase])
+}
+
+/**
+ * [the phase a list shows, choose another], among those of `scope` — the
+ * federation in force. The one last looked at in that federation, on any
+ * screen (#852): paging to phase 1 on Équipes leaves Journées on phase 1. Each
+ * federation keeps its own, so switching there and back loses neither; until
+ * somebody chose, `scope.defaultPhase`. `opening` is what a link names.
+ */
+export function usePhaseInUse(
+  scope: { federationId: string; phases: Phase[]; defaultPhase: Phase | undefined },
+  opening?: string,
+): [Phase | undefined, (phaseId: string) => void] {
+  const { phases: all } = useAppData()
+  const [chosen, setPhase] = useChosenPhases()
+  const [pending, setPending] = useState(opening)
+  const { federationId, phases, defaultPhase } = scope
+  // Filed under the phase's own federation: a team or a link may name one of the other.
+  const choose = useCallback((phaseId: string) => {
+    const phase = all?.find((p) => p.id === phaseId)
+    if (phase) setPhase(federationOfPhase(phase), phaseId)
+  }, [all, setPhase])
+  useEffect(() => {
+    if (!pending) return
+    choose(pending)
+    setPending(undefined)
+  }, [pending, choose])
+  const id = pending ?? chosen[federationId]
+  return [phases.find((p) => p.id === id) ?? defaultPhase, choose]
 }
 
 /**

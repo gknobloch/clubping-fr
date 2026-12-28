@@ -40,7 +40,6 @@ export function TeamDetailPage() {
   const [quickGame, setQuickGame] = useState<{ gameId: string; teamId: string } | null>(null)
 
   const baseTeam = teams.find((t) => t.id === id)
-  useViewedPhase(baseTeam?.phaseId)
 
   // Phases this team played, chronological for the switcher.
   const ordered = useMemo(
@@ -65,6 +64,7 @@ export function TeamDetailPage() {
   const idx = ordered.findIndex((e) => e.phaseId === current?.phaseId)
 
   const team = teams.find((t) => t.id === current?.teamId) ?? baseTeam
+  useViewedPhase(team?.phaseId)
   const division = divisions.find((d) => d.id === team?.divisionId)
   const club = clubs.find((c) => c.id === team?.clubId)
   const phase = phases.find((p) => p.id === team?.phaseId)

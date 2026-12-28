@@ -1504,6 +1504,12 @@ invisible dans le diff comme dans la revue.
   fédération, et `/clubs`, qui part de « Tous » mais dont le choix vaut
   ensuite ailleurs. Un nouvel écran avec un `FederationSwitch` passe par ce
   hook, jamais par un état à lui.
+- **La phase regardée aussi** (`usePhaseInUse`, le même contexte, web et app) :
+  passer à la phase 1 sur Équipes vaut sur Journées, Groupes, Divisions et « Mes
+  matchs » ; ouvrir une équipe ou un match prend la sienne, et la changer sur la
+  fiche équipe la change partout. **Chaque fédération garde la sienne** : passer à
+  l'AGR et revenir ne perd rien. Tant que personne n'a choisi, la phase active ; un
+  lien qui en nomme une l'emporte.
 - **Les matchs d'un joueur se lisent une fédération à la fois** (#852,
   `playedScope`) : fiche joueur et « Tous mes matchs » sur le web, « Mes
   matchs » dans l'app. Deux « Saison 2026/2027 Phase 1 » côte à côte ne
@@ -1976,9 +1982,20 @@ invisible dans le diff comme dans la revue.
   score reste entier (14-0) pour que les vieilles apps le lisent. Au
   classement, 0 point au fautif, la meilleure victoire à l'autre, toutes les
   parties comptées. Affiché « 14 – F » (`formatScore`), lu « 14 – 0, par
-  forfait » (`spokenScore`). « F » et « P » (pénalité) de l'AGR sont la même
-  chose ici. Un 14-0 saisi sans forfait **diffère** du forfait publié : montré,
-  remplacé si on le demande.
+  forfait » (`spokenScore`). Un 14-0 saisi sans forfait **diffère** du forfait
+  publié : montré, remplacé si on le demande.
+- **Une pénalité compte comme un forfait et n'en est pas un** : l'AGR écrit
+  « P - 14 », plus souvent que « F ». `forfeit` nomme toujours le côté — une
+  vieille app compte donc juste —, `games.penalty` (0087) dit que c'est une
+  pénalité : « P », jamais « Forfait » d'une équipe qui a joué. Elle ne se saisit
+  pas à la main, elle s'importe. `faultFields` est la seule lecture des deux,
+  `sideScore` la seule écriture d'un côté : « Rencontres de la poule » imprimait
+  « 0 » là où le match disait « F ».
+- **Au classement, une colonne F/P** (`StandingRow.forfeits`), seulement dans une
+  poule où il y en a : ce sont aussi des défaites, comme dans « Perdus » chez
+  l'AGR, donc V + N + D fait toujours J.
+- **Une feuille de l'AGR à 14-0 ne remplit rien** (`sheetScoreFill`) : elle ne dit
+  pas si c'est un forfait ou une pénalité, la page des résultats si.
 - **À la main** : la case « Forfait de … » n'apparaît que quand un côté a 0 et
   l'autre non (`forfeitSideOf`), et la route refuse un forfait que son score
   contredit (`forfeitOf`). Partout où un score se retourne, le forfait aussi

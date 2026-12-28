@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import type { Club, Team } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
-import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { sortByName } from '@/lib/sortByName'
 import { pointsFor } from '@/lib/phasePoints'
 import { phaseScope } from '@/lib/phaseScope'
@@ -103,13 +103,8 @@ export function TeamsPage() {
   // An administrator of the club's other federation only reads here (#877).
   const isAdmin = !!user && coversFederation(user, scope.federationId)
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
-  const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse(scope)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
-  const changeFederation = (federationId: string) => {
-    setChosenFederation(federationId)
-    setPhaseId(undefined)
-  }
 
   // What can be imported depends on the federation on screen: the FFTT's API
   // (#229) for a club in it — a general admin imports for any club —, a
@@ -492,7 +487,7 @@ export function TeamsPage() {
         }
         controls={
           <>
-          <FederationSwitch options={scope.options} value={scope.federationId} onChange={changeFederation} />
+          <FederationSwitch options={scope.options} value={scope.federationId} onChange={setChosenFederation} />
           {phase && (
             <PhasePager
               label={`Saison ${phase.displayName}`}
