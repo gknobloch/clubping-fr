@@ -63,59 +63,36 @@ describe('wrangler.toml — server-side dev login gating (#313)', () => {
   })
 })
 
-// #321 — the cleanup job ignored every API response and exited 0, so it
-// reported success whether or not it deleted anything. #474 — it then read
-// only the first page of a listing it believed was unpaginated, and its own
-// verification asked the same blind question, so it could not see itself fail.
-// The script is shell inside YAML, so nothing else can catch a regression here.
-describe('workflows — preview cleanup deletes every deployment (#321)', () => {
-  const cleanup = read('preview.yml').split('preview:')[0]
-  // Comments stripped: they discuss per_page precisely because it is banned,
-  // and an assertion that its own rationale trips is worse than none.
-  const script = cleanup
-    .split('\n')
-    .filter((line) => !/^\s*#/.test(line))
-    .join('\n')
+// #321, #474, #875 — old deployments pile up in silence: nothing in the app
+// shows them. How they are listed and deleted is scripts/prune-deployments.mjs,
+// tested there; this holds what each workflow asks of it.
+describe('workflows — old deployments are deleted (#321, #875)', () => {
+  const prunes = (name: string) =>
+    [...read(name).matchAll(/prune-deployments\.mjs ([\s\S]*?--apply)/g)].map((m) => m[1].replace(/\s+/g, ' '))
+  const branch = '--branch=pr-${{ github.event.pull_request.number }}'
 
-  // The contract, measured against the live API rather than inferred (#474):
-  //
-  //   <no params>    → 25 results   (a cap, not "all of them")
-  //   ?page=2        → 25 results   (so paging works)
-  //   ?per_page=100  → 8000024, "Invalid list options provided"
-  //   ?env=preview   → previews only, production excluded
-  it('never sends per_page, which the endpoint rejects outright', () => {
-    // 8000024, and the job dies before deleting anything — which is how it
-    // shipped once already.
-    expect(script).not.toMatch(/per_page/)
+  it('keeps two previews of an open PR, and none of a closed one', () => {
+    expect(prunes('preview.yml')).toEqual([
+      `--project=dev-clubping-fr --env=preview ${branch} --keep=0 --apply`,
+      `--project=dev-clubping-fr --env=preview ${branch} --keep=2 --apply`,
+    ])
+    const [cleanup, preview] = read('preview.yml').split('\n  preview:\n')
+    expect(cleanup).toContain("if: github.event.action == 'closed'")
+    expect(cleanup).toContain('--keep=0')
+    expect(preview).toContain('--keep=2')
   })
 
-  it('pages the listing rather than reading only the first 25', () => {
-    // Sending nothing does not mean "everything": it means the 25 most recent
-    // deployments across every branch. That is how pr-343 kept serving for
-    // three weeks after its PR closed, with this job reporting success.
-    expect(script).toMatch(/[?&]page=/)
-    expect(script).toMatch(/while .*page/)
+  it('never cleans a PR up while one of its previews is still being built', () => {
+    const preview = read('preview.yml')
+    expect(preview).toMatch(/^concurrency:\n {2}group: preview-\$\{\{ github\.event\.pull_request\.number \}\}$/m)
+    expect(preview).toMatch(/^ {2}cancel-in-progress: false$/m)
   })
 
-  it('asks only for previews, so production cannot crowd them out', () => {
-    // 25 deployments to main in a busy week is enough to push a closing PR's
-    // previews off the first page entirely.
-    expect(script).toMatch(/env=preview/)
-  })
-
-  it('fails on a delete the API rejected', () => {
-    expect(cleanup).toMatch(/failed to delete/)
-  })
-
-  it('re-checks that nothing is left, rather than assuming', () => {
-    // This is the safety net that replaces guessing about pagination: whatever
-    // the listing did or did not return, a leftover deployment fails the job.
-    expect(cleanup).toContain('remaining=$(list_branch_deployments)')
-    expect(cleanup).toMatch(/deployments still present/)
-  })
-
-  it('aborts the whole step on any failure', () => {
-    expect(cleanup).toContain('set -euo pipefail')
+  it('keeps two production deployments, and no preview in that project', () => {
+    expect(prunes('deploy.yml')).toEqual([
+      '--project=clubping-fr --env=production --keep=2 --apply',
+      '--project=clubping-fr --env=preview --keep=0 --apply',
+    ])
   })
 })
 
@@ -263,7 +240,7 @@ describe('Cloudflare accounts — previews never share production’s (#871)', (
     expect(secrets.length).toBeGreaterThan(0)
     for (const secret of secrets) expect(secret).toMatch(/^CLUBPING_FR_DEV_CLOUDFLARE_/)
     expect(read('preview.yml')).toContain('--project-name=dev-clubping-fr ')
-    expect(read('preview.yml')).toContain('PROJECT="dev-clubping-fr"')
+    expect(read('preview.yml')).not.toContain('--project=clubping-fr')
   })
 
   it.each(['deploy.yml', 'cron-worker.yml', 'store-versions.yml'])('%s uses production’s only', (name) => {

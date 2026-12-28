@@ -3846,6 +3846,17 @@ invisible dans le diff comme dans la revue.
   Passer `WRANGLER_CACHE_DIR=$(mktemp -d)`. `deploy` et `secret put` lisent
   bien la variable.
 
+### Anciens déploiements Pages (#875)
+- **Deux déploiements gardés, le courant et le précédent** : par PR tant
+  qu'elle est ouverte, et en production — plus celui qui est en ligne, s'il a
+  été rétabli depuis le tableau de bord. Aucun après la fermeture d'une PR.
+  `scripts/prune-deployments.mjs` est la seule règle, appelée par `preview.yml`
+  et `deploy.yml` ; sans `--apply`, il montre et ne supprime rien.
+- **Une seule exécution à la fois par PR** (`concurrency` de `preview.yml`) :
+  fusionner juste après un push lançait le nettoyage pendant que la préversion
+  se construisait. Il ne trouvait rien, réussissait, et la préversion arrivait
+  ensuite pour toujours — 286 déploiements s'étaient accumulés ainsi.
+
 ### Demander un avis sur les stores (#781)
 - **Deux formes, et ce sont les règles des stores qui tranchent.** Sur iOS,
   la demande **native** (`expo-store-review`, `SKStoreReviewController`) : la
