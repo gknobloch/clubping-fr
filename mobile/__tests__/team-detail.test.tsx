@@ -416,7 +416,7 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
 
   it('ranks the poule, and says what it does not count yet', () => {
     render(<TeamDetailScreen />)
-    expect(screen.getByLabelText(/^1er, Rixheim PPA 3, 3 points, 1 joué, 1 victoire, 0 nul, 0 défaite$/)).toBeTruthy()
+    expect(screen.getByLabelText(/^1er, Rixheim PPA 3, 3 points, 1 joué, 1 gagné, 0 nul, 0 défaite$/)).toBeTruthy()
     // A loss is a point: Mulhouse, beaten, ranks above Kembs, yet to play.
     expect(screen.getByLabelText(/^2e, Mulhouse TT 6, 1 point, 1 joué/)).toBeTruthy()
     expect(screen.getByLabelText(/^3e, Kembs TT 1, 0 point, 0 joué/)).toBeTruthy()
@@ -424,22 +424,34 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
       .toBe('1 rencontre jouée n’a pas encore de résultat : le classement ne la compte pas.')
   })
 
-  it('adds V / N / D once the card is wide enough — a phone turned sideways, a tablet', () => {
+  it('adds G / N / D / P / F once the card is wide enough — a phone turned sideways, a tablet', () => {
     render(<TeamDetailScreen />)
     const layout = (width: number) => fireEvent(screen.getByTestId('pool-standings'), 'layout',
       { nativeEvent: { layout: { x: 0, y: 0, width, height: 300 } } })
-    // The row's cells, in order: rank, team, Pts, J, [V, N, D,] parties.
+    // The row's cells, in order: rank, team, Pts, J, [G, N, D, P, F,] parties.
     const cells = () => within(screen.getByTestId('standing-t1')).UNSAFE_getAllByType(Text)
       .map((t) => [t.props.children].flat().join(''))
 
-    // A phone held upright: no room for three more columns.
+    // A phone held upright: no room for five more columns.
     layout(343)
     expect(screen.queryByTestId('pool-standings-head-won')).toBeNull()
     expect(cells()).toEqual(['1', 'Rixheim PPA 3', '3', '1', '10–4'])
 
     layout(600)
     expect(screen.getByTestId('pool-standings-head-won')).toBeTruthy()
-    expect(cells()).toEqual(['1', 'Rixheim PPA 3', '3', '1', '1', '0', '0', '10–4'])
+    expect(cells()).toEqual(['1', 'Rixheim PPA 3', '3', '1', '1', '0', '0', '0', '0', '10–4'])
+  })
+
+  it('counts and writes a penalty apart from a defeat (#858)', () => {
+    mockData.games = mockData.games.map((g) => (g.id === 'gm1'
+      ? { ...g, homeScore: 14, awayScore: 0, forfeit: 'away' as const, penalty: true } : g))
+    render(<TeamDetailScreen />)
+    expect(screen.getByLabelText(/Mulhouse TT 6, 0 point, .*0 défaite, 1 pénalité$/)).toBeTruthy()
+    fireEvent.press(within(screen.getByTestId('pool-rounds')).getByLabelText('Journée précédente'))
+    expect(screen.getByTestId('pool-game-gm1').props.accessibilityLabel).toMatch(/14, Mulhouse TT 6 0, par pénalité,/)
+    expect(within(screen.getByTestId('pool-game-gm1')).getByText('P')).toBeTruthy()
+    fireEvent(screen.getByTestId('pool-standings'), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 300 } } })
+    expect(screen.getByTestId('pool-standings-head-penalties')).toBeTruthy()
   })
 
   it('lets the captain fetch the poule’s results, the other clubs’ fixture included', async () => {
@@ -484,9 +496,9 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
       .toBe('1 rencontre absente du calendrier ajoutée.'))
     expect(mockData.setGameScore).not.toHaveBeenCalled()
     expect(mockData.createPublishedGames).toHaveBeenCalledWith([expect.objectContaining({
-      matchDayId: 'md2', createsMatchDay: false, score: { home: 4, away: 10 },
+      matchDayId: 'md2', createsMatchDay: false,
       missing: expect.objectContaining({
-        groupId: 'g1', round: 2, homeTeamId: 't3', awayTeamId: 't1', date: '2025-10-04', sourceGameId: '6490003',
+        groupId: 'g1', round: 2, homeTeamId: 't3', awayTeamId: 't1', date: '2025-10-04', sourceGameId: '6490003', score: { home: 4, away: 10 },
       }),
     })])
   })
@@ -566,6 +578,25 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
       expect(sheetsRead).toEqual([expect.stringContaining('renc_id=6490001')])
     })
 
+    it('offers whoever is in no team to the squad, added on the button (#852)', async () => {
+      const teams = mockData.teams
+      mockData.teams = teams.map((t) => (t.id === 't1' ? { ...t, playerIds: ['p1'] } : t))
+      updateTeam.mockClear()
+      try {
+        render(<TeamDetailScreen />)
+        fireEvent.press(screen.getByTestId('pool-standings-import'))
+        const row = await waitFor(() => screen.getByTestId('pool-standings-candidate-p2'))
+        expect(row.props.accessibilityLabel).toBe("Lou Dubois, 1 match · Ajouter à l'équipe 3")
+        // One match does not make a regular: nothing is ticked.
+        expect(screen.queryByTestId('pool-standings-add-players')).toBeNull()
+        fireEvent.press(row)
+        fireEvent.press(screen.getByTestId('pool-standings-add-players'))
+        expect(updateTeam).toHaveBeenCalledWith('t1', { playerIds: ['p1', 'p2'] })
+        expect(screen.queryByTestId('pool-standings-candidates')).toBeNull()
+        expect(screen.getByTestId('pool-standings-import-status').props.children).toContain('1 joueur ajouté à son équipe.')
+      } finally { mockData.teams = teams }
+    })
+
     it('shows a line-up naming others, and replaces it only when asked', async () => {
       mockData.gameSelections = [{ gameId: 'gm1', teamId: 't1', playerIds: ['p1'] }]
       render(<TeamDetailScreen />)
@@ -589,16 +620,16 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     expect(screen.queryByTestId('pool-standings-import')).toBeNull()
   })
 
-  it('shows no standings for an AGR poule outside the Haut-Rhin: nothing publishes its results', () => {
+  it('shows no standings for an AGR poule of no organisation: nothing publishes its results', () => {
     mockData.competitions = [{ id: 'agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 0, isArchived: false }]
-    mockData.divisions = [{ ...mockData.divisions[0], competitionId: 'agr', organizationId: 'agr-67' }]
+    mockData.divisions = [{ ...mockData.divisions[0], competitionId: 'agr' }]
     render(<TeamDetailScreen />)
     expect(screen.queryByTestId('pool-standings')).toBeNull()
     mockData.competitions = []
   })
 
   // #831 — the AGR's Haut-Rhin: its points, and its results read from its site.
-  describe('in an AGR poule of the Haut-Rhin (#831)', () => {
+  describe('in an AGR poule (#831)', () => {
     const menu = '<a onClick="document.form_selection.secteur.value=\'99\';document.form_selection.phase.value=\'999\';' +
       'document.form_selection.championnat.value=\'MESSIEURS\';document.form_selection.division.value=\'EXCELLENCE\';' +
       'document.form_selection.poule.value=\'A\';document.form_selection.submit();">A</a>'

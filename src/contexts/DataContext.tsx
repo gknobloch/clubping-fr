@@ -14,6 +14,7 @@ import type {
   Club,
   ClubAffiliation,
   ClubChannel,
+  ClubFirstSteps,
   DelegationPerson,
   Delegations,
   FederationLicence,
@@ -68,8 +69,11 @@ import {
   mockTrainingAvailabilities,
 } from '@/mock/data'
 import { clearCache, readCache, writeCache } from '@/lib/offlineCache'
+import type { AgrDirectoryFetch, AgrDirectoryRef } from '@/lib/agrDirectory'
+import { isSessionRefused } from '@/lib/sessionRefusal'
 import { fillVenuesFromFftt, type ClubVenue, type VenueFillResult } from '@/lib/clubVenues'
 import { fetchClubDetailXmlFromBrowser } from '@/lib/ffttClub'
+import type { FirstStepMark } from '@/lib/firstSteps'
 import { withoutDivision } from '@/lib/ffttDivisions'
 import { seasonIdFromName } from '@/lib/season'
 import { ffttPhaseIdForName, phaseIdFor } from '@/lib/ffttPhases'
@@ -78,7 +82,9 @@ import type { AgrScheduleJournee } from '@/lib/agrScheduleDocument'
 import { fetchFfttCurrentSeasonFromBrowser, fetchSmartpingFromBrowser, fetchTextFromBrowser } from '@/lib/ffttClient'
 import { parseSmartpingPools, smartpingPoolsUrl, type SmartpingPool } from '@/lib/ffttSmartping'
 import { clubIdFromAffiliation, freeTeamId, gameIdFor } from '@/lib/entityIds'
-import { clubIdForAffiliation } from '@/lib/federations'
+import { clubFederationIds, clubIdForAffiliation, FFTT_FEDERATION_ID } from '@/lib/federations'
+import { transferEffect, type TransferEffect } from '@/lib/licenceTransfer'
+import type { LicenceHolder, ListedLicence } from '@/lib/licenceHolders'
 import { clubTeamsFromDafunker, type FfttClubTeam } from '@/lib/ffttTeams'
 import { selectPoolForGroup, type FfttPool } from '@/lib/ffttGames'
 import {
@@ -90,11 +96,14 @@ import {
   type MissingGameLine, type ResultsSource, type PoolGameResult, type PublishedPoolResults, type ResultsFetchers,
 } from '@/lib/poolResults'
 import type { AgrPoolRef } from '@/lib/agrResults'
+import type { AgrSite } from '@/lib/agrSites'
 import type { AgrSheetRef } from '@/lib/agrGameSheet'
 import type { PlayedGameFetch, SheetLineupLine } from '@/lib/ffttGameSheet'
 import { deriveMatchDayDate } from '@/lib/matchdays'
 import type { SheetSide } from '@/lib/matchSheet'
-import { gameScore, withScore, withSides, type GameScore } from '@/lib/gameScore'
+import { gameScore, scoreBody, withScore, withSides, type GameScore } from '@/lib/gameScore'
+import { scopeOverClub } from '@/lib/adminScope'
+import { scopeAfterAdding, scopeAfterRemoving } from '@/lib/clubAdmins'
 import {
   MEMBER_GROUP_MESSAGES, groupNameTaken, normalizeGroupName, withGroupMembers, withMemberGroups,
   type MemberGroupResult,
@@ -135,10 +144,10 @@ export interface FfttCurrentSeason {
   status?: SeasonStatus
 }
 
-/** A page of the AGR Haut-Rhin's results, relayed by the API (#831); null when unreachable. */
-async function fetchAgrPageThroughApi(pool: AgrPoolRef | null): Promise<string | null> {
+/** A page of the AGR's results, relayed by the API (#831); null when unreachable. */
+async function fetchAgrPageThroughApi(pool: AgrPoolRef | null, site: AgrSite): Promise<string | null> {
   try {
-    const r = await fetch('/api/agr-results', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ pool }) })
+    const r = await fetch('/api/agr-results', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ pool, site }) })
     if (!r.ok) return null
     const body = (await r.json()) as { html?: unknown }
     return typeof body.html === 'string' ? body.html : null
@@ -152,12 +161,45 @@ async function fetchAgrPageThroughApi(pool: AgrPoolRef | null): Promise<string |
  * (#846) — which runs the sheet's two steps itself. `''` when the AGR has no
  * sheet for it; null when unreachable.
  */
-async function fetchAgrSheetThroughApi(rencontre: AgrSheetRef | null): Promise<string | null> {
+async function fetchAgrSheetThroughApi(rencontre: AgrSheetRef | null, site: AgrSite): Promise<string | null> {
   try {
-    const r = await fetch('/api/agr-sheet', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ rencontre }) })
+    const r = await fetch('/api/agr-sheet', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ rencontre, site }) })
     if (!r.ok) return null
     const body = (await r.json()) as { html?: unknown }
     return typeof body.html === 'string' ? body.html : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A page of the AGR's directory or calendars, relayed by the API (#857). `''`
+ * when the AGR has none for it; null when unreachable.
+ */
+async function fetchAgrDirectoryThroughApi(ref: AgrDirectoryRef, site: AgrSite): Promise<string | null> {
+  try {
+    const r = await fetch('/api/agr-directory', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ ...ref, site }) })
+    if (!r.ok) return null
+    const body = (await r.json()) as { html?: unknown }
+    return typeof body.html === 'string' ? body.html : null
+  } catch {
+    return null
+  }
+}
+
+/** Whom a federation's list names in other clubs (#870); null when the API does not answer. */
+async function fetchLicenceHolders(
+  clubId: string, federationId: string, licences: readonly ListedLicence[],
+): Promise<LicenceHolder[] | null> {
+  try {
+    const r = await fetch(`/api/clubs/${encodeURIComponent(clubId)}/licence-holders`, {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({
+        federationId, licences: licences.map(({ licence, firstName, lastName }) => ({ licence, firstName, lastName })),
+      }),
+    })
+    if (!r.ok) return null
+    return ((await r.json()) as { holders?: LicenceHolder[] }).holders ?? null
   } catch {
     return null
   }
@@ -288,6 +330,8 @@ export interface FfttTeamPreview {
   numberTaken?: boolean
   /** Already present, but FFTT engages it in another poule: an import moves it (#422). */
   moved?: boolean
+  /** Known only as another club's opponent so far: an import sets it up (#852). */
+  incomplete?: boolean
   /** The poule it sits in today, when it moves. */
   fromPoolNumber?: number | null
   fromDivisionName?: string | null
@@ -310,6 +354,9 @@ export interface FfttTeamsImportResult {
   createdTeams: Team[]
   /** Teams FFTT now engages in another poule, moved rather than skipped (#422). */
   movedTeams?: Array<{ id: string; groupId: string; previousGroupId: string }>
+  /** Teams known only as opponents until now, set up by this import (#852). */
+  completedTeams?: Array<Pick<Team,
+    'id' | 'teamId' | 'gameLocationId' | 'defaultDay' | 'defaultTime' | 'captainId' | 'playerIds' | 'color'>>
   /** Fixtures of the poule the moved teams left, removed with them. */
   deletedGames?: string[]
   deletedMatchDays?: string[]
@@ -322,6 +369,8 @@ export interface TeamImportOverride {
   gameLocationId: string
   defaultDay: string
   defaultTime: string
+  /** The captain, who becomes the roster's first member (#852); absent: none yet. */
+  captainId?: string
 }
 
 /** One group in the FFTT games preview (GET /api/fftt/games-preview, #231). */
@@ -453,15 +502,27 @@ export interface FederationScheduleImportInput {
   divisionId?: string
   /** The organisation the poule is played in (#692) — the AGR's Haut-Rhin or Bas-Rhin. */
   organizationId?: string
+  /** What the calendar's header says (#852), which the API holds the choices above to. */
+  championship?: string
+  seasonId?: string
+  phaseNumber?: number
+  /** The sector the calendar names, by the AGR's code (#858). */
+  sector?: string
   poolNumber: number
   playersPerGame: number
+  /** The parties of a match, where the players do not say it (#858). */
+  scoreTotal?: number
   /** What phase 2 of this division is (#649) — asked when importing phase 1. */
   secondPhase?: 'return_leg' | 'new_groups'
   notes: string[]
   /** Each name of the calendar: an existing club, or null to create it bare. */
-  clubs: Array<{ name: string; clubId: string | null }>
+  clubs: Array<{ name: string; clubId: string | null; number?: string }>
   /** The review named the teams this calendar takes out of another poule (#763); without it, the API refuses to move them. */
   moveTeams?: boolean
+  /** The captains of the caller's own teams, named in the review (#852). */
+  captains?: Array<{ club: string; number: number; playerId: string }>
+  /** The players the federation publishes for those teams (#857): fills a roster nobody has made. */
+  rosters?: Array<{ club: string; number: number; playerIds: string[] }>
   journees: AgrScheduleJournee[]
 }
 
@@ -473,8 +534,12 @@ export interface FederationScheduleImportSummary {
   updatedGames: number
   /** Teams taken out of another poule of the phase, and their fixtures there removed (#763). */
   moved?: { teams: number; games: number }
+  /** Teams the poule held twice, made one again, and their matches (#852). */
+  folded?: { teams: number; games: number }
   /** The return leg built into phase 2 alongside (#649), when phase 2 exists. */
   returnLeg?: ReturnLegCreated
+  /** The calendar's clubs with no address, to be filled from what their federation publishes (#857). */
+  clubsWithoutHall?: Club[]
 }
 
 /** What preparing a return leg created (#649). */
@@ -587,6 +652,8 @@ export interface ProfileInClub {
   /** Its FFTT licence, when the receiving club is in the FFTT. */
   licenseNumber?: string
   licences?: FederationLicence[]
+  /** The federation whose licence leaves the source's club for this one (#852). */
+  transfer?: string
 }
 
 /** A delegate named, or why not — the API's sentence (#655). */
@@ -706,7 +773,7 @@ interface DataContextValue extends DataState {
   importFfttGames: (groupIds: string[], teamId?: string, options?: ImportGamesOptions) => Promise<FfttGamesImportResult | null>
   /**
    * The results published for the given poules — by the FFTT (#804) or the
-   * AGR's Haut-Rhin (#831), each poule asked of its own source — laid on our
+   * AGR (#831), each poule asked of its own source — laid on our
    * games, home first in each game's order; null when no source answered.
    * Writes nothing — a result is written by `setGameScore`.
    */
@@ -727,6 +794,14 @@ interface DataContextValue extends DataState {
    * source (`resultsGroupOf`): the FFTT's read from the browser, the AGR's
    * through `/api/agr-sheet`. Writes nothing.
    */
+  /** A page of the directory or calendars of an AGR site (#857, #858); null when unreachable. */
+  fetchAgrDirectory: AgrDirectoryFetch
+  /**
+   * Whom, in other clubs, a list being imported names (#870): their licences
+   * are not in the payload. Null when it could not be asked — an import then
+   * stops, since it would create them a second time.
+   */
+  fetchLicenceHolders: (clubId: string, federationId: string, licences: readonly ListedLicence[]) => Promise<LicenceHolder[] | null>
   fetchPlayedGame: (
     game: Pick<Game, 'id' | 'matchDayId'>,
     where: { groupId: string; source: ResultsSource },
@@ -782,9 +857,9 @@ interface DataContextValue extends DataState {
   createPlayer: (data: Omit<Player, 'id'>) => Promise<CreatePlayerResult>
   addPlayer: (data: Omit<Player, 'id'> & { id?: string }) => Player
   /** Appoint a club admin — at most 5 per club, decided by the API (#474). */
-  addClubAdmin: (clubId: string, target: ClubAdminTarget) => Promise<ClubAdminResult>
+  addClubAdmin: (clubId: string, target: ClubAdminTarget, federationId?: string) => Promise<ClubAdminResult>
   /** Stand one down; refused for the last admin a club has (#474). */
-  removeClubAdmin: (clubId: string, userId: string) => Promise<ClubAdminResult>
+  removeClubAdmin: (clubId: string, userId: string, federationId?: string) => Promise<ClubAdminResult>
   /** Upsert points for (phase, player) — the FFTT import's only write (#384). */
   setPlayerPhasePoints: (updates: PlayerPhasePoints[]) => void
   playerSeasonCategories: PlayerSeasonCategory[]
@@ -794,6 +869,9 @@ interface DataContextValue extends DataState {
   playerSeasonLicences: PlayerSeasonLicence[]
   /** Replace what the FFTT listed for a club and season — see #488. */
   setClubSeasonLicences: (clubId: string, seasonId: string, playerIds: string[]) => void
+  /** First steps of the clubs the viewer administers that came by an invitation (#852). */
+  clubFirstSteps: ClubFirstSteps[]
+  markFirstStep: (clubId: string, mark: FirstStepMark) => void
   memberGroups: MemberGroup[]
   /** Create one of a club's groups (#602). Awaited: a clashing name is the API's to refuse. */
   addMemberGroup: (clubId: string, displayName: string) => Promise<MemberGroupResult>
@@ -875,7 +953,7 @@ interface DataProviderProps {
 }
 
 export function DataProvider({ children, initialData }: DataProviderProps) {
-  const { token, logout, user, loading: authLoading } = useAuth()
+  const { token, logout, user, loading: authLoading, refreshProfiles } = useAuth()
   const [divisions, setDivisions] = useState<Division[]>(initialData?.divisions ?? [])
   const [competitions, setCompetitions] = useState<Competition[]>(initialData?.competitions ?? [])
   const [federations, setFederations] = useState<Federation[]>(initialData?.federations ?? [])
@@ -904,6 +982,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   const [playerSeasonLicences, setPlayerSeasonLicencesState] = useState<PlayerSeasonLicence[]>(
     initialData?.playerSeasonLicences ?? [],
   )
+  const [clubFirstSteps, setClubFirstSteps] = useState<ClubFirstSteps[]>(initialData?.clubFirstSteps ?? [])
   const [memberGroups, setMemberGroups] = useState<MemberGroup[]>(initialData?.memberGroups ?? [])
   const [trainings, setTrainings] = useState<Training[]>(initialData?.trainings ?? [])
   const [trainingSessions, setTrainingSessions] = useState<TrainingSession[]>(initialData?.trainingSessions ?? [])
@@ -928,11 +1007,15 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   // A cache belongs to one member. Dropping it as soon as nobody is signed in
   // keeps the next person on a shared phone from meeting the previous one's
   // club, and costs only a refetch (#387).
+  //
+  // Only once auth has settled (#872): while a session is being restored there
+  // is no member yet either, and clearing then emptied the cache on every
+  // start, just before the start that needed it could read it.
   const userId = user?.id ?? null
   useEffect(() => {
-    if (initialData) return
+    if (initialData || authLoading) return
     if (!userId) clearCache()
-  }, [initialData, userId])
+  }, [initialData, authLoading, userId])
 
   useEffect(() => {
     if (initialData) return
@@ -966,6 +1049,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       // Defaulted like the tables before it: a cache written before #602
       // carries none, and "no groups" is the right reading of that.
       setMemberGroups(data.memberGroups ?? [])
+      setClubFirstSteps(data.clubFirstSteps ?? [])
       // Likewise before #608: a cache with no trainings has none to show.
       setTrainings(data.trainings ?? [])
       setTrainingSessions(data.trainingSessions ?? [])
@@ -1011,7 +1095,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
     fetch('/api/data', { headers: authHeaders() })
       .then((r) => {
-        if (r.status === 401) {
+        if (isSessionRefused(r)) {
           // Session expired/invalid — force a re-login rather than showing
           // stale or fake data.
           logout()
@@ -1293,6 +1377,10 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         ])
       }
       if (result.createdTeams.length) setTeams((prev) => [...prev, ...result.createdTeams])
+      if (result.completedTeams?.length) {
+        const settings = new Map(result.completedTeams.map((t) => [t.id, t]))
+        setTeams((prev) => prev.map((t) => ({ ...t, ...settings.get(t.id) })))
+      }
       if (result.movedTeams?.length) {
         const movedTo = new Map(result.movedTeams.map((t) => [t.id, t.groupId]))
         setTeams((prev) => prev.map((t) => {
@@ -1475,7 +1563,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
           id: l.gameId, matchDayId: l.matchDayId, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
           ...(l.missing.date ? { date: l.missing.date } : {}),
           ...(l.missing.sourceGameId ? { gameId: l.missing.sourceGameId, source: 'fftt' as const } : {}),
-        }, l.score, true)),
+        }, l.missing.score, true)),
       )
       return lines.length
     }
@@ -1484,7 +1572,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       const body = {
         games: lines.filter((l) => l.missing.groupId === groupId).map((l) => ({
           round: l.missing.round, homeTeamId: l.missing.homeTeamId, awayTeamId: l.missing.awayTeamId,
-          date: l.missing.date, sourceGameId: l.missing.sourceGameId, score: l.score,
+          date: l.missing.date, sourceGameId: l.missing.sourceGameId, score: l.missing.score,
         })),
       }
       try {
@@ -1522,7 +1610,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   const fillMissingClubVenues = useCallback(
     (targets: Club[], onProgress?: (done: number, total: number) => void) =>
-      fillVenuesFromFftt(targets, { fetchXml: fetchClubDetailXmlFromBrowser, write: fillClubVenue, onProgress }),
+      fillVenuesFromFftt(targets, {
+        fetchXml: fetchClubDetailXmlFromBrowser, fetchAgr: fetchAgrDirectoryThroughApi, write: fillClubVenue, onProgress,
+      }),
     [fillClubVenue],
   )
 
@@ -1685,12 +1775,18 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         const body = (await r.json().catch(() => null)) as (FederationScheduleImportSummary & { message?: string }) | null
         if (!r.ok || !body) return { ok: false, message: body?.message ?? "L'import a échoué." }
         setRetryNonce((n) => n + 1)
+        // In the background, as after an FFTT import (#613): the summary does
+        // not wait on the federation. Read again once they are in — the fetch
+        // just asked for may be answered before them.
+        if (body.clubsWithoutHall?.length) {
+          void fillMissingClubVenues(body.clubsWithoutHall).then((halls) => { if (halls.filled) setRetryNonce((n) => n + 1) })
+        }
         return { ok: true, summary: body }
       } catch {
         return { ok: false, message: 'Connexion indisponible. Réessayez plus tard.' }
       }
     },
-    [persist],
+    [persist, fillMissingClubVenues],
   )
 
   // Awaited for the same reason: a whole poule's return leg at once (#649).
@@ -1931,15 +2027,19 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       ],
     }))
     if (persist) {
-      api(`/clubs/${clubId}/affiliations/${affiliation.federationId}`, {
+      const declared = api(`/clubs/${clubId}/affiliations/${affiliation.federationId}`, {
         method: 'PUT',
         body: JSON.stringify({
           affiliationNumber: affiliation.affiliationNumber, name: affiliation.name ?? null,
           organizationId: affiliation.organizationId ?? null,
         }),
       })
+      // Declaring it makes it theirs to run (#877), which the session has to hear.
+      if (user?.adminFederations && !user.adminFederations.includes(affiliation.federationId)) {
+        void declared.then(() => refreshProfiles?.())
+      }
     }
-  }, [persist])
+  }, [persist, user?.adminFederations, refreshProfiles])
 
   const removeClubAffiliation = useCallback((clubId: string, federationId: string) => {
     setClubs((prev) => prev.map((c) => c.id !== clubId ? c : {
@@ -2358,13 +2458,20 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     setUsers((prev) => [...prev, { ...player, role: 'player', isPlayer: true }])
   }, [])
 
+  /** Licensees whose creation has not landed yet — see `setClubSeasonLicences`. */
+  const creatingPlayers = useRef(new Set<Promise<unknown>>())
+
   // `id` is optional and normally left out. The FFTT import supplies one
   // because it has already filed points and a category under it (#555).
   const addPlayer = useCallback((data: Omit<Player, 'id'> & { id?: string }) => {
     const id = data.id ?? nextId('player')
     const player: Player = { ...withoutEmptyEmail(data), id }
     showNewPlayer(player)
-    if (persist) api('/players', { method: 'POST', body: JSON.stringify(player) })
+    if (persist) {
+      const landing = api('/players', { method: 'POST', body: JSON.stringify(player) })
+      creatingPlayers.current.add(landing)
+      void landing.finally(() => creatingPlayers.current.delete(landing))
+    }
     return player
   }, [persist, showNewPlayer])
 
@@ -2384,21 +2491,41 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       // The person's own details: hidden while they were only in another club
       // (#870), so they come with the answer.
       let contact: Pick<Player, 'phone' | 'email' | 'birthDate' | 'birthPlace'> = source
+      let said: { effect?: TransferEffect } | null = null
       if (persist) {
         try {
           const res = await fetch(`/api/players/${encodeURIComponent(playerId)}/profiles`, {
             method: 'POST', headers: authHeaders(), body: JSON.stringify(profile),
           })
           const body = (await res.json().catch(() => null)) as
-            { id?: string; message?: string; contact?: typeof contact } | null
+            { id?: string; message?: string; contact?: typeof contact; effect?: TransferEffect } | null
           if (!res.ok) return { ok: false, message: body?.message ?? "L'opération a échoué.", ...(body?.id ? { id: body.id } : {}) }
           if (body?.id) id = body.id
           if (body?.contact) contact = body.contact
+          said = body
         } catch {
           return { ok: false, message: 'Connexion indisponible. Réessayez plus tard.' }
         }
       }
-      // What the server copied, so the list shows it before the next fetch.
+      // What the server wrote, so the list shows it before the next fetch.
+      const { transfer } = profile
+      if (transfer) {
+        const dropped = <T extends Player | User>(m: T): T => (transfer === FFTT_FEDERATION_ID ? { ...m, licenseNumber: '' }
+          : { ...m, licences: (m.licences ?? []).filter((l) => l.federationId !== transfer) })
+        const club = clubs.find((c) => c.id === source.clubId)
+        const role = users.find((u) => u.id === source.id)?.role ?? 'player'
+        // The API's word: what else they hold over there is not ours to read (#870).
+        const effect = said ? said.effect : transferEffect({ ...source, role }, club ? clubFederationIds(club) : [], transfer)
+        const settle = <T extends Player | User>(prev: T[]) => prev.map((m): T => {
+          if (m.id === source.id && m.status !== 'archived') return effect === 'archived' ? { ...m, status: 'archived' } : dropped(m)
+          if (m.id !== id) return m
+          const back = dropped(m)
+          return { ...back, status: 'active', ...(transfer === FFTT_FEDERATION_ID ? { licenseNumber: profile.licenseNumber }
+            : { licences: [...(back.licences ?? []), ...(profile.licences ?? [])] }) }
+        })
+        setPlayers(settle)
+        setUsers(settle)
+      }
       const created: Player = {
         id, clubId: profile.clubId, status: 'active',
         // The same person (#655): that is what links the two profiles.
@@ -2411,11 +2538,14 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         ...(contact.birthDate ? { birthDate: contact.birthDate } : {}),
         ...(contact.birthPlace ? { birthPlace: contact.birthPlace } : {}),
       }
-      setPlayers((prev) => [...prev, created])
-      setUsers((prev) => [...prev, { ...created, role: 'player', isPlayer: true }])
+      // A transfer may take up a profile the person had here: settled above.
+      setPlayers((prev) => (prev.some((p) => p.id === id) ? prev : [...prev, created]))
+      setUsers((prev) => (prev.some((u) => u.id === id)
+        ? prev.map((u) => (u.id === id ? { ...u, isPlayer: true } : u))
+        : [...prev, { ...created, role: 'player', isPlayer: true }]))
       return { ok: true, id }
     },
-    [persist, players],
+    [persist, players, users, clubs],
   )
 
   // --- Delegation (#655) ---
@@ -2556,16 +2686,20 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   )
 
   const addClubAdmin = useCallback(
-    async (clubId: string, target: ClubAdminTarget): Promise<ClubAdminResult> => {
+    async (clubId: string, target: ClubAdminTarget, federationId?: string): Promise<ClubAdminResult> => {
+      // For one of the club's federations (#877), or the whole club.
       const result = await clubAdminRequest(`/clubs/${encodeURIComponent(clubId)}/admins`, {
         method: 'POST',
-        body: JSON.stringify(target),
+        body: JSON.stringify({ ...target, ...(federationId ? { federationId } : {}) }),
       })
       if (!result.ok) return result
+      const club = clubs.find((c) => c.id === clubId)
+      const scopeOf = (u: Pick<User, 'role' | 'adminFederations'>) =>
+        scopeOverClub(scopeAfterAdding(u, federationId ? [federationId] : undefined), club ? clubFederationIds(club) : [])
       setUsers((prev) => {
         if ('userId' in target) {
           return prev.map((u) =>
-            u.id === target.userId ? { ...u, role: 'club_admin', clubId } : u,
+            u.id === target.userId ? { ...u, role: 'club_admin', clubId, adminFederations: scopeOf(u) } : u,
           )
         }
         // The invited member is not a player, so they belong here and nowhere
@@ -2576,27 +2710,35 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
             id: nextId('user'), role: 'club_admin', isPlayer: false, clubId,
             firstName: target.firstName, lastName: target.lastName,
             email: target.email, phone: target.phone ?? '', status: 'active',
+            adminFederations: scopeOf({ role: 'player' }),
           },
         ]
       })
       return result
     },
-    [clubAdminRequest],
+    [clubAdminRequest, clubs],
   )
 
   const removeClubAdmin = useCallback(
-    async (clubId: string, adminId: string): Promise<ClubAdminResult> => {
+    async (clubId: string, adminId: string, federationId?: string): Promise<ClubAdminResult> => {
       const result = await clubAdminRequest(
-        `/clubs/${encodeURIComponent(clubId)}/admins/${encodeURIComponent(adminId)}`,
+        `/clubs/${encodeURIComponent(clubId)}/admins/${encodeURIComponent(adminId)}${federationId ? `?federation=${encodeURIComponent(federationId)}` : ''}`,
         { method: 'DELETE' },
       )
       if (!result.ok) return result
       // Only the role goes: they stay a member of the club, and a player if
       // that is what they were.
-      setUsers((prev) => prev.map((u) => (u.id === adminId ? { ...u, role: 'player' } : u)))
+      const club = clubs.find((c) => c.id === clubId)
+      setUsers((prev) => prev.map((u) => {
+        if (u.id !== adminId) return u
+        const left = scopeAfterRemoving(u, federationId ? [federationId] : undefined, club ? clubFederationIds(club) : [])
+        return left ? { ...u, adminFederations: left } : { ...u, role: 'player', adminFederations: undefined }
+      }))
+      // Standing oneself down changes what this session may do.
+      if (adminId === user?.id) void refreshProfiles?.()
       return result
     },
-    [clubAdminRequest],
+    [clubAdminRequest, clubs, user?.id, refreshProfiles],
   )
 
   // --- Player phase points (#384) ---
@@ -2644,18 +2786,21 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   // list?", so whoever has dropped off it drops off here (#488).
   const setClubSeasonLicences = useCallback(
     (clubId: string, seasonId: string, playerIds: string[]) => {
-      const club = new Set(playerIds)
+      const club = new Set([...playerIds, ...players.filter((p) => p.clubId === clubId).map((p) => p.id)])
       setPlayerSeasonLicencesState((prev) => [
         ...prev.filter((l) => !(l.seasonId === seasonId && club.has(l.playerId))),
         ...playerIds.map((playerId) => ({ seasonId, playerId })),
       ])
       if (persist) {
-        api(`/clubs/${clubId}/seasons/${seasonId}/licences`, {
-          method: 'PUT', body: JSON.stringify({ playerIds }),
-        })
+        // The API keeps only the members it knows: the licensees an import has
+        // just created must be there first, or they read « Sans licence ».
+        void Promise.allSettled([...creatingPlayers.current]).then(() =>
+          api(`/clubs/${clubId}/seasons/${seasonId}/licences`, {
+            method: 'PUT', body: JSON.stringify({ playerIds }),
+          }))
       }
     },
-    [persist],
+    [persist, players],
   )
 
   // --- Member groups (#602) ---
@@ -2702,6 +2847,17 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     },
     [persist, memberGroups],
   )
+
+  const markFirstStep = useCallback((clubId: string, mark: FirstStepMark) => {
+    setClubFirstSteps((prev) => prev.map((s) => {
+      if (s.clubId !== clubId) return s
+      // One side of the club put away leaves the other its own steps (#877).
+      return mark === 'done' && user?.adminFederations
+        ? { ...s, doneFederations: [...new Set([...s.doneFederations ?? [], ...user.adminFederations])] }
+        : { ...s, [mark]: true }
+    }))
+    if (persist) api(`/clubs/${clubId}/first-steps`, { method: 'POST', body: JSON.stringify({ mark }) })
+  }, [persist, user?.adminFederations])
 
   const deleteMemberGroup = useCallback((clubId: string, groupId: string) => {
     setMemberGroups((prev) => prev.filter((g) => g.id !== groupId))
@@ -2901,7 +3057,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     void api(`/games/${id}/score`, {
       method: 'POST',
       body: JSON.stringify({
-        homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(imported ? { imported: true } : {}),
+        ...scoreBody(score),
+        ...(imported ? { imported: true } : {}),
       }),
     }).then((res) => showHeldScore(id, res)).catch(console.error)
   }, [persist])
@@ -2911,7 +3068,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     if (!persist || !save) return
     void api(`/games/${id}/score`, {
       method: 'POST',
-      body: JSON.stringify({ homeScore: score.home, awayScore: score.away, onlyIfEmpty: true }),
+      body: JSON.stringify({ ...scoreBody(score), onlyIfEmpty: true }),
     }).then((res) => showHeldScore(id, res)).catch(console.error)
   }, [persist])
 
@@ -3093,6 +3250,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchPoolResults,
       fetchPublishedPoolResults,
       fetchPoolSheetLineups,
+      fetchAgrDirectory: fetchAgrDirectoryThroughApi,
+      // Without a backend, everybody's licences are already in hand.
+      fetchLicenceHolders: persist ? fetchLicenceHolders : async () => [],
       fetchPlayedGame,
       createPublishedGames,
       importFfttGames,
@@ -3130,6 +3290,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       setPlayerSeasonCategories,
       clearPlayerSeasonCategory,
       setClubSeasonLicences,
+      clubFirstSteps,
+      markFirstStep,
       memberGroups,
       addMemberGroup,
       renameMemberGroup,
@@ -3168,6 +3330,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       clubs, seasons, phases, groups, teams, players, playerPhasePoints,
       playerSeasonCategories, setPlayerSeasonCategories, clearPlayerSeasonCategory,
       playerSeasonLicences, setClubSeasonLicences,
+      clubFirstSteps, markFirstStep,
       memberGroups, addMemberGroup, renameMemberGroup, deleteMemberGroup,
       setMemberGroupMembers, setGroupsOfMember,
       trainings, trainingSessions, trainingAvailabilities, addTraining, updateTraining, deleteTraining,

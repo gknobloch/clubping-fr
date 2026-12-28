@@ -13,11 +13,16 @@ import {
   RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, fetchPoolSheetLineups, fetchPublishedPoolResults, mayImportPoolResults, missingGameLines,
   poolResultLines, resultsSourceOf, resultsSourceSubject, resultsToConfirm, type PoolResultLine,
 } from '@shared/lib/poolResults'
-import { formatScore, gameScoreTotal } from '@shared/lib/gameScore'
-import { poolStandings, standingsFederationOf, standingsPointsNote } from '@shared/lib/poolStandings'
+import { formatScore } from '@shared/lib/gameScore'
+import { firstLegOf, poolStandings, STANDINGS_RECORD, standingsFederationOf, standingsNote } from '@shared/lib/poolStandings'
 import { poolTitle } from '@shared/lib/poolLabel'
 import { isWholeSheet, sheetLineupsToConfirm, type SheetLineupLine } from '@shared/lib/ffttGameSheet'
 import { mayManageTeam } from '@shared/lib/teamAuthority'
+import { viewerInPhase } from '@shared/lib/adminScope'
+import {
+  SQUAD_CANDIDATES_NOTE, SQUAD_CANDIDATES_TITLE, addPlayersLabel, playersAddedSentence, regularKeys,
+  squadCandidateLabel, squadCandidates, squadRowKey, squadsToSave, type SquadCandidate,
+} from '@shared/lib/squadSuggestions'
 import type { Game } from '@shared/types'
 
 type Import =
@@ -36,6 +41,9 @@ type Import =
     /** Line-ups that name others than the sheet, shown until replaced. */
     lineupDiffers: SheetLineupLine[]
     lineupsReplaced: number
+    /** Who played and is in no team (#852), shown until added. */
+    candidates: SquadCandidate[]
+    joined: number
     /** Names on the sheets read that no member of the club answers to. */
     unknownNames: number
     /** Sheets dafunker did not answer for. */
@@ -46,9 +54,9 @@ type Import =
  * A poule's standings (#806), computed from the scores we hold — the web's
  * `PoolStandings`, from the same rule (`poolStandings`). Rank, team, points,
  * played and parties; the team on screen stands out, and the poule's
- * federation counts (#831). V / N / D join them once the card is wide enough
+ * federation counts (#831). G / N / D / P / F join them once the card is wide enough
  * (`STANDINGS_RECORD_MIN_WIDTH`) — a phone turned sideways, a tablet. Says how many played fixtures still lack a score,
- * and offers to fetch them from their source — the FFTT, the AGR's Haut-Rhin
+ * and offers to fetch them from their source — the FFTT, the AGR's
  * — to whoever runs a team of the poule (`mayImportPoolResults`).
  *
  * A blank fills; a score entered otherwise is shown — ours struck through,
@@ -61,6 +69,9 @@ type Import =
  * And who played: the sheet (FFTT #844, AGR #846) of each played rencontre of a team
  * the viewer runs fills its line-up when empty; a line-up naming others is
  * shown, and replaced only when asked — the scores' rule again.
+ *
+ * Whoever played and is in no team of the phase is offered to the one they
+ * played for (#852), ticked from three matches on; added only on the button.
  */
 export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   groupId: string
@@ -71,22 +82,33 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 }) {
   const { user } = useAuth()
   const {
-    groups, divisions, competitions, matchDays, games, teams, clubs, players, gameSelections,
-    setGameScore, createPublishedGames, setGameSelection,
+    groups, divisions, competitions, phases, matchDays, games, teams, clubs, players, gameSelections,
+    setGameScore, createPublishedGames, setGameSelection, updateTeam,
   } = useAppData()
   const [fetch, setFetch] = useState<Import>({ state: 'idle' })
+  const [join, setJoin] = useState<ReadonlySet<string>>(new Set())
   const [width, setWidth] = useState(0)
   const showRecord = width >= STANDINGS_RECORD_MIN_WIDTH
   const group = groups.find((g) => g.id === groupId)
   const federation = standingsFederationOf(group, { divisions, competitions })
+  // A return leg goes on from phase 1 (#852).
+  const firstLeg = useMemo(
+    () => firstLegOf(groupId, { groups, divisions, competitions, phases, teams }),
+    [groupId, groups, divisions, competitions, phases, teams],
+  )
   const standings = useMemo(
-    () => poolStandings(groupId, { groups, matchDays, games }, todayIso(), federation ?? undefined),
-    [groupId, groups, matchDays, games, federation],
+    () => poolStandings(groupId, { groups, matchDays, games }, todayIso(), federation ?? undefined, firstLeg),
+    [groupId, groups, matchDays, games, federation, firstLeg],
   )
   if (!group || !federation || standings.rows.length === 0) return null
 
   const source = resultsSourceOf(group, { divisions, competitions })
   const mayImport = !!source && mayImportPoolResults(user, group, { teams, divisions, competitions })
+  // Its phase-1 results too, which these standings count.
+  const firstGroup = groups.find((g) => g.id === firstLeg?.groupId)
+  const importIds = [
+    ...(firstGroup && mayImportPoolResults(user, firstGroup, { teams, divisions, competitions }) ? [firstGroup.id] : []), groupId,
+  ]
   const who = source ? RESULTS_SOURCE_ARTICLE[source] : ''
   const nameOf = (id: string) => {
     const t = teams.find((x) => x.id === id)
@@ -96,18 +118,19 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
   const importResults = async () => {
     setFetch({ state: 'loading', step: 'results' })
     const published = await fetchPublishedPoolResults(
-      [groupId], { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
+      importIds, { groups, divisions, competitions, matchDays, games, teams, clubs }, RESULTS_FETCHERS)
     if (!published) return setFetch({ state: 'unreachable' })
-    const lines = poolResultLines(published.results, games, (g) => gameScoreTotal(g, { matchDays, groups, divisions }))
-    const fresh = lines.filter((l) => l.status === 'new')
+    const lines = poolResultLines(published.results, games)
+    // What we imported and the source has corrected since is brought up to date unasked.
+    const fresh = lines.filter((l) => l.status === 'new' || l.status === 'updated')
     // What the source confirms is written again too: imported, it is locked (#866).
     for (const line of [...fresh, ...resultsToConfirm(lines)]) void setGameScore(line.game.id, line.score, true)
-    const missing = missingGameLines(published.missing, { matchDays, groups, divisions })
+    const missing = missingGameLines(published.missing, matchDays)
     const created = missing.length ? await createPublishedGames(missing) : 0
     // Only the viewer's own club's teams: a line-up across the table is that club's.
     const manages = (teamId: string) => {
       const team = teams.find((t) => t.id === teamId)
-      return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(user, team)
+      return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(viewerInPhase(user, team.phaseId, phases), team)
     }
     if (published.ffttFixtures.length || published.agrFixtures.length) setFetch({ state: 'loading', step: 'sheets' })
     const sheets = await fetchPoolSheetLineups(
@@ -116,12 +139,15 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     for (const line of [...filled, ...sheetLineupsToConfirm(sheets.lines)]) {
       void setGameSelection(line.teamId, line.gameId, line.playedIds, isWholeSheet(line), line.letters)
     }
+    const candidates = squadCandidates(sheets.lines, teams)
+    setJoin(regularKeys(candidates))
     setFetch({
       state: 'done', written: fresh.length, created,
       differs: lines.filter((l) => l.status === 'differs'), replaced: 0,
       lineupsFilled: filled.length,
       lineupDiffers: sheets.lines.filter((l) => l.status === 'differs'),
       lineupsReplaced: 0,
+      candidates, joined: 0,
       unknownNames: sheets.lines.filter((l) => l.status !== 'same').reduce((n, l) => n + l.unknown.length, 0),
       sheetsUnreachable: sheets.unreachable,
     })
@@ -134,6 +160,23 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     }
     setFetch({ ...fetch, lineupDiffers: [], lineupsReplaced: fetch.lineupsReplaced + fetch.lineupDiffers.length })
   }
+
+  const joining = fetch.state === 'done' ? fetch.candidates.filter((c) => join.has(squadRowKey(c))) : []
+  const addToSquads = () => {
+    if (fetch.state !== 'done') return
+    for (const squad of squadsToSave(joining, teams)) updateTeam(squad.teamId, { playerIds: squad.playerIds })
+    setFetch({
+      ...fetch,
+      candidates: fetch.candidates.filter((c) => !joining.includes(c)),
+      joined: fetch.joined + joining.length,
+    })
+    setJoin(new Set())
+  }
+  const toggleJoin = (key: string) => setJoin((prev) => {
+    const next = new Set(prev)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
 
   const playerName = (id: string) => {
     const p = players.find((x) => x.id === id)
@@ -153,9 +196,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
 
   const fixtureOf = (game: Game) => `${nameOf(game.homeTeamId)} – ${nameOf(game.awayTeamId)}`
 
-  const note = standings.missing > 0
-    ? `${standings.missing === 1 ? '1 rencontre jouée n’a' : `${standings.missing} rencontres jouées n’ont`} pas encore de résultat : le classement ne ${standings.missing === 1 ? 'la' : 'les'} compte pas.`
-    : standingsPointsNote(federation)
+  const note = standingsNote(standings.missing, federation, firstLeg)
 
   const importStatus = fetch.state === 'unreachable'
     ? `${source ? resultsSourceSubject(source) : ''} ne répond pas. Réessayez plus tard.`
@@ -185,6 +226,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             ? '1 composition remplacée par la feuille de match.'
             : `${fetch.lineupsReplaced} compositions remplacées par les feuilles de match.`]
           : []),
+        ...(fetch.joined > 0 ? [playersAddedSentence(fetch.joined)] : []),
         ...(fetch.unknownNames > 0
           ? [fetch.unknownNames === 1
             ? '1 nom des feuilles n’est pas reconnu au club : à compléter sur l’écran du match.'
@@ -212,9 +254,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
         <Text style={[styles.num, styles.headTxt]}>J</Text>
         {showRecord ? (
           <>
-            <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-won">V</Text>
-            <Text style={[styles.num, styles.headTxt]}>N</Text>
-            <Text style={[styles.num, styles.headTxt]}>D</Text>
+            {STANDINGS_RECORD.map((c) => (
+              <Text key={c.key} style={[styles.record, styles.headTxt]} testID={`pool-standings-head-${c.key}`}>{c.letter}</Text>
+            ))}
           </>
         ) : null}
         <Text style={[styles.parties, styles.headTxt]}>Parties</Text>
@@ -230,7 +272,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             accessibilityLabel={[
               `${row.rank === 1 ? '1er' : `${row.rank}e`}, ${nameOf(row.teamId)}`,
               count(row.points, 'point'), count(row.played, 'joué'),
-              count(row.won, 'victoire'), count(row.drawn, 'nul'), count(row.lost, 'défaite'),
+              ...STANDINGS_RECORD
+                .filter((c) => row[c.key] > 0 || (c.key !== 'penalties' && c.key !== 'forfeits'))
+                .map((c) => count(row[c.key], c.one)),
             ].join(', ')}
           >
             <Text style={[styles.rank, styles.cell]}>{shared ? '' : row.rank}</Text>
@@ -239,9 +283,9 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             <Text style={[styles.num, styles.cell]}>{row.played}</Text>
             {showRecord ? (
               <>
-                <Text style={[styles.num, styles.cell]}>{row.won}</Text>
-                <Text style={[styles.num, styles.cell]}>{row.drawn}</Text>
-                <Text style={[styles.num, styles.cell]}>{row.lost}</Text>
+                {STANDINGS_RECORD.map((c) => (
+                  <Text key={c.key} style={[styles.record, styles.cell]}>{row[c.key]}</Text>
+                ))}
               </>
             ) : null}
             <Text style={[styles.parties, styles.cell]}>{row.partiesFor}–{row.partiesAgainst}</Text>
@@ -330,6 +374,44 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
               </TouchableOpacity>
             </View>
           ) : null}
+          {fetch.state === 'done' && fetch.candidates.length > 0 ? (
+            <View style={styles.differs} testID="pool-standings-candidates">
+              <Text style={styles.differsTitle}>{SQUAD_CANDIDATES_TITLE}</Text>
+              <Text style={styles.candidateNote}>{SQUAD_CANDIDATES_NOTE}</Text>
+              {fetch.candidates.map((c) => {
+                const key = squadRowKey(c)
+                const ticked = join.has(key)
+                return (
+                  <TouchableOpacity
+                    key={key}
+                    style={styles.candidateRow}
+                    onPress={() => toggleJoin(key)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: ticked }}
+                    accessibilityLabel={`${playerName(c.playerId)}, ${squadCandidateLabel(c, teams)}`}
+                    testID={`pool-standings-candidate-${c.playerId}`}
+                  >
+                    <View style={styles.team}>
+                      <Text style={styles.lineupPlayed} numberOfLines={1}>{playerName(c.playerId)}</Text>
+                      <Text style={styles.candidateNote}>{squadCandidateLabel(c, teams)}</Text>
+                    </View>
+                    <Ionicons name={ticked ? 'checkbox' : 'square-outline'} size={22} color={colors.accent} />
+                  </TouchableOpacity>
+                )
+              })}
+              {joining.length > 0 ? (
+                <TouchableOpacity
+                  style={styles.importBtn}
+                  onPress={addToSquads}
+                  accessibilityRole="button"
+                  testID="pool-standings-add-players"
+                >
+                  <Ionicons name="person-add-outline" size={18} color={colors.accent} />
+                  <Text style={styles.importTxt}>{addPlayersLabel(joining.length)}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -359,6 +441,7 @@ const styles = StyleSheet.create({
   rank: { width: 22, textAlign: 'right', color: colors.textSecondary },
   team: { flex: 1, minWidth: 0 },
   num: { width: 28, textAlign: 'right' },
+  record: { width: 22, textAlign: 'right' },
   points: { fontFamily: fonts.semiBold },
   parties: { width: 52, textAlign: 'right' },
   note: { fontSize: 12, color: colors.textSecondary, paddingHorizontal: 16, paddingTop: 8 },
@@ -377,5 +460,7 @@ const styles = StyleSheet.create({
   lineupRow: { gap: 2, paddingVertical: 2 },
   lineupFixture: { fontSize: 13, color: colors.textPrimary },
   lineupStored: { fontSize: 13, color: colors.textSecondary, textDecorationLine: 'line-through' },
+  candidateNote: { fontSize: 13, color: colors.textSecondary },
+  candidateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   lineupPlayed: { fontSize: 13, fontFamily: fonts.semiBold, color: colors.textPrimary },
 })

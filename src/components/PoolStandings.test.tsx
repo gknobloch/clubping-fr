@@ -35,7 +35,7 @@ const games: Game[] = [
   { id: 'g1-x', matchDayId: 'md-g1-1', homeTeamId: 'opp-etival-1', awayTeamId: 'opp-rosenau-1', homeScore: 8, awayScore: 6 },
 ]
 
-function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation: 'fftt' | 'agr' = 'fftt') {
+function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation: 'fftt' | 'agr' = 'fftt', held = games) {
   // The same poule, played in the AGR's Haut-Rhin (#831).
   const divisions = federation === 'agr'
     ? mockDivisions.map((d) => d.id === '198609' ? { ...d, competitionId: 'c-agr', organizationId: 'agr-68' } : d)
@@ -53,7 +53,7 @@ function renderAs(user: Record<string, unknown>, groupId = 'group-1', federation
         playerSeasonCategories: mockPlayerSeasonCategories,
         playerSeasonLicences: mockPlayerSeasonLicences, memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
         playerPhasePoints: mockPlayerPhasePoints, matchDays: mockMatchDays,
-        games, gameAvailabilities: mockGameAvailabilities,
+        games: held, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
         <PoolStandings groupId={groupId} highlightTeamId="team-1" clubId={CLUB} />
@@ -102,6 +102,16 @@ describe('PoolStandings (#806)', () => {
 describe('PoolStandings in an AGR poule of the Haut-Rhin (#831)', () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
+  it('counts a penalty in its own column, not among the defeats (#858)', () => {
+    renderAs(mate, 'group-1', 'agr', games.map((g) =>
+      g.id === 'g1-x' ? { ...g, homeScore: 14, awayScore: 0, forfeit: 'away' as const, penalty: true } : g))
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent))
+      .toEqual(['Rg', 'Équipe', 'Pts', 'J', 'G', 'N', 'D', 'P', 'F', 'Parties'])
+    const rosenau = rows().find((r) => /Rosenau/.test(r.textContent!))!
+    // For no point: the three it has are a draw's.
+    expect(within(rosenau).getAllByRole('cell').slice(2, 9).map((c) => c.textContent)).toEqual(['3', '2', '0', '1', '0', '1', '0'])
+  })
+
   it('counts the AGR’s points: 10–4 at 14 parties is 4, a draw 3', () => {
     renderAs(mate, 'group-1', 'agr')
     const [first, second, third] = rows()
@@ -118,5 +128,45 @@ describe('PoolStandings in an AGR poule of the Haut-Rhin (#831)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Résultats AGR' })
     expect(await within(dialog).findByText(/L'AGR ne répond pas/)).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith('/api/agr-results', expect.objectContaining({ method: 'POST' }))
+  })
+})
+
+// #852 — phase 2 as phase 1 reversed: its standings go on from phase 1's, and
+// its import reads phase 1's results too.
+describe('PoolStandings of a return leg (#852)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('starts from where phase 1 ended, whose own stay as they are', () => {
+    const poule = mockGroups.find((g) => g.id === 'group-1')!
+    const division = mockDivisions.find((d) => d.id === poule.divisionId)!
+    const inPhase1 = mockTeams.filter((t) => poule.teamIds.includes(t.id))
+    const back = inPhase1.map((t) => ({ ...t, id: `${t.id}-r`, phaseId: 'agr-2', divisionId: 'd-r', groupId: 'group-r' }))
+    authState.user = clubAdmin
+    render(
+      <MemoryRouter>
+        <DataProvider initialData={{
+          divisions: [
+            ...mockDivisions.map((d) => (d.id === division.id ? { ...d, phaseId: 'agr-1', competitionId: 'c-agr', organizationId: 'agr-68' } : d)),
+            { ...division, id: 'd-r', phaseId: 'agr-2', competitionId: 'c-agr', organizationId: 'agr-68' },
+          ],
+          clubs: mockClubs, seasons: mockSeasons,
+          phases: [1, 2].map((n) => ({ ...mockPhases[0], id: `agr-${n}`, name: `Phase ${n}`, federationId: 'agr' })),
+          competitions: [{ id: 'c-agr', displayName: 'Championnat AGR', categories: [], federationId: 'agr', sortOrder: 9, isArchived: false }],
+          competitionGroups: [], federations: [],
+          groups: [...mockGroups, { ...poule, id: 'group-r', divisionId: 'd-r', teamIds: back.map((t) => t.id) }],
+          teams: [...mockTeams, ...back], players: mockPlayers,
+          playerSeasonCategories: [], playerSeasonLicences: [], memberGroups: [], trainings: [], trainingSessions: [], trainingAvailabilities: [],
+          playerPhasePoints: [], matchDays: [...mockMatchDays, { id: 'md-r', groupId: 'group-r', number: 8, date: '2026-01-10' }],
+          games: [...games, { id: 'g-r', matchDayId: 'md-r', homeTeamId: 'team-1-r', awayTeamId: 'opp-etival-1-r', homeScore: 12, awayScore: 2 }],
+          gameAvailabilities: [], gameSelections: [], users: mockUsers,
+        }}>
+          <PoolStandings groupId="group-r" highlightTeamId="team-1-r" clubId={CLUB} />
+        </DataProvider>
+      </MemoryRouter>,
+    )
+    // Seven points and two matches at the end of phase 1, five more since.
+    expect(rows()[0]).toHaveTextContent(/^1.*PPA Rixheim 1.*12.*3/)
+    expect(rows()).toHaveLength(8)
+    expect(screen.getByText(/^Phase retour : le classement continue celui de la phase 1\./)).toBeInTheDocument()
   })
 })

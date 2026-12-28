@@ -16,6 +16,12 @@ database_id = "e9978079-2659-4fc1-a7ba-a189180029ec"
 # 500 on every query touching a column its migration adds), and merely trying
 # a preview wrote to real data.
 #
+# It lives in a SECOND Cloudflare account (#871), with the Pages project that
+# serves the previews (clubping-fr-dev). D1's free quota is per account:
+# once it is spent, production's database is down until midnight UTC. The
+# id below is therefore unknown to the production account, which never reads
+# this block: wrangler only sends the environment it is deploying.
+#
 # clubping-fr-dev is an ANONYMISED copy of production, migrated by preview.yml
 # before each preview deploy. Refresh it deliberately with
 # `npm run db:refresh:dev`, which scrubs names, emails, phones and licence
@@ -24,7 +30,7 @@ database_id = "e9978079-2659-4fc1-a7ba-a189180029ec"
 [[env.preview.d1_databases]]
 binding = "DB"
 database_name = "clubping-fr-dev"
-database_id = "033f804f-e2d5-48e3-a5f5-8e3b34dd2411"
+database_id = "ef22e642-3f0b-40c8-b3a5-298a646db169"
 
 # Auth config (see docs/AUTH_SETUP.md).
 # This project manages plain vars through wrangler.toml (the Cloudflare dashboard
@@ -88,8 +94,9 @@ CLIENT_MIN_VERSION = "1.6.0"
 # it. Keep this block in step with [vars] above.
 #
 # Secrets are separate: RESEND_API_KEY is a Pages Secret and has to exist for
-# the preview environment too — set it in the dashboard, or with
-# `wrangler pages secret put RESEND_API_KEY --env preview`.
+# the preview environment too — on the dev account's project, in its dashboard
+# or with
+# `wrangler pages secret put RESEND_API_KEY --project-name clubping-fr-dev --env preview`.
 [env.preview.vars]
 RESEND_FROM = "Club Ping <no-reply@mail.leskno.fr>"
 # Deliberately NOT repeated here, despite the rule above: CLIENT_LATEST_VERSION

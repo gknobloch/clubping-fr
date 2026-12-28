@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Navigate, useLocation } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ClubDetailView, ChannelIcon, channelTypeLabel } from '@/components/ClubDetailView'
@@ -7,22 +7,28 @@ import { ClubAdmins } from '@/components/ClubAdmins'
 import { ClubMemberGroups } from '@/components/ClubMemberGroups'
 import { ClubTrainings } from '@/components/ClubTrainings'
 import { ClubCompetitions } from '@/components/ClubCompetitions'
+import { FederationSwitch } from '@/components/FederationSwitch'
+import { useClubFederation } from '@/contexts/FederationContext'
 import { ClubLogo } from '@/components/ClubLogo'
 import { IdentityCard } from '@/components/IdentityCard'
 import { HeaderAction, TEXT_TARGET_CLASS } from '@/components/Button'
-import { EditIcon } from '@/components/icons'
+import { ChevronRightIcon, EditIcon } from '@/components/icons'
+import { firstStepsLeft, viewerFirstSteps } from '@/lib/firstSteps'
 import { affiliationsLine } from '@/lib/federations'
 
 export function MyClubPage() {
   const { user } = useAuth()
-  const { clubs, federations } = useAppData()
+  const { clubs, users, federations, clubFirstSteps, players, teams, phases, games } = useAppData()
   const [editing, setEditing] = useState(false)
 
   const clubId = user?.clubId ?? null
   const currentClub = clubId
     ? (clubs.find((c) => c.id === clubId) ?? null)
     : null
+  const stepsLeft = firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, teams, phases, games }))
   const canEdit = user !== null && user.role === 'club_admin'
+  // Its administrators and its competitions are one federation's (#877).
+  const side = useClubFederation(currentClub ?? undefined)
 
   // A link to one section (/club#competitions, where the old Compétitions
   // screen now leads) lands on it. React Router does not follow an anchor by
@@ -44,6 +50,10 @@ export function MyClubPage() {
     )
   }
 
+  const federationSwitch = side.federationId && (
+    <FederationSwitch options={side.options} value={side.federationId} onChange={side.choose} />
+  )
+
   if (editing) {
     return (
       <div className="space-y-5">
@@ -57,10 +67,11 @@ export function MyClubPage() {
             Terminé
           </button>
         </div>
+        {federationSwitch}
         <ClubDetailView club={currentClub} canEdit idPrefix="my-club" />
-        <ClubAdmins clubId={currentClub.id} idPrefix="my-club" variant="section" />
+        <ClubAdmins clubId={currentClub.id} federationId={side.federationId} idPrefix="my-club" variant="section" />
         <ClubMemberGroups clubId={currentClub.id} idPrefix="my-club" variant="section" />
-        <ClubCompetitions clubId={currentClub.id} idPrefix="my-club" variant="section" />
+        <ClubCompetitions clubId={currentClub.id} federationId={side.federationId} idPrefix="my-club" variant="section" />
         <ClubTrainings clubId={currentClub.id} idPrefix="my-club" variant="section" />
       </div>
     )
@@ -85,7 +96,24 @@ export function MyClubPage() {
         <p className="text-slate-500">
           {affiliationsLine(currentClub, (id) => federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase())}
         </p>
+        {side.options.length > 1 && <div className="mt-2">{federationSwitch}</div>}
       </IdentityCard>
+
+      {/* A club just come in by an invitation (#852), until it is running. */}
+      {stepsLeft !== null && (
+        <Link
+          to="/premiers-pas"
+          className="flex min-h-11 items-center gap-3 rounded-2xl border border-amber-200 bg-white px-5 py-3 shadow-sm hover:bg-slate-50"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-slate-800">Premiers pas</span>
+            <span className="block text-sm text-slate-600">
+              {stepsLeft === 1 ? 'Il reste une étape' : `Il reste ${stepsLeft} étapes`}
+            </span>
+          </span>
+          <ChevronRightIcon className="h-4 w-4 shrink-0 text-slate-400" />
+        </Link>
+      )}
 
       {/* Addresses */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -144,7 +172,7 @@ export function MyClubPage() {
 
       {/* Who to ask, for everyone; the controls appear only for those who may
           use them (#474). */}
-      <ClubAdmins clubId={currentClub.id} idPrefix="my-club" variant="section" />
+      <ClubAdmins clubId={currentClub.id} federationId={side.federationId} idPrefix="my-club" variant="section" />
 
       {/* The club's groups (#602): everyone reads them and follows one to its
           members; only an admin creates and fills them. */}
@@ -155,7 +183,7 @@ export function MyClubPage() {
           admins' only (#818): its table — who each team already fields, who
           the group leaves out — is for sorting members into a group, and a
           member reading it learnt nothing about themselves. */}
-      {canEdit && <ClubCompetitions clubId={currentClub.id} idPrefix="my-club" variant="section" />}
+      {canEdit && <ClubCompetitions clubId={currentClub.id} federationId={side.federationId} idPrefix="my-club" variant="section" />}
 
       {/* The club's training series (#608): what it trains, when, where and
           for whom. Their sessions are on the Entraînements page. */}

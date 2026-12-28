@@ -8,6 +8,8 @@ import {
   isClubAdminOf,
   refusalMessage,
   remainingClubAdminSlots,
+  scopeAfterAdding,
+  scopeAfterRemoving,
 } from './clubAdmins'
 
 const CLUB = 'club-fftt-06680011'
@@ -46,19 +48,19 @@ describe('clubAdminsOf (#474)', () => {
 
 describe('canManageClubAdmins (#474)', () => {
   it('admits a general admin anywhere', () => {
-    expect(canManageClubAdmins(generalAdmin, CLUB)).toBe(true)
-    expect(canManageClubAdmins(generalAdmin, OTHER)).toBe(true)
+    expect(canManageClubAdmins(generalAdmin, CLUB, clubWith(1))).toBe(true)
+    expect(canManageClubAdmins(generalAdmin, OTHER, clubWith(1))).toBe(true)
   })
 
   it('admits a club admin in their own club only', () => {
-    expect(canManageClubAdmins(clubAdmin, CLUB)).toBe(true)
-    expect(canManageClubAdmins(clubAdmin, OTHER)).toBe(false)
+    expect(canManageClubAdmins(clubAdmin, CLUB, clubWith(1))).toBe(true)
+    expect(canManageClubAdmins(clubAdmin, OTHER, clubWith(1))).toBe(false)
   })
 
   it('refuses a player, a captain’s club, and nobody at all', () => {
-    expect(canManageClubAdmins({ id: 'p1', role: 'player', clubId: CLUB }, CLUB)).toBe(false)
-    expect(canManageClubAdmins(null, CLUB)).toBe(false)
-    expect(canManageClubAdmins(undefined, CLUB)).toBe(false)
+    expect(canManageClubAdmins({ id: 'p1', role: 'player', clubId: CLUB }, CLUB, clubWith(1))).toBe(false)
+    expect(canManageClubAdmins(null, CLUB, clubWith(1))).toBe(false)
+    expect(canManageClubAdmins(undefined, CLUB, clubWith(1))).toBe(false)
   })
 })
 
@@ -131,15 +133,15 @@ describe('canAddClubAdmin (#474)', () => {
 
 describe('canRemoveClubAdmin (#474)', () => {
   it('stands down one admin among several', () => {
-    expect(canRemoveClubAdmin(clubWith(2), CLUB, 'a1', clubAdmin)).toEqual({ ok: true })
+    expect(canRemoveClubAdmin(clubWith(2), CLUB, 'a1', clubAdmin, undefined, ['fftt'])).toEqual({ ok: true })
   })
 
   it('lets an admin stand themselves down while another remains', () => {
-    expect(canRemoveClubAdmin(clubWith(2), CLUB, 'a0', clubAdmin)).toEqual({ ok: true })
+    expect(canRemoveClubAdmin(clubWith(2), CLUB, 'a0', clubAdmin, undefined, ['fftt'])).toEqual({ ok: true })
   })
 
   it('refuses the last one, leaving nobody to administer the club', () => {
-    expect(canRemoveClubAdmin(clubWith(1), CLUB, 'a0', clubAdmin)).toEqual({
+    expect(canRemoveClubAdmin(clubWith(1), CLUB, 'a0', clubAdmin, undefined, ['fftt'])).toEqual({
       ok: false,
       reason: 'last_admin',
     })
@@ -148,25 +150,25 @@ describe('canRemoveClubAdmin (#474)', () => {
   // The rule is about the club being left empty, not about who is asking: a
   // general admin stranding a club is the same outcome.
   it('refuses the last one to a general admin too', () => {
-    expect(canRemoveClubAdmin(clubWith(1), CLUB, 'a0', generalAdmin)).toEqual({
+    expect(canRemoveClubAdmin(clubWith(1), CLUB, 'a0', generalAdmin, undefined, ['fftt'])).toEqual({
       ok: false,
       reason: 'last_admin',
     })
   })
 
   it('refuses someone who does not administer the club', () => {
-    expect(canRemoveClubAdmin(clubWith(2), CLUB, 'p1', clubAdmin)).toEqual({
+    expect(canRemoveClubAdmin(clubWith(2), CLUB, 'p1', clubAdmin, undefined, ['fftt'])).toEqual({
       ok: false,
       reason: 'not_an_admin',
     })
-    expect(canRemoveClubAdmin(clubWith(2), CLUB, 'other-admin', clubAdmin)).toEqual({
+    expect(canRemoveClubAdmin(clubWith(2), CLUB, 'other-admin', clubAdmin, undefined, ['fftt'])).toEqual({
       ok: false,
       reason: 'not_an_admin',
     })
   })
 
   it('refuses a club admin reaching into another club', () => {
-    expect(canRemoveClubAdmin(clubWith(2), OTHER, 'other-admin', clubAdmin)).toEqual({
+    expect(canRemoveClubAdmin(clubWith(2), OTHER, 'other-admin', clubAdmin, undefined, ['fftt'])).toEqual({
       ok: false,
       reason: 'not_allowed',
     })
@@ -179,6 +181,46 @@ describe('remainingClubAdminSlots (#474)', () => {
     expect(remainingClubAdminSlots(clubWith(3), CLUB)).toBe(2)
     expect(remainingClubAdminSlots(clubWith(MAX_CLUB_ADMINS), CLUB)).toBe(0)
     expect(remainingClubAdminSlots(clubWith(MAX_CLUB_ADMINS + 2), CLUB)).toBe(0)
+  })
+})
+
+describe('one federation’s side of the club (#877)', () => {
+  const both = ['fftt', 'agr']
+  const fftt = { ...admin('f'), adminFederations: ['fftt'] }
+  const agr = { ...admin('r'), adminFederations: ['agr'] }
+  const users = [fftt, agr, player('p1')]
+
+  it('appoints for the side they run, and for one nobody runs yet', () => {
+    expect(canManageClubAdmins(fftt, CLUB, users, ['fftt'])).toBe(true)
+    expect(canManageClubAdmins(fftt, CLUB, users, ['agr'])).toBe(false)
+    expect(canManageClubAdmins(fftt, CLUB, [fftt], ['agr'])).toBe(true)
+    // The whole club is not theirs to give.
+    expect(canManageClubAdmins(fftt, CLUB, users)).toBe(false)
+    expect(canAddClubAdmin(users, CLUB, player('p1'), fftt, ['agr'])).toEqual({ ok: false, reason: 'not_allowed' })
+  })
+
+  it('counts and lists by federation, whoever runs the whole club in each', () => {
+    const all = [...users, admin('whole')]
+    expect(clubAdminsOf(all, CLUB, 'agr').map((a) => a.id)).toEqual(['r', 'whole'])
+    expect(remainingClubAdminSlots(all, CLUB, 'agr')).toBe(MAX_CLUB_ADMINS - 2)
+  })
+
+  it('widens a scope, and an administrator of one side may be appointed to the other', () => {
+    expect(canAddClubAdmin(users, CLUB, fftt, generalAdmin, ['agr'])).toEqual({ ok: true })
+    expect(canAddClubAdmin(users, CLUB, fftt, generalAdmin, ['fftt'])).toEqual({ ok: false, reason: 'already_admin' })
+    expect(scopeAfterAdding(fftt, ['agr'])).toEqual(both)
+    expect(scopeAfterAdding(admin('whole'), ['agr'])).toBeUndefined()
+    expect(scopeAfterAdding(player('p1'), ['agr'])).toEqual(['agr'])
+  })
+
+  it('takes one side away, and the club keeps somebody', () => {
+    expect(scopeAfterRemoving({}, ['agr'], both)).toEqual(['fftt'])
+    expect(scopeAfterRemoving(agr, ['agr'], both)).toBeNull()
+    // The AGR's last: the other side can name the next one.
+    expect(canRemoveClubAdmin(users, CLUB, 'r', agr, ['agr'], both)).toEqual({ ok: true })
+    expect(canRemoveClubAdmin([agr], CLUB, 'r', agr, ['agr'], both)).toEqual({ ok: false, reason: 'last_admin' })
+    expect(canRemoveClubAdmin([admin('whole')], CLUB, 'whole', generalAdmin, ['agr'], both)).toEqual({ ok: true })
+    expect(canRemoveClubAdmin(users, CLUB, 'r', fftt, ['agr'], both)).toEqual({ ok: false, reason: 'not_allowed' })
   })
 })
 

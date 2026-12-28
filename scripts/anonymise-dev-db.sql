@@ -1,12 +1,12 @@
 -- Anonymise the preview database after a refresh from production (#313).
 --
--- Previews are deployed to pr-<N>.clubping-fr.pages.dev, which is guessable and
+-- Previews are deployed to pr-<N>.clubping-fr-dev.pages.dev, which is guessable and
 -- publicly reachable even though the repo is private. Once dev login ("sign in
 -- as anyone, no password") is enabled there, anything left in this database is
 -- effectively public — so real member data must not survive the refresh.
 --
--- Run ONLY against clubping-fr-dev. refresh-dev-db.sh refuses any target whose
--- name does not end in `-dev`.
+-- Run ONLY against clubping-fr-dev. refresh-dev-db.sh refuses any other
+-- target.
 --
 -- What is deliberately KEPT: ids, club membership, roles, status, points,
 -- teams, groups, games, availabilities. That is the structure and volume that
@@ -96,6 +96,11 @@ DELETE FROM sessions;
 
 -- Pending one-time codes, keyed by real email addresses.
 DELETE FROM auth_otp;
+
+-- Club invitations (#852): the real addresses of real correspondents, and who
+-- said no. A preview creates its own.
+DELETE FROM club_invitees;
+DELETE FROM club_invitations;
 
 -- Google/Apple subject ids — stable per-person identifiers from the provider.
 DELETE FROM auth_identities;

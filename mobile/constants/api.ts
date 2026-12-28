@@ -11,8 +11,9 @@ const PROD_API_URL = 'https://clubping.fr'
 // The hosts that serve production data: the custom domain, and the Pages
 // project's own hostname, which answers for the production deployment.
 //
-// A `pr-N.` subdomain is NOT one of them — it is a preview, on the anonymised
-// clubping-fr-dev database, and it offers dev login exactly as the web
+// A `pr-N.` preview is NOT one of them — it is another project's, in another
+// Cloudflare account (#871), on the anonymised clubping-fr-dev database, and it
+// offers dev login exactly as the web
 // previews do (#296, #313). Matching them all with one `includes` is what used
 // to leave a preview unusable from the app: the right database, no way in
 // (#452). Hence an exact host comparison rather than a substring.

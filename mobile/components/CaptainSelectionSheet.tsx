@@ -11,7 +11,8 @@ import { AVAIL } from '@/constants/availability'
 import { agrPickNote, agrTitularityWarning, isPlayerEligibleForTeam } from '@shared/lib/brulage'
 import { PLAYER_SEARCH_THRESHOLD, filterPlayersBySearch } from '@shared/lib/playerSearch'
 import { selectablePlayers } from '@shared/lib/playerVisibility'
-import { clubLicences } from '@shared/lib/seasonLicences'
+import { federationOfTeam } from '@shared/lib/licences'
+import { unlicensedIds } from '@shared/lib/seasonLicences'
 import { categoryFromIndex, seasonCategoryIndex } from '@shared/lib/seasonCategories'
 import { teamEligibility } from '@shared/lib/competitionEligibility'
 import { LicenceTag } from '@/components/LicenceTag'
@@ -106,11 +107,11 @@ export function CaptainSelectionSheet({
 
   // Not a filter: an unvalidated licence is usually a renewal in flight, so the
   // sheet flags it beside the name rather than hiding the player (#488).
-  const unlicensed = useMemo(() => {
-    const ids = allClubPlayers.map((p) => p.id)
-    const { statusOf } = clubLicences(playerSeasonLicences, seasonId, ids)
-    return new Set(ids.filter((id) => statusOf(id) === 'missing'))
-  }, [allClubPlayers, playerSeasonLicences, seasonId])
+  // Under an FFTT team only: the listing is the FFTT's.
+  const unlicensed = useMemo(
+    () => unlicensedIds(playerSeasonLicences, seasonId, allClubPlayers, federationOfTeam(team, divisions, competitions)),
+    [allClubPlayers, playerSeasonLicences, seasonId, team, divisions, competitions],
+  )
   // Named, not counted: a captain needs to know *who* to check on, and this
   // sheet is where the mistake would be made (#488).
   const pickedUnlicensed = useMemo(

@@ -1,5 +1,5 @@
 import type { PlayerImportRow, PlayerSyncField } from '@/lib/ffttPlayers'
-import { fieldKey, writableFields } from '@/lib/ffttPlayers'
+import { fieldKey, transferText, writableFields } from '@/lib/ffttPlayers'
 
 /**
  * How to call this licensee on the row's own line: the name we already hold,
@@ -17,10 +17,10 @@ function rowName(row: PlayerImportRow): string {
 /**
  * The question a name match puts to the admin (#566).
  *
- * A question and not an answer: FFTT gives no address and no birth date on a
- * licence record, so a name is all there is to go on, and two people in one
- * club can share one. Linking on our own would silently fuse them — worse than
- * the duplicate it avoids.
+ * Asked of a member who is archived, or holds another number in this very
+ * federation: a name is all a licence record gives to go on, and two people in
+ * one club can share one. A member this federation has no licence for is linked
+ * from the start instead (`presumedLinks`), and says so.
  *
  * The wording states what is true of the member we found and nothing about what
  * follows, which is the same rule #482 and #495 settled on: the licence number
@@ -61,9 +61,9 @@ function LinkOffer({
         {link.archived ? ' (archivé)' : ''} figure déjà dans le club
         {link.heldLicence
           ? <> sous la licence <span className="font-mono">{link.heldLicence}</span>.</>
-          // Another federation's list (#765): the member may well hold an
-          // FFTT licence — it is this federation's they have none of.
-          : federationName ? <> sans licence {federationName}.</> : <> sans numéro de licence.</>}
+          // The member may well hold another federation's licence (#765): it is
+          // this one's they have none of.
+          : <> sans licence {federationName ?? 'FFTT'}.</>}
         {' '}Est-ce la même personne&nbsp;?
       </p>
       <button
@@ -76,6 +76,8 @@ function LinkOffer({
     </div>
   )
 }
+
+const FROM_ANOTHER_CLUB = { label: 'Autre club', className: 'bg-sky-100 text-sky-800' }
 
 const STATUS_BADGE: Record<PlayerImportRow['status'], { label: string; className: string }> = {
   new: { label: 'Nouveau', className: 'bg-green-100 text-green-800' },
@@ -110,7 +112,7 @@ export function PlayerImportPreview({
     <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
       {rows.map((row) => {
         const fields = writableFields(row.fields)
-        const badge = STATUS_BADGE[row.status]
+        const badge = row.join ? FROM_ANOTHER_CLUB : STATUS_BADGE[row.status]
         const rowChecked = fields.length > 0 && fields.every((f) => selected.has(fieldKey(row.licence.licence, f.key)))
         const rowId = `import-player-${row.licence.licence}`
         const isLinked = confirmed.has(row.licence.licence)
@@ -137,17 +139,20 @@ export function PlayerImportPreview({
                 </label>
 
                 {row.link && <LinkOffer row={row} onConfirm={onConfirmLink} federationName={federationName} />}
+                {row.join?.transfer && (
+                  <p className="mt-1 text-sm text-slate-600">{transferText(row.join, federationName ?? 'FFTT')}</p>
+                )}
                 {isLinked && (
                   <p className="mt-1 text-sm text-slate-600">
                     {row.join
-                      ? `Profil ajouté à ${row.join.name}, qui joue aussi à ${row.join.clubNames.join(', ')}.`
-                      : 'Rattaché à un membre du club.'}{' '}
+                      ? `Joue aussi à ${row.join.clubNames.join(', ')} : un profil ici, pour la même personne.`
+                      : 'Déjà membre du club : mis à jour, pas créé une seconde fois.'}{' '}
                     <button
                       type="button"
                       onClick={() => onConfirmLink(row.licence.licence, null)}
                       className="font-medium text-accent-700 underline"
                     >
-                      Annuler
+                      Ce n’est pas la même personne
                     </button>
                   </p>
                 )}
@@ -169,7 +174,7 @@ export function PlayerImportPreview({
                           />
                           <label htmlFor={id} className="text-sm text-slate-700">
                             <span className="text-xs uppercase tracking-wide text-slate-400">{f.label}</span>{' '}
-                            {f.current !== null && (
+                            {f.current && (
                               <>
                                 <span className="line-through decoration-slate-300 text-slate-500">{f.current}</span>
                                 <span className="text-slate-400"> → </span>

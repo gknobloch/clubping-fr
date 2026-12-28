@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { app } from './[[path]]'
 import { sessionKey } from './auth'
 import { addMember, migratedD1 } from './migratedD1.testkit'
-import type { Player, User } from '../../src/types'
+import type { Club, Player, Team, User } from '../../src/types'
 
 // #870 — personal data is shared inside a club, never across clubs: address,
 // phone, birth, licence numbers. The name and the team stay everyone's.
@@ -94,6 +94,53 @@ describe('GET /api/data — personal data stays in the club (#870)', () => {
   })
 })
 
+describe('GET /api/data — a club’s channels and WhatsApp links (#870)', () => {
+  const links = async (viewer: string) => {
+    const d1 = world()
+    for (const club of ['club-a', 'club-b']) {
+      d1.exec(`INSERT INTO club_channels (id, club_id, type, link, sort_order) VALUES ('ch-${club}', '${club}', 'whatsapp', 'https://chat/${club}', 0)`)
+      d1.exec(`INSERT INTO teams (id, club_id, phase_id, number, group_id, whatsapp_link, player_ids)
+        VALUES ('t-${club}', '${club}', 'ph', 1, 'g', 'https://team/${club}', '[]')`)
+    }
+    const data = (await (await (await as(d1, viewer))('/data')).json()) as { clubs: Club[]; teams: Team[] }
+    expect(data.teams).toHaveLength(2)
+    return [...data.clubs.flatMap((c) => c.channels.map((ch) => ch.link)), ...data.teams.flatMap((t) => t.whatsappLink ?? [])]
+  }
+  it('go to its own members, and to a general admin', async () => {
+    expect(await links('player-a')).toEqual(['https://chat/club-a', 'https://team/club-a'])
+    expect(await links('loose-1')).toEqual([])
+    expect(await links('ga')).toHaveLength(4)
+  })
+})
+
+describe('whom a list names in other clubs (#870)', () => {
+  const ask = async (viewer: string, licences: unknown, federationId = 'fftt', club = 'club-a') =>
+    (await as(world(), viewer))(`/clubs/${club}/licence-holders`, 'POST', { federationId, licences })
+
+  it('says who holds a number the list carries, and of the rest only the federation', async () => {
+    const res = await ask('admin-a', [{ licence: 'L-player-b', firstName: 'Robert', lastName: 'X' }])
+    expect(await res.json()).toEqual({ holders: [{
+      id: 'player-b', licences: [{ federationId: 'fftt', number: 'L-player-b' }, { federationId: 'agr', number: null }],
+    }] })
+  })
+
+  it('knows somebody by their name without telling their number, and names nobody else', async () => {
+    const d1 = world()
+    const [{ last_name }] = d1.rows<{ last_name: string }>("SELECT last_name FROM profiles WHERE id = 'player-b'")
+    const res = await (await as(d1, 'admin-a'))('/clubs/club-a/licence-holders', 'POST',
+      { federationId: 'fftt', licences: [{ licence: '777', firstName: 'Bob', lastName: last_name }, { licence: 'L-mate-a' }, null] })
+    const text = await res.text()
+    expect(JSON.parse(text).holders.map((h: { id: string }) => h.id)).toEqual(['player-b'])
+    expect(text).not.toContain('L-player-b')
+  })
+
+  it('answers the club’s own administrator only', async () => {
+    expect((await ask('player-a', [])).status).toBe(403)
+    expect((await ask('admin-a', [], 'fftt', 'club-b')).status).toBe(403)
+    expect((await ask('admin-a', 'all')).status).toBe(400)
+  })
+})
+
 describe('an address already taken (#870)', () => {
   const take = async (viewer: string, email: string) => {
     const d1 = world()
@@ -116,6 +163,25 @@ describe('what a club learns by adding someone, or a delegate (#870)', () => {
     const res = await (await as(d1, 'admin-a'))('/players/player-b/profiles', 'POST', { clubId: 'club-a', licenseNumber: '9' })
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ contact: { phone: '0600000000', email: 'bob@example.fr' } })
+  })
+
+  it('takes in the club’s own licensees only: a licence, in a federation it plays', async () => {
+    const d1 = world()
+    const admin = await as(d1, 'admin-a')
+    for (const body of [{}, { licenseNumber: ' ' }, { licences: [{ federationId: 'agr', number: '9' }] }]) {
+      const res = await admin('/players/player-b/profiles', 'POST', { clubId: 'club-a', ...body })
+      expect(res.status).toBe(409)
+      const text = await res.text()
+      expect(text).toContain('licence_required')
+      expect(text).not.toContain('bob@')
+    }
+    expect((await (await as(d1, 'ga'))('/players/player-b/profiles', 'POST', { clubId: 'club-a' })).status).toBe(200)
+  })
+
+  it('answers a transfer with the contact details, and what became of them over there', async () => {
+    const res = await (await as(world(), 'admin-a'))('/players/player-b/profiles', 'POST',
+      { clubId: 'club-a', licenseNumber: 'L-player-b', transfer: 'fftt' })
+    expect(await res.json()).toMatchObject({ effect: 'archived', contact: { email: 'bob@example.fr' } })
   })
 
   it('refuses a new profile in a club that is not theirs, and says nothing of the person', async () => {

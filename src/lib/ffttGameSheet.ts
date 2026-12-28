@@ -24,14 +24,10 @@ import { licenceOf } from './licences'
 import { sameOrder } from './importedResults'
 import type { SheetSide } from './matchSheet'
 import type { FfttGameSheet, SheetGame, SheetPlayer, SheetSide as PrintedSide } from './gameSheetTypes'
+import { dafunkerGameSheetUrl } from './ffttGamesXml'
 import { fetchFfttResultFixtures, ffttResultsTargets, matchFfttFixtures, type FfttResultFixture } from './ffttResults'
 
-const SHEET_URL = 'https://fftt.dafunker.com/v1/proxy/xml_chp_renc.php'
-
-/** The dafunker URL of a rencontre's sheet, from its FFTT match id. */
-export function dafunkerGameSheetUrl(rencId: string): string {
-  return `${SHEET_URL}?renc_id=${rencId.replace(/\D/g, '') || '0'}`
-}
+export { dafunkerGameSheetUrl }
 
 // ---------------------------------------------------------------------------
 // Parsing
@@ -65,8 +61,9 @@ function names(raw: string | undefined): string[] {
 
 /**
  * Parse an xml_chp_renc.php response. `null` for a sheet with no players —
- * a rencontre not played yet, or a forfeit, both of which dafunker answers
- * with a header and nothing under it.
+ * a rencontre not played yet, or one no side came to, both of which dafunker
+ * answers with a header and nothing under it. After a forfeit, the side that
+ * came is usually on it alone.
  */
 export function parseFfttGameSheet(xml: string): FfttGameSheet | null {
   const clean = unwrapCdata(xml)
@@ -401,7 +398,8 @@ export function sheetLineupLines(
     if (!game) return []
     return ([[game.homeTeamId, sides.home, 'home'], [game.awayTeamId, sides.away, 'away']] as const).flatMap(([teamId, side, at]) => {
       const team = data.teams.find((t) => t.id === teamId)
-      if (!team || !manages(team.id)) return []
+      // Nobody on this side: it forfeited, and there is no line-up to speak of.
+      if (!team || !manages(team.id) || side.players.length === 0) return []
       const held = data.gameSelections.find((s) => s.gameId === gameId && s.teamId === teamId)
       const current = held?.playerIds ?? []
       const members = data.players.filter((p) => p.clubId === team.clubId)

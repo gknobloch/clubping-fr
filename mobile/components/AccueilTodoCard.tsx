@@ -1,13 +1,15 @@
 import { useMemo } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { Linking, View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { getTeamName } from '@/utils/roles'
+import { API_BASE_URL } from '@/constants/api'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 import { accueilTodos, accueilTodoText, type AccueilTodo } from '@shared/lib/accueilTodos'
+import { firstStepsLeft, viewerFirstSteps } from '@shared/lib/firstSteps'
 import { activeSeasonId } from '@shared/lib/season'
 
 // ---------------------------------------------------------------------------
@@ -23,7 +25,7 @@ export function AccueilTodoCard({ today }: { today: string }) {
   const { user } = useAuth()
   const {
     clubs, seasons, teams, phases, games, matchDays, groups, divisions,
-    gameSelections, gameAvailabilities, players, playerSeasonLicences,
+    gameSelections, gameAvailabilities, players, playerSeasonLicences, clubFirstSteps, users,
   } = useAppData()
 
   const todos = useMemo(
@@ -37,9 +39,10 @@ export function AccueilTodoCard({ today }: { today: string }) {
             members: players,
             playerSeasonLicences,
             seasonId: activeSeasonId(seasons),
+            firstSteps: firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, teams, phases, games })),
           })
         : [],
-    [user, today, teams, phases, games, matchDays, groups, divisions, gameSelections, gameAvailabilities, players, playerSeasonLicences, seasons],
+    [user, today, teams, phases, games, matchDays, groups, divisions, gameSelections, gameAvailabilities, players, playerSeasonLicences, seasons, clubs, clubFirstSteps, users],
   )
   if (todos.length === 0) return null
 
@@ -50,6 +53,10 @@ export function AccueilTodoCard({ today }: { today: string }) {
 
   const open = (todo: AccueilTodo) => {
     switch (todo.kind) {
+      case 'firstSteps':
+        // The list is the site's: its imports are, for the most part (#852).
+        void Linking.openURL(`${API_BASE_URL}/premiers-pas`).catch(() => {})
+        return
       case 'lineup':
       case 'score':
         router.push({ pathname: '/match/[id]', params: { id: todo.gameId, teamId: todo.teamId } })

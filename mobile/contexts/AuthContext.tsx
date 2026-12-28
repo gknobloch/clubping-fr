@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as SecureStore from 'expo-secure-store'
 import * as AppleAuthentication from 'expo-apple-authentication'
 import type { DevUser, Profile, User } from '@shared/types'
+import { isSessionRefused } from '@shared/lib/sessionRefusal'
 import { getDisplayName, getRoleLabel } from '@/utils/roles'
 import {
   devLogin as apiDevLogin,
@@ -34,20 +35,6 @@ const DEV_USER_KEY = 'clubping-user-id'
  * holds far more about the same person. The token stays in SecureStore.
  */
 const USER_KEY = 'pp-club-user'
-
-/**
- * Did the server turn us away, or did we never reach it? Only the first should
- * cost the member their session.
- *
- * `fetch` rejects with a bare TypeError when there is no network; an expired or
- * revoked token comes back through `parse` as an ApiError carrying a status.
- * Treating the two alike is what made an offline cold start sign a member out
- * of an app they could no longer sign into — reconnecting needs a code by
- * e-mail, and so does the network they do not have.
- */
-function isServerRejection(err: unknown): boolean {
-  return typeof (err as { status?: number } | null)?.status === 'number'
-}
 
 async function readStoredUser(): Promise<User | null> {
   try {
@@ -149,11 +136,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
             }
             return
           } catch (err) {
-            if (!isServerRejection(err)) {
-              // Offline, not signed out. Dropping the token here meant a sports
-              // hall with no signal showed the sign-in form — and, through
-              // DataContext's logout handler, took the offline cache with it:
-              // the one thing that boot existed to read (#513).
+            if (!isSessionRefused(err)) {
+              // Offline, or a server in trouble (#872) — not signed out.
+              // Dropping the token here meant a sports hall with no signal
+              // showed the sign-in form — and, through DataContext's logout
+              // handler, took the offline cache with it: the one thing that
+              // boot existed to read (#513).
               if (stored && !cancelled) {
                 setUser(stored)
                 setRealToken(token)
@@ -162,10 +150,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
               // No stored member to fall back on (an install that predates
               // this, or storage that refused). The sign-in screen is all we
               // can show — but the session is still not ours to destroy over a
-              // request that never arrived, and clearing the token holder here
+              // request nobody answered, and clearing the token holder here
               // would reach DataContext's logout handler and wipe the cache for
               // exactly the reason this change exists. Leave both alone; the
-              // next launch with a network settles it.
+              // next launch that gets an answer settles it.
               return
             }
             // A stated refusal — expired or revoked. Now it goes.
@@ -275,7 +263,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const refreshProfiles = useCallback(async () => {
     if (!realToken) return
     try {
-      setProfiles((await fetchMe(realToken)).profiles)
+      const me = await fetchMe(realToken)
+      // Their role and its federations too (#877): both can change under a session.
+      setUser(me.user)
+      await AsyncStorage.setItem(USER_KEY, JSON.stringify(me.user))
+      setProfiles(me.profiles)
     } catch {
       /* offline or refused: the next start asks again */
     }

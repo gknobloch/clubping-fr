@@ -19,6 +19,7 @@ import {
   verifyEmailCode,
   type AuthSession,
 } from '@/lib/authApi'
+import { isSessionRefused } from '@/lib/sessionRefusal'
 
 const SESSION_KEY = 'pp-club-session'
 const DEV_USER_KEY = 'clubping-dev-user-id'
@@ -53,16 +54,6 @@ const storage = {
       /* ignore */
     }
   },
-}
-
-/**
- * Did the server turn us away, or did we never reach it? Only the first should
- * cost the member their session: `fetch` rejects with a plain TypeError when
- * the network is down, while an expired or revoked token comes back as an
- * ApiError carrying a status (#387).
- */
-function isServerRejection(err: unknown): boolean {
-  return typeof (err as { status?: number } | null)?.status === 'number'
 }
 
 function readStoredUser(): User | null {
@@ -136,6 +127,11 @@ interface AuthContextValue {
   loginWithIdToken: (provider: 'google' | 'apple', idToken: string) => Promise<void>
   logout: () => void
   /**
+   * Take a session the API opened outside the sign-in form: accepting a
+   * club's invitation proves the address with its own code (#852).
+   */
+  adoptSession: (session: AuthSession) => void
+  /**
    * Every profile the member's address signs in as, them included (#640).
    * Empty until the server has said — offline, the switcher is not offered:
    * switching mints a session, which takes a network.
@@ -205,11 +201,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
             return
           } catch (err) {
-            if (!isServerRejection(err)) {
-              // Offline, not signed out. Dropping the token here used to mean a
-              // sports hall with no signal showed the sign-in form — and, with
-              // no member to key it to, put the offline data cache out of reach
-              // as well (#387). Keep the session and carry on with what we know.
+            if (isSessionRefused(err)) {
+              storage.remove(SESSION_KEY) // expired / revoked
+              storage.remove(USER_KEY)
+            } else {
+              // Offline, or a server in trouble (#872) — not signed out.
+              // Dropping the token here used to mean a sports hall with no
+              // signal showed the sign-in form — and, with no member to key it
+              // to, put the offline data cache out of reach as well (#387).
+              // Keep the session and carry on with what we know. With nobody
+              // remembered there is nothing to show, but the token still
+              // stays: the next start that gets an answer settles it.
               const stored = readStoredUser()
               if (stored && !cancelled) {
                 setRealUser(stored)
@@ -217,8 +219,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 return
               }
             }
-            storage.remove(SESSION_KEY) // expired / revoked
-            storage.remove(USER_KEY)
           }
         }
         // No usable token — but the session cookie may still be there, and
@@ -234,18 +234,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           return
         } catch (err) {
-          // Same distinction as above: unreachable is not signed out. A cookie
+          // Same distinction as above: no answer is not signed out. A cookie
           // session has no token to keep, so the remembered member is all there
           // is to go on — and the cookie will still be there when the network
           // is (#387).
-          if (!isServerRejection(err)) {
+          if (isSessionRefused(err)) {
+            storage.remove(USER_KEY)
+          } else {
             const stored = readStoredUser()
             if (stored && !cancelled) {
               setRealUser(stored)
               return
             }
           }
-          storage.remove(USER_KEY)
           /* no cookie session either — carry on to dev login / the form */
         }
         if (DEV_LOGIN) {
@@ -361,6 +362,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!realUser) return
     try {
       const me = await fetchMe(realToken ?? undefined)
+      // Their role and its federations too (#877): both can change under a session.
+      setRealUser(me.user)
+      storage.set(USER_KEY, JSON.stringify(me.user))
       setProfiles(me.profiles)
     } catch {
       // Offline keeps the list it had: a stale switcher is better than none.
@@ -396,6 +400,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       verifyCode,
       loginWithIdToken,
       logout,
+      adoptSession: applySession,
       profiles: realUser ? profiles : devProfiles,
       refreshProfiles,
       switchProfile,
@@ -404,7 +409,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }),
     // devUsers matters: the list arrives asynchronously on a preview, and
     // omitting it would leave the picker showing the mock fallback forever.
-    [user, realToken, loading, requestCode, verifyCode, loginWithIdToken, logout, realUser, profiles, devProfiles, switchProfile, refreshProfiles, devUsers, devLoginAs],
+    [user, realToken, loading, requestCode, verifyCode, loginWithIdToken, logout, applySession, realUser, profiles, devProfiles, switchProfile, refreshProfiles, devUsers, devLoginAs],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

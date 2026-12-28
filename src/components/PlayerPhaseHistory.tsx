@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
+import { FederationSwitch } from '@/components/FederationSwitch'
+import { FederationTag } from '@/components/FederationTag'
 import { computeBrulage } from '@/lib/brulage'
 import { gameDate } from '@/lib/matchdays'
 import { getTeamName } from '@/lib/teamName'
@@ -12,7 +15,9 @@ import { GameQuickView } from '@/components/GameQuickView'
 import { HomeIcon, AwayIcon, InfoIcon, PhaseSwitchButton } from '@/components/icons'
 import type { Team } from '@/types'
 import { rankingLabel } from '@/lib/ranking'
-import { federationOfPhase } from '@/lib/federations'
+import { clubFederationIds, federationOfPhase } from '@/lib/federations'
+import { playedScope } from '@/lib/phaseScope'
+import { todayIso } from '@/lib/weeks'
 import { ICON_TARGET_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 
 type HistoryEntry = {
@@ -49,16 +54,21 @@ type PhaseBlock = {
 // phases, shown together as side-by-side cards — defaulting to the active
 // season. Shared by PlayerDetailPage (viewing any player) and HomePage (the
 // logged-in player's own "Tous mes matchs") (#233).
+//
+// One federation at a time too (#852): both have a Phase 1 in the season, and
+// side by side nothing told them apart. The one in use across the site, and
+// choosing here chooses for the site.
 export function PlayerPhaseHistory({ playerId, title }: { playerId: string; title?: string }) {
   const {
     players, teams, clubs, phases, seasons, matchDays, games, gameSelections,
-    playerPhasePoints, playerSeasonCategories, divisions, competitions,
+    playerPhasePoints, playerSeasonCategories, divisions, competitions, federations = [],
   } = useAppData()
   const [quickGame, setQuickGame] = useState<{ gameId: string; teamId: string } | null>(null)
   const [selectedSeasonId, setSelectedSeasonId] = useState<string | undefined>(undefined)
+  const [chosenFederation, chooseFederation] = useFederationInUse()
 
   const player = players.find((p) => p.id === playerId)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIso()
 
   const phaseBlocks = useMemo<PhaseBlock[]>(() => {
     if (!player) return []
@@ -160,13 +170,23 @@ export function PlayerPhaseHistory({ playerId, title }: { playerId: string; titl
 
   if (phaseBlocks.length === 0) return null
 
+  const scope = playedScope({
+    federations,
+    played: phases.filter((p) => phaseBlocks.some((b) => b.phaseId === p.id)),
+    chosen: chosenFederation,
+  })
+  const blocks = phaseBlocks.filter((b) => scope.phases.some((p) => p.id === b.phaseId))
+  // Nothing to choose, but the club plays in two: the card says which it is.
+  const club = clubs.find((c) => c.id === player?.clubId)
+  const tagged = scope.options.length < 2 && !!club && clubFederationIds(club).length > 1
+
   // Falls back to the most recent participated season when the player has
-  // none active yet. Chronological order comes for free: phaseBlocks is
+  // none active yet. Chronological order comes for free: the blocks are
   // already sorted by phase displayName ("2025/2026 Phase 1", "2025/2026
   // Phase 2", "2026/2027 Phase 1", …), so de-duping its seasonIds in order
   // keeps that ordering.
   const orderedSeasonIds: string[] = []
-  for (const b of phaseBlocks) if (!orderedSeasonIds.includes(b.seasonId)) orderedSeasonIds.push(b.seasonId)
+  for (const b of blocks) if (!orderedSeasonIds.includes(b.seasonId)) orderedSeasonIds.push(b.seasonId)
   // The active season among those the player's teams played in — whichever
   // federation's it is (#645): an AGR profile's history is AGR seasons.
   const activeSeasonId = seasons.find((s) => s.status === 'active' && orderedSeasonIds.includes(s.id))?.id
@@ -175,7 +195,7 @@ export function PlayerPhaseHistory({ playerId, title }: { playerId: string; titl
     selectedSeasonId && orderedSeasonIds.includes(selectedSeasonId) ? selectedSeasonId : fallbackSeasonId
   const seasonIndex = orderedSeasonIds.indexOf(currentSeasonId)
   const currentSeasonLabel = seasons.find((s) => s.id === currentSeasonId)?.displayName
-  const visibleBlocks = phaseBlocks.filter((b) => b.seasonId === currentSeasonId)
+  const visibleBlocks = blocks.filter((b) => b.seasonId === currentSeasonId)
   const seasonCategory = categoryDisplay(
     categoryFor(playerSeasonCategories, currentSeasonId, playerId),
   )
@@ -183,33 +203,37 @@ export function PlayerPhaseHistory({ playerId, title }: { playerId: string; titl
   return (
     <div className="space-y-3">
       {title && <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</p>}
-      {currentSeasonLabel && (
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-2 py-2 shadow-sm">
-          <PhaseSwitchButton
-            dir="prev"
-            disabled={seasonIndex <= 0}
-            onClick={() => seasonIndex > 0 && setSelectedSeasonId(orderedSeasonIds[seasonIndex - 1])}
-            prevLabel="Saison précédente"
-          />
-          <span className="text-center">
-            <span className="block font-display text-sm font-semibold text-slate-800">
-              Saison {currentSeasonLabel}
+      {/* The federation, then its season: a row of their own on a phone. */}
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+        <FederationSwitch options={scope.options} value={scope.federationId} onChange={chooseFederation} />
+        {currentSeasonLabel && (
+          <div className="flex items-center justify-between self-stretch rounded-xl border border-slate-200 bg-white px-2 py-2 shadow-sm sm:flex-1">
+            <PhaseSwitchButton
+              dir="prev"
+              disabled={seasonIndex <= 0}
+              onClick={() => seasonIndex > 0 && setSelectedSeasonId(orderedSeasonIds[seasonIndex - 1])}
+              prevLabel="Saison précédente"
+            />
+            <span className="text-center">
+              <span className="block font-display text-sm font-semibold text-slate-800">
+                Saison {currentSeasonLabel}
+              </span>
+              {/* Points are stated per phase and sit on the phase cards below;
+                  a category is stated per season, so it belongs up here with the
+                  season it was issued for (#482). */}
+              <span className="block text-xs text-slate-500">
+                {seasonCategory ? `Catégorie ${seasonCategory}` : 'Catégorie inconnue'}
+              </span>
             </span>
-            {/* Points are stated per phase and sit on the phase cards below;
-                a category is stated per season, so it belongs up here with the
-                season it was issued for (#482). */}
-            <span className="block text-xs text-slate-500">
-              {seasonCategory ? `Catégorie ${seasonCategory}` : 'Catégorie inconnue'}
-            </span>
-          </span>
-          <PhaseSwitchButton
-            dir="next"
-            disabled={seasonIndex >= orderedSeasonIds.length - 1}
-            onClick={() => seasonIndex < orderedSeasonIds.length - 1 && setSelectedSeasonId(orderedSeasonIds[seasonIndex + 1])}
-            nextLabel="Saison suivante"
-          />
-        </div>
-      )}
+            <PhaseSwitchButton
+              dir="next"
+              disabled={seasonIndex >= orderedSeasonIds.length - 1}
+              onClick={() => seasonIndex < orderedSeasonIds.length - 1 && setSelectedSeasonId(orderedSeasonIds[seasonIndex + 1])}
+              nextLabel="Saison suivante"
+            />
+          </div>
+        )}
+      </div>
       <div className={`grid gap-5 ${visibleBlocks.length > 1 ? 'lg:grid-cols-2' : ''}`}>
         {visibleBlocks.map((b) => (
           <section
@@ -217,7 +241,10 @@ export function PlayerPhaseHistory({ playerId, title }: { playerId: string; titl
             className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
           >
             <div className="border-b border-slate-100 px-5 py-3">
-              <h2 className="font-display text-base font-semibold text-slate-800">{b.label}</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-base font-semibold text-slate-800">{b.label}</h2>
+                {tagged && <FederationTag federationId={scope.federationId} />}
+              </div>
               {b.total !== undefined && (
                 <p className="mt-0.5 text-xs font-medium text-slate-500">
                   {b.played}{b.borrowedPlayed > 0 ? ` + ${b.borrowedPlayed}` : ''} / {b.total} joués

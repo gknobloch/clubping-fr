@@ -3,12 +3,67 @@
 // keep it free of any browser/RN/Node deps.
 import type { Division, Game, Group, MatchDay } from '../types'
 import { mayManageTeam, type AuthorityTeam, type AuthorityViewer } from './teamAuthority'
-import { AGR_68_ORGANIZATION_ID, AGR_FEDERATION_ID, FFTT_FEDERATION_ID } from './federations'
+import { agrSiteOf } from './agrSites'
+import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID } from './federations'
 
 /** A result, home first like the fixture. */
 export interface GameScore {
   home: number
   away: number
+  /**
+   * The side that forfeited, or lost by penalty (#858). Its score is 0, the
+   * other's the whole match: a forfeit is a result, which only the standings
+   * count otherwise.
+   */
+  forfeit?: 'home' | 'away'
+  /** That side lost by penalty: counted the same, but written « P », not « F ». */
+  penalty?: boolean
+}
+
+/** The side at fault and how, as a score or a game carries it: neither key when the match was played. */
+export function faultFields(of: { forfeit?: string | null; penalty?: unknown }): Pick<GameScore, 'forfeit' | 'penalty'> {
+  return of.forfeit === 'home' || of.forfeit === 'away'
+    ? { forfeit: of.forfeit, ...(of.penalty ? { penalty: true } : {}) } : {}
+}
+
+/** « Forfait » or « Pénalité »; null for a match played. */
+export function faultLabel(score: Pick<GameScore, 'forfeit' | 'penalty'>): string | null {
+  return score.forfeit ? (score.penalty ? 'Pénalité' : 'Forfait') : null
+}
+
+/** One side's points as they are written: a number, or « F » / « P » for the side at fault. */
+export function sideScore(score: GameScore, side: 'home' | 'away'): string {
+  return score.forfeit === side ? (score.penalty ? 'P' : 'F') : String(score[side])
+}
+
+/** A result as the API's body takes it, both null for none. */
+export function scoreBody(score: GameScore | null) {
+  return { homeScore: score?.home ?? null, awayScore: score?.away ?? null, ...(score ? faultFields(score) : {}) }
+}
+
+/** The score as the other side writes it: a fixture held the other way round. */
+export function flipScore(score: GameScore): GameScore {
+  return {
+    home: score.away, away: score.home,
+    ...(score.forfeit ? faultFields({ ...score, forfeit: score.forfeit === 'home' ? 'away' : 'home' }) : {}),
+  }
+}
+
+/** The same result — a 14–0 played is not a 14–0 by forfeit, nor by penalty. */
+export function sameScore(a: GameScore, b: GameScore): boolean {
+  return a.home === b.home && a.away === b.away && a.forfeit === b.forfeit && !a.penalty === !b.penalty
+}
+
+/** The side a score may be a forfeit of: the one with nothing, when the other has something. */
+export function forfeitSideOf(score: { home: number | null; away: number | null } | null): 'home' | 'away' | null {
+  if (!score || score.home === null || score.away === null) return null
+  return score.home === 0 && score.away > 0 ? 'home' : score.away === 0 && score.home > 0 ? 'away' : null
+}
+
+/** `value` as a forfeit this score can carry: null for none, undefined when it cannot be one. */
+export function forfeitOf(value: unknown, score: { home: number; away: number }): 'home' | 'away' | null | undefined {
+  if (value === undefined || value === null) return null
+  return (value === 'home' || value === 'away') && forfeitSideOf(score) === value ? value : undefined
 }
 
 /** Victoire, nul, défaite — from one side's point of view. */
@@ -27,9 +82,9 @@ export function isScoreValue(n: unknown): n is number {
 }
 
 /** The game's result, when both sides' points are known. */
-export function gameScore(game: Pick<Game, 'homeScore' | 'awayScore'>): GameScore | null {
+export function gameScore(game: Pick<Game, 'homeScore' | 'awayScore' | 'forfeit' | 'penalty'>): GameScore | null {
   return isScoreValue(game.homeScore) && isScoreValue(game.awayScore)
-    ? { home: game.homeScore, away: game.awayScore }
+    ? { home: game.homeScore, away: game.awayScore, ...faultFields(game) }
     : null
 }
 
@@ -39,9 +94,15 @@ export function outcomeFor(score: GameScore, side: 'home' | 'away'): GameOutcome
   return own > other ? 'V' : own < other ? 'D' : 'N'
 }
 
-/** « 7 – 7 », home first. The dash is an en dash, as on the flyer. */
+/** « 7 – 7 », home first. The dash is an en dash, as on the flyer. A forfeit is « 14 – F », a penalty « 14 – P ». */
 export function formatScore(score: GameScore): string {
-  return `${score.home} – ${score.away}`
+  return `${sideScore(score, 'home')} – ${sideScore(score, 'away')}`
+}
+
+/** The score as it is read out: « 14 – 0, par forfait », where an F alone says nothing. */
+export function spokenScore(score: GameScore): string {
+  const fault = faultLabel(score)
+  return `${score.home} – ${score.away}${fault ? `, par ${fault.toLowerCase()}` : ''}`
 }
 
 /**
@@ -69,13 +130,13 @@ export function mayEnterScore(viewer: AuthorityViewer, teams: AuthorityTeam[]): 
 /**
  * Whether a poule's results are published, from its division's federation and
  * organisation alone — two columns, which is how the API asks it
- * (`POST /games/:id/score`). Every FFTT poule, as #806 has it; the AGR's in
- * the Haut-Rhin (#831). The screens ask `resultsSourceOf` (poolResults.ts),
+ * (`POST /games/:id/score`). Every FFTT poule, as #806 has it; the AGR's on
+ * either of its sites (#831, #858). The screens ask `resultsSourceOf` (poolResults.ts),
  * which says the same of a poule and names the source.
  */
 export function publishesPoolResults(federationId: string, organizationId: string | null | undefined): boolean {
   return federationId === FFTT_FEDERATION_ID
-    || (federationId === AGR_FEDERATION_ID && organizationId === AGR_68_ORGANIZATION_ID)
+    || (federationId === AGR_FEDERATION_ID && agrSiteOf(organizationId) !== null)
 }
 
 /**
@@ -83,7 +144,7 @@ export function publishesPoolResults(federationId: string, organizationId: strin
  * the viewer does not run: whoever runs a team of the same poule, and only
  * where its results are published. A poule's standings are computed from the
  * scores we hold, so they need every fixture of it; the FFTT publishes them
- * all, so does the AGR's Haut-Rhin (#831), and it is a captain of the poule
+ * all, so does the AGR (#831, #858), and it is a captain of the poule
  * who imports them (« Résultats FFTT », « Résultats AGR »). Elsewhere a result
  * is still its own clubs' to type. `teams` are the poule's (`teams.groupId`,
  * #577); `published` whether a source publishes its results
@@ -106,8 +167,13 @@ export function mayEnterPoolScore(
  */
 export const SCORE_TOTALS: Readonly<Record<number, number>> = { 3: 10, 4: 14, 6: 20 }
 
-export function scoreTotalFor(playersPerGame: number | null | undefined): number | null {
-  return playersPerGame != null ? SCORE_TOTALS[playersPerGame] ?? null : null
+/**
+ * The parties a match is played in: what the division says itself, else what
+ * its players give. Four a side are 14 parties — but 18 in a Promotion Honneur
+ * of the Bas-Rhin (#858), so the division has the last word.
+ */
+export function scoreTotalFor(playersPerGame: number | null | undefined, scoreTotal?: number | null): number | null {
+  return scoreTotal ?? (playersPerGame != null ? SCORE_TOTALS[playersPerGame] ?? null : null)
 }
 
 /** The total `game` is played in, read on its division through its journée and poule. */
@@ -116,13 +182,13 @@ export function gameScoreTotal(
   data: {
     matchDays: Pick<MatchDay, 'id' | 'groupId'>[]
     groups: Pick<Group, 'id' | 'divisionId'>[]
-    divisions: Pick<Division, 'id' | 'playersPerGame'>[]
+    divisions: Pick<Division, 'id' | 'playersPerGame' | 'scoreTotal'>[]
   },
 ): number | null {
   const md = data.matchDays.find((m) => m.id === game.matchDayId)
   const group = md ? data.groups.find((g) => g.id === md.groupId) : undefined
   const division = group ? data.divisions.find((d) => d.id === group.divisionId) : undefined
-  return scoreTotalFor(division?.playersPerGame)
+  return scoreTotalFor(division?.playersPerGame, division?.scoreTotal)
 }
 
 /** Whether `score` adds up to `total` — always, when no total is known. */
@@ -140,30 +206,34 @@ export function otherSideScore(value: number | null, total: number | null): numb
 }
 
 /** `game` with `score` as its result — or with none, for `null`; `imported` when it is the federation's (#866). */
-export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'scoreImported'>>(
+export function withScore<G extends Pick<Game, 'homeScore' | 'awayScore' | 'forfeit' | 'penalty' | 'scoreImported'>>(
   game: G, score: GameScore | null, imported = false,
 ): G {
   const next = { ...game }
   delete next.homeScore
   delete next.awayScore
+  delete next.forfeit
+  delete next.penalty
   delete next.scoreImported
   return score
-    ? { ...next, homeScore: score.home, awayScore: score.away, ...(imported ? { scoreImported: true } : {}) }
+    ? {
+        ...next, homeScore: score.home, awayScore: score.away,
+        ...faultFields(score), ...(imported ? { scoreImported: true } : {}),
+      }
     : next
 }
 
 /**
  * A fixture with its two sides swapped, or re-pointed at another team: the
- * result's points follow their teams (#793), as the API writes them.
+ * result follows its teams (#793), forfeit included, as the API writes them.
  */
-export function withSides<G extends Pick<Game, 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore'>>(
+export function withSides<G extends Pick<Game, 'homeTeamId' | 'awayTeamId' | 'homeScore' | 'awayScore' | 'forfeit' | 'penalty' | 'scoreImported'>>(
   game: G,
   homeTeamId: string,
   awayTeamId: string,
 ): G {
   const swapped = game.homeTeamId === awayTeamId && game.awayTeamId === homeTeamId
-  return {
-    ...game, homeTeamId, awayTeamId,
-    ...(swapped ? { homeScore: game.awayScore, awayScore: game.homeScore } : {}),
-  }
+  const score = gameScore(game)
+  const moved = { ...game, homeTeamId, awayTeamId }
+  return swapped && score ? withScore(moved, flipScore(score), !!game.scoreImported) : moved
 }

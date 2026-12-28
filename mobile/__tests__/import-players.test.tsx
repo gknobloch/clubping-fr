@@ -19,6 +19,7 @@ const mockAuth: { user: User | null } = { user: null }
 // handed, which is the whole of what this screen is judged on.
 const applyPlayerImport = jest.fn<Promise<void>, [PlayerImportWrites]>(async () => {})
 const setClubSeasonLicences = jest.fn(async () => {})
+const fetchLicenceHolders = jest.fn(async (): Promise<unknown[] | null> => [])
 const mockBack = jest.fn()
 
 const mockData = {
@@ -30,6 +31,7 @@ const mockData = {
   playerSeasonCategories: [] as never[],
   applyPlayerImport,
   setClubSeasonLicences,
+  fetchLicenceHolders,
 }
 
 // The deck is moved by a gesture, and a PanResponder's gestureState is built
@@ -168,6 +170,14 @@ describe("l'accès à l'import", () => {
     render(<ImportPlayersScreen />)
 
     expect(screen.getByText(/numéro d'affiliation/)).toBeTruthy()
+  })
+
+  it('stops when it cannot be told whom the list names in other clubs (#870)', async () => {
+    ffttAnswersPerScope({ toClubListing: listing(record()), toLicenceLookup: listing(record()) })
+    fetchLicenceHolders.mockResolvedValueOnce(null)
+    render(<ImportPlayersScreen />)
+    await waitFor(() => expect(screen.getByTestId('import-retry')).toBeTruthy())
+    expect(screen.getByText(/joue déjà dans un autre club/)).toBeTruthy()
   })
 
   it('offers a retry rather than an empty deck when FFTT is unreachable', async () => {
@@ -334,7 +344,7 @@ describe('le carrousel', () => {
 
     fireEvent.press(screen.getByTestId('import-apply'))
 
-    expect(asked.said()).toBe('3 licenciés créés.')
+    expect(asked.said()).toBe('3 nouveaux joueurs')
   })
 })
 
@@ -356,6 +366,24 @@ describe('la recherche par licence', () => {
 
     expect(screen.getByTestId('import-card-684545')).toBeTruthy()
     expect(screen.queryByTestId('import-card-425881')).toBeNull()
+  })
+
+  it('keeps the deck when nobody can say whom it names in other clubs (#870)', async () => {
+    await openScreen()
+    fetchLicenceHolders.mockResolvedValueOnce(null)
+    await searchLicence('684545')
+
+    expect(screen.getByText(/joue déjà dans un autre club/)).toBeTruthy()
+    expect(screen.getByTestId('import-card-425881')).toBeTruthy()
+  })
+
+  it('counts the licensees it has just created as licensed (#488)', async () => {
+    await openScreen()
+    expect(setClubSeasonLicences).toHaveBeenLastCalledWith('c1', expect.anything(), [])
+    await importAndConfirm()
+    const [{ creates }] = applyPlayerImport.mock.calls[0]
+    expect(creates).toHaveLength(1)
+    await waitFor(() => expect(setClubSeasonLicences).toHaveBeenLastCalledWith('c1', expect.anything(), [creates[0].id]))
   })
 
   it('records nothing about the season’s licences — one is not a listing (#488)', async () => {
@@ -524,6 +552,30 @@ describe('le rattachement d’un homonyme', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// Un licencié d'un autre club (#852)
+// ---------------------------------------------------------------------------
+describe('un licencié qui a changé de club', () => {
+  it('arrive ici, et la confirmation dit ce que devient son profil là-bas', async () => {
+    mockData.clubs = [club, { ...club, id: 'c2', affiliationNumber: '06680140', displayName: 'Kembs TT' }]
+    mockData.users = [{
+      id: 'p-there', role: 'player', isPlayer: true, status: 'active', personId: 'person-there',
+      firstName: 'Nathan', lastName: 'Santoro', licenseNumber: '6810333', clubId: 'c2',
+    }]
+    ffttAnswers(listing(record({ licence: '6810333', nom: 'SANTORO', prenom: 'Nathan' })))
+    await openScreen()
+    expect(screen.getByText('Autre club')).toBeTruthy()
+    expect(screen.getByText('Vient de Kembs TT, où son profil sera archivé.')).toBeTruthy()
+
+    const asked = await importAndConfirm()
+    expect(asked.said()).toMatch(/1 joueur vient d’un autre club FFTT\nProfil archivé là-bas : Nathan Santoro \(Kembs TT\)\./)
+    const writes = applyPlayerImport.mock.calls[0][0]
+    expect(writes.creates).toEqual([])
+    expect(writes.profiles).toMatchObject([{ sourceId: 'p-there', clubId: 'c1', licenseNumber: '6810333', transfer: 'fftt' }])
+    expect(screen.getByText('0 joueurs créés · 1 venu d’un autre club · 0 mis à jour.')).toBeTruthy()
+  })
+})
+
 describe('la revue', () => {
   it('announces what the selection writes, counting a creation', async () => {
     await openScreen()
@@ -531,7 +583,7 @@ describe('la revue', () => {
 
     fireEvent.press(screen.getByTestId('import-apply'))
 
-    expect(asked.said()).toBe('1 licencié créé.')
+    expect(asked.said()).toBe('1 nouveau joueur')
   })
 
   it('writes nothing when the confirmation is declined', async () => {
@@ -565,7 +617,7 @@ describe('la revue', () => {
     const asked = whenAsked()
     fireEvent.press(screen.getByTestId('import-apply'))
 
-    expect(asked.said()).toBe('1 licencié créé.')
+    expect(asked.said()).toBe('1 nouveau joueur')
   })
 
   it('unticks one field without touching the rest of the card', async () => {
@@ -576,7 +628,7 @@ describe('la revue', () => {
 
     // Still an update — the points and the category are still ticked.
     const asked = await importAndConfirm()
-    expect(asked.said()).toBe('1 mis à jour.')
+    expect(asked.said()).toMatch(/^1 joueur mis à jour\nPoints.* : 1 · Catégorie.* : 1\.$/)
     await waitFor(() => expect(applyPlayerImport).toHaveBeenCalled())
     expect(applyPlayerImport.mock.calls[0][0]).toMatchObject({ updates: [] })
   })
@@ -589,7 +641,7 @@ describe("l'import", () => {
     await importAndConfirm()
 
     await waitFor(() => expect(screen.getByTestId('import-done')).toBeTruthy())
-    expect(screen.getByText('1 licencié créé.')).toBeTruthy()
+    expect(screen.getByText('1 joueur créé · 0 mis à jour.')).toBeTruthy()
     const writes = applyPlayerImport.mock.calls[0][0]
     expect(writes.creates).toHaveLength(1)
     expect(writes.creates[0]).toMatchObject({ licenseNumber: '425881', clubId: 'c1' })

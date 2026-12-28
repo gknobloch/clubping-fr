@@ -15,6 +15,7 @@ import { Outfit_600SemiBold, Outfit_700Bold } from '@expo-google-fonts/outfit'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { OfflineBanner } from '@/components/OfflineBanner'
 import { DataProvider } from '@/contexts/DataContext'
+import { FederationProvider } from '@/contexts/FederationContext'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { PushNotifications } from '@/components/PushNotifications'
 import { SharedGameLinks } from '@/components/SharedGameLinks'
@@ -135,7 +136,9 @@ export default function RootLayout() {
                 "your data is", and the two are never both worth reading. */}
             <UpdateBanner />
             <OfflineBanner />
-            <AuthedRoutes fontsReady={loaded || error !== null} />
+            <FederationProvider>
+              <AuthedRoutes fontsReady={loaded || error !== null} />
+            </FederationProvider>
             <Push />
             <SharedLinks />
             <Review />

@@ -19,7 +19,16 @@ export interface AuthorityViewer {
   role: Role
   /** The club they administer or play for; undefined for a general admin. */
   clubId?: string
+  /**
+   * Never here: a rule about a team is asked of a viewer already judged for
+   * that team's federation (`viewerIn`, #877), so passing a member whose scope
+   * nobody has read is a type error.
+   */
+  adminFederations?: never
 }
+
+/** The member as they come, for a rule that judges the federation itself. */
+export type AskingViewer = Omit<AuthorityViewer, 'adminFederations'> & { adminFederations?: string[] }
 
 /** A team, reduced to what these rules read. */
 export interface AuthorityTeam {

@@ -145,3 +145,36 @@ describe('the return leg (#649)', () => {
     expect(d1.count('games')).toBe(56)
   })
 })
+
+// #858 — the return leg of one sector is not another's, and turning a mirror
+// over turns its forfeit over.
+describe('the return leg in the Bas-Rhin (#858)', () => {
+  it('is built in its own sector’s division, format included', async () => {
+    const d1 = world()
+    d1.exec(`INSERT INTO divisions (id, phase_id, display_name, rank, players_per_game, is_archived, competition_id, organization_id, sector) VALUES
+      ('d-strasbourg-2', 'phase-agr-27-2', 'Promotion Honneur', 1, 4, 0, 'comp-agr', 'agr-67', '2')`)
+    const ga = await as(d1, 'ga')
+    const res = await ga('/federation-schedules/import', payload(PROM_HONNEUR_A_PHASE_1, 'phase-agr-27-1', {
+      secondPhase: 'return_leg', organizationId: 'agr-67', sector: '4', scoreTotal: 18,
+    }))
+    expect(await res.json()).toMatchObject({ returnLeg: { division: true, group: true } })
+    expect(d1.rows("SELECT sector, score_total FROM divisions WHERE phase_id = 'phase-agr-27-2' ORDER BY rank"))
+      .toEqual([{ sector: '2', score_total: null }, { sector: '4', score_total: 18 }])
+  })
+
+  it('turns a forfeit over with its fixture', async () => {
+    const d1 = world()
+    const landser = await as(d1, 'landser-admin')
+    await landser('/federation-schedules/import', payload(PROM_HONNEUR_A_PHASE_1, 'phase-agr-27-1', { secondPhase: 'return_leg' }))
+    // Our mirror guessed Landser at home on J8; the calendar will say Kembs.
+    d1.exec(`UPDATE games SET home_score = 14, away_score = 0, forfeit = 'away' WHERE match_day_id IN
+      (SELECT m.id FROM match_days m JOIN groups g ON g.id = m.group_id JOIN divisions d ON d.id = g.division_id WHERE d.phase_id = 'phase-agr-27-2' AND m.number = 8)
+      AND home_team_id IN (SELECT id FROM teams WHERE club_id = '${LANDSER}')`)
+    const body = phase2Payload(d1)
+    for (const j of body.journees.filter((x) => x.number === 8)) {
+      for (const m of j.matches.filter((x) => x.home.club === 'LANDSER ASL')) [m.home, m.away] = [m.away, m.home]
+    }
+    expect((await landser('/federation-schedules/import', body)).status).toBe(200)
+    expect(d1.rows("SELECT home_score, away_score, forfeit FROM games WHERE forfeit IS NOT NULL")).toEqual([{ home_score: 0, away_score: 14, forfeit: 'home' }])
+  })
+})

@@ -4,7 +4,10 @@ import type { Player as PlayerType } from '@/types'
 import { Avatar } from '@/components/Avatar'
 import { PageHeader } from '@/components/PageHeader'
 import { FileIcon, ImportIcon, PlusIcon } from '@/components/icons'
-import { clubIsIn } from '@/lib/federations'
+import { FFTT_FEDERATION_ID, clubFederationIds, clubIsIn, federationChoices } from '@/lib/federations'
+import { isLicenseeOf, licencesOf } from '@/lib/licences'
+import { FederationSwitch } from '@/components/FederationSwitch'
+import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { ImportFederationPlayersModal } from '@/components/ImportFederationPlayersModal'
 import { ImportPlayersModal } from '@/components/ImportPlayersModal'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
@@ -27,14 +30,18 @@ import { ModalShell } from '@/components/ModalShell'
 import { Toggle } from '@/components/Toggle'
 import { GroupMatchToggle, MemberGroupFilter } from '@/components/MemberGroupFilter'
 import { clubMemberGroups, memberGroupFilter, type GroupMatch } from '@/lib/memberGroups'
-import { FFTT_FEDERATION_ID, clubFederationIds } from '@/lib/federations'
 import { LicenceNumbers } from '@/components/LicenceNumbers'
 import { linkedProfiles, mayEditPerson } from '@/lib/linkedProfiles'
+import { coversFederation, coversMember, coversWholeMember } from '@/lib/adminScope'
 
 const STATUS_LABELS: Record<PlayerType['status'], string> = {
   active: 'Actif',
   archived: 'Archivé',
 }
+
+const formLicences = (byFederation: Record<string, string>) => Object.entries(byFederation)
+  .filter(([, number]) => number.trim())
+  .map(([federationId, number]) => ({ federationId, number: number.trim() }))
 
 export function PlayersPage() {
   const { user } = useAuth()
@@ -53,10 +60,10 @@ export function PlayersPage() {
   // Whether the federation listed a member's licence this season (#488). Judged
   // per club: one club having imported says nothing about another's.
   const licencesByClub = useMemo(() => {
-    const byClub = new Map<string, string[]>()
-    for (const p of allPlayers) byClub.set(p.clubId, [...(byClub.get(p.clubId) ?? []), p.id])
+    const byClub = new Map<string, PlayerType[]>()
+    for (const p of allPlayers) byClub.set(p.clubId, [...(byClub.get(p.clubId) ?? []), p])
     return new Map(
-      [...byClub].map(([club, ids]) => [club, clubLicences(playerSeasonLicences, seasonId, ids)]),
+      [...byClub].map(([club, members]) => [club, clubLicences(playerSeasonLicences, seasonId, members)]),
     )
   }, [allPlayers, playerSeasonLicences, seasonId])
   const unlicensed = (player: PlayerType) =>
@@ -99,25 +106,33 @@ export function PlayersPage() {
     const club = clubs.find((c) => c.id === form.clubId)
     return club ? clubFederationIds(club) : [FFTT_FEDERATION_ID]
   })()
-  const showFfttLicence = formFederationIds.includes(FFTT_FEDERATION_ID) || form.licenseNumber.trim() !== ''
+  // A licence of the club's other federation is shown, not theirs to change (#877).
+  const covers = (federationId: string) => !!user && coversFederation(user, federationId)
+  const showFfttLicence = (formFederationIds.includes(FFTT_FEDERATION_ID) && (!!editing || covers(FFTT_FEDERATION_ID)))
+    || form.licenseNumber.trim() !== ''
   const otherLicenceIds = [...new Set([
-    ...formFederationIds.filter((id) => id !== FFTT_FEDERATION_ID),
+    ...formFederationIds.filter((id) => id !== FFTT_FEDERATION_ID && (!!editing || covers(id))),
     ...Object.keys(form.otherLicences).filter((id) => form.otherLicences[id].trim()),
   ])]
   // Name and coordinates belong to the PERSON, shared by every club profile of
   // theirs (#655): on someone who also plays elsewhere, they are the person's
   // own to change, or a general admin's — the rule PATCH /players/:id applies.
   const personLocked = !!editing && !mayEditPerson(editing, user, allPlayers)
+  const statusLocked = !!editing && !!user && !coversWholeMember(user, editing)
+  // A member of the club its other federation alone knows (#877): theirs to
+  // give the licence of the federation they run, which makes them theirs too.
+  // Until then there is nothing else of them to change, nor to save.
+  const joining = !!editing && !!user && !coversMember(user, editing)
+  const missingLicence = joining && !coversMember(user, {
+    licenseNumber: form.licenseNumber, licences: formLicences(form.otherLicences),
+  })
+  const categoryLocked = joining && !covers(FFTT_FEDERATION_ID)
   const otherClubNames = editing
     ? linkedProfiles(editing, allPlayers)
       .map((p) => clubs.find((c) => c.id === p.clubId)?.displayName ?? p.clubId).join(', ')
     : ''
   const shortNameOf = (id: string) =>
     federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase()
-  const licencesOfForm = () => Object.entries(form.otherLicences)
-    .filter(([, number]) => number.trim())
-    .map(([federationId, number]) => ({ federationId, number: number.trim() }))
-
   const isClubAdmin = user?.role === 'club_admin'
   const hasClubScope =
     (user?.role === 'club_admin' || user?.role === 'player') && !!user?.clubId
@@ -131,15 +146,34 @@ export function PlayersPage() {
     return sortByName(list)
   }, [allPlayers, hasClubScope, adminClubIds])
 
+  const scopedClub =
+    hasClubScope && adminClubIds.length === 1
+      ? clubs.find((c) => c.id === adminClubIds[0])
+      : undefined
+
+  // One federation's licensees, the one in use across the site (#852) — or
+  // everybody: until one is chosen, on « Tous », and when a link brought the
+  // member here for a group or a follow-up, whose count is of the whole club.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [chosenFederation, chooseFederation] = useFederationInUse()
+  const [everyone, setEveryone] = useState(() => searchParams.has('groupes') || searchParams.has('suivi'))
+  const federationOptions = federationChoices(federations, scopedClub, useOwnFederations(scopedClub))
+  const federationShown = !everyone && federationOptions.length > 1
+    && federationOptions.some((f) => f.id === chosenFederation) ? chosenFederation : undefined
+  const selectFederation = (id: string) => {
+    setEveryone(!id)
+    if (id) chooseFederation(id)
+  }
+
   const playersByStatus = useMemo(
-    () => visiblePlayers(players, { role: user?.role, activeOnly }),
-    [players, user?.role, activeOnly],
+    () => visiblePlayers(players, { role: user?.role, activeOnly })
+      .filter((p) => !federationShown || isLicenseeOf(p, federationShown)),
+    [players, user?.role, activeOnly, federationShown],
   )
 
   // The group filter (#602) lives in the URL, so a group on the club's page can
   // link straight to its members, and the back button returns to the same
   // filtered list rather than the whole club.
-  const [searchParams, setSearchParams] = useSearchParams()
   const selectedGroupIds = useMemo(
     () => (searchParams.get('groupes') ?? '').split(',').filter(Boolean),
     [searchParams],
@@ -207,20 +241,17 @@ export function PlayersPage() {
 
   const canEditPlayers = user?.role === 'general_admin' || isClubAdmin
 
-  const scopedClub =
-    hasClubScope && adminClubIds.length === 1
-      ? clubs.find((c) => c.id === adminClubIds[0])
-      : undefined
-
   // The import writes into one club, so it needs the page to be scoped to one
   // — a general admin sees every club here and has no target to import into.
   // Back on this list since #604: it brings the roster in, and this is where
-  // a club checks what it brought.
-  const canImport = canEditPlayers && !!scopedClub?.affiliationNumber
+  // a club checks what it brought. Each federation's is offered on its own
+  // licensees, and both on « Tous ».
+  const canImport = canEditPlayers && !!user && coversFederation(user, FFTT_FEDERATION_ID) && !!scopedClub?.affiliationNumber
+    && (!federationShown || federationShown === FFTT_FEDERATION_ID)
   // A federation without an API publishes its player lists as PDFs (#648):
   // one import per such federation the club is in — the AGR for Landser and Kembs.
-  const listFederations = canEditPlayers && scopedClub
-    ? federations.filter((f) => !f.isImported && clubIsIn(scopedClub, f.id))
+  const listFederations = canEditPlayers && user && scopedClub
+    ? federations.filter((f) => !f.isImported && coversFederation(user, f.id) && clubIsIn(scopedClub, f.id) && (!federationShown || f.id === federationShown))
     : []
   const [importingList, setImportingList] = useState<string | null>(null)
 
@@ -287,8 +318,8 @@ export function PlayersPage() {
   // person (#482): clearing the field removes the row rather than storing an
   // empty one, since "we do not know" is not "no category".
   const saveCategory = (playerId: string) => {
-    if (!seasonId) return
     const value = form.category.trim()
+    if (!seasonId || value === (categoryFor(playerSeasonCategories, seasonId, playerId) ?? '')) return
     if (value) setPlayerSeasonCategories([{ seasonId, playerId, category: value }])
     else clearPlayerSeasonCategory(seasonId, playerId)
   }
@@ -315,8 +346,9 @@ export function PlayersPage() {
           birthPlace: form.birthPlace || undefined,
         }),
         licenseNumber: form.licenseNumber,
-        licences: licencesOfForm(),
-        status: form.status,
+        licences: formLicences(form.otherLicences),
+        // Archiving takes them from every federation they play in (#877).
+        ...(statusLocked ? {} : { status: form.status }),
       })
       setSaving(false)
       if (refused) {
@@ -333,7 +365,7 @@ export function PlayersPage() {
         firstName: form.firstName,
         lastName: form.lastName,
         licenseNumber: form.licenseNumber,
-        licences: licencesOfForm(),
+        licences: formLicences(form.otherLicences),
         email,
         phone: form.phone,
         birthDate: form.birthDate || undefined,
@@ -356,6 +388,13 @@ export function PlayersPage() {
       <PageHeader
         title="Joueurs"
         club={scopedClub}
+        controls={federationOptions.length > 1 && (
+          <FederationSwitch
+            options={[{ id: '', shortName: 'Tous' }, ...federationOptions]}
+            value={federationShown ?? ''}
+            onChange={selectFederation}
+          />
+        )}
         actions={
           canEditPlayers && (
             <>
@@ -659,7 +698,14 @@ export function PlayersPage() {
               {creating ? 'Ajouter un joueur' : 'Modifier le joueur'}
             </h2>
             <div className="mt-4 space-y-4 max-h-[60vh] overflow-y-auto pr-1">
-              {personLocked && (
+              {joining && editing && (
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  Licencié {licencesOf(editing).map((l) => shortNameOf(l.federationId)).join(', ')} du club : saisissez sa
+                  licence {formFederationIds.filter(covers).map(shortNameOf).join(' ou ')} pour l’ajouter
+                  à vos licenciés.
+                </p>
+              )}
+              {personLocked && !joining && (
                 <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
                   Joue aussi à {otherClubNames} : son nom et ses coordonnées se modifient
                   par le joueur lui-même, depuis « Mon compte », ou par l’administrateur général.
@@ -698,8 +744,9 @@ export function PlayersPage() {
                     id="player-licenseNumber"
                     type="text"
                     value={form.licenseNumber}
+                    readOnly={!covers(FFTT_FEDERATION_ID)}
                     onChange={(e) => setForm((f) => ({ ...f, licenseNumber: e.target.value }))}
-                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 read-only:bg-slate-50 read-only:text-slate-600"
                   />
                 </div>
               )}
@@ -713,10 +760,11 @@ export function PlayersPage() {
                     type="text"
                     inputMode="numeric"
                     value={form.otherLicences[federationId] ?? ''}
+                    readOnly={!covers(federationId)}
                     onChange={(e) => setForm((f) => ({
                       ...f, otherLicences: { ...f.otherLicences, [federationId]: e.target.value },
                     }))}
-                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+                    className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20 read-only:bg-slate-50 read-only:text-slate-600"
                   />
                 </div>
               ))}
@@ -727,6 +775,7 @@ export function PlayersPage() {
                 <select
                   id="player-category"
                   value={form.category}
+                  disabled={categoryLocked}
                   onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
                   className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
                 >
@@ -806,6 +855,7 @@ export function PlayersPage() {
                   <select
                     id="player-status"
                     value={form.status}
+                    disabled={statusLocked}
                     onChange={(e) =>
                       setForm((f) => ({ ...f, status: e.target.value as PlayerType['status'] }))
                     }
@@ -854,6 +904,7 @@ export function PlayersPage() {
                 disabled={
                   !form.firstName ||
                   !form.lastName ||
+                  missingLicence ||
                   (creating && !form.clubId) ||
                   !!emailOwner ||
                   saving

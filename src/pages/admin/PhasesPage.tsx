@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { LifecycleStatus, Phase } from '@/types'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse } from '@/contexts/FederationContext'
 import { FFTT_PHASES, phaseOrderKey } from '@/lib/ffttPhases'
 import { FFTT_FEDERATION_ID, activePhaseOf, federationChoices, federationOfPhase } from '@/lib/federations'
 import { FederationSelect } from '@/components/FederationSelect'
@@ -38,8 +39,8 @@ export function PhasesPage() {
   const [confirm, confirmDialog] = useConfirm()
 
   // One federation at a time, as on Divisions (#645): the switch says which.
-  const [chosenFederation, setChosenFederation] = useState<string>(FFTT_FEDERATION_ID)
-  const pageFederation = federationOptions.some((f) => f.id === chosenFederation)
+  const [chosenFederation, setChosenFederation] = useFederationInUse()
+  const pageFederation = chosenFederation && federationOptions.some((f) => f.id === chosenFederation)
     ? chosenFederation
     : federationOptions[0]?.id ?? FFTT_FEDERATION_ID
   const federationPhases = useMemo(

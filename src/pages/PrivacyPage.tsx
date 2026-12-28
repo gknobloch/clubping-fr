@@ -23,7 +23,7 @@ import { CONTACT_EMAIL, CONTROLLER } from './legalContact'
  */
 
 /** Last substantive review of this text. Shown to the reader; update when the content changes. */
-const LAST_UPDATED = '26 décembre 2026'
+const LAST_UPDATED = '28 décembre 2026'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -93,6 +93,14 @@ export function PrivacyPage() {
               </li>
             </ul>
             <p>
+              Si votre club a reçu une invitation à rejoindre Club Ping, nous conservons les
+              adresses e-mail auxquelles elle a été envoyée, et le nom des personnes à qui elles
+              appartiennent — ce que les fédérations publient pour joindre le club — afin de
+              vérifier que c'est bien lui qui répond. S'il refuse, ces noms et ces adresses sont
+              effacés : seuls restent le nom du club, la date, l'adresse qui a refusé et son
+              motif, si elle en donne un, pour ne plus vous solliciter.
+            </p>
+            <p>
               L'application ne collecte aucune donnée de localisation, n'accède ni à vos contacts
               ni à votre microphone, et n'enregistre aucun son.
             </p>
@@ -126,7 +134,9 @@ export function PrivacyPage() {
               votre lieu de naissance, ni vos numéros de licence ne leur sont communiqués.
             </p>
             <p>
-              Si vous jouez dans plusieurs clubs, chacun d'eux est l'un de vos clubs. L'administrateur
+              Si vous jouez dans plusieurs clubs, chacun d'eux est l'un de vos clubs. Quand un club
+              ajoute l'un de ses licenciés qui a déjà un profil ailleurs, l'application le lui dit, et
+              ses coordonnées le suivent dans ce club. L'administrateur
               général de l'application a accès à l'ensemble des données, pour en assurer le
               fonctionnement.
             </p>

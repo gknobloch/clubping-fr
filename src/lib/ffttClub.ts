@@ -20,6 +20,8 @@ import { normalizeFfttName } from './ffttNames'
 export { normalizeFfttName }
 
 const FFTT_CLUB_DETAIL_URL = 'https://fftt.dafunker.com/v1/proxy/xml_club_detail.php'
+/** Its parameter is called « ville »; it searches the club's name (#852). */
+const FFTT_CLUB_SEARCH_URL = 'https://fftt.dafunker.com/v1/proxy/xml_club_b.php'
 const TIMEOUT_MS = 15000
 
 /**
@@ -213,12 +215,20 @@ export function correspondentName(c: FfttCorrespondent | null | undefined): stri
 }
 
 /** Fetch a club's detail XML from the browser; null when unreachable. */
-export async function fetchClubDetailXmlFromBrowser(affiliationNumber: string): Promise<string | null> {
+export function fetchClubDetailXmlFromBrowser(affiliationNumber: string): Promise<string | null> {
+  return fetchXml(`${FFTT_CLUB_DETAIL_URL}?club=${affiliationNumber.replace(/[^0-9A-Za-z]/g, '')}`)
+}
+
+/** Fetch the clubs whose name holds `term` (`ffttSearchTerm`); null when unreachable. */
+export function fetchClubSearchXmlFromBrowser(term: string): Promise<string | null> {
+  return fetchXml(`${FFTT_CLUB_SEARCH_URL}?ville=${encodeURIComponent(term)}`)
+}
+
+async function fetchXml(url: string): Promise<string | null> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const safe = affiliationNumber.replace(/[^0-9A-Za-z]/g, '')
-    const res = await fetch(`${FFTT_CLUB_DETAIL_URL}?club=${safe}`, { signal: controller.signal })
+    const res = await fetch(url, { signal: controller.signal })
     if (!res.ok) return null
     return await res.text()
   } catch {

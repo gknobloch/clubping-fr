@@ -27,6 +27,8 @@ const data = vi.hoisted(() => ({
   federations: [] as Federation[],
 }))
 vi.mock('@/contexts/DataContext', () => ({ useAppData: () => data }))
+const fftt = vi.hoisted(() => ({ fetchFfttPlayerFromBrowser: vi.fn() }))
+vi.mock('@/lib/ffttPlayers', async (original) => ({ ...(await original<object>()), ...fftt }))
 const session = vi.hoisted(() => ({ role: 'general_admin' }))
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me', role: session.role } }) }))
 
@@ -73,6 +75,41 @@ describe('AddToClubDialog', () => {
   it('warns that a licensee without an address will not be linked', () => {
     renderDialog({ ...gilles, email: undefined })
     expect(screen.getByText(/ne seront pas reliés/)).toBeInTheDocument()
+  })
+
+  describe('for a club admin (#870)', () => {
+    const listed = (over: object = {}) => ({
+      licence: '6812345', firstName: gilles.firstName, lastName: gilles.lastName, clubNumber: '06680011', clubName: 'RIXHEIM PPA',
+      points: '', category: '', ...over,
+    })
+    const rixheim: Club = { ...landser, id: 'club-fftt-06680011', affiliationNumber: '06680011', displayName: 'Rixheim PPA', affiliations: [] }
+    const add = async () => {
+      session.role = 'club_admin'
+      const user = userEvent.setup()
+      render(<MemoryRouter><AddToClubDialog player={gilles} clubs={[rixheim]} onClose={() => {}} /></MemoryRouter>)
+      expect(screen.getByRole('button', { name: 'Ajouter' })).toBeDisabled()
+      await user.type(screen.getByLabelText('N° licence FFTT'), '6812345')
+      await user.click(screen.getByRole('button', { name: 'Ajouter' }))
+    }
+
+    it('adds whom the federation lists in the club under that number', async () => {
+      fftt.fetchFfttPlayerFromBrowser.mockResolvedValue(listed())
+      data.addProfileInClub.mockResolvedValue({ ok: true, id: 'p-new' })
+      await add()
+      expect(data.addProfileInClub).toHaveBeenCalledWith('p-gilles', { clubId: rixheim.id, licenseNumber: '6812345', licences: [] })
+    })
+
+    it.each([
+      ['another club’s', listed({ clubNumber: '06680140', clubName: 'KEMBS TT' }), /KEMBS TT, pas à Rixheim PPA/],
+      ['somebody else’s', listed({ firstName: 'Paul', lastName: 'Martin' }), /celle de Paul Martin/],
+      ['an unknown number', 'not_found', /ne connaît pas/],
+      ['no answer', null, /Impossible de contacter la FFTT/],
+    ])('adds nobody on %s', async (_, answer, said) => {
+      fftt.fetchFfttPlayerFromBrowser.mockResolvedValue(answer)
+      await add()
+      expect(await screen.findByRole('alert')).toHaveTextContent(said)
+      expect(data.addProfileInClub).not.toHaveBeenCalled()
+    })
   })
 
   it('says nothing of it to a club admin, who does not read another club’s addresses (#870)', () => {

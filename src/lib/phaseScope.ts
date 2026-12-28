@@ -9,7 +9,7 @@
 // phase 1 are two phases, with two Kembs 1. The federation comes first, then
 // the phase — and a club of one federation is never asked.
 import type { Club, Federation, Phase } from '../types'
-import { FFTT_FEDERATION_ID, federationChoices, phasesOfFederation } from './federations'
+import { FFTT_FEDERATION_ID, federationChoices, federationOfPhase, phasesOfFederation } from './federations'
 import { defaultPhase, orderPhases } from './phases'
 
 export interface PhaseScope<F> {
@@ -24,18 +24,43 @@ export interface PhaseScope<F> {
 }
 
 export function phaseScope<F extends Pick<Federation, 'id'>>({
-  federations, phases, club, chosen,
+  federations, phases, club, own, chosen,
 }: {
   federations: ReadonlyArray<F>
   phases: Phase[]
   /** The club in view — absent for a general admin, who sees every federation. */
   club?: Pick<Club, 'affiliationNumber' | 'affiliations'>
+  /** The federations of that club the member is part of (#877); absent = all of them. */
+  own?: readonly string[]
   chosen?: string
 }): PhaseScope<F> {
-  const options = federationChoices(federations, club)
+  const options = federationChoices(federations, club, own)
   const federationId = chosen && options.some((f) => f.id === chosen)
     ? chosen
     : options[0]?.id ?? FFTT_FEDERATION_ID
-  const own = phasesOfFederation(phases, federationId)
+  const itsPhases = phasesOfFederation(phases, federationId)
+  return { options, federationId, phases: orderPhases(itsPhases), defaultPhase: defaultPhase(itsPhases) }
+}
+
+/**
+ * The same for one licensee's matches: the federations they played in, not
+ * their club's — a member of Strasbourg St Jean with no AGR team is not asked,
+ * and reads their FFTT phases whatever the rest of the site is on.
+ * `opening` is the federation shown until somebody chose one.
+ */
+export function playedScope<F extends Pick<Federation, 'id'>>({
+  federations, played, chosen, opening,
+}: {
+  federations: ReadonlyArray<F>
+  /** The phases the licensee took part in. */
+  played: Phase[]
+  chosen?: string
+  opening?: string
+}): PhaseScope<F> {
+  const ids = new Set(played.map(federationOfPhase))
+  const options = federations.filter((f) => ids.has(f.id))
+  const federationId = [chosen, opening, options[0]?.id].find((id) => id && ids.has(id))
+    ?? [...ids][0] ?? FFTT_FEDERATION_ID
+  const own = phasesOfFederation(played, federationId)
   return { options, federationId, phases: orderPhases(own), defaultPhase: defaultPhase(own) }
 }

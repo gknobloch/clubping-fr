@@ -50,6 +50,7 @@ import { teamNumberFromName, type FfttMatch, type FfttMatchTeam, type FfttPool }
 import type { DafunkerEquipe } from './ffttTeams'
 
 const RESULTS_URL = 'https://fftt.dafunker.com/v1/proxy/xml_result_equ.php'
+const SHEET_URL = 'https://fftt.dafunker.com/v1/proxy/xml_chp_renc.php'
 const EQUIPE_URL = 'https://fftt.dafunker.com/v1/proxy/xml_equipe.php'
 
 /**
@@ -61,6 +62,16 @@ export function dafunkerResultsUrl(divisionId: string, cxPoule?: string): string
   const safeDivision = divisionId.replace(/\D/g, '') || '0'
   const safePool = cxPoule?.replace(/\D/g, '')
   return `${RESULTS_URL}?force=1&D1=${safeDivision}` + (safePool ? `&cx_poule=${safePool}` : '')
+}
+
+/** The dafunker URL of a poule's own standings: each team's points, and its `pf` (ffttFaults.ts). */
+export function dafunkerRankingUrl(divisionId: string, cxPoule: string): string {
+  return `${dafunkerResultsUrl(divisionId, cxPoule)}&action=classement`
+}
+
+/** The dafunker URL of a rencontre's sheet, from its FFTT match id. */
+export function dafunkerGameSheetUrl(rencId: string): string {
+  return `${SHEET_URL}?renc_id=${rencId.replace(/\D/g, '') || '0'}`
 }
 
 /** The dafunker URL listing a club's teams, each with their division/poule (D1, cx_poule). */

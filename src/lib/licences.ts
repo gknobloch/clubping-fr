@@ -29,6 +29,16 @@ export function licenceOf(member: Licensed, federationId: string): string {
 }
 
 /**
+ * Whether a member belongs on the list of one federation's licensees. Somebody
+ * with no licence at all is on every one: no list may lose them, and it is on
+ * these that a number gets added.
+ */
+export function isLicenseeOf(member: Licensed, federationId: string): boolean {
+  const licences = licencesOf(member)
+  return licences.length === 0 || licences.some((l) => l.federationId === federationId)
+}
+
+/**
  * The federation a team plays in, through its division and competition — the
  * one whose licence its match sheet, roster and line-up print.
  */

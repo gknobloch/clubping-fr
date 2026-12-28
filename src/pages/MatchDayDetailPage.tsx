@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useViewedPhase } from '@/contexts/FederationContext'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { ChevronRightIcon, LockIcon } from '@/components/icons'
 import { LINEUP_LOCKED_NOTE, isLineupLocked } from '@/lib/importedResults'
@@ -11,7 +12,7 @@ import { sortByName } from '@/lib/sortByName'
 import { pointsFor } from '@/lib/phasePoints'
 import { competitionGroupOf, competitionOfDivision, eligiblePlayers } from '@/lib/competitionEligibility'
 import { activeSeasonId } from '@/lib/season'
-import { clubLicences } from '@/lib/seasonLicences'
+import { unlicensedIds } from '@/lib/seasonLicences'
 import { withSeasonCategory } from '@/lib/seasonCategories'
 import { ShareGameButton } from '@/components/ShareGameButton'
 import { GameResult } from '@/components/GameResult'
@@ -58,6 +59,7 @@ export function MatchDayDetailPage() {
     ? gameViewTeamId({ game, teams, gameSelections, viewer: user, requested: requestedTeamId })
     : null
   const team = teams.find((t) => t.id === teamId)
+  useViewedPhase(team?.phaseId)
   const matchDay = game ? matchDays.find((md) => md.id === game.matchDayId) : undefined
 
   const {
@@ -151,11 +153,13 @@ export function MatchDayDetailPage() {
   // says so beside the name rather than removing them from it.
   // Not memoised: this sits past the component's early returns, where a hook
   // may not go, and it is one pass over the club.
-  const unlicensed = (() => {
-    const clubIds = players.filter((p) => p.clubId === team.clubId).map((p) => p.id)
-    const { statusOf } = clubLicences(playerSeasonLicences, activeSeasonId(seasons), clubIds)
-    return new Set(clubIds.filter((id) => statusOf(id) === 'missing'))
-  })()
+  // Said under an FFTT team only: the listing is the FFTT's.
+  const unlicensed = unlicensedIds(
+    playerSeasonLicences,
+    activeSeasonId(seasons),
+    players.filter((p) => p.clubId === team.clubId),
+    federationOfTeam(team, divisions, competitions),
+  )
 
   const pickedUnlicensed = players
     .filter((p) => selectedIds.includes(p.id) && unlicensed.has(p.id))

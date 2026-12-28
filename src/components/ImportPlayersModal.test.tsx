@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Club, Phase, Player, User } from '@/types'
 import { ImportPlayersModal } from './ImportPlayersModal'
@@ -25,6 +25,7 @@ const data = vi.hoisted(() => ({
   setPlayerPhasePoints: vi.fn(),
   setPlayerSeasonCategories: vi.fn(),
   setClubSeasonLicences: vi.fn(),
+  fetchLicenceHolders: vi.fn(async (): Promise<unknown[] | null> => []),
   users: [] as User[],
   players: [] as Player[],
 }))
@@ -52,6 +53,7 @@ vi.mock('@/contexts/DataContext', () => ({
     setPlayerPhasePoints: data.setPlayerPhasePoints,
     setPlayerSeasonCategories: data.setPlayerSeasonCategories,
     setClubSeasonLicences: data.setClubSeasonLicences,
+    fetchLicenceHolders: data.fetchLicenceHolders,
   }),
 }))
 
@@ -84,6 +86,17 @@ const loadClub = async () => {
   await screen.findByRole('button', { name: /Importer la sélection/ })
   return user
 }
+
+describe('ImportPlayersModal — whom the list names in other clubs (#870)', () => {
+  it('stops there when it cannot be told: they would be created a second time', async () => {
+    data.fetchLicenceHolders.mockResolvedValueOnce(null)
+    const user = userEvent.setup()
+    render(<ImportPlayersModal clubId="c1" onClose={() => {}} />)
+    await user.click(screen.getByRole('button', { name: /Charger tous les licenciés/ }))
+    expect(await screen.findByText(/joue déjà dans un autre club/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Importer la sélection/ })).toBeNull()
+  })
+})
 
 const linkButton = () => screen.queryByRole('button', { name: /c’est la même/ })
 
@@ -121,7 +134,7 @@ describe('ImportPlayersModal — un homonyme sous une autre licence (#566)', () 
     data.users = [member()]
     const user = await loadClub()
     await user.click(linkButton()!)
-    await user.click(screen.getByRole('button', { name: /Annuler/ }))
+    await user.click(screen.getByRole('button', { name: /pas la même personne/ }))
     await user.click(screen.getByRole('button', { name: /Importer la sélection/ }))
     expect(data.addPlayer).toHaveBeenCalledTimes(1)
   })
@@ -137,11 +150,32 @@ describe('ImportPlayersModal — un homonyme sous une autre licence (#566)', () 
 
   // #474's own case, which never once ran in production: a club admin with no
   // licence of their own.
-  it('still offers a namesake holding no licence at all (#474)', async () => {
-    data.users = [member({ id: 'u-admin', role: 'club_admin', isPlayer: false, licenseNumber: undefined })]
-    await loadClub()
-    expect(linkButton()).not.toBeNull()
-    expect(screen.getByText(/sans numéro de licence/)).toBeTruthy()
+  // And a member the AGR's list brought in first (#877): the same person,
+  // updated without a question, and still separable.
+  it('updates a member the FFTT has no licence for, unless told they are two', async () => {
+    for (const over of [
+      { role: 'club_admin' as const, isPlayer: false }, { licences: [{ federationId: 'agr', number: '351100' }] },
+    ]) {
+      vi.clearAllMocks()
+      const here = member({ ...over, licenseNumber: '' })
+      data.users = [here]
+      data.players = [{ ...here, phone: '', status: 'active' } as Player]
+      const user = await loadClub()
+      expect(linkButton()).toBeNull()
+      expect(screen.getByText(/Déjà membre du club/)).toBeTruthy()
+      expect(screen.getByText('1 joueur mis à jour')).toBeTruthy()
+      expect(screen.queryByText(/Absents de la liste FFTT/)).toBeNull()
+      await user.click(screen.getByRole('button', { name: /Importer la sélection/ }))
+      expect(data.addPlayer).not.toHaveBeenCalled()
+      expect(data.updatePlayer).toHaveBeenCalledWith('p-old', { licenseNumber: '6810333' })
+      expect(data.setClubSeasonLicences).toHaveBeenLastCalledWith('c1', 's1', ['p-old'])
+      cleanup()
+    }
+    const user = await loadClub()
+    await user.click(screen.getByRole('button', { name: /pas la même personne/ }))
+    expect(screen.getByText(/sans licence FFTT/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: /Importer la sélection/ }))
+    expect(data.addPlayer).toHaveBeenCalledTimes(1)
   })
 
   it('never offers a namesake belonging to another club', async () => {
@@ -156,5 +190,23 @@ describe('ImportPlayersModal — un homonyme sous une autre licence (#566)', () 
     data.users = [member(), member({ id: 'p-old-2', licenseNumber: '681244' })]
     await loadClub()
     expect(linkButton()).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Qui est licencié, une fois les licenciés créés (#488)
+//
+// The listing was recorded as it loaded, against the members the club had then
+// — none, for a club that has just come in. Everybody this import created read
+// « Sans licence » right after being imported from the federation's own list.
+// ---------------------------------------------------------------------------
+describe('ImportPlayersModal — the season’s licences', () => {
+  it('counts the licensees it has just created', async () => {
+    const user = userEvent.setup()
+    render(<ImportPlayersModal clubId="c1" onClose={() => {}} />)
+    await user.click(screen.getByRole('button', { name: /Charger tous les licenciés/ }))
+    await user.click(await screen.findByRole('button', { name: /^Importer/ }))
+    expect(data.addPlayer).toHaveBeenCalled()
+    expect(data.setClubSeasonLicences.mock.calls).toEqual([['c1', 's1', []], ['c1', 's1', ['p-new']]])
   })
 })

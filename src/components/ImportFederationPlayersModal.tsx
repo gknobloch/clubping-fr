@@ -1,19 +1,27 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { nextId, useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { PlayerImportPreview } from '@/components/PlayerImportPreview'
+import { PlayerImportSummary } from '@/components/PlayerImportSummary'
+import { useImportedProfiles } from '@/lib/useImportedProfiles'
 import { extractPdfScheduleLines } from '@/lib/pdfScheduleText'
-import { isAgrPlayerList, parseAgrPlayerListLines } from '@/lib/agrPlayerList'
+import { fetchAgrPlayers } from '@/lib/agrDirectory'
+import { agrSiteOfAffiliation } from '@/lib/agrSites'
+import { isAgrPlayerList, parseAgrPlayerListLines, type AgrPlayerList } from '@/lib/agrPlayerList'
 import {
-  buildImportRows, defaultImportSelection, fieldKey, importCandidates, personCandidates, playerImportWrites, writableFields,
+  buildImportRows, defaultImportSelection, fieldKey, importCandidates, personCandidates, playerImportDone, playerImportWrites,
+  presumedLinks, writableFields,
   type FfttLicence, type ImportFederation,
 } from '@/lib/ffttPlayers'
 import { activePhaseOf, clubAffiliations } from '@/lib/federations'
+import { HOLDERS_UNREACHABLE, withLicenceHolders, type LicenceHolder } from '@/lib/licenceHolders'
 
 /**
- * Import an AGR club's player list from its PDF (#648) — the « Liste des
- * joueurs » the AGR publishes: licence, name, classement.
+ * Import an AGR club's player list (#648) — licence, name, classement. The
+ * Haut-Rhin's is read off the AGR's site as the dialog opens (#857); its
+ * « Liste des joueurs » PDF stays for the Bas-Rhin, and for a site that does
+ * not answer.
  *
  * The review is the FFTT's (#384, #566), given the federation: a member is
  * matched on their AGR licence, a namesake is offered and never fused, the
@@ -31,13 +39,15 @@ export function ImportFederationPlayersModal({
 }) {
   const {
     clubs, phases, federations = [], players, users = [], playerPhasePoints,
-    addPlayer, updatePlayer, setPlayerPhasePoints, addProfileInClub,
+    addPlayer, updatePlayer, setPlayerPhasePoints, fetchAgrDirectory, fetchLicenceHolders,
   } = useAppData()
+  const importProfiles = useImportedProfiles()
   const club = clubs.find((c) => c.id === clubId)
   const federation = federations.find((f) => f.id === federationId)
   const importFederation: ImportFederation = { id: federationId, shortName: federation?.shortName ?? federationId }
   const affiliation = club ? clubAffiliations(club).find((a) => a.federationId === federationId) : undefined
   const phase = activePhaseOf(phases, federationId)
+  const onSite = agrSiteOfAffiliation(affiliation) !== null
 
   const [licences, setLicences] = useState<FfttLicence[]>([])
   const [unread, setUnread] = useState<string[]>([])
@@ -45,26 +55,80 @@ export function ImportFederationPlayersModal({
   const [confirmed, setConfirmed] = useState<Map<string, string>>(new Map())
   const [reading, setReading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState<{ created: number; updated: number; failed: string[] } | null>(null)
+  const [done, setDone] = useState<{ text: string; failed: string[] } | null>(null)
   const [applying, setApplying] = useState(false)
+  /** What the AGR's site answered, when it is not a list. */
+  const [note, setNote] = useState('')
+  const [site, setSite] = useState<'idle' | 'loading' | 'failed'>('idle')
+  /** The last thing asked for wins: a page still on its way never replaces a file. */
+  const reads = useRef(0)
 
   const candidates = useMemo(() => importCandidates(users, clubId, importFederation), [users, clubId, federationId]) // eslint-disable-line react-hooks/exhaustive-deps
   // People of other clubs (#731): the FFTT licensee at Rixheim this list names.
-  const persons = useMemo(() => personCandidates(users, clubs, clubId, importFederation), [users, clubs, clubId, federationId]) // eslint-disable-line react-hooks/exhaustive-deps
-  const build = (forLicences: FfttLicence[], links: Map<string, string>) =>
-    buildImportRows(forLicences, players, playerPhasePoints, phase?.id ?? '', candidates, [], undefined, links, importFederation, persons)
+  // Their licences are not ours to read: the API says whom the list names (#870).
+  const [holders, setHolders] = useState<LicenceHolder[]>([])
+  const build = (forLicences: FfttLicence[], links: Map<string, string>, held = holders) => {
+    const everybody = withLicenceHolders(users, held)
+    return buildImportRows(forLicences, players, playerPhasePoints, phase?.id ?? '', candidates, [], undefined, links,
+      importFederation, personCandidates(everybody, clubs, clubId, importFederation), { clubId, clubs, users: everybody })
+  }
   const rows = useMemo(
     () => build(licences, confirmed),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [licences, confirmed, players, playerPhasePoints, phase?.id, candidates, persons],
+    [licences, confirmed, holders, players, playerPhasePoints, phase?.id, candidates, users],
   )
 
+  /** Opens the review; false when nobody could say whom the list names elsewhere. */
+  const show = async (list: AgrPlayerList, mine: number) => {
+    const held = await fetchLicenceHolders(clubId, federationId, list.licences)
+    if (mine !== reads.current) return true
+    if (held === null) return false
+    setHolders(held)
+    setLicences(list.licences)
+    setUnread(list.unread)
+    const links = presumedLinks(build(list.licences, new Map(), held))
+    setConfirmed(links)
+    setSelected(defaultImportSelection(build(list.licences, links, held)))
+    return true
+  }
+
+  const readSite = useCallback(async () => {
+    if (!club) return
+    const mine = ++reads.current
+    setSite('loading')
+    setNote('')
+    const result = await fetchAgrPlayers(club, fetchAgrDirectory)
+    if (mine !== reads.current) return
+    if (!result.ok) {
+      setSite('failed')
+      return setNote(result.message)
+    }
+    const shown = await show(result.list, mine)
+    if (mine !== reads.current) return
+    setSite(shown ? 'idle' : 'failed')
+    if (!shown) return setNote(HOLDERS_UNREACHABLE)
+    if (result.otherNumber) {
+      setNote(`L’AGR connaît ce club sous le n° ${result.otherNumber}, et non ${affiliation?.affiliationNumber} : corrigez-le sur la fiche du club.`)
+    }
+    // Read once as it opens and on « Réessayer », against the data of that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [club?.id, onSite])
+  useEffect(() => {
+    if (onSite && phase) void readSite()
+    return () => { reads.current++ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readSite, onSite, phase?.id])
+
   async function read(file: File) {
+    const mine = ++reads.current
+    setSite('idle')
+    setNote('')
     setReading(true)
     setError(null)
     setDone(null)
     try {
       const lines = await extractPdfScheduleLines(file)
+      if (mine !== reads.current) return
       if (!isAgrPlayerList(lines)) {
         setError(lines.length
           ? 'Ce fichier n’est pas une liste de joueurs de l’AGR.'
@@ -78,10 +142,7 @@ export function ImportFederationPlayersModal({
         setError(`Cette liste est celle de ${list.clubName} (n° ${list.affiliationNumber}), pas de ${club?.displayName}.`)
         return
       }
-      setLicences(list.licences)
-      setUnread(list.unread)
-      setConfirmed(new Map())
-      setSelected(defaultImportSelection(build(list.licences, new Map())))
+      if (!(await show(list, mine))) setError(`${HOLDERS_UNREACHABLE} Réessayez plus tard.`)
     } catch {
       setError('Impossible de lire ce fichier.')
     } finally {
@@ -125,43 +186,14 @@ export function ImportFederationPlayersModal({
     })
   }
 
-  // The club's namesakes, all at once (#765): FCJ Bootzheim's AGR list named
-  // nineteen of the licensees its FFTT import had just created — nineteen
-  // identical questions. One click answers those the review could ask, each
-  // a single member of that name in this club; the rest stay questions, and
-  // every row can still be undone.
-  const pendingNamesakes = rows.filter((r) => r.link?.on === 'name')
-  const confirmAllNamesakes = () => {
-    const next = new Map(confirmed)
-    for (const r of pendingNamesakes) next.set(r.licence.licence, r.link!.id)
-    setConfirmed(next)
-    const rebuilt = build(licences, next)
-    const linked = new Set(pendingNamesakes.map((r) => r.licence.licence))
-    setSelected((prev) => {
-      const keep = new Set([...prev].filter((k) => !linked.has(k.slice(0, k.indexOf(':')))))
-      for (const r of rebuilt) {
-        if (linked.has(r.licence.licence)) for (const f of writableFields(r.fields)) keep.add(fieldKey(r.licence.licence, f.key))
-      }
-      return keep
-    })
-  }
-
   async function apply() {
     if (!phase) return
     const writes = playerImportWrites(rows, selected, {
       clubId, phaseId: phase.id, newId: () => nextId('player'), federationId,
     })
-    // A profile on a person of another club is awaited (#731): the API may
-    // refuse it — one already there —, and its classement must not land on
-    // a profile that was never written.
     setApplying(true)
-    const results = await Promise.all(writes.profiles.map(async (p) => ({
-      p, r: await addProfileInClub(p.sourceId, { id: p.id, clubId: p.clubId, licenseNumber: p.licenseNumber, licences: p.licences }),
-    })))
+    const { refusedIds, failed } = await importProfiles(writes, rows)
     setApplying(false)
-    const failedIds = new Set(results.filter(({ r }) => !r.ok).map(({ p }) => p.id))
-    const failed = results.filter(({ r }) => !r.ok)
-      .map(({ p, r }) => `${rows.find((row) => row.join?.sourceId === p.sourceId)?.join?.name ?? p.sourceId} : ${r.ok ? '' : r.message}`)
     for (const c of writes.creates) {
       addPlayer({
         id: c.id, firstName: c.firstName, lastName: c.lastName, licenseNumber: c.licenseNumber,
@@ -169,11 +201,11 @@ export function ImportFederationPlayersModal({
       })
     }
     for (const u of writes.updates) updatePlayer(u.id, u.patch)
-    setPlayerPhasePoints(writes.points.filter((pt) => !failedIds.has(pt.playerId)))
+    setPlayerPhasePoints(writes.points.filter((pt) => !refusedIds.has(pt.playerId)))
     setLicences([])
     setSelected(new Set())
     setConfirmed(new Map())
-    setDone({ created: writes.created - failedIds.size, updated: writes.updated, failed })
+    setDone({ text: playerImportDone({ ...writes, joined: writes.joined - refusedIds.size }), failed })
   }
 
   return (
@@ -193,8 +225,19 @@ export function ImportFederationPlayersModal({
               Aucune phase active pour cette fédération : l’administrateur général la crée d’abord.
             </p>
           )}
+          {(site !== 'idle' || note) && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+              <p>
+                {site === 'loading' ? 'Lecture du site de l’AGR…'
+                  : site === 'failed' ? `${note} Réessayez, ou choisissez le PDF de la liste.` : note}
+              </p>
+              {site === 'failed' && (
+                <button type="button" onClick={() => void readSite()} className={NEUTRAL_BUTTON_CLASS}>Réessayer</button>
+              )}
+            </div>
+          )}
           <label className="flex min-h-[72px] cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 px-4 py-4 text-sm text-slate-500 hover:border-accent-400 hover:text-accent-600">
-            <span>{reading ? 'Lecture…' : 'Choisir le PDF de la liste des joueurs…'}</span>
+            <span>{reading ? 'Lecture…' : `${onSite ? 'Ou choisir' : 'Choisir'} le PDF de la liste des joueurs…`}</span>
             <input
               type="file"
               accept="application/pdf"
@@ -210,7 +253,7 @@ export function ImportFederationPlayersModal({
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           {done && (
             <p role="status" className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
-              {done.created} joueur{done.created > 1 ? 's' : ''} créé{done.created > 1 ? 's' : ''} · {done.updated} mis à jour.
+              {done.text}
             </p>
           )}
           {done && done.failed.length > 0 && (
@@ -225,20 +268,7 @@ export function ImportFederationPlayersModal({
                 <p>{rows.length} licence{rows.length > 1 ? 's' : ''}</p>
                 <p>{selected.size} champ{selected.size > 1 ? 's' : ''} sélectionné{selected.size > 1 ? 's' : ''}</p>
               </div>
-              {pendingNamesakes.length > 1 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  <p>
-                    {pendingNamesakes.length} licenciés de cette liste portent le nom d’un membre du club.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={confirmAllNamesakes}
-                    className="min-h-[44px] md:min-h-0 rounded-md border border-amber-300 bg-white px-2.5 py-1 font-medium hover:bg-amber-100"
-                  >
-                    Tout rattacher
-                  </button>
-                </div>
-              )}
+              <PlayerImportSummary rows={rows} selected={selected} federationName={federation?.shortName} />
               <div className="max-h-[45vh] overflow-y-auto">
                 <PlayerImportPreview
                   rows={rows}

@@ -28,6 +28,7 @@ import {
   type FfttClubDetail,
 } from '@/lib/ffttClub'
 import { decideClubAdminRequest, fetchClubAdminRequests } from '@/lib/onboardingApi'
+import { ClubInvitations } from '@/components/ClubInvitations'
 import { SharedAddresses } from '@/components/SharedAddresses'
 import { sharedAddresses } from '@/lib/sharedAddresses'
 import { Namesakes } from '@/components/Namesakes'
@@ -151,6 +152,9 @@ export function RequestsPage() {
           ))}
         </ul>
       )}
+
+      {/* #852 — the other way in: the clubs written to first. */}
+      <ClubInvitations />
 
       {/* #655, step 3 — the other thing waiting on the general admin: addresses
           0063 could not attribute to one person. Shown only while there are some. */}

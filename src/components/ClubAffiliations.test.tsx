@@ -16,6 +16,8 @@ const data = vi.hoisted(() => ({
   removeClubAffiliation: vi.fn(),
 }))
 vi.mock('@/contexts/DataContext', () => ({ useAppData: () => data }))
+const auth = vi.hoisted(() => ({ user: { role: 'club_admin' } as { role: string; adminFederations?: string[] } }))
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }))
 
 const kembs = (over: Partial<Club> = {}): Club => ({
   id: 'club-fftt-06680140', affiliationNumber: '06680140', displayName: 'Kembs',

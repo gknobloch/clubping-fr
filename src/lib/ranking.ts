@@ -65,14 +65,14 @@ export function formatRankingShort(value: string | undefined, federationId: stri
  */
 export const AGR_WOMEN_OFFSET = 15
 
-/** « NC », non classé: a value, and the weakest one there is. */
-const NOT_CLASSED = 'NC'
+/** « NC », non classé — « NC-D » for a woman (#857): a value, and the weakest one there is. */
+const NOT_CLASSED = /^NC(\s*-\s*D)?$/
 
 const numeric = (federationId: string | undefined, v: string | undefined): number | undefined => {
   const t = v?.trim().toUpperCase()
   if (!t) return undefined
   if (rankingRule(federationId).lowerIsBetter) {
-    if (t === NOT_CLASSED) return Number.POSITIVE_INFINITY
+    if (NOT_CLASSED.test(t)) return Number.POSITIVE_INFINITY
     const women = /^(\d+)\s*-\s*D$/.exec(t)
     if (women) return Number(women[1]) + AGR_WOMEN_OFFSET
   }

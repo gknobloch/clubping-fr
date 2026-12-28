@@ -33,6 +33,7 @@ async function world(federation: 'fftt' | 'agr' = 'fftt') {
     body: JSON.stringify(body),
   }), { DB: d1.db })
   return {
+    send,
     score: (homeScore: number | null, awayScore: number | null, imported = false, as = 'cap') =>
       send('/games/gm1/score', { homeScore, awayScore, imported }, as),
     lineup: (playerIds: string[], imported = false, as = 'cap', sheetSide?: string) =>
@@ -65,6 +66,16 @@ describe('an imported result (#866), on a migrated D1', () => {
     expect((await w.score(9, 5, true)).status).toBe(200)
     expect((await w.score(10, 4, true)).status).toBe(200)
     expect(w.storedScore()).toEqual({ home_score: 10, away_score: 4, score_imported: 1 })
+  })
+
+  it('locks an imported forfeit with its score (#858)', async () => {
+    const w = await world()
+    const post = (body: object) => w.send('/games/gm1/score', { homeScore: 14, awayScore: 0, ...body })
+    expect((await post({ forfeit: 'away', imported: true })).status).toBe(200)
+    // An older app sends the score alone: no change, and the forfeit stays.
+    expect((await post({})).status).toBe(200)
+    const res = await w.send('/games/gm1/score', { homeScore: 8, awayScore: 6 })
+    expect(await res.json()).toEqual({ error: 'score_imported', homeScore: 14, awayScore: 0, forfeit: 'away', scoreImported: true })
   })
 
   it('is never locked in a poule whose results nobody publishes', async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// #846 — the AGR Haut-Rhin's match sheets, relayed for the web as its results
+// #846 — the AGR's match sheets, relayed for the web as its results
 // pages are (#831). The sheet takes two posts, and the second carries a
 // PHP-serialised row: it is the AGR's own answer, posted back by the API —
 // never one a browser sent.
@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from './[[path]]'
 import { sessionKey } from './auth'
 import { addMember, migratedD1 } from './migratedD1.testkit'
-import { AGR_68_CONSULTATION_URL, agrSheetFormBody } from '../../src/lib/agrGameSheet'
+import { agrConsultationUrl, agrSheetFormBody } from '../../src/lib/agrGameSheet'
 import { AGR_SHEET_EXCELLENCE_A_J1, AGR_SHEET_SELECTION } from '../../src/lib/__fixtures__/agrGameSheets'
 
 const rencontre = {
@@ -38,11 +38,11 @@ describe('POST /agr-sheet (#846)', () => {
     const res = await (await relay())({ rencontre })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ html: AGR_SHEET_EXCELLENCE_A_J1 })
-    expect(fetchMock).toHaveBeenNthCalledWith(1, AGR_68_CONSULTATION_URL, expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(1, agrConsultationUrl('68'), expect.objectContaining({
       method: 'POST',
       body: 'secteur=99&phase=1&championnat=MESSIEURS&division=EXCELLENCE&poule=A&journee=1&rencontre=961-968&match=OUI',
     }))
-    expect(fetchMock).toHaveBeenNthCalledWith(2, AGR_68_CONSULTATION_URL, expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(2, agrConsultationUrl('68'), expect.objectContaining({
       method: 'POST', body: agrSheetFormBody(AGR_SHEET_SELECTION),
     }))
   })
@@ -52,7 +52,7 @@ describe('POST /agr-sheet (#846)', () => {
     vi.stubGlobal('fetch', fetchMock)
     const res = await (await relay())({ rencontre: null })
     expect(await res.json()).toEqual({ html: '<html>menu</html>' })
-    expect(fetchMock).toHaveBeenCalledWith(AGR_68_CONSULTATION_URL, expect.not.objectContaining({ method: 'POST' }))
+    expect(fetchMock).toHaveBeenCalledWith(agrConsultationUrl('68'), expect.not.objectContaining({ method: 'POST' }))
   })
 
   it('says « no sheet » as an empty page, and 502 when the AGR does not answer', async () => {
@@ -70,6 +70,7 @@ describe('POST /agr-sheet (#846)', () => {
       { rencontre: { ...rencontre, tableau_infos_du_match: 'a:1:{i:0;s:1:"x";}' } },
       { rencontre: { ...rencontre, rencontre: '961-968&MATCH_A_CONSULTER=OUI' } },
       { rencontre: { ...rencontre, division: 'x&y=1' } },
+      { rencontre, site: '69' },
       {},
     ]) {
       expect((await post(body)).status).toBe(400)

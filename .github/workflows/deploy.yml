@@ -50,3 +50,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_CLOUDFLARE_ACCOUNT_ID }}
+      - name: Delete older deployments
+        # The live one and the one before it stay (#875). The site is already
+        # out at this point: a failure here says so without undoing it.
+        run: node scripts/prune-deployments.mjs --project=clubping-fr --env=production --keep=2 --apply
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_CLOUDFLARE_ACCOUNT_ID }}
+      - name: Delete previews left in the production project
+        # Previews live in clubping-fr-dev since #871, so none belongs here.
+        run: node scripts/prune-deployments.mjs --project=clubping-fr --env=preview --keep=0 --apply
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_CLOUDFLARE_ACCOUNT_ID }}

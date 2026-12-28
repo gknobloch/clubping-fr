@@ -50,12 +50,13 @@ export function PlayerDetailPage() {
   const seasonId = activeSeasonId(seasons)
   const category = categoryFor(playerSeasonCategories, seasonId, player?.id)
   // Did the federation list their licence this season? (#488) Judged against
-  // their own club, since one club's import says nothing about another's.
-  const unlicensed = player
+  // their own club, since one club's import says nothing about another's — and
+  // by it: another club does not read what other licence they hold (#870).
+  const unlicensed = player && (user?.role === 'general_admin' || player.clubId === user?.clubId)
     && clubLicences(
       playerSeasonLicences,
       seasonId,
-      players.filter((p) => p.clubId === player.clubId).map((p) => p.id),
+      players.filter((p) => p.clubId === player.clubId),
     ).statusOf(player.id) === 'missing'
   // The club's groups (#602), and the ones this member is in. The payload only
   // carries the viewer's own club's, so a member of another club reads none.

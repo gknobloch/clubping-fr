@@ -6,7 +6,7 @@
 // something one screen fixes, and the card shows nothing at all when the list
 // is empty: « Rien à faire » would be a card that is always there.
 import type {
-  Division, Game, GameAvailability, GameSelection, Group, MatchDay, Phase, PlayerSeasonLicence, Team,
+  Division, Game, GameAvailability, GameSelection, Group, MatchDay, Phase, PlayerSeasonLicence, Team, Player,
 } from '../types'
 import { declinedPicks } from './declinedPicks'
 import { gameScore } from './gameScore'
@@ -14,7 +14,9 @@ import { hasVisited } from './lastSeen'
 import { gameDate } from './matchdays'
 import { playersRequired } from './phaseAvailability'
 import { clubLicences } from './seasonLicences'
-import { mayManageTeam, type AuthorityViewer } from './teamAuthority'
+import { coversFederation, coversMember, viewerInPhase } from './adminScope'
+import { FFTT_FEDERATION_ID } from './federations'
+import { mayManageTeam, type AskingViewer } from './teamAuthority'
 
 /**
  * How far ahead an incomplete line-up becomes something to do: the week the
@@ -39,6 +41,8 @@ export const SCORE_LOOKBACK_DAYS = 14
 export const FOLD_ABOVE = 2
 
 export type AccueilTodo =
+  /** A club just come in by an invitation, not up and running yet (#852). */
+  | { kind: 'firstSteps'; count: number }
   /** A match within the week whose line-up is not the division's count, or names a « Non ». */
   | {
       kind: 'lineup'
@@ -78,13 +82,15 @@ export interface AccueilMember {
   clubId: string
   status: string
   lastSeenAt?: string
+  /** Outside the FFTT (#644): held, a member is not « sans licence ». */
+  licences?: Player['licences']
 }
 
 export interface AccueilTodoInput {
-  viewer: AuthorityViewer
+  viewer: AskingViewer
   today: string
   teams: readonly Team[]
-  phases: ReadonlyArray<Pick<Phase, 'id' | 'status'>>
+  phases: ReadonlyArray<Pick<Phase, 'id' | 'status' | 'federationId'>>
   games: readonly Game[]
   matchDays: readonly MatchDay[]
   groups: Group[]
@@ -95,6 +101,8 @@ export interface AccueilTodoInput {
   members: readonly AccueilMember[]
   playerSeasonLicences: PlayerSeasonLicence[]
   seasonId: string | undefined
+  /** First steps left in the viewer's club (`firstStepsLeft`, #852); null: none. */
+  firstSteps?: number | null
 }
 
 /** A civil date moved by whole days, without a timezone to shift it. */
@@ -111,18 +119,19 @@ function plusDays(date: string, days: number): string {
  * admin, with no club, oversees everything and is asked about nothing here.
  */
 export function managedTeams(
-  viewer: AuthorityViewer,
+  viewer: AskingViewer,
   teams: readonly Team[],
-  phases: ReadonlyArray<Pick<Phase, 'id' | 'status'>>,
+  phases: ReadonlyArray<Pick<Phase, 'id' | 'status' | 'federationId'>>,
 ): Team[] {
   if (!viewer.clubId) return []
   const active = new Set(phases.filter((p) => p.status === 'active').map((p) => p.id))
   return teams
-    .filter((t) => t.clubId === viewer.clubId && !t.isArchived && active.has(t.phaseId) && mayManageTeam(viewer, t))
+    .filter((t) => t.clubId === viewer.clubId && !t.isArchived && active.has(t.phaseId)
+      && mayManageTeam(viewerInPhase(viewer, t.phaseId, phases), t))
     .sort((a, b) => a.number - b.number)
 }
 
-/** The to-dos, line-ups first (they have a date), then results, then the club's. */
+/** The to-dos: a new club's first steps, then line-ups (they have a date), results, the club's. */
 export function accueilTodos(input: AccueilTodoInput): AccueilTodo[] {
   const { viewer, today } = input
   const mdById = new Map(input.matchDays.map((md) => [md.id, md]))
@@ -198,15 +207,17 @@ export function accueilTodos(input: AccueilTodoInput): AccueilTodo[] {
   // whoever administers the member (#406), so for anyone else every member
   // would read as « never signed in ».
   if (viewer.role === 'club_admin' && viewer.clubId) {
-    const roster = input.members.filter((m) => m.clubId === viewer.clubId && m.status === 'active')
-    const { statusOf } = clubLicences(input.playerSeasonLicences, input.seasonId, roster.map((m) => m.id))
+    const roster = input.members.filter((m) => m.clubId === viewer.clubId && m.status === 'active' && coversMember(viewer, m))
+    const { statusOf } = clubLicences(input.playerSeasonLicences, input.seasonId, roster)
     const missing = roster.filter((m) => statusOf(m.id) === 'missing').length
-    if (missing > 0) club.push({ kind: 'licence', count: missing })
+    // « Sans licence » is the FFTT's word (#644): nothing to whoever runs another side.
+    if (missing > 0 && coversFederation(viewer, FFTT_FEDERATION_ID)) club.push({ kind: 'licence', count: missing })
     const never = roster.filter((m) => !hasVisited(m.lastSeenAt)).length
     if (never > 0) club.push({ kind: 'signIn', count: never })
   }
 
-  return [...matchTodos, ...club]
+  const starting: AccueilTodo[] = input.firstSteps ? [{ kind: 'firstSteps', count: input.firstSteps }] : []
+  return [...starting, ...matchTodos, ...club]
 }
 
 /** Whether a member of the list a follow-up row leads to belongs on it. */
@@ -242,6 +253,11 @@ export function accueilTodoText(
   today: string,
 ): { title: string; detail: string } {
   switch (todo.kind) {
+    case 'firstSteps':
+      return {
+        title: 'Premiers pas du club',
+        detail: todo.count === 1 ? 'Il reste une étape' : `Il reste ${todo.count} étapes`,
+      }
     case 'lineup': {
       const compo = todo.selected === 0
         ? 'Composition à faire'

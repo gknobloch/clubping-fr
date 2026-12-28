@@ -2,6 +2,7 @@ import { View, Text, TouchableOpacity, StyleSheet, FlatList, RefreshControl } fr
 import { useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppData } from '@/contexts/DataContext'
+import { useFederationInUse, useOwnFederations, usePhaseInUse } from '@/contexts/FederationContext'
 import { poolLabel } from '@shared/lib/poolLabel'
 import { compareTeamsByCompetition, teamCompetitionTag } from '@shared/lib/teamCompetition'
 import { phaseScope } from '@shared/lib/phaseScope'
@@ -57,17 +58,13 @@ export default function EquipesScreen() {
   // The federation first, then its phases (#645): ordered for the < >
   // switcher (chronological by name), its active one by default.
   const viewerClub = user?.role === 'general_admin' ? undefined : clubs.find((c) => c.id === user?.clubId)
-  const [chosenFederation, setChosenFederation] = useState<string | undefined>(undefined)
-  const scope = phaseScope({ federations, phases, club: viewerClub, chosen: chosenFederation })
+  const [chosenFederation, setChosenFederation] = useFederationInUse()
+  const scope = phaseScope({
+    federations, phases, club: viewerClub, own: useOwnFederations(viewerClub), chosen: chosenFederation,
+  })
   const orderedPhases = scope.phases
-  const [phaseId, setPhaseId] = useState<string | undefined>(undefined)
-  const phase = orderedPhases.find((p) => p.id === phaseId) ?? scope.defaultPhase
+  const [phase, setPhaseId] = usePhaseInUse(scope)
   const phaseIndex = orderedPhases.findIndex((p) => p.id === phase?.id)
-
-  function selectFederation(federationId: string) {
-    setChosenFederation(federationId)
-    setPhaseId(undefined)
-  }
 
   function selectPhase(next: number) {
     const p = orderedPhases[next]
@@ -153,10 +150,12 @@ export default function EquipesScreen() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
       ListHeaderComponent={
         <View style={styles.header}>
-        <FederationSwitch options={scope.options} value={scope.federationId} onChange={selectFederation} />
+        <FederationSwitch options={scope.options} value={scope.federationId} onChange={setChosenFederation} />
         {phase ? (
           <Switcher
             title={`Saison ${phase.displayName}`}
+            prevLabel="Phase précédente"
+            nextLabel="Phase suivante"
             onPrev={phaseIndex > 0 ? () => selectPhase(phaseIndex - 1) : undefined}
             onNext={
               phaseIndex < orderedPhases.length - 1
