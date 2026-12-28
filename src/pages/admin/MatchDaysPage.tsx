@@ -945,7 +945,7 @@ export function MatchDaysPage() {
     }
 
     setHighlight({ teamId: team.id, matchDayId: matchDay.id })
-  }, [deepLinkGameId, deepLinkTeamId, games, teams, matchDays, phases, seasons, setChosenFederation])
+  }, [deepLinkGameId, deepLinkTeamId, games, teams, matchDays, phases, seasons, setChosenFederation, setSelectedPhaseId])
 
   /**
    * Scroll to the deep-linked team, once. Deliberately not folded into the

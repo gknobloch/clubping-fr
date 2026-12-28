@@ -75,11 +75,19 @@ test('la phase choisie suit aussi, des Équipes aux Journées et à la fiche éq
   const phase = (n: number, status: string) => ({
     id: `phase-27-${n}`, seasonId: '27', name: `Phase ${n}`, displayName: `2026/2027 Phase ${n}`, status, federationId: 'fftt',
   })
-  const team = (n: number) => ({
-    id: `t-p${n}`, clubId: CLUB, phaseId: `phase-27-${n}`, number: 1, divisionId: 'd-fftt', groupId: 'g-fftt', gameLocationId: '',
+  const team = (n: number, id = `t-p${n}`, clubId = CLUB) => ({
+    id, clubId, phaseId: `phase-27-${n}`, number: 1, divisionId: `d-${n}`, groupId: `g-${n}`, gameLocationId: '',
     defaultDay: '', defaultTime: '', captainId: '', playerIds: ['noe'], isArchived: false,
   })
-  await signIn(page, {}, { phases: [phase(1, 'archived'), phase(2, 'active')], teams: [team(1), team(2)] })
+  // A team's own page only pages through phases that have a calendar.
+  await signIn(page, {}, {
+    phases: [phase(1, 'archived'), phase(2, 'active')],
+    divisions: [1, 2].map((n) => ({ id: `d-${n}`, phaseId: `phase-27-${n}`, competitionId: 'c-fftt', displayName: 'GE 5', rank: 1, playersPerGame: 4, isArchived: false })),
+    groups: [1, 2].map((n) => ({ id: `g-${n}`, divisionId: `d-${n}`, number: 1, teamIds: [`t-p${n}`, `o-${n}`], isArchived: false })),
+    teams: [1, 2].flatMap((n) => [team(n), team(n, `o-${n}`, 'club-other')]),
+    matchDays: [1, 2].map((n) => ({ id: `m-${n}`, groupId: `g-${n}`, number: 1, date: n === 1 ? '2026-10-03' : '2027-01-16' })),
+    games: [1, 2].map((n) => ({ id: `gm-${n}`, matchDayId: `m-${n}`, homeTeamId: `t-p${n}`, awayTeamId: `o-${n}` })),
+  })
   const shows = (n: number) => expect(page.getByText(`Saison 2026/2027 Phase ${n}`).filter({ visible: true }).first()).toBeVisible()
   const nav = (name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true }).click()
 
