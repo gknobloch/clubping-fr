@@ -104,6 +104,9 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
     [licences, confirmed, players, playerPhasePoints, phaseId, candidates, playerSeasonCategories, seasonId],
   )
 
+  /** Without those a line of the list turned out to be. */
+  const absent = missing.filter((p) => !rows.some((r) => r.playerId === p.id))
+
   /** Everything a fresh fetch replaces. */
   const showRows = (next: FfttLicence[], missingPlayers: Player[]) => {
     setClubWide(false)
@@ -360,16 +363,16 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
                   onConfirmLink={confirmLink}
                 />
               </div>
-              {missing.length > 0 && (
+              {absent.length > 0 && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
                   <p className="text-sm font-medium text-slate-700">
-                    Absents de la liste FFTT ({missing.length})
+                    Absents de la liste FFTT ({absent.length})
                   </p>
                   <p className="text-xs text-slate-500">
                     Licence non renouvelée ou départ. Rien n’est supprimé : à vous d’archiver si besoin.
                   </p>
                   <p className="mt-1 text-sm text-slate-600">
-                    {sortByName(missing).map((p) => `${p.firstName} ${p.lastName}`).join(', ')}
+                    {sortByName(absent).map((p) => `${p.firstName} ${p.lastName}`).join(', ')}
                   </p>
                 </div>
               )}

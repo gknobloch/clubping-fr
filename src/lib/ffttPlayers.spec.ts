@@ -294,7 +294,10 @@ describe('buildImportRows', () => {
 describe('playersMissingFromFftt', () => {
   it('lists the licensees FFTT no longer mentions', () => {
     const gone = player({ id: 'p-2', licenseNumber: '999999', lastName: 'Parti' })
-    expect(playersMissingFromFftt([LICENCE], [player({}), gone])).toEqual([gone])
+    const unlicensed = player({ id: 'p-3', licenseNumber: '' })
+    // Of the AGR alone: never on the FFTT's list to begin with (#877).
+    const agr = player({ id: 'p-4', licenseNumber: '', licences: [{ federationId: 'agr', number: '351100' }] })
+    expect(playersMissingFromFftt([LICENCE], [player({}), gone, unlicensed, agr])).toEqual([gone, unlicensed])
   })
 })
 
@@ -315,6 +318,11 @@ describe('findImportCandidate (#474)', () => {
     expect(
       findImportCandidate({ firstName: ' virginie ', lastName: 'BARLINGE' }, [admin]),
     ).toEqual(admin)
+  })
+
+  it('ignores accents and hyphens, which the two federations write differently (#877)', () => {
+    const member = { id: 'u5', firstName: 'Jean-Rémy', lastName: 'Barlinge' }
+    expect(findImportCandidate({ firstName: 'Jean Remy', lastName: 'Barlinge' }, [member])).toEqual(member)
   })
 
   // Reversed in #566, and that is the whole fix. The old rule reasoned that
@@ -356,7 +364,7 @@ describe('buildImportRows — linking rather than duplicating (#474)', () => {
   it('suggests the existing member instead of silently creating a second', () => {
     const [row] = buildImportRows([licence], [], [], 'phase-27-1', [admin])
     expect(row.status).toBe('new')
-    expect(row.link).toEqual({ id: 'u1', on: 'name', name: 'Virginie Barlinge' })
+    expect(row.link).toEqual({ id: 'u1', on: 'name', name: 'Virginie Barlinge', presumed: true })
   })
 
   // A suggestion is a question, not a decision: the row still reads as new

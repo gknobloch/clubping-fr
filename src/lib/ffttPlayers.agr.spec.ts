@@ -62,6 +62,37 @@ describe('the import review, for an AGR list (#648)', () => {
   })
 })
 
+// #877 — a club in two federations, each with its own administrator: the second
+// list names the people the first one brought in.
+describe('a member the other federation brought in (#877)', () => {
+  const open = (members: Player[], incoming: typeof list, federation?: ImportFederation) => {
+    const everybody = members.map((p) => ({ ...p, role: 'player', isPlayer: true }) as User)
+    const build = (links: Map<string, string>) => buildImportRows(
+      incoming, members, [], 'ph', importCandidates(everybody, 'landser', federation), [], undefined, links, federation)
+    const reviewed = build(presumedLinks(build(new Map())))
+    return playerImportWrites(reviewed, defaultImportSelection(reviewed), {
+      clubId: 'landser', phaseId: 'ph', newId: () => 'new', federationId: federation?.id,
+    })
+  }
+  const line = { ...list[0], licence: '777', firstName: 'Zoe', lastName: 'Valmont' }
+  const zoe = (over: Partial<Player>) => player({ id: 'zoe', firstName: 'Zoé', lastName: 'Valmont', ...over })
+
+  it('is updated, both ways', () => {
+    expect(open([zoe({ licences: [{ federationId: 'agr', number: '351100' }] })], [line]))
+      .toMatchObject({ created: 0, updated: 1, updates: [{ id: 'zoe', patch: { licenseNumber: '777' } }] })
+    expect(open([zoe({ licenseNumber: '6812345' })], [line], AGR))
+      .toMatchObject({ created: 0, updated: 1, updates: [{ id: 'zoe', patch: { licences: [{ federationId: 'agr', number: '777' }] } }] })
+  })
+
+  it('stays a question when the name does not settle it', () => {
+    const agr = { licences: [{ federationId: 'agr', number: '351100' }] }
+    // Archived, two lines of the list, or another number in this federation.
+    expect(open([zoe({ ...agr, status: 'archived' })], [line]).created).toBe(1)
+    expect(open([zoe(agr)], [line, { ...line, licence: '778' }]).created).toBe(2)
+    expect(open([zoe({ ...agr, licenseNumber: '776' })], [line]).created).toBe(1)
+  })
+})
+
 // #731 — someone the AGR list names already plays the FFTT in another club.
 describe('a person of another club, for an AGR list (#731)', () => {
   const bernard = list.find((l) => l.licence === '351100')!

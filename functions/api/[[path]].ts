@@ -6189,7 +6189,10 @@ app.patch('/players/:id', async (c) => {
   // licensees, the licences of their federation, and the profile as a whole
   // only when it is theirs alone.
   const held = viewer.adminFederations ? await licencesHeld(db, id) : null
-  const inScope = !held || (coversMember(viewer, held)
+  // One the other federation alone knows becomes theirs with the licence this
+  // very patch gives: the FFTT's list naming who the AGR's brought in.
+  const joining = licencesChanged(NO_LICENCE, p).some((f) => coversFederation(viewer, f))
+  const inScope = !held || ((joining || coversMember(viewer, held))
     && licencesChanged(held, p).every((f) => coversFederation(viewer, f))
     && (!('status' in p || 'clubId' in p) || coversWholeMember(viewer, held)))
   const manages = inScope &&
@@ -7599,7 +7602,9 @@ app.post('/player-phase-points/batch', async (c) => {
   if (!updates?.length) return c.json({ ok: true })
   const viewer = managingViewer(c)
   const judged = await judgedFor(c.env.DB, viewer, 'phases', updates.map((u) => u.phaseId))
-  if (judged.role !== viewer.role || !(await mayWritePlayers(c.env.DB, viewer, updates.map((u) => u.playerId)))) {
+  // The phase says whose points they are, so the member's licences are not asked
+  // (#877): an import's points may land before the licence that comes with them.
+  if (judged.role !== viewer.role || !(await mayWritePlayers(c.env.DB, judged, updates.map((u) => u.playerId)))) {
     return c.json(notAllowed, 403)
   }
   await c.env.DB.batch(updates.map((u) =>
@@ -7653,7 +7658,11 @@ app.post('/player-season-categories/batch', async (c) => {
     updates?: Array<{ seasonId: string; playerId: string; category: string }>
   }
   if (!updates?.length) return c.json({ ok: true })
-  if (!(await mayWritePlayers(c.env.DB, managingViewer(c), updates.map((u) => u.playerId)))) {
+  // The category is the FFTT's code, stated by its list: judged as the points
+  // are, for whoever runs that side.
+  const viewer = managingViewer(c)
+  const judged = coversFederation(viewer, 'fftt') ? viewerIn(viewer, 'fftt') : viewer
+  if (!(await mayWritePlayers(c.env.DB, judged, updates.map((u) => u.playerId)))) {
     return c.json(notAllowed, 403)
   }
   await c.env.DB.batch(updates.map((u) =>

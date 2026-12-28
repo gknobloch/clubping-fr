@@ -421,9 +421,8 @@ export interface PlayerImportRow {
   fields: PlayerSyncField[]
   /**
    * A member the club already holds who is probably this licensee, found on
-   * something short of a licence number (#474). The row still reads as `new`:
-   * nothing is linked until the import is told to, and a `name` match is a
-   * question put to the admin rather than an answer.
+   * something short of a licence number (#474). The row still reads as `new`
+   * until it is linked: by the admin, or from the start when `presumed`.
    */
   link?: {
     /** A member of the club — or, `on: 'person'`, a person of another club (#731). */
@@ -432,7 +431,10 @@ export interface PlayerImportRow {
     name: string
     /** Where that person already plays, for `on: 'person'`. */
     clubNames?: string[]
-    /** Known there under another federation alone: joined unless the admin says no (#852). */
+    /**
+     * Taken to be them unless the admin says no: this federation knows them
+     * under no licence, here (#877) or in another club (#852).
+     */
     presumed?: boolean
     /**
      * The licence that member carries today, when they carry one at all
@@ -493,9 +495,10 @@ export function writableFields(fields: PlayerSyncField[]): PlayerSyncField[] {
  * it has `nom`, `prenom`, `licence`, `club` and points, and nothing else — so
  * matching on e-mail is not available here however much one might want it.
  *
- * A name is not proof: two people in one club can share one, and merging them
- * would quietly fuse two members. So a name match is returned as a suggestion
- * for a human to confirm, and never linked on its own.
+ * A name is not proof: two people in one club can share one. So a name match
+ * is a question put to a human — but for a member this federation has no licence
+ * for, whom its list is the likeliest to be naming: taken to be them, and
+ * undone in one click (`presumedLinks`).
  */
 export interface ImportCandidate {
   id: string
@@ -586,9 +589,6 @@ export function personCandidates(
   })
 }
 
-const nameKey = (first: string | undefined, last: string | undefined) =>
-  `${(first ?? '').trim().toLocaleLowerCase('fr-FR')}|${(last ?? '').trim().toLocaleLowerCase('fr-FR')}`
-
 /**
  * Who, among the club's members, this licence might already be — when the
  * licence number itself matched nobody.
@@ -607,8 +607,8 @@ const nameKey = (first: string | undefined, last: string | undefined) =>
  * invite the admin to fuse two people who are both in front of them.
  *
  * One namesake is a suggestion; several is a question this cannot answer, so it
- * asks none of them rather than guessing. And a suggestion is all it is —
- * nothing links until the admin says so.
+ * asks none of them rather than guessing. Accents, case and hyphens aside: the
+ * FFTT and the AGR do not write them alike.
  */
 export function findImportCandidate(
   licence: Pick<FfttLicence, 'firstName' | 'lastName'>,
@@ -616,9 +616,10 @@ export function findImportCandidate(
   /** Member ids another licence of this same import already matched exactly. */
   claimed: ReadonlySet<string> = new Set(),
 ): ImportCandidate | null {
-  const wanted = nameKey(licence.firstName, licence.lastName)
+  const wanted = personNameKey(licence.firstName, licence.lastName)
+  if (!wanted) return null
   const sameName = candidates.filter(
-    (c) => !claimed.has(c.id) && nameKey(c.firstName, c.lastName) === wanted,
+    (c) => !claimed.has(c.id) && personNameKey(c.firstName, c.lastName) === wanted,
   )
   return sameName.length === 1 ? sameName[0] : null
 }
@@ -768,6 +769,9 @@ export function buildImportRows(
           name: `${suggestion.firstName ?? ''} ${suggestion.lastName ?? ''}`.trim(),
           ...(held ? { heldLicence: held } : {}),
           ...(suggestion.archived ? { archived: true } : {}),
+          // A member this federation has no licence for: the AGR's list came
+          // first, or the FFTT's, and this one names the same people (#877).
+          ...(!held && !suggestion.archived ? { presumed: true } : {}),
         },
       }
     }
@@ -792,9 +796,9 @@ export function buildImportRows(
 }
 
 /**
- * What a fresh review starts with already answered (#852): the licensees of
- * another club this federation did not know, each joined to their person — one
- * whom two lines of the list name stays a question.
+ * What a fresh review starts with already answered: the members of the club
+ * this federation did not know (#877), and the licensees of another club it did
+ * not know either (#852) — one whom two lines of the list name stays a question.
  */
 export function presumedLinks(rows: readonly PlayerImportRow[]): Map<string, string> {
   const offered = rows.flatMap((r) => (r.link?.presumed ? [[r.licence.licence.trim(), r.link.id] as const] : []))
@@ -806,11 +810,15 @@ const personName = (p: { firstName?: string; lastName?: string }) => `${p.firstN
 /**
  * Licensees we hold for this club that the FFTT list does not mention — a
  * departure, or a licence not renewed. Reported, never deleted: the club
- * decides what happens to someone's history, not an import.
+ * decides what happens to someone's history, not an import. Somebody who only
+ * plays another federation was never on this list (#877).
  */
 export function playersMissingFromFftt(licences: FfttLicence[], clubPlayers: Player[]): Player[] {
   const known = new Set(licences.map((l) => l.licence.trim()))
-  return clubPlayers.filter((p) => !known.has((p.licenseNumber ?? '').trim()))
+  return clubPlayers.filter((p) => {
+    const number = (p.licenseNumber ?? '').trim()
+    return number ? !known.has(number) : licencesOf(p).length === 0
+  })
 }
 
 // ---------------------------------------------------------------------------

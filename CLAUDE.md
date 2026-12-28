@@ -1547,6 +1547,12 @@ invisible dans le diff comme dans la revue.
   administrateur s'il n'en a aucune. Seule la licence **qui change** est jugée :
   le formulaire les renvoie toutes. L'archiver ou le changer de club demande de
   tenir toutes les siennes (`coversWholeMember`).
+- **Qui n'a que la licence de l'autre côté devient le sien par la licence qu'on
+  lui donne** : `PATCH /players/:id` admet le patch qui la porte. À la main
+  aussi (« Modifier », sur Joueurs) : seule la licence de sa fédération s'y saisit,
+  et rien ne s'enregistre sans elle. Les points se
+  jugent sur leur phase et la catégorie sur la FFTT, pas sur les licences du
+  membre : un import les envoie sans attendre, donc parfois avant elle.
 - **Désigner se fait par fédération** : « Administrateurs FFTT », cinq au plus
   chacune. On désigne pour ce qu'on tient, et pour une fédération que personne ne
   tient. Un côté peut rester sans administrateur, le club non. Sans fédération
@@ -1774,8 +1780,7 @@ invisible dans le diff comme dans la revue.
   (`federation_licences`), jamais sur un numéro FFTT ; la licence écrite va
   dans `licences` ; la valeur s'appelle « Classement » et va dans la phase
   AGR active ; et **le nom d'une personne existante n'est jamais proposé** —
-  la FFTT et l'AGR l'écrivent différemment (#655). Un homonyme reste une
-  question, jamais une fusion.
+  la FFTT et l'AGR l'écrivent différemment (#655).
 - **« NC », « NC-D » et « 80-D » sont des classements** (#765, #857), gardés tels qu'imprimés :
   non classé, et classement dames. `compareRanking` les lit — un classement
   dames vaut le classement messieurs + 15 (`AGR_WOMEN_OFFSET` : 60-D joue
@@ -1785,11 +1790,17 @@ invisible dans le diff comme dans la revue.
 - **Les homonymes du club se lisent dans `users`**, et `addPlayer` /
   `updatePlayer` y écrivent aussi (#765) : sans quoi un import FFTT suivi de
   la liste AGR, sans rechargement, ne retrouvait personne et proposait de
-  créer chaque licencié une seconde fois. « Tout rattacher » répond d'un coup
-  aux questions de même nom dans le club — une question, posée une fois ;
-  chaque ligne s'annule encore. Sur le web comme dans l'app (#771), où il est
-  au-dessus du deck et ne change pas la carte sous le doigt ; la question
-  d'une carte y dit aussi « sans licence AGR ».
+  créer chaque licencié une seconde fois.
+- **Un membre du club que cette fédération ne connaît pas est présumé le même**
+  (#877), dans les deux sens : l'administrateur AGR importe sa liste, puis celui
+  de la FFTT la sienne, et chaque ligne met à jour le membre déjà là. Aucune
+  licence de cette fédération, le même nom (accents et traits d'union à part), un
+  seul de chaque côté : `link.presumed`, rattaché d'office par `presumedLinks`,
+  web et app. « Ce n'est pas la même personne » le défait, ligne par ligne. Reste
+  une **question** : un archivé, ou un membre sous un autre numéro de cette même
+  fédération (#566). La question dit « sans licence FFTT », jamais « sans numéro
+  de licence », de qui en a une ailleurs — et qui ne joue qu'à l'AGR n'est pas un
+  « absent de la liste FFTT ».
 - Une liste d'un autre club est refusée (numéro d'affiliation). Entrée :
   « Importer la liste AGR » sur Joueurs, pour un club de cette fédération,
   sur le web comme dans l'app (#681).
@@ -3354,7 +3365,8 @@ invisible dans le diff comme dans la revue.
   quoi deux licenciés réellement homonymes se verraient offrir le même membre,
   les deux corrections atterriraient sur une seule personne, et la seconde
   licence ne serait jamais créée — en silence.
-- **Une suggestion est une question, jamais une réponse.** La FFTT ne donne ni
+- **Un autre numéro est une question, jamais une réponse** (sans aucun numéro de
+  cette fédération, le membre est présumé le même : #877). La FFTT ne donne ni
   adresse ni date de naissance sur un enregistrement de licence : il ne reste
   que le nom, et deux personnes d'un même club peuvent le partager. Rattacher
   tout seul fusionnerait deux membres définitivement — pire que le doublon que

@@ -230,34 +230,18 @@ export default function ImportPlayersScreen() {
    * here (a confirmed row always has that licence line to write), so the card
    * under the finger stays the card under the finger.
    */
-  const confirmLinks = (answers: ReadonlyArray<readonly [licence: string, memberId: string | null]>) => {
+  const confirmLink = (licence: string, memberId: string | null) => {
     const next = new Map(confirmed)
-    for (const [licence, memberId] of answers) {
-      if (memberId) next.set(licence, memberId)
-      else next.delete(licence)
-    }
+    if (memberId) next.set(licence, memberId)
+    else next.delete(licence)
     setConfirmed(next)
-    const rebuilt = seat(rebuild.current(next))
-    const answered = new Set(answers.map(([licence]) => licence))
+    const rebuilt = seat(rebuild.current(next)).find((r) => r.licence.licence === licence)
     setSelected((prev) => {
-      const keep = new Set([...prev].filter((k) => !answered.has(k.slice(0, k.indexOf(':')))))
-      for (const r of rebuilt) {
-        if (answered.has(r.licence.licence)) for (const f of writableFields(r.fields)) keep.add(fieldKey(r.licence.licence, f.key))
-      }
+      const keep = new Set([...prev].filter((k) => !k.startsWith(`${licence}:`)))
+      if (rebuilt) for (const f of writableFields(rebuilt.fields)) keep.add(fieldKey(licence, f.key))
       return keep
     })
   }
-  const confirmLink = (licence: string, memberId: string | null) => confirmLinks([[licence, memberId]])
-
-  // The club's namesakes, all at once (#771, the web's since #765): an AGR
-  // list after the club's FFTT import names most of the licensees that import
-  // just created — as many identical questions, one card each. One press
-  // answers those the review could ask, each a single member of that name in
-  // this club; a licensee of another club (`on: 'person'`) stays a question,
-  // and every card keeps its « Annuler le rattachement ».
-  const pendingNamesakes = deck.filter((r) => r.link?.on === 'name')
-  const confirmAllNamesakes = () =>
-    confirmLinks(pendingNamesakes.map((r) => [r.licence.licence, r.link!.id] as const))
 
   /**
    * The federation's PDF (#681): picked, read by the API — Hermes runs no
@@ -567,6 +551,8 @@ export default function ImportPlayersScreen() {
 
   // --- The review ----------------------------------------------------------
   const row = deck[index]
+  // Without those a line of the list turned out to be.
+  const absent = missing.filter((p) => !deck.some((r) => r.playerId === p.id))
 
   return (
     <Screen>
@@ -658,21 +644,6 @@ export default function ImportPlayersScreen() {
                 ? '1 licencié à revoir'
                 : `${deck.length} licenciés à revoir`}
             </Text>
-            {pendingNamesakes.length > 1 && (
-              <View testID="import-namesakes" style={s.linkBox}>
-                <Text style={s.linkNote}>
-                  {pendingNamesakes.length} licenciés de cette liste portent le nom d’un membre du club.
-                </Text>
-                <TouchableOpacity
-                  testID="import-link-all"
-                  style={s.linkBtn}
-                  onPress={confirmAllNamesakes}
-                  accessibilityRole="button"
-                >
-                  <Text style={s.linkBtnTxt}>Tout rattacher</Text>
-                </TouchableOpacity>
-              </View>
-            )}
             <LicenceCard
               row={row}
               selected={selected}
@@ -712,7 +683,7 @@ export default function ImportPlayersScreen() {
 
         {/* «Absents de la liste FFTT» is a sentence about a club's listing,
             and one licence is not one. */}
-        {scope === 'club' && missing.length > 0 && <MissingNote missing={missing} />}
+        {scope === 'club' && absent.length > 0 && <MissingNote missing={absent} />}
 
         {deck.length > 0 && (
           <View style={s.footer}>
@@ -818,9 +789,9 @@ function LicenceCard({
             {row.link.archived ? ' (archivé)' : ''} figure déjà dans le club
             {row.link.heldLicence
               ? ` sous la licence ${row.link.heldLicence}.`
-              // Another federation's list (#771): the member may well hold an
-              // FFTT licence — it is this federation's they have none of.
-              : federationName ? ` sans licence ${federationName}.` : ' sans numéro de licence.'}
+              // The member may well hold another federation's licence (#771):
+              // it is this one's they have none of.
+              : ` sans licence ${federationName ?? 'FFTT'}.`}
             {' '}Est-ce la même personne ?
           </Text>
           <TouchableOpacity
@@ -842,14 +813,14 @@ function LicenceCard({
           <Text style={s.linkNote}>
             {row.join
               ? `Joue aussi à ${row.join.clubNames.join(', ')} : un profil ici, pour la même personne.`
-              : 'Rattaché à un membre du club.'}
+              : 'Déjà membre du club : mis à jour, pas créé une seconde fois.'}
           </Text>
           <TouchableOpacity
             testID={`import-unlink-${row.licence.licence}`}
             style={s.linkBtn}
             onPress={() => onConfirmLink(row.licence.licence, null)}
           >
-            <Text style={s.linkBtnTxt}>{row.join ? 'Ce n’est pas la même personne' : 'Annuler le rattachement'}</Text>
+            <Text style={s.linkBtnTxt}>Ce n’est pas la même personne</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -873,7 +844,7 @@ function LicenceCard({
               <View style={s.fieldBody}>
                 <Text style={s.fieldLabel}>{f.label}</Text>
                 <Text style={s.fieldValue}>
-                  {f.current !== null && (
+                  {!!f.current && (
                     <>
                       <Text style={s.fieldBefore}>{f.current}</Text>
                       <Text style={s.fieldArrow}> → </Text>

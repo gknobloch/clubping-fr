@@ -5,7 +5,7 @@ import { Avatar } from '@/components/Avatar'
 import { PageHeader } from '@/components/PageHeader'
 import { FileIcon, ImportIcon, PlusIcon } from '@/components/icons'
 import { FFTT_FEDERATION_ID, clubFederationIds, clubIsIn, federationChoices } from '@/lib/federations'
-import { isLicenseeOf } from '@/lib/licences'
+import { isLicenseeOf, licencesOf } from '@/lib/licences'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { ImportFederationPlayersModal } from '@/components/ImportFederationPlayersModal'
@@ -38,6 +38,10 @@ const STATUS_LABELS: Record<PlayerType['status'], string> = {
   active: 'Actif',
   archived: 'Archivé',
 }
+
+const formLicences = (byFederation: Record<string, string>) => Object.entries(byFederation)
+  .filter(([, number]) => number.trim())
+  .map(([federationId, number]) => ({ federationId, number: number.trim() }))
 
 export function PlayersPage() {
   const { user } = useAuth()
@@ -113,16 +117,20 @@ export function PlayersPage() {
   // own to change, or a general admin's — the rule PATCH /players/:id applies.
   const personLocked = !!editing && !mayEditPerson(editing, user, allPlayers)
   const statusLocked = !!editing && !!user && !coversWholeMember(user, editing)
+  // A member of the club its other federation alone knows (#877): theirs to
+  // give the licence of the federation they run, which makes them theirs too.
+  // Until then there is nothing else of them to change, nor to save.
+  const joining = !!editing && !!user && !coversMember(user, editing)
+  const missingLicence = joining && !coversMember(user, {
+    licenseNumber: form.licenseNumber, licences: formLicences(form.otherLicences),
+  })
+  const categoryLocked = joining && !covers(FFTT_FEDERATION_ID)
   const otherClubNames = editing
     ? linkedProfiles(editing, allPlayers)
       .map((p) => clubs.find((c) => c.id === p.clubId)?.displayName ?? p.clubId).join(', ')
     : ''
   const shortNameOf = (id: string) =>
     federations.find((f) => f.id === id)?.shortName ?? id.toUpperCase()
-  const licencesOfForm = () => Object.entries(form.otherLicences)
-    .filter(([, number]) => number.trim())
-    .map(([federationId, number]) => ({ federationId, number: number.trim() }))
-
   const isClubAdmin = user?.role === 'club_admin'
   const hasClubScope =
     (user?.role === 'club_admin' || user?.role === 'player') && !!user?.clubId
@@ -230,8 +238,6 @@ export function PlayersPage() {
       : clubs
 
   const canEditPlayers = user?.role === 'general_admin' || isClubAdmin
-  // An administrator of one of the club's federations corrects its licensees (#877).
-  const canEditPlayer = (p: PlayerType) => canEditPlayers && !!user && coversMember(user, p)
 
   // The import writes into one club, so it needs the page to be scoped to one
   // — a general admin sees every club here and has no target to import into.
@@ -309,8 +315,8 @@ export function PlayersPage() {
   // person (#482): clearing the field removes the row rather than storing an
   // empty one, since "we do not know" is not "no category".
   const saveCategory = (playerId: string) => {
-    if (!seasonId) return
     const value = form.category.trim()
+    if (!seasonId || value === (categoryFor(playerSeasonCategories, seasonId, playerId) ?? '')) return
     if (value) setPlayerSeasonCategories([{ seasonId, playerId, category: value }])
     else clearPlayerSeasonCategory(seasonId, playerId)
   }
@@ -332,7 +338,7 @@ export function PlayersPage() {
           birthPlace: form.birthPlace || undefined,
         }),
         licenseNumber: form.licenseNumber,
-        licences: licencesOfForm(),
+        licences: formLicences(form.otherLicences),
         // Archiving takes them from every federation they play in (#877).
         ...(statusLocked ? {} : { status: form.status }),
       })
@@ -345,7 +351,7 @@ export function PlayersPage() {
         firstName: form.firstName,
         lastName: form.lastName,
         licenseNumber: form.licenseNumber,
-        licences: licencesOfForm(),
+        licences: formLicences(form.otherLicences),
         email,
         phone: form.phone,
         birthDate: form.birthDate || undefined,
@@ -539,7 +545,7 @@ export function PlayersPage() {
                   on the card — two accent-coloured links pulling the eye off
                   the name. They stay on the player's own page, where calling
                   and writing belong. The desktop table still has both columns. */}
-              {canEditPlayer(player) && (
+              {canEditPlayers && (
                 <button
                   type="button"
                   onClick={() => openEdit(player)}
@@ -635,7 +641,7 @@ export function PlayersPage() {
                   </td>
                 )}
                 <td className="px-4 py-3 text-right">
-                  {canEditPlayer(player) && (
+                  {canEditPlayers && (
                     <button
                       type="button"
                       onClick={() => openEdit(player)}
@@ -673,7 +679,14 @@ export function PlayersPage() {
               {creating ? 'Ajouter un joueur' : 'Modifier le joueur'}
             </h2>
             <div className="mt-4 space-y-4 max-h-[60vh] overflow-y-auto pr-1">
-              {personLocked && (
+              {joining && editing && (
+                <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  Licencié {licencesOf(editing).map((l) => shortNameOf(l.federationId)).join(', ')} du club : saisissez sa
+                  licence {formFederationIds.filter(covers).map(shortNameOf).join(' ou ')} pour l’ajouter
+                  à vos licenciés.
+                </p>
+              )}
+              {personLocked && !joining && (
                 <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
                   Joue aussi à {otherClubNames} : son nom et ses coordonnées se modifient
                   par le joueur lui-même, depuis « Mon compte », ou par l’administrateur général.
@@ -743,6 +756,7 @@ export function PlayersPage() {
                 <select
                   id="player-category"
                   value={form.category}
+                  disabled={categoryLocked}
                   onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
                   className="mt-1 w-full min-h-[44px] md:min-h-0 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
                 >
@@ -870,6 +884,7 @@ export function PlayersPage() {
                 disabled={
                   !form.firstName ||
                   !form.lastName ||
+                  missingLicence ||
                   (creating && !form.clubId) ||
                   !!emailOwner
                 }

@@ -100,6 +100,31 @@ describe('an administrator of one federation (#877)', () => {
     expect((await w.call('wanda', 'PATCH', '/players/hugo', { status: 'archived' })).status).toBe(200)
   })
 
+  it('takes in a member the other side alone knew, with the licence of theirs', async () => {
+    for (const licenceFirst of [true, false]) {
+      const w = await world()
+      const licence = () => w.call('fiona', 'PATCH', '/players/hugo', { licenseNumber: '683' })
+      // An import sends these without waiting: either may land first.
+      const values = async () => [
+        await w.call('fiona', 'POST', '/player-phase-points/batch', { updates: [{ phaseId: 'phase-27-1', playerId: 'hugo', points: '812' }] }),
+        await w.call('fiona', 'POST', '/player-season-categories/batch', { updates: [{ seasonId: '27', playerId: 'hugo', category: 'S' }] }),
+      ]
+      const results = licenceFirst ? [await licence(), ...await values()] : [...await values(), await licence()]
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200])
+      expect(w.rows('SELECT license_number AS n FROM users WHERE id = ?', 'hugo')).toEqual([{ n: '683' }])
+      expect(w.rows('SELECT number FROM federation_licences WHERE user_id = ?', 'hugo')).toEqual([{ number: '857' }])
+    }
+    const w = await world()
+    // The other way round; and never the licence or the points of a side not theirs.
+    expect((await w.call('ariel', 'PATCH', '/players/fiona', { licenseNumber: '9' })).status).toBe(403)
+    expect((await w.call('ariel', 'POST', '/player-phase-points/batch', { updates: [{ phaseId: 'phase-27-1', playerId: 'fiona', points: '9' }] })).status).toBe(403)
+    expect((await w.call('ariel', 'POST', '/player-season-categories/batch', { updates: [{ seasonId: '27', playerId: 'fiona', category: 'S' }] })).status).toBe(403)
+    // By hand, the form sends both numbers: the other side's as it was.
+    const form = { licenseNumber: '681', licences: [{ federationId: 'agr', number: '858' }] }
+    expect((await w.call('ariel', 'PATCH', '/players/fiona', { ...form, licenseNumber: '682' })).status).toBe(403)
+    expect((await w.call('ariel', 'PATCH', '/players/fiona', form)).status).toBe(200)
+  })
+
   it('still runs what belongs to the club', async () => {
     const w = await world()
     expect((await w.call('fiona', 'PATCH', `/clubs/${CLUB}`, { displayName: 'Valmont' })).status).toBe(200)
