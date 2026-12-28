@@ -66,6 +66,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   marque chaque joueur de la composition ; la couleur garde sa réponse.
 - **Tous les matchs d'une équipe, d'un coup d'œil.** Une carte courte par
   match : la date, l'adversaire et le score.
+- **Une panne du serveur ne vous déconnecte plus.** L'app s'ouvre sur vos
+  dernières données, comme sans réseau, au lieu de redemander un code.
 
 ## 1.12.0 — 16 décembre 2026
 

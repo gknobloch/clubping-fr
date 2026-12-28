@@ -185,6 +185,55 @@ describe('restoring a session with no network', () => {
     expect(window.localStorage.getItem(USER_KEY)).toBeNull()
   })
 
+  // #872 — a database past its quota answers 500 to everybody. That is a server
+  // in trouble, not a session it refuses. 403 is not a refusal of the session
+  // either: /auth/me has no such answer, so one comes from in front of the API.
+  it.each([500, 503, 429, 403])('keeps the session when the server answers %i', async (status) => {
+    signedInPreviously()
+    mockFetch.mockImplementation(async (url: string) =>
+      String(url).includes('/auth/me')
+        ? { ok: false, status, json: async () => ({ error: 'nope' }) }
+        : ok({ users: [] }),
+    )
+
+    const { result } = render()
+
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.user).toEqual(member)
+    expect(result.current.token).toBe('good-token')
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('good-token')
+    expect(JSON.parse(window.localStorage.getItem(USER_KEY)!)).toEqual(member)
+  })
+
+  it.each([
+    ['no network', offline],
+    ['a 500', async () => ({ ok: false, status: 500, json: async () => null })],
+  ])('keeps the token on %s even with no member to show', async (_, answer) => {
+    window.localStorage.setItem(SESSION_KEY, 'good-token')
+    mockFetch.mockImplementation((url: string) =>
+      String(url).includes('/auth/me') ? answer() : Promise.resolve(ok({ users: [] })),
+    )
+
+    const { result } = render()
+
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.isAuthenticated).toBe(false)
+    expect(window.localStorage.getItem(SESSION_KEY)).toBe('good-token')
+  })
+
+  it('keeps a cookie session when the server answers 500', async () => {
+    window.localStorage.setItem(USER_KEY, JSON.stringify(member))
+    mockFetch.mockImplementation(async (url: string) =>
+      String(url).includes('/auth/me') ? { ok: false, status: 500, json: async () => null } : ok({ users: [] }),
+    )
+
+    const { result } = render()
+
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.user).toEqual(member)
+    expect(window.localStorage.getItem(USER_KEY)).not.toBeNull()
+  })
+
   it('restores a cookie session offline, which has no token to remember', async () => {
     window.localStorage.setItem(USER_KEY, JSON.stringify(member))
     mockFetch.mockImplementation((url: string) =>
