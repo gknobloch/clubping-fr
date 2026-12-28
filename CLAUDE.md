@@ -3252,7 +3252,8 @@ invisible dans le diff comme dans la revue.
   équipe dans une autre phase, sinon du même numéro dans un autre championnat,
   sinon celle que ce numéro a toujours. Une équipe sans couleur ne compte pour
   rien : lue comme rouge, celle de la phase 1 faisait de l'équipe 1 de la phase 2
-  une bleue. 0085 a remis d'accord les phases d'une même saison.
+  une bleue. 0085 a remis d'accord les phases d'une même saison, 0088 les
+  fédérations : la couleur de l'équipe FFTT du même numéro l'emporte.
 - **Une équipe connue comme adversaire seulement est « À compléter »**, plus
   « Déjà présente » : ni salle, ni capitaine, ni effectif, elle vient du
   calendrier d'un autre club, et l'import de son propre club la règle. Une
