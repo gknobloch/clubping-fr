@@ -258,7 +258,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-won">V</Text>
             <Text style={[styles.num, styles.headTxt]}>N</Text>
             <Text style={[styles.num, styles.headTxt]}>D</Text>
-            {showForfeits ? <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-forfeits">F/P</Text> : null}
+            {showForfeits ? <Text style={[styles.num, styles.headTxt]} testID="pool-standings-head-forfeits">P</Text> : null}
           </>
         ) : null}
         <Text style={[styles.parties, styles.headTxt]}>Parties</Text>

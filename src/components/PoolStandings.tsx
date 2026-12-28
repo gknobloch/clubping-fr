@@ -87,7 +87,7 @@ export function PoolStandings({ groupId, highlightTeamId, clubId, heading }: {
               <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell"><abbr title="Défaites">D</abbr></th>
               {showForfeits && (
                 <th scope="col" className="hidden px-2 py-1.5 text-right font-medium sm:table-cell">
-                  <abbr title="Forfaits et pénalités, comptés dans les défaites">F/P</abbr>
+                  <abbr title="Forfaits et pénalités, comptés dans les défaites">P</abbr>
                 </th>
               )}
               <th scope="col" className="whitespace-nowrap px-3 py-1.5 text-right font-medium sm:pr-5">Parties</th>

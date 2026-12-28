@@ -1991,7 +1991,7 @@ invisible dans le diff comme dans la revue.
   pas à la main, elle s'importe. `faultFields` est la seule lecture des deux,
   `sideScore` la seule écriture d'un côté : « Rencontres de la poule » imprimait
   « 0 » là où le match disait « F ».
-- **Au classement, une colonne F/P** (`StandingRow.forfeits`), seulement dans une
+- **Au classement, une colonne P** (`StandingRow.forfeits`, forfaits et pénalités), seulement dans une
   poule où il y en a : ce sont aussi des défaites, comme dans « Perdus » chez
   l'AGR, donc V + N + D fait toujours J.
 - **Une feuille de l'AGR à 14-0 ne remplit rien** (`sheetScoreFill`) : elle ne dit

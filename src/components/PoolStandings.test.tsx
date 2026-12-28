@@ -104,11 +104,11 @@ describe('PoolStandings in an AGR poule of the Haut-Rhin (#831)', () => {
 
   it('has a column for forfeits and penalties, only where there is one (#858)', () => {
     const { unmount } = renderAs(mate, 'group-1', 'agr')
-    expect(screen.queryByRole('columnheader', { name: 'F/P' })).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'P' })).toBeNull()
     unmount()
     renderAs(mate, 'group-1', 'agr', games.map((g) =>
       g.id === 'g1-x' ? { ...g, homeScore: 14, awayScore: 0, forfeit: 'away' as const, penalty: true } : g))
-    const column = screen.getAllByRole('columnheader').findIndex((h) => h.textContent === 'F/P')
+    const column = screen.getAllByRole('columnheader').findIndex((h) => h.textContent === 'P')
     const rosenau = rows().find((r) => /Rosenau/.test(r.textContent!))!
     // One of its defeats, for no point: the three it has are a draw's.
     expect([2, column - 1, column].map((i) => within(rosenau).getAllByRole('cell')[i].textContent)).toEqual(['3', '1', '1'])
