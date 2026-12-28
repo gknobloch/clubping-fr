@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Re-seed dev-clubping-fr from production (#296).
+# Re-seed clubping-fr-dev from production (#296).
 #
-# Deliberate on purpose: previews run against dev-clubping-fr, so refreshing it
+# Deliberate on purpose: previews run against clubping-fr-dev, so refreshing it
 # destroys whatever a PR was being tested with. Nothing does this automatically.
 #
 # Two Cloudflare accounts (#871), and each command names its own: production is
@@ -14,16 +14,17 @@
 set -euo pipefail
 
 PROD_DB="clubping-fr-prod"
-DEV_DB="dev-clubping-fr"
+DEV_DB="clubping-fr-dev"
 DEST="${HOME}/d1-backups"
 
 # Everything below drops tables and overwrites data. A typo in DEV_DB that
-# happened to name production would be unrecoverable, so refuse anything that
-# is not a `dev-` database before touching a single row.
-case "$DEV_DB" in
-  dev-*) ;;
-  *) echo "refusing: DEV_DB='${DEV_DB}' does not start with dev-"; exit 1 ;;
-esac
+# happened to name production would be unrecoverable, so refuse any name but
+# this one before touching a single row. Exact, not a pattern: production's
+# differs from it by its last word only.
+if [ "$DEV_DB" != "clubping-fr-dev" ]; then
+  echo "refusing: DEV_DB='${DEV_DB}' is not clubping-fr-dev"
+  exit 1
+fi
 
 # No fallback for dev: the ambient login is production's account, which may
 # still hold an old database of the same name.
@@ -80,7 +81,7 @@ python3 "$(dirname "$0")/normalise-d1-export.py" "$DUMP" "$NORM" "--skip-rows=${
 # enforce them — against a throwaway local database FIRST. A refresh that was
 # going to fail now fails here, with dev still intact.
 #
-# This is not hypothetical: a failed load once left dev-clubping-fr with its
+# This is not hypothetical: a failed load once left clubping-fr-dev with its
 # tables dropped and nothing put back, which takes every preview down with it.
 echo "→ rehearsing the load locally"
 REHEARSAL="$(mktemp -d)"
