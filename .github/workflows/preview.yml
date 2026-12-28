@@ -12,6 +12,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, closed]
 
+# One run at a time per PR (#875). A PR merged seconds after its last push used
+# to be cleaned up while that push's preview was still building: the cleanup
+# found nothing, went green, and the preview landed afterwards for good. Queued
+# rather than cancelled, so nothing is stopped halfway through a migration.
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
 jobs:
   cleanup:
     if: github.event.action == 'closed'
@@ -20,106 +28,13 @@ jobs:
       contents: read
       deployments: write
     steps:
+      - uses: actions/checkout@v4
       - name: Delete preview deployments
-        # This listing IS paginated, whatever its shape suggests (#321, #474).
-        # The contract, measured against the live API rather than inferred:
-        #
-        #   <no params>            → 25 results   (capped, not "all of them")
-        #   ?page=2                → 25 results   (so paging works)
-        #   ?per_page=100          → 8000024, "Invalid list options provided"
-        #   ?env=preview           → previews only, production excluded
-        #
-        # An earlier version sent no parameters at all, on the reading that the
-        # endpoint "isn't actually paginated at the API level". It is: the reply
-        # is the 25 most recent deployments across every branch, production
-        # included. On a busy week that is 25 deployments to main, and a closing
-        # PR's previews are nowhere in it — which is how pr-343 kept serving for
-        # three weeks after its PR was merged, with this job reporting success
-        # both times it looked, because the re-check asked the same blind
-        # question and got the same empty answer.
-        #
-        # So: filter to previews server-side, then walk the pages. `env=preview`
-        # alone would very nearly do — it takes the project's listing from 25
-        # rows to one or two — but "very nearly" is what the last fix thought
-        # too, so the loop stays.
-        run: |
-          set -euo pipefail
-          BRANCH="pr-${{ github.event.pull_request.number }}"
-          PROJECT="dev-clubping-fr"
-          API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PROJECT/deployments"
-          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
-          # What a full page looks like, and therefore how we know we are on the
-          # last one. Not configurable: per_page is what the API rejects.
-          PAGE_SIZE=25
-          # Enough for 25 000 preview deployments. A bound rather than `while
-          # true`: a listing that never shortens would otherwise spin until the
-          # job times out, which reads as an infrastructure problem rather than
-          # as the bug it would be.
-          MAX_PAGES=1000
-
-          # Every deployment id on $BRANCH, across every page. A failed request
-          # aborts rather than returning nothing — an empty list here reads
-          # exactly like "nothing left to delete", which is how this job twice
-          # reported success while doing no work.
-          list_branch_deployments() {
-            local page=1 body count found all=""
-            while [ "$page" -le "$MAX_PAGES" ]; do
-              body=$(curl -sS --retry 3 --retry-delay 2 -H "$AUTH" "$API?env=preview&page=$page")
-              if [ "$(jq -r '.success' <<<"$body")" != "true" ]; then
-                # stderr, not stdout: this function's stdout is captured by the
-                # caller, so a message on it would vanish into the variable.
-                echo "::error::deployments list failed (page $page): $(jq -c '.errors' <<<"$body")" >&2
-                return 1
-              fi
-              count=$(jq -r '.result | length' <<<"$body")
-              found=$(jq -r --arg b "$BRANCH" \
-                '.result[] | select(.deployment_trigger.metadata.branch == $b) | .id' <<<"$body")
-              [ -n "$found" ] && all="${all}${found}"$'\n'
-              [ "$count" -lt "$PAGE_SIZE" ] && break
-              page=$((page + 1))
-            done
-            if [ "$page" -gt "$MAX_PAGES" ]; then
-              echo "::error::gave up after $MAX_PAGES pages listing deployments" >&2
-              return 1
-            fi
-            printf '%s' "$all" | sed '/^$/d'
-          }
-
-          ids=$(list_branch_deployments)
-          if [ -z "$ids" ]; then
-            echo "No deployments found for $BRANCH."
-          else
-            echo "Deleting $(echo "$ids" | wc -l) deployment(s) for $BRANCH"
-            for id in $ids; do
-              response=$(curl -sS --retry 3 --retry-delay 2 -X DELETE -H "$AUTH" "$API/$id?force=true")
-              if [ "$(jq -r '.success' <<<"$response")" != "true" ]; then
-                echo "::error::failed to delete $id: $(jq -c '.errors' <<<"$response")"
-                exit 1
-              fi
-              echo "Deleted $id"
-            done
-          fi
-
-          # Prove it, rather than assuming: a success here used to mean only
-          # that curl ran, and then only that curl ran against the first page.
-          remaining=$(list_branch_deployments)
-          if [ -n "$remaining" ]; then
-            echo "::error::deployments still present for $BRANCH after cleanup:"
-            echo "$remaining"
-            exit 1
-          fi
-          echo "No deployments remain for $BRANCH."
-
-          # The alias outlives the deployments, and that is expected (#321,
-          # answered #474). Deleting every deployment does not retire
-          # pr-N.<project>.pages.dev immediately: #316, #475 and others all
-          # kept answering 200 for hours afterwards, and all had gone to 404 a
-          # day or two later. So a 200 here is propagation lag, not a failure,
-          # and nothing in this job can hurry it along. Logged because "the
-          # preview is still up" is a question that gets asked, and this line is
-          # the answer to it.
-          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://$BRANCH.$PROJECT.pages.dev" || echo "000")
-          echo "Alias https://$BRANCH.$PROJECT.pages.dev -> HTTP $code (200 is normal here; it retires within a day or two)"
+        # The pr-N address can keep answering for a day or two after this: that
+        # is Cloudflare's propagation, and nothing here can hurry it (#474).
+        run: >-
+          node scripts/prune-deployments.mjs --project=dev-clubping-fr --env=preview
+          --branch=pr-${{ github.event.pull_request.number }} --keep=0 --apply
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID }}
@@ -216,3 +131,12 @@ jobs:
                 body,
               });
             }
+      - name: Delete older previews of this PR
+        # The current one and the one before it stay (#875). Last, so that a
+        # refusal here cannot cost the PR its preview link.
+        run: >-
+          node scripts/prune-deployments.mjs --project=dev-clubping-fr --env=preview
+          --branch=pr-${{ github.event.pull_request.number }} --keep=2 --apply
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID }}
