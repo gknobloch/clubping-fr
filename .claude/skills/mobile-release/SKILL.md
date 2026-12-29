@@ -344,11 +344,16 @@ new one. That text then costs another version and another review. That is delibe
 The same lane uploads the screenshots in the folders, and **replaces** what both
 listings show. It refuses a set that is not whole and current.
 
-The lane also **attaches the build** to the iOS version record, so *Add for
-Review* is not blocked on "You must choose a build". That needs Apple to have
-finished processing the upload — five to ten minutes after the build reports
-success. Run too early and deliver says the build does not exist; wait for the
-TestFlight mail and run the lane again.
+It then **attaches the build** to the iOS version record, so *Add for Review* is
+not blocked on "You must choose a build", and reads the version back: it says
+« rattaché » only of what App Store Connect shows (#901). It comes after the
+TestFlight step, which waits for Apple to finish processing. If it still stops
+there, wait for the TestFlight mail, then run that step alone — and
+`android_notes`, which had not been reached:
+
+```bash
+npm run store:fastlane -- attach_build
+```
 
 Two things still need a human, and both belong in the report: pressing **Submit
 for review** in App Store Connect, and promoting off the Play `internal` track.

@@ -163,22 +163,10 @@ lane :ios_notes do
     api_key: asc_key,
     app_version: context["version"],
     metadata_path: context["metadataPath"],
-    # EAS already uploaded the binary; deliver is here for the text alone.
+    # EAS already uploaded the binary; deliver is here for the text alone. No
+    # `build_number` either: deliver only reads it when it submits for review,
+    # so it attached nothing — see attach_build.
     skip_binary_upload: true,
-    # …but the version record still has to be told WHICH build it is for.
-    # Without this, App Store Connect refuses «Add for Review» with "You must
-    # choose a build" — a dropdown somebody has to find, on a page that
-    # otherwise arrives complete.
-    #
-    # Named, not «the latest»: build-context.json carries the number read off
-    # the finished production build of this exact version, which is the same
-    # number testflight_notes attaches its own text to. The two cannot drift.
-    #
-    # It needs Apple to have FINISHED PROCESSING the upload — five to ten
-    # minutes after `eas build --auto-submit` reports success. Run too early,
-    # deliver says the build does not exist, which is true and temporary: wait
-    # for the TestFlight mail and run the lane again.
-    build_number: context["buildNumber"].to_s,
     # The images, when there are any (#520). `metadata_path` points at the
     # generated folder, which holds none, so the screenshots are named
     # separately — they are captured, not generated, and they are not in git.
@@ -197,10 +185,71 @@ lane :ios_notes do
     force: true,
   )
   UI.success(
-    "Notes App Store déposées sur la version #{context['version']}, build " \
-    "#{context['buildNumber']}#{shots ? ', captures comprises' : ''} " \
+    "Notes App Store déposées sur la version #{context['version']}" \
+    "#{shots ? ', captures comprises' : ''} " \
     "(pas soumise à la revue)."
   )
+end
+
+def ios_version_record(app, version)
+  record = app.get_edit_app_store_version(includes: "build")
+  return record if record&.version_string == version
+
+  UI.user_error!(
+    "Aucune version #{version} modifiable dans App Store Connect " \
+    "(trouvée : #{record&.version_string || 'aucune'}). Lancez d'abord `ios_notes`."
+  )
+end
+
+desc "Rattache le build à la version App Store, et vérifie qu'il l'est"
+# ---------------------------------------------------------------------------
+# Without a build, App Store Connect refuses «Add for Review» with "You must
+# choose a build". #545 handed deliver a `build_number` for that, and deliver
+# ignored it: it only selects a build on its way to submitting for review,
+# which nothing here does. The lane then announced a build it had not attached,
+# up to 1.13.0 (#901).
+#
+# So this asks App Store Connect itself, and says «rattaché» only of what it
+# reads back afterwards. It submits nothing.
+#
+# The build is named, not «the latest»: build-context.json carries the number
+# read off the finished production build of this exact version. Apple must have
+# finished processing it, which is why `notes` runs this after testflight_notes
+# — that lane waits for exactly that.
+# ---------------------------------------------------------------------------
+lane :attach_build do
+  context = build_context
+  version = context["version"]
+  number = context["buildNumber"].to_s
+
+  require "spaceship"
+  Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.from(hash: asc_key)
+  app = Spaceship::ConnectAPI::App.find(PACKAGE)
+  record = ios_version_record(app, version)
+
+  if record.build&.version == number
+    UI.success("Build #{number} déjà rattaché à la version #{version}.")
+    next
+  end
+
+  build = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: version, build_number: number).first
+  unless build&.processing_state == "VALID"
+    UI.user_error!(
+      "Build #{number} de la version #{version} pas encore utilisable " \
+      "(#{build ? build.processing_state : 'introuvable'}). Attendez l'e-mail de TestFlight, " \
+      "puis `npm run store:fastlane -- attach_build`."
+    )
+  end
+  record.select_build(build_id: build.id)
+
+  attached = ios_version_record(app, version).build&.version
+  unless attached == number
+    UI.user_error!(
+      "App Store Connect montre #{attached ? "le build #{attached}" : 'aucun build'} sur la version " \
+      "#{version}, pas le build #{number}. Choisissez-le à la main avant de soumettre."
+    )
+  end
+  UI.success("Build #{number} rattaché à la version #{version} (pas soumise à la revue).")
 end
 
 desc "Éléments à tester — TestFlight, par build"
@@ -313,5 +362,6 @@ lane :notes do
   generate_notes
   ios_notes
   testflight_notes
+  attach_build
   android_notes
 end
