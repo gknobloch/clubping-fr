@@ -65,13 +65,40 @@ export const DEMO_IDENTITY = {
    * Accueil, and the captain at the head of his own squad, were the one line
    * on screen with a blank where a number goes.
    *
-   * Points are stated per PHASE (#482's sibling rule, migration 0038), so the
-   * row is keyed on the phase demo-team-1 actually plays in, read off the team
-   * rather than assumed. Stored as text, as the column is: FFTT sends a string
+   * Points are stated per PHASE (#482's sibling rule, migration 0038), so
+   * they are written for the phase the club is moved to — see
+   * ACTIVE_PHASE_SQL. Stored as text, as the column is: FFTT sends a string
    * and nothing here does arithmetic on it.
    */
   points: '1491',
 }
+
+/** The other players' classements, seed-demo.sql's: stated again every phase. */
+export const DEMO_POINTS = {
+  'demo-player-1': '1520',
+  'demo-player-2': '1390',
+  'demo-player-3': '1240',
+  'demo-player-4': '1105',
+  'demo-player-5': '980',
+  'demo-player-6': '1460',
+  'demo-player-7': '1315',
+  'demo-player-8': '1190',
+  'demo-player-9': '1040',
+  'demo-player-10': '905',
+  [DEMO_USER]: DEMO_IDENTITY.points,
+}
+
+/**
+ * The phase the demo club plays in: whichever one the FFTT is in now.
+ *
+ * It used to be read off demo-team-1, so the club stayed in the phase its seed
+ * was run in. When phase 2 opened, its teams were in an archived one: the
+ * review account had no team « cette phase », and its Accueil was the empty
+ * one — for a store reviewer as for the capture. Each federation has its own
+ * active phase (#645); the demo club is the FFTT's.
+ */
+export const ACTIVE_PHASE_SQL =
+  "SELECT id FROM phases WHERE status = 'active' AND federation_id = 'fftt'"
 
 /** The team it captains — the one whose next match the Accueil screen shows. */
 export const DEMO_TEAM = 'demo-team-1'
@@ -298,6 +325,7 @@ const opposing = (poule, teams) =>
 export const DEMO_POULES = [
   {
     key: '1',
+    divisionId: 'demo-div-1',
     groupId: 'demo-grp-1',
     teamId: 'demo-team-1',
     opponents: opposing('1', [['a', 2], ['b', 1], ['c', 3], ['d', 1], ['e', 2], ['f', 1], ['k', 1]]),
@@ -310,6 +338,7 @@ export const DEMO_POULES = [
   },
   {
     key: '2',
+    divisionId: 'demo-div-2',
     groupId: 'demo-grp-2',
     teamId: 'demo-team-2',
     opponents: opposing('2', [['o', 1], ['a', 3], ['s', 2], ['b', 2], ['t', 1], ['d', 3], ['c', 4]]),
@@ -723,7 +752,7 @@ const sqlStr = (v) => `'${String(v).replace(/'/g, "''")}'`
 
 /**
  * Every statement a run sends, from the few things read off the database: the
- * team's phase and squad, and the active season. Apart from `main` so a test
+ * active phase and season, and the team's squad. Apart from `main` so a test
  * can run them against the real schema (#893).
  */
 export function demoStatements({ today, phaseId, seasonId, roster }) {
@@ -743,9 +772,10 @@ export function demoStatements({ today, phaseId, seasonId, roster }) {
     ...lineups.flatMap((l) => [l.gameId, l.teamId, ...l.playerIds]),
     ...answers.flatMap((a) => [a.gameId, a.playerId]),
     ...Object.keys(DEMO_PROFILE),
+    ...Object.keys(DEMO_POINTS),
     ...Object.keys(DEMO_LAST_SEEN),
     ...DEMO_CLUBS.map((c) => c.id),
-    ...DEMO_POULES.flatMap((p) => [p.groupId, p.teamId, ...p.opponents.flatMap((o) => [o.id, o.clubId])]),
+    ...DEMO_POULES.flatMap((p) => [p.divisionId, p.groupId, p.teamId, ...p.opponents.flatMap((o) => [o.id, o.clubId])]),
     ...DEMO_ADDRESSES.flatMap((a) => [a.id, a.clubId]),
     ...DEMO_TRAININGS.flatMap((t) => [t.id, ...t.managerIds]),
     ...GUIDED_ANSWERS.flatMap((given) => Object.keys(given)),
@@ -760,13 +790,20 @@ export function demoStatements({ today, phaseId, seasonId, roster }) {
     `INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ` +
       DEMO_CLUBS.map((c) => `(${sqlStr(c.id)}, ${sqlStr(c.affiliationNumber)}, ${sqlStr(c.name)}, 0)`).join(', ') +
       ` ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name`,
+    // Into the active phase, divisions and teams together: a division is of one
+    // phase, and a team of its division's. The poules follow their division, and
+    // the calendar its poules.
+    `UPDATE divisions SET phase_id = ${sqlStr(phaseId)} ` +
+      `WHERE id IN (${DEMO_POULES.map((p) => sqlStr(p.divisionId)).join(', ')})`,
+    `UPDATE teams SET phase_id = ${sqlStr(phaseId)} ` +
+      `WHERE id IN (${DEMO_POULES.map((p) => sqlStr(p.teamId)).join(', ')})`,
     // No squad and no captain, like any opponent a calendar brought in.
     `INSERT INTO teams (id, club_id, phase_id, number, group_id) VALUES ` +
       DEMO_POULES.flatMap((p) =>
         p.opponents.map((o) =>
           `(${[o.id, o.clubId, phaseId].map(sqlStr).join(', ')}, ${o.number}, ${sqlStr(p.groupId)})`),
       ).join(', ') +
-      ` ON CONFLICT(id) DO UPDATE SET number = excluded.number, group_id = excluded.group_id`,
+      ` ON CONFLICT(id) DO UPDATE SET phase_id = excluded.phase_id, number = excluded.number, group_id = excluded.group_id`,
     ...DEMO_POULES.map(
       (p) =>
         `UPDATE groups SET team_ids = ${sqlStr(JSON.stringify([p.teamId, ...p.opponents.map((o) => o.id)]))} ` +
@@ -808,11 +845,12 @@ export function demoStatements({ today, phaseId, seasonId, roster }) {
     `UPDATE people SET first_name = ${sqlStr(DEMO_IDENTITY.firstName)}, ` +
       `last_name = ${sqlStr(DEMO_IDENTITY.lastName)} ` +
       `WHERE id = (SELECT person_id FROM users WHERE id = ${sqlStr(DEMO_USER)})`,
-    // Keyed (phase_id, player_id) since 0038 — the team's own phase, not the
-    // active one: they are the same today and need not be forever.
-    `INSERT INTO player_phase_points (phase_id, player_id, points) ` +
-      `VALUES (${sqlStr(phaseId)}, ${sqlStr(DEMO_USER)}, ${sqlStr(DEMO_IDENTITY.points)}) ` +
-      `ON CONFLICT(phase_id, player_id) DO UPDATE SET points = excluded.points`,
+    // Keyed (phase_id, player_id) since 0038: everybody's, or a new phase
+    // leaves the whole squad without a classement.
+    `INSERT INTO player_phase_points (phase_id, player_id, points) VALUES ` +
+      Object.entries(DEMO_POINTS)
+        .map(([playerId, points]) => `(${sqlStr(phaseId)}, ${sqlStr(playerId)}, ${sqlStr(points)})`).join(', ') +
+      ` ON CONFLICT(phase_id, player_id) DO UPDATE SET points = excluded.points`,
     // Line-ups and answers, rewritten rather than merged: re-running cannot
     // accumulate a state nobody chose, a composition somebody tried out by hand
     // does not survive into a screenshot, and whoever is left silent stays so.
@@ -924,11 +962,18 @@ function main(argv) {
   const season = query("SELECT id FROM seasons WHERE status = 'active'", database)[0]
   if (!season) throw new Error('Aucune saison active — la catégorie n’a pas de saison où aller.')
 
+  const phase = query(ACTIVE_PHASE_SQL, database)[0]
+  if (!phase) throw new Error('Aucune phase active à la FFTT — le club de démo n’a pas de phase où jouer.')
+
   const roster = JSON.parse(team.player_ids)
-  const statements = demoStatements({ today, phaseId: team.phase_id, seasonId: season.id, roster })
+  const statements = demoStatements({ today, phaseId: phase.id, seasonId: season.id, roster })
 
   console.log(local ? 'Base LOCALE' : 'Base de PRODUCTION')
   console.log(`Aujourd'hui : ${today}`)
+  console.log(
+    `  phase → ${phase.id}` +
+      (phase.id === team.phase_id ? '' : `, la phase active : divisions et équipes quittent ${team.phase_id}`),
+  )
   for (const [journee, date] of Object.entries(dates)) {
     const results = fixtures.filter((f) => f.own && f.score && f.number === Number(journee))
       .map((f) => `${f.homeTeamId} ${f.score.join('-')} ${f.awayTeamId}`)
@@ -937,7 +982,7 @@ function main(argv) {
   console.log(`  rencontres → ${fixtures.length}, dont ${fixtures.filter((f) => !f.own).length} entre adversaires`)
   console.log(
     `  ${DEMO_USER} → ${DEMO_IDENTITY.firstName} ${DEMO_IDENTITY.lastName}, joueur et ` +
-      `capitaine de ${DEMO_TEAM}, ${DEMO_IDENTITY.points} points (${team.phase_id})` +
+      `capitaine de ${DEMO_TEAM}, ${DEMO_IDENTITY.points} points` +
       (roster.includes(DEMO_USER) ? ' (déjà dans l’effectif)' : ', ajouté à l’effectif'),
   )
   const counts = Object.values(DEMO_AVAILABILITY).reduce(

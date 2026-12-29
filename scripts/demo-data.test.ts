@@ -23,6 +23,8 @@ import {
   demoFixtures,
   demoLineupsAndAnswers,
   demoStatements,
+  ACTIVE_PHASE_SQL,
+  DEMO_POINTS,
   DEMO_TEAM,
   DEMO_CLUBS,
   PHASE_AVAILABILITY,
@@ -479,20 +481,28 @@ describe('demoStatements, on a migrated database', () => {
   const { exec, rows, script } = migratedD1()
   script(`INSERT INTO seasons (id, display_name, status) VALUES ('27', '2026/2027', 'active');
     INSERT INTO phases (id, season_id, name, display_name, status) VALUES ('phase-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active')`)
+  const activePhase = () => all(ACTIVE_PHASE_SQL)[0].id as string
   script(readFileSync(path.join(__dirname, '../seed-demo.sql'), 'utf8'))
   type Row = Record<string, string | number | null>
   const all = (sql: string) => rows(sql) as Row[]
+  // Not one of the script's: it must stay where it is.
+  script(`INSERT INTO teams (id, club_id, phase_id, number, group_id) VALUES ('team-real', 'demo-club', 'phase-27-1', 9, 'grp-real')`)
   const roster = () => JSON.parse(all(`SELECT player_ids FROM teams WHERE id = '${DEMO_TEAM}'`)[0].player_ids as string)
   const run = () => {
-    for (const sql of demoStatements({ today, phaseId: 'phase-27-1', seasonId: '27', roster: roster() })) exec(sql)
+    for (const sql of demoStatements({ today, phaseId: activePhase(), seasonId: '27', roster: roster() })) exec(sql)
   }
   const tables = ['clubs', 'teams', 'match_days', 'games', 'game_availabilities', 'game_selections', 'trainings', 'training_sessions', 'club_addresses']
   const counts = () => tables.map((t) => all(`SELECT COUNT(*) AS n FROM ${t}`)[0].n)
   run()
   const first = counts()
   // A result, a forfeit and a line-up tried out by hand on a match to come,
-  // and the name the club had until #893.
-  script(`UPDATE games SET home_score = 14, away_score = 0, forfeit = 'away' WHERE id = 'demo-g-1-6';
+  // the name the club had until #893, and the next phase, opened since — with
+  // the AGR's own active one beside it.
+  script(`UPDATE phases SET status = 'archived' WHERE id = 'phase-27-1';
+    INSERT INTO phases (id, season_id, name, display_name, status, federation_id) VALUES
+      ('phase-agr-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active', 'agr'),
+      ('phase-27-2', '27', 'Phase 2', '2026/2027 Phase 2', 'active', 'fftt');
+    UPDATE games SET home_score = 14, away_score = 0, forfeit = 'away' WHERE id = 'demo-g-1-6';
     INSERT INTO game_selections (game_id, team_id, player_ids) VALUES ('demo-g-1-6', 'demo-team-1', '["demo-player-1"]');
     UPDATE clubs SET display_name = 'Club Démo Pongiste' WHERE id = 'demo-club'`)
   run()
@@ -521,11 +531,25 @@ describe('demoStatements, on a migrated database', () => {
       const group = all(`SELECT team_ids FROM groups WHERE id = '${p.groupId}'`)[0]
       expect(JSON.parse(group.team_ids as string)).toEqual(teamIds(p))
       const teams = all(`SELECT id, club_id AS clubId, number FROM teams
-        WHERE group_id = '${p.groupId}' AND phase_id = 'phase-27-1' AND id <> '${p.teamId}'`)
+        WHERE group_id = '${p.groupId}' AND phase_id = 'phase-27-2' AND id <> '${p.teamId}'`)
       expect(teams.sort((x, y) => String(x.id).localeCompare(String(y.id))))
         .toEqual([...p.opponents].sort((x, y) => x.id.localeCompare(y.id)))
     }
     expect(all('SELECT id FROM teams WHERE club_id NOT IN (SELECT id FROM clubs)')).toEqual([])
+  })
+
+  it('follows the FFTT into its next phase, classements included', () => {
+    // Left in the old one, the review account had no team « cette phase », and
+    // an empty Accueil: what stopped the capture of 1.13.0.
+    expect(activePhase()).toBe('phase-27-2')
+    expect(all("SELECT DISTINCT phase_id FROM divisions WHERE id LIKE 'demo-%'")).toEqual([{ phase_id: 'phase-27-2' }])
+    expect(all("SELECT DISTINCT phase_id FROM teams WHERE id LIKE 'demo-%'")).toEqual([{ phase_id: 'phase-27-2' }])
+    expect(all("SELECT phase_id FROM teams WHERE id = 'team-real'")).toEqual([{ phase_id: 'phase-27-1' }])
+    const points = all("SELECT player_id, points FROM player_phase_points WHERE phase_id = 'phase-27-2'")
+    expect(Object.fromEntries(points.map((p) => [p.player_id, p.points]))).toEqual(DEMO_POINTS)
+    const squads = all("SELECT player_ids FROM teams WHERE id IN ('demo-team-1', 'demo-team-2')")
+      .flatMap((t) => JSON.parse(t.player_ids as string) as string[])
+    expect(squads.filter((id) => !(id in DEMO_POINTS))).toEqual([])
   })
 
   it('gives classements with nothing missing and no rank shared', () => {
