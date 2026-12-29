@@ -27,66 +27,61 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
-- **Une réponse perdue ne passe plus inaperçue.** Quand une disponibilité, une
-  composition ou un score n'a pas pu être enregistré, l'app le dit, remet
-  l'ancienne valeur et propose de réessayer. Et une réponse donnée dès
-  l'ouverture de l'app est bien envoyée.
-- **Une ouverture plus rapide.** L'application ne charge que votre club et vos
-  poules, plus les données de tous les clubs.
-- **Vos coordonnées restent dans votre club.** E-mail, téléphone et naissance ne
-  sont visibles que des membres de vos clubs, tout comme les canaux du club et
-  le groupe WhatsApp de chaque équipe.
-- **Un derby, une seule carte.** Quand deux équipes de votre club se rencontrent,
-  les Journées ne montrent plus le match deux fois : une carte, avec les deux équipes.
-- **FFTT | AGR, toujours au même endroit.** Le choix de la fédération ne change plus
-  de place ni de taille d'un onglet à l'autre.
-- **Récupérer les résultats de la FFTT, plus sûrement.** L'application redemande
-  ce que la FFTT n'a pas donné du premier coup, et dit ce qu'elle n'a pas pu lire.
-- **Un écran en panne le dit.** Au lieu de se fermer, l'app propose de recharger,
-  et nous recevons un rapport technique, qui ne dit pas qui vous êtes.
-- **Signaler un problème.** Dans Mon compte, un e-mail à l'équipe de Club Ping,
-  avec la version de l'app déjà écrite.
-- **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
-  administrateur de club change le créneau d'un match à domicile, sans passer
-  par le site. Il peut aussi inverser la rencontre, à domicile comme à
-  l'extérieur, quand les deux clubs échangent.
+## 1.13.0 — 29 décembre 2026
+
+Toute la poule, ses feuilles de match, et des résultats officiels qui ne
+bougent plus.
+
 - **Toutes les rencontres de la poule.** Sur la fiche d'une équipe, sous le
-  classement, les matchs des autres équipes aussi, journée par journée, avec leur date.
-  Touchez une rencontre jouée pour voir sa feuille : qui a joué, et le
-  vainqueur de chaque partie. À la FFTT comme à l'AGR du Haut-Rhin.
-- **Le score arrive avec la feuille.** Ouvrez la feuille d'un match sans
-  résultat : son score s'affiche, et s'enregistre pour tout le monde si vous
-  dirigez une équipe de la poule.
-- **Corriger la composition après le match.** Le capitaine et
-  l'administrateur du club peuvent la reprendre une fois le match joué,
-  jusqu'à l'import de la feuille officielle.
-- **La composition arrive avec le score.** En récupérant un résultat depuis
-  la FFTT ou l'AGR, la feuille de match remplit une composition vide et
-  corrige celle qui ne dit pas qui a joué, après vous l'avoir montrée.
-- **Un résultat officiel ne se modifie plus.** Une fois importés, le score et
-  la composition sont verrouillés. Et si l'import contredit ce que vous aviez
-  saisi, l'app vous prévient avant de le remplacer.
+  classement, les matchs des autres équipes aussi, journée par journée. Touchez
+  une rencontre jouée pour voir sa feuille : qui a joué, et le vainqueur de
+  chaque partie.
+- **Les classements à portée de main.** Un bouton en haut d'Équipes ouvre ceux
+  de toutes les équipes de votre club.
+- **Le score et la composition ensemble.** Sous le résultat d'un match joué,
+  « Récupérer depuis la FFTT » (ou l'AGR) apporte les deux. Un joueur sans
+  équipe peut rejoindre l'effectif d'une case.
+- **Un résultat officiel ne se modifie plus.** Jusqu'à l'import, le capitaine
+  peut corriger la composition après le match. Ensuite, score et composition
+  sont verrouillés. Si l'import contredit votre saisie, l'app vous prévient
+  avant de la remplacer.
+- **L'AGR du Bas-Rhin aussi.** Résultats, classements et feuilles de match,
+  comme dans le Haut-Rhin. Les forfaits et les pénalités sont indiqués.
+- **Modifier la date et l'heure d'un match.** Depuis l'écran du match, un
+  administrateur de club change le créneau d'une rencontre à domicile, ou
+  l'inverse quand les deux clubs échangent.
+- **La feuille de match garde son ordre.** L'ordre des joueurs et les lettres
+  (ABCD ou WXYZ) sont enregistrés.
 - **La fiche d'une équipe, plus directe.** Les points de chaque joueur, le
   planning et les matchs dès la section Calendrier, et un balayage pour passer
   d'une équipe du club à l'autre.
-- **Composer et Feuille au-dessus des disponibilités.** Sur l'écran d'un
-  match, les deux boutons sont côte à côte, sans avoir à descendre.
-- **Un match joué, un seul bouton.** « Récupérer depuis la FFTT » (ou l'AGR)
-  est maintenant sous le résultat, en haut du match : le score et la
-  composition arrivent ensemble. Chaque joueur est
-  listé avec son équipe, et celui qui n'en a aucune peut rejoindre l'effectif
-  d'une case. La feuille détaillée se lit dans les rencontres de la poule.
-- **Modifier l'équipe explique ses absents.** Sous la liste, l'app dit combien
-  de licenciés ne sont pas proposés, et pourquoi.
-- **La feuille de match garde son ordre.** L'ordre des joueurs et les lettres
-  (ABCD ou WXYZ) sont enregistrés. Importer la feuille officielle les remet
-  dans le bon ordre, puis les verrouille.
-- **Les sélectionnés, cochés dans le planning.** La coche rouge du match
-  marque chaque joueur de la composition ; la couleur garde sa réponse.
-- **Tous les matchs d'une équipe, d'un coup d'œil.** Une carte courte par
-  match : la date, l'adversaire et le score.
-- **Une panne du serveur ne vous déconnecte plus.** L'app s'ouvre sur vos
-  dernières données, comme sans réseau, au lieu de redemander un code.
+- **Une réponse perdue ne passe plus inaperçue.** Quand une disponibilité, une
+  composition ou un score n'a pas pu être enregistré, l'app le dit et propose
+  de réessayer.
+- **Vos coordonnées restent dans votre club.** E-mail, téléphone et naissance
+  ne sont visibles que des membres de vos clubs, tout comme les canaux du club
+  et le groupe WhatsApp de chaque équipe.
+- **Une ouverture plus rapide.** L'app ne charge que votre club et vos poules.
+- **Une panne ne vous déconnecte plus.** Si le serveur ne répond pas, l'app
+  s'ouvre sur vos dernières données. Si un écran plante, elle propose de
+  recharger, et nous recevons un rapport technique qui ne dit pas qui vous êtes.
+- **Signaler un problème.** Dans Mon compte, un e-mail à l'équipe de Club Ping.
+
+Et aussi : la fédération et la phase choisies restent les mêmes d'un écran à
+l'autre, un derby entre deux équipes du club tient sur une seule carte, et
+« Modifier l'équipe » dit pourquoi un licencié n'est pas proposé.
+
+### Play
+
+Toute la poule, et des résultats officiels.
+
+- Les rencontres des autres équipes de la poule, et leurs feuilles de match.
+- Un bouton « Classements » en haut d'Équipes.
+- Le score et la composition importés ensemble, puis verrouillés.
+- L'AGR du Bas-Rhin, les forfaits et les pénalités.
+- Modifier la date et l'heure d'un match à domicile.
+- L'app dit quand une réponse n'a pas été enregistrée.
+- E-mail et téléphone visibles dans vos clubs seulement.
 
 ## 1.12.0 — 16 décembre 2026
 
