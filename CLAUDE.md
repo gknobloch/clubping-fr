@@ -929,15 +929,14 @@ invisible dans le diff comme dans la revue.
   quand les deux côtés n'admettent pas déjà l'appelant ; testé sur un SQLite
   migré (`poolScore.test.ts`).
 - **Où** : sur la fiche équipe (web et app), la poule de la phase à l'écran,
-  l'équipe mise en avant ; sur Journées, « Classement » ouvre un tableau
-  par équipe du club (`PoolStandingsModal`, `PoolStandingsSheet`) : dans l'app, une icône
-  sur la saison d'un téléphone (un classement est celui d'une phase, pas
-  d'une journée), un bouton libellé sur la ligne de la saison d'une tablette,
-  à côté de « Partager » ; sur Équipes (app), la même feuille, une icône sur
-  la saison à toute largeur — à côté de la fiche, la liste est trop étroite
-  pour un libellé —, pour les équipes du club seulement : un administrateur
-  général, sans club, n'y a rien. `teamsWithStandings` dit lesquelles, pour
-  les trois écrans. Chacun offre « Résultats FFTT » à qui peut importer
+  l'équipe mise en avant ; et un tableau par équipe du club, sur Journées pour
+  le web (`PoolStandingsModal`), sur **Équipes** pour l'app
+  (`PoolStandingsSheet`) : un bouton libellé avant la première équipe,
+  « Classements », ou « Classement » s'il n'y en a qu'un (`standingsTitle`).
+  Une coupe seule à côté de la saison ne disait pas où elle menait, et
+  Journées n'a plus d'entrée dans l'app. Les équipes du club seulement : un
+  administrateur général, sans club, n'y a rien. `teamsWithStandings` dit
+  lesquelles, pour les deux écrans. Chacun offre « Résultats FFTT » à qui peut importer
   (`mayImportPoolResults`). Dans l'app aussi (#812), un blanc se remplit et
   un score contredit par la FFTT est **montré** — le nôtre barré, le sien à
   côté — puis remplacé par « Les remplacer par le score de la FFTT », un seul

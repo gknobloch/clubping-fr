@@ -142,7 +142,7 @@ export function hasStandings(group: Pick<Group, 'divisionId'> | undefined, data:
 /**
  * The teams a « Classement » lists (#806): the given ones — a club's, in the
  * phase on screen — still active and in a poule that gets standings, in the
- * order of their numbers. Journées (web and app) and Équipes (app) ask it.
+ * order of their numbers. Journées (web) and Équipes (app) ask it.
  */
 export function teamsWithStandings<T extends Pick<Team, 'number' | 'groupId' | 'isArchived'>>(
   teams: T[],
