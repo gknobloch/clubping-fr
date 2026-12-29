@@ -279,15 +279,16 @@ describe('classement (#806)', () => {
     mockData.groups = []
   })
 
-  it('est une icône sur la saison, et ouvre une poule par équipe du club', () => {
+  it('est un bouton libellé avant les équipes, et ouvre une poule par équipe du club', () => {
     setWindowSize(PHONE_WIDTH)
     render(<EquipesScreen />)
 
     const button = screen.getByTestId('standings-button')
-    expect(button.props.accessibilityLabel).toBe('Classement')
+    expect(within(button).getByText('Classements')).toBeTruthy()
     fireEvent.press(button)
 
     const sheet = within(screen.getByTestId('pool-standings-sheet'))
+    expect(sheet.getByText('Classements')).toBeTruthy()
     expect(sheet.getByText('Saison 2026/2027 Phase 1')).toBeTruthy()
     expect(sheet.getByText('Rixheim PPA 1 · Départementale 2')).toBeTruthy()
     expect(sheet.getByText('Rixheim PPA 2 · Départementale 2')).toBeTruthy()
@@ -295,7 +296,23 @@ describe('classement (#806)', () => {
     expect(screen.queryByTestId('pool-standings-sheet')).toBeNull()
   })
 
-  it('reste une icône à côté de la fiche, sur une tablette', () => {
+  it('se dit au singulier quand une seule équipe a un classement', () => {
+    const teams = mockData.teams
+    mockData.teams = teams.map((t) => (t.id === 't2' ? { ...t, groupId: undefined } : t)) as typeof teams
+    try {
+      setWindowSize(PHONE_WIDTH)
+      render(<EquipesScreen />)
+
+      const button = screen.getByTestId('standings-button')
+      expect(within(button).getByText('Classement')).toBeTruthy()
+      fireEvent.press(button)
+      expect(within(screen.getByTestId('pool-standings-sheet')).getByText('Classement')).toBeTruthy()
+    } finally {
+      mockData.teams = teams
+    }
+  })
+
+  it('est offert à côté de la fiche, sur une tablette', () => {
     setWindowSize(TABLET_SMALL)
     render(<EquipesScreen />, { metrics: TABLET })
 

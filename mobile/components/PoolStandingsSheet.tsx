@@ -7,8 +7,11 @@ import { colors } from '@/constants/colors'
 import { getTeamName } from '@/utils/roles'
 import type { Team } from '@shared/types'
 
+/** One table or several: the button on Équipes and the sheet it opens. */
+export const standingsTitle = (count: number) => (count > 1 ? 'Classements' : 'Classement')
+
 /**
- * « Classement » from Journées (#806) — the web's `PoolStandingsModal`: the
+ * « Classements » from Équipes (#806) — the web's `PoolStandingsModal`: the
  * standings of each poule the club plays in this phase, one per team, in the
  * order of the team numbers. Each poule says what it is missing and offers
  * its own import, as on the team's fiche.
@@ -24,7 +27,7 @@ export function PoolStandingsSheet({ teams, context, onClose }: {
 
   return (
     <Sheet onClose={onClose} testID="pool-standings-sheet">
-      <Text style={selection.title}>Classement</Text>
+      <Text style={selection.title}>{standingsTitle(ordered.length)}</Text>
       {context ? <Text style={s.context}>{context}</Text> : null}
       {/* flexShrink: under the capped panel a ScrollView otherwise claims its
           whole content's height and pushes the footer out (CLAUDE.md). */}

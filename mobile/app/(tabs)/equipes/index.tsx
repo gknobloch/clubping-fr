@@ -14,7 +14,7 @@ import { Screen, contentWidth } from '@/components/Screen'
 import { Switcher } from '@/components/Switcher'
 import { TeamColorBadge } from '@/components/TeamColorBadge'
 import { TeamDetail } from '@/components/TeamDetail'
-import { PoolStandingsSheet } from '@/components/PoolStandingsSheet'
+import { PoolStandingsSheet, standingsTitle } from '@/components/PoolStandingsSheet'
 import { teamsWithStandings } from '@shared/lib/poolStandings'
 import { colors } from '@/constants/colors'
 import { HEADER_GAP, LIST_PANE_WIDTH, SCREEN_PADDING, useLayout } from '@/constants/layout'
@@ -100,9 +100,9 @@ export default function EquipesScreen() {
     [visibleTeams, phase, divisions, competitions],
   )
 
-  // « Classement » (#806): the standings of the poules the viewer's club
-  // plays in this phase — the sheet Journées opens. The club's teams only, so
-  // a general admin, who sees every team and has no club, is offered none.
+  // « Classements » (#806): the standings of the poules the viewer's club
+  // plays in this phase. The club's teams only, so a general admin, who sees
+  // every team and has no club, is offered none.
   const [standingsOpen, setStandingsOpen] = useState(false)
   const standingTeams = useMemo(
     () => teamsWithStandings(
@@ -162,14 +162,21 @@ export default function EquipesScreen() {
                 ? () => selectPhase(phaseIndex + 1)
                 : undefined
             }
-            // On the season it ranks — an icon at every width: beside the
-            // fiche the list pane is too narrow for a labelled button.
-            titleAction={
-              standingTeams.length > 0
-                ? { icon: 'trophy-outline', label: 'Classement', onPress: () => setStandingsOpen(true), testID: 'standings-button' }
-                : undefined
-            }
           />
+        ) : null}
+        {standingTeams.length > 0 ? (
+          <TouchableOpacity
+            testID="standings-button"
+            style={styles.standingsBtn}
+            onPress={() => setStandingsOpen(true)}
+            accessibilityRole="button"
+          >
+            <View style={styles.standingsLeft}>
+              <Ionicons name="podium-outline" size={16} color={colors.textSecondary} />
+              <Text style={styles.standingsTxt}>{standingsTitle(standingTeams.length)}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+          </TouchableOpacity>
         ) : null}
         </View>
       }
@@ -255,6 +262,15 @@ const styles = StyleSheet.create({
   list: { padding: SCREEN_PADDING, gap: 8 },
   // With the list's own gap, HEADER_GAP above the first team too.
   header: { gap: HEADER_GAP, marginBottom: HEADER_GAP - 8 },
+  // The app's full-width button, « Tous les matchs de l'équipe » on a match:
+  // label left, chevron right. Only buttons side by side are centred.
+  standingsBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border,
+    borderRadius: 12, padding: 14,
+  },
+  standingsLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  standingsTxt: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textPrimary },
 
   split: { flexDirection: 'row' },
   listPane: {
