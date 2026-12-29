@@ -539,6 +539,15 @@ The data safety form is answered against what those pages claim. `src/pages/*.te
 pins the claims; if the app starts collecting something new, the pages and the form are
 part of that change, not a follow-up.
 
+**Error reports (#887) are such a change**, to declare with the first version that
+carries them (1.13.0):
+
+- App Store Connect, *App Privacy* → **Diagnostics**: *Crash Data* and *Other
+  Diagnostic Data*, used for *App Functionality*, **not** linked to the user, **not**
+  used for tracking.
+- Play Console, *Data safety* → **App info and performance**: *Crash logs* and
+  *Diagnostics*, collected, not shared, required, for *App functionality*.
+
 ## Service account for automated submissions
 
 Three steps, and the second one is the one that bites.

@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { DataProvider } from '@/contexts/DataContext'
 import { FederationProvider } from '@/contexts/FederationContext'
 import { AppShell } from '@/components/AppShell'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ScrollToTop } from '@/components/ScrollToTop'
 import { LoginPage } from '@/pages/LoginPage'
 import { HomePage } from '@/pages/HomePage'
@@ -80,6 +81,7 @@ function PublicRoute() {
 
 export default function App() {
   return (
+    <ErrorBoundary>
     <BrowserRouter>
       <ScrollToTop />
       <AuthProvider>
@@ -140,5 +142,6 @@ export default function App() {
         </DataProvider>
       </AuthProvider>
     </BrowserRouter>
+    </ErrorBoundary>
   )
 }
