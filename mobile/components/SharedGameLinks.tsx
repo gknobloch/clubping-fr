@@ -3,6 +3,7 @@ import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useMatchLookup } from '@/contexts/partialData'
 import { Sheet } from '@/components/Sheet'
 import { SelectionList, selection } from '@/components/Selection'
 import { Avatar } from '@/components/Avatar'
@@ -26,8 +27,10 @@ import { getTeamName } from '@shared/lib/teamName'
 export function SharedGameLinks() {
   const router = useRouter()
   const { user, profiles, switchProfile } = useAuth()
-  const { games, teams, gameSelections, clubs, players, users, loading } = useAppData()
+  const { games, teams, gameSelections, clubs, players, users, loading, stale } = useAppData()
   const version = useSharedGameVersion()
+  const sharedId = peekSharedGame()?.gameId
+  const looking = useMatchLookup(sharedId, games.some((g) => g.id === sharedId))
   // Several profiles play in it: the match, and whom to offer.
   const [asking, setAsking] = useState<{ gameId: string; candidates: SharedGameCandidate[] } | null>(null)
   const busy = useRef(false)
@@ -50,9 +53,10 @@ export function SharedGameLinks() {
     if (!game) {
       // Still arriving — wait. Arrived without it (a re-imported poule
       // dropped the fixture, or a link from another site's data): say so.
-      if (!loading && games.length) {
+      if (!loading && !looking && games.length) {
         takeSharedGame()
-        Alert.alert('Match introuvable', "Ce match n'existe plus dans le calendrier.")
+        if (stale) Alert.alert('Match non chargé', 'Vérifiez votre connexion, puis touchez de nouveau le lien.')
+        else Alert.alert('Match introuvable', "Ce match n'existe plus dans le calendrier.")
       }
       return
     }
@@ -68,7 +72,7 @@ export function SharedGameLinks() {
     void openAs(opening, game.id).finally(() => {
       busy.current = false
     })
-  }, [version, user, games, teams, gameSelections, profiles, loading, openAs])
+  }, [version, user, games, teams, gameSelections, profiles, loading, looking, stale, openAs])
 
   if (!asking) return null
 

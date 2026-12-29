@@ -36,7 +36,7 @@ async function signIn(page: Page, over: Record<string, unknown> = {}, held: Reco
   }
   await page.route('**/api/**', (r) => r.fulfill({ json: { ok: true } }))
   await page.route('**/api/auth/me', (r) => r.fulfill({ json: { user, profiles: [] } }))
-  await page.route('**/api/data', (r) => r.fulfill({ json: data }))
+  await page.route('**/api/data*', (r) => r.fulfill({ json: data }))
   await page.addInitScript(() => localStorage.setItem('pp-club-session', 'session'))
 }
 

@@ -27,6 +27,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
+- **Une ouverture plus rapide.** L'application ne charge que votre club et vos
+  poules, plus les données de tous les clubs.
 - **Vos coordonnées restent dans votre club.** E-mail, téléphone et naissance ne
   sont visibles que des membres de vos clubs, tout comme les canaux du club et
   le groupe WhatsApp de chaque équipe.

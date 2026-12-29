@@ -67,6 +67,8 @@ const MOVE_FAILED = 'Le match n’a pas pu être modifié. Réessayez.'
 // State shape
 // ---------------------------------------------------------------------------
 interface DataState {
+  /** This is the reader's part of the data, not every club's (#889). */
+  isPartial?: boolean
   /** The federations (#643) — reference data, the same for everyone. */
   federations: Federation[]
   clubs: Club[]
@@ -173,6 +175,12 @@ interface DataContextValue extends DataState {
   /** ISO timestamp of the last successful fetch, or null if never synced. */
   lastSyncedAt: string | null
   refresh: () => void
+  /** Every club's data, for as long as the caller holds it — see `useFullData` (#889). */
+  wantFullData: () => () => void
+  /** A match from outside the reader's part — see `useMatchLookup`. */
+  lookUpMatch: (gameId: string) => void
+  /** The last match looked up, found or not. */
+  matchLookedUp: string | null
   /**
    * Optimistic, except for an address: the API alone knows whether somebody of
    * another club uses it (#870), so a patch carrying `email` waits for its
@@ -314,6 +322,10 @@ const federationsOf = (clubs: Club[], clubId: string) => {
   return club ? clubFederationIds(club) : []
 }
 
+/** What a load asks for: this reader's part, plus one match from outside it — or everything (#889). */
+const dataPath = (full: boolean, matchId: string | null) =>
+  full ? '/data' : `/data?scope=club${matchId ? `&match=${encodeURIComponent(matchId)}` : ''}`
+
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<DataState>(emptyState)
   const [loading, setLoading] = useState(true)
@@ -323,6 +335,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [stale, setStale] = useState(false)
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
   const lastFetchAt = useRef(0)
+  /** How many open screens need every club's data, and the outside match asked for (#889). */
+  const fullWanted = useRef(0)
+  const matchWanted = useRef<string | null>(null)
+  const [matchLookedUp, setMatchLookedUp] = useState<string | null>(null)
 
   // `mode` decides which spinner reflects the fetch: 'initial' uses the
   // full-screen loading flag, 'refresh' uses the lightweight one so the UI
@@ -334,8 +350,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       if (mode === 'refresh') setRefreshing(true)
       else if (mode === 'initial') setLoading(true)
       setError(null)
+      const matchAsked = matchWanted.current
       try {
-        const res = await fetch(apiUrl('/data'), { headers: dataHeaders() })
+        const res = await fetch(apiUrl(dataPath(fullWanted.current > 0, matchAsked)), { headers: dataHeaders() })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data: DataState = await res.json()
         const syncedAt = new Date().toISOString()
@@ -354,6 +371,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         // screen and flag it as stale so the offline banner appears.
         setStale(true)
       } finally {
+        setMatchLookedUp(matchAsked)
         setLoading(false)
         setRefreshing(false)
       }
@@ -362,6 +380,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const refresh = useCallback(() => load('refresh'), [load])
+
+  const partialRef = useRef(false)
+  partialRef.current = !!state.isPartial
+  const wantFullData = useCallback(() => {
+    fullWanted.current += 1
+    if (partialRef.current) void load('background')
+    return () => { fullWanted.current -= 1 }
+  }, [load])
+  const lookUpMatch = useCallback((gameId: string) => {
+    matchWanted.current = gameId
+    void load('background')
+  }, [load])
 
   useEffect(() => {
     let cancelled = false
@@ -1239,6 +1269,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       stale,
       lastSyncedAt,
       refresh,
+      wantFullData,
+      lookUpMatch,
+      matchLookedUp,
       updatePlayer,
       updateTeam,
       setAvailability,
@@ -1272,7 +1305,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       addTrainingDates,
     }),
     [
-      state, loading, refreshing, error, stale, lastSyncedAt, refresh, updatePlayer, updateTeam,
+      state, loading, refreshing, error, stale, lastSyncedAt, refresh, wantFullData, lookUpMatch, matchLookedUp, updatePlayer, updateTeam,
       setAvailability, clearAvailability, setGameSelection, setGameScore, fillGameScore, moveGame, createPublishedGames, setAvatar, removeAvatar,
       setClubSeasonLicences, applyPlayerImport,
       addMemberGroup, renameMemberGroup, deleteMemberGroup, setMemberGroupMembers, setGroupsOfMember,

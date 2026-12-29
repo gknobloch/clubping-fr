@@ -14,6 +14,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFullData } from '@/contexts/partialData'
 import { Screen, contentWidth } from '@/components/Screen'
 import { PagerPosition, usePagerSwipe } from '@/components/Pager'
 import { colors } from '@/constants/colors'
@@ -132,6 +133,9 @@ export default function ImportPlayersScreen() {
     && coversFederation(user, fromPdf ? federationParam! : 'fftt')
     && (fromPdf ? !!affiliation : !!club.affiliationNumber)
 
+  // The review matches names and licences against every club's members (#889).
+  const everybody = useFullData(mayImport)
+
   // The phase the points land on, stated rather than chosen. The web offers a
   // picker; on a phone it would be one more decision in front of the thing the
   // member came to do, and the answer is the season being played every time
@@ -218,7 +222,7 @@ export default function ImportPlayersScreen() {
     // Read at call time rather than depended on: a refetch landing mid-review
     // must not rebuild the deck under the member's finger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase?.id, phase?.seasonId, club?.id, importFederation?.id])
+  }, [phase?.id, phase?.seasonId, club?.id, importFederation?.id, everybody.ready])
 
   /**
    * Accept or withdraw a suggested match (#566).
@@ -358,8 +362,8 @@ export default function ImportPlayersScreen() {
   }, [licenceInput, club?.affiliationNumber, showRows])
 
   useEffect(() => {
-    if (mayImport) load()
-  }, [mayImport, load])
+    if (mayImport && everybody.ready) load()
+  }, [mayImport, everybody.ready, load])
 
   const writes = useMemo(
     () => playerImportWrites(deck, selected, {
@@ -454,6 +458,28 @@ export default function ImportPlayersScreen() {
                 ? "Ce club n'a pas de numéro d'affiliation FFTT."
                 : "Seuls les administrateurs du club peuvent importer les licenciés."}
           </Text>
+        </View>
+      </Screen>
+    )
+  }
+
+  if (!everybody.ready) {
+    return (
+      <Screen>
+        <View style={s.centre}>
+          {everybody.failed ? (
+            <>
+              <Text style={s.notice}>Les données des autres clubs n’ont pas pu être chargées.</Text>
+              <TouchableOpacity style={s.primary} onPress={everybody.retry} accessibilityRole="button">
+                <Text style={s.primaryTxt}>Réessayer</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={s.notice}>Chargement des données des autres clubs…</Text>
+            </>
+          )}
         </View>
       </Screen>
     )

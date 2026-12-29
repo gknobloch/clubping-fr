@@ -14,6 +14,7 @@ import { FederationSwitch } from '@/components/FederationSwitch'
 import { CaptainIcon, ClockIcon, FileIcon, ImportIcon, PlusIcon, WhatsAppIcon } from '@/components/icons'
 import { PhasePager } from '@/components/PhasePager'
 import { ImportFederationCalendarModal } from '@/components/ImportFederationCalendarModal'
+import { FullData } from '@/components/FullData'
 import { PageHeader } from '@/components/PageHeader'
 import { HeaderAction, ICON_TARGET_CLASS, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 import { RowActions } from '@/components/RowActions'
@@ -507,11 +508,13 @@ export function TeamsPage() {
         </p>
       )}
       {calendarOpen && (
-        <ImportFederationCalendarModal
-          federationId={scope.federationId}
-          viewerClubId={user?.role === 'general_admin' ? undefined : user?.clubId}
-          onClose={() => setCalendarOpen(false)}
-        />
+        <FullData onClose={() => setCalendarOpen(false)}>
+          <ImportFederationCalendarModal
+            federationId={scope.federationId}
+            viewerClubId={user?.role === 'general_admin' ? undefined : user?.clubId}
+            onClose={() => setCalendarOpen(false)}
+          />
+        </FullData>
       )}
       {importOpen && (
         <ImportTeamsModal
