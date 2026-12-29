@@ -5,11 +5,11 @@ description: Release the Club Ping mobile app to the App Store and Google Play �
 
 # Mobile release
 
-One version number covers both stores. A release is four steps: work out what is
-actually shipping, agree on the number, bump it through a PR, then build and
-submit. The deep material — credentials, store listing, the Play service
+One version number covers both stores. A release is: work out what is actually
+shipping, agree on the number, bump it through a PR, get the demo club and the
+store images ready, then build and submit. The deep material — credentials, store listing, the Play service
 account, the native-config traps — lives in `mobile/DISTRIBUTION.md`; read it
-when something in step 4 goes wrong rather than duplicating it here.
+when something in step 5 or 6 goes wrong rather than duplicating it here.
 
 ## 1. Find what is actually shipping
 
@@ -44,23 +44,23 @@ sees on the web, not what is installed on their phone.
 change still costs an App Store review and asks every tester to download the
 same app again. Let the user decide whether it is worth it.
 
-**Capturing screenshots is not part of this; uploading them is.**
-`npm run store:screenshots` (#520) recaptures the store images and stays
-deliberately manual — it needs a simulator, an emulator and the review account,
-and most releases change nothing a screenshot shows. The eight screens it
-captures are, in the listing's order, Accueil, la composition, les
-classements, le planning de la phase, les résultats d'une journée à partager,
-les journées, le profil d'une joueuse et les entraînements. If this release
-visibly changes one of those, say so and let the user decide; do not run it as
-part of the release.
+**Then decide whether the store images need recapturing.** The eight screens
+are, in the listing's order, Accueil, la composition, les classements, le
+planning de la phase, les résultats d'une journée à partager, les journées, le
+profil d'une joueuse et les entraînements. Say which of them this release
+visibly changes, and ask what is on disk now:
 
-What *is* automatic: `store:fastlane -- notes` uploads whatever is sitting in
-`mobile/fastlane/screenshots/` and in the Android `phoneScreenshots` folder,
-replacing what the listing shows. Nothing there means the live images are left
-alone, which is the ordinary case. **Half a set stops the lane** — a run that
-captured only `iphone` would otherwise swap a complete App Store page for an
-iPhone-only one. The images are gitignored, so a fresh clone has none and a
-capture has to happen on the machine that runs the release.
+```bash
+npm run store:screenshots -- --check
+```
+
+`✗` means the set on this machine is incomplete, or from before the list
+changed: nothing will upload until it is recaptured or the folder is emptied.
+`✓` gives the date of the oldest image, and only a person can say whether a
+screen has moved since. Recapturing takes a simulator, an emulator and most of
+an hour, so **put it to the user**, with your recommendation, rather than
+deciding alone; most releases change nothing a screenshot shows. If the answer
+is yes it happens in step 5, before the builds.
 
 ### A store release, or an `eas update`?
 
@@ -132,7 +132,7 @@ paraître`; retitle that section `## <version> — <date>` and open a fresh empt
 above it. The text is French, from the member's side — what they can now do, not
 which module changed. It belongs in this PR: written here it gets reviewed with
 the bump; written at submission time it gets improvised, which is how a release
-ships "Corrections de bugs". Step 5 renders it into the three store fields.
+ships "Corrections de bugs". Step 6 renders it into the three store fields.
 
 Play accepts 500 characters against the App Store's 4 000, and every release so
 far has run over. If the section does not fit, add a `### Play` subsection to it
@@ -185,7 +185,7 @@ string must never be deleted to "not ask for" a permission.
 (#761) — `associatedDomains` in 1.9.0. The provisioning profile EAS stores
 predates it, and a `--non-interactive` build reuses that profile and fails in
 Xcode ("doesn't include the Associated Domains capability"). Plan the iOS build
-of that release as interactive and handed to the user from the start (step 5).
+of that release as interactive and handed to the user from the start (step 6).
 
 **The first release built on the Xcode 27 image (#787) is checked on an iOS 27
 device before the stores.** `eas.json` pins `macos-tahoe-26.6-xcode-27.2`, and
@@ -197,15 +197,55 @@ TestFlight) first, open it on a device running iOS 27 — sign in, open a match
 from a shared link — and only then submit. A failing prebuild there is the
 guard working, not something to work around.
 
-## 5. Build and submit
+## 5. Demo club and screenshots, before the builds
 
-**First, check the credentials — before either build starts:**
+In this order, from an up-to-date `main` whose deploy has finished: the images
+are of the app being shipped, reading the live API.
+
+**Re-anchor the demo club — every release**, not only when recapturing:
+
+```bash
+npm run demo:refresh          # prints its plan, writes nothing
+npm run demo:refresh -- --apply
+```
+
+A store reviewer signs into the live app with the review account, and the demo
+club's calendar is built from offsets rather than dates precisely so it can be
+re-anchored: three journées played with their scores, one in the coming week,
+the rest of the phase a fortnight apart. Skip it and somebody opening the app in
+November finds a season that ended in September, with an empty "prochaines
+journées" — which is what the screenshots were showing before #520.
+
+It writes to **production**: show the plan and get a yes before `--apply`. It
+refuses any id outside the demo club (`assertDemoOnly`) and only ever touches
+`demo-*` and the review account, never a real licensee. If the submission slips
+by more than a few days, run it again just before: the coming match has to still
+be coming.
+
+**Recapture, if that was the decision in step 1:**
+
+```bash
+npm run store:screenshots
+```
+
+All three targets — one alone leaves a set the check refuses — run in the
+background; `-- iphone`, `-- ipad` or `-- android` redoes a single one. It reads
+the review login from `.dev.vars` by itself: never print it. The script knows an
+image's size, not what is in it, so look at all twenty-four, then **show them to
+the user and wait for their go-ahead**: `notes` puts them on both listings.
+`mobile/DISTRIBUTION.md` has the traps, the emulator's clock and DNS first.
+
+## 6. Build and submit
+
+**First, check the credentials and the images — before either build starts:**
 
 ```bash
 npm run store:fastlane -- preflight
 ```
 
-Three seconds, no network. It asserts the App Store Connect key (`ASC_KEY_ID`,
+A few seconds, no network. It ends with the check of step 1 on the screenshots
+(#895): a whole, current set, or an empty folder, which leaves the live images
+alone. Before that, it asserts the App Store Connect key (`ASC_KEY_ID`,
 `ASC_ISSUER_ID`, `ASC_KEY_CONTENT`, parsed not just counted) and the Play
 service-account file. These are only reached otherwise when `store:fastlane --
 notes` needs them, which is *after* both cloud builds, both uploads, and inside
@@ -301,25 +341,8 @@ been previously used"* — deliver finding no editable record and being refused 
 new one. That text then costs another version and another review. That is deliberate — a Play changelog named for the wrong
 `versionCode` uploads nothing and reports success.
 
-### Re-anchor the demo club before anyone reviews it
-
-```bash
-npm run demo:refresh          # prints its plan, writes nothing
-npm run demo:refresh -- --apply
-```
-
-Run this **every release**, before handing over for review — not only when
-screenshots are being recaptured. A store reviewer signs into the live app with
-the review account, and the demo club's calendar is built from offsets rather
-than dates precisely so it can be re-anchored: three journées played with
-their scores, one in the coming week, the rest of the phase a fortnight apart. Skip it and somebody opening the app in
-November finds a season that ended in September, with an empty "prochaines
-journées" — which is what the screenshots were showing before #520.
-
-It writes to **production**, so run the plan first and read it. It refuses any
-id outside the demo club (`assertDemoOnly`) and changes nothing without
-`--apply`; it only ever touches `demo-*` and the review account, never a real
-licensee.
+The same lane uploads the screenshots in the folders, and **replaces** what both
+listings show. It refuses a set that is not whole and current.
 
 The lane also **attaches the build** to the iOS version record, so *Add for
 Review* is not blocked on "You must choose a build". That needs Apple to have

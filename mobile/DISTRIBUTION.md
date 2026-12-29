@@ -265,6 +265,7 @@ below.
 npm run store:screenshots                          # les trois cibles
 npm run store:screenshots -- iphone                # une seule, pour itérer
 npm run store:screenshots -- iphone --skip-build   # rejouer le flow seul
+npm run store:screenshots -- --check               # le jeu sur le disque est-il bon à téléverser ?
 ```
 
 `--skip-build` réutilise l'app **déjà installée**. Sans lui, chaque essai repasse par
@@ -276,8 +277,8 @@ exige un vrai build : sans lui, le flow tourne contre le binaire précédent et 
 des éléments que ce binaire ne contient pas. C'est exactement comme ça que
 `tab-journees` est resté introuvable après avoir été ajouté.
 
-Manual, and deliberately not part of a release: re-run it when a captured screen has
-visibly changed, not every version.
+Manual: re-run it when a captured screen has visibly changed, not every version — and
+then before that release's builds, once the demo club has been re-anchored.
 
 **Re-anchor the demo club first**, or the screenshots show a season that is over:
 
@@ -431,13 +432,17 @@ decides what ships, which is why the numbering has a gap rather than a reshuffle
 sends whatever is in `fastlane/screenshots/` (iOS) and in the Android
 `phoneScreenshots` folder, and *replaces* what the listing shows. Three states, because
 an upload overwrites: nothing captured leaves the live images alone, which is the
-ordinary case; a full set replaces them; and **half a set stops the lane** — a run that
-did only `iphone` looks exactly like one that did both, right up until an App Store page
-has lost its iPad images. `overwrite_screenshots` follows the same answer rather than
+ordinary case; a full set replaces them; and **anything else stops the lane** (#895) —
+half a set, since a run that did only `iphone` looks exactly like one that did both, right
+up until an App Store page has lost its iPad images; or a set from before the list
+changed, which used to pass because the lane only looked for *an* image per device.
+`store:screenshots -- --check` is that rule: every screen of `REQUIRED_SCREENS`, in its
+place, and no other PNG. `preflight` runs it, so it is said before the builds. It cannot
+tell a whole set that is merely old, so it prints the date. `overwrite_screenshots` follows the same answer rather than
 being a switch of its own: left `false`, deliver *adds* to what is there and the listing
 accumulates two of every screen.
 
-**Look at every image before committing.** The script checks that a PNG is portrait and
+**Look at every image before uploading.** The script checks that a PNG is portrait and
 full-size; it cannot tell a good screenshot from one showing an error banner, an empty
 season, or somebody's real name.
 
@@ -727,13 +732,14 @@ internal testers that changes nothing — they get every build automatically. Ex
 testers would be emailed, and pilot's default for that is `true`, so the lane pins
 `notify_external_testers: false`: writing release notes must not by itself mail anybody.
 
-### Check the credentials before building, not after
+### Check the credentials and the images before building, not after
 
 ```bash
 npm run store:fastlane -- preflight
 ```
 
-Three seconds and no network. It asserts the App Store Connect key — the three
+A few seconds and no network. It ends on the screenshots (`--check`, above). First, it
+asserts the App Store Connect key — the three
 environment variables, and that `ASC_KEY_CONTENT` actually parses as a key rather than
 merely being non-empty — and that `google-play-service-account.json` exists and holds a
 `client_email` and a `private_key`.

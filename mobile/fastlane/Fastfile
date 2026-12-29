@@ -48,37 +48,27 @@ end
 
 SCREENSHOTS_DIR = File.join(FASTLANE_DIR, "screenshots")
 
-# Whether there is a set of store screenshots to upload, and a hard stop when
-# there is half of one (#520).
+# Uploading screenshots OVERWRITES what the listing shows, so what sits in the
+# folders has to be a whole, current set or nothing (#520, #895). The rule and
+# the list of screens are store-screenshots.mjs's, not a second copy here: this
+# used to look for one image per device, and let through a set whose screens had
+# since left the listing.
 #
-# Three states, because uploading screenshots OVERWRITES what the listing
-# already shows. Nothing captured is the ordinary case on a machine that only
-# ever ships notes — we leave the live images alone and say so. A full set
-# replaces them, which is the point. But one device class on its own is the
-# dangerous middle: `overwrite_screenshots` would swap a complete listing for
-# half a listing, and a run that captured only `iphone` looks exactly like a
-# run that captured both until an App Store page is missing its iPad images.
-#
-# `*.png` only: Finder drops .DS_Store into any folder somebody has opened, and
-# deliver reads whatever it finds.
-def ios_screenshots_ready?
-  names = Dir[File.join(SCREENSHOTS_DIR, "*", "*.png")].map { |f| File.basename(f) }
-  return false if names.empty?
-
-  missing = %w[iphone_ ipad_].reject { |p| names.any? { |n| n.start_with?(p) } }
-  unless missing.empty?
-    UI.user_error!(
-      "Captures incomplètes dans #{SCREENSHOTS_DIR} : aucune image #{missing.join(' ni ')}. " \
-      "Téléverser celles-ci remplacerait la fiche complète par une moitié. " \
-      "Lancez `npm run store:screenshots -- iphone` et `-- ipad`, ou videz le dossier."
-    )
-  end
-  true
+# `sh` raises when the script exits 1, after printing what is wrong.
+def check_screenshots
+  sh("node", File.join(REPO_ROOT, "scripts", "store-screenshots.mjs"), "--check")
 end
 
-# Play's side of the same question. No pairing to check — one device class, and
-# supply only touches the locales and types it actually finds.
+# Is there anything to upload? Nothing captured is an ordinary answer: the live
+# images stay. `*.png` only: Finder drops .DS_Store into any folder somebody has
+# opened, and deliver reads whatever it finds.
+def ios_screenshots_ready?
+  check_screenshots
+  !Dir[File.join(SCREENSHOTS_DIR, "*", "*.png")].empty?
+end
+
 def android_screenshots_ready?(metadata_path)
+  check_screenshots
   !Dir[File.join(metadata_path, "*", "images", "phoneScreenshots", "*.png")].empty?
 end
 
@@ -105,7 +95,7 @@ def asc_key
   )
 end
 
-desc "Les identifiants sont-ils là ? À lancer AVANT les builds"
+desc "Identifiants et captures sont-ils prêts ? À lancer AVANT les builds"
 # ---------------------------------------------------------------------------
 # Fail in the first second, not after two binaries exist (#519)
 #
@@ -141,6 +131,10 @@ lane :preflight do
     UI.user_error!("#{key} ne contient pas « #{field} » — ce n'est pas une clé de compte de service.")
   end
   UI.success("Play : compte de service #{account['client_email']}.")
+
+  # The images too, for the same reason: found out at upload, a stale set means
+  # a capture in the middle of a release whose two binaries already exist.
+  check_screenshots
 
   UI.important(
     "Vérifié sans réseau : les clés sont présentes et lisibles. Une clé révoquée " \

@@ -20,6 +20,7 @@ import {
   PLAY_MAX_SCREENSHOTS,
   TARGETS,
   staleScreenshots,
+  uploadProblems,
 } from './store-screenshots.mjs'
 
 // ---------------------------------------------------------------------------
@@ -204,6 +205,51 @@ describe('staleScreenshots', () => {
   it('claims only what looks like a capture', () => {
     const folder = ['04-equipes.png', 'notes.txt', 'Capture.png', 'iphone_04-equipes.png']
     expect(staleScreenshots(folder, android)).toEqual(['04-equipes.png'])
+  })
+})
+
+describe('uploadProblems', () => {
+  type Target = { id: string; destDir: string; filePrefix: string }
+  const target = (id: string): Target => TARGETS.find((t: Target) => t.id === id)
+  const set = (id: string) => REQUIRED_SCREENS.map((s: string) => fileNameFor(target(id), s))
+  const ios = [target('iphone'), target('ipad')]
+  const android = [target('android')]
+
+  it('accepts a whole set, and what Finder leaves beside it', () => {
+    expect(uploadProblems([...set('iphone'), ...set('ipad'), '.DS_Store'], ios)).toEqual([])
+    expect(uploadProblems(set('android'), android)).toEqual([])
+  })
+
+  it('accepts an empty folder: the listing keeps its images', () => {
+    expect(uploadProblems([], ios)).toEqual([])
+    expect(uploadProblems(['.DS_Store'], android)).toEqual([])
+  })
+
+  it('refuses the set of 5 October, which the lane used to let through', () => {
+    const old = [
+      '01-accueil', '02-composition', '03-feuille', '05-equipe',
+      '07-joueur-profil', '08-journees', '09-planning', '10-entrainements',
+    ]
+    const onIos = uploadProblems(old.flatMap((n) => [`iphone_${n}.png`, `ipad_${n}.png`]), ios)
+    expect(onIos.join(' ')).toContain('iphone_03_11-classements.png')
+    expect(onIos.join(' ')).toContain('ipad_03-feuille.png')
+    expect(uploadProblems(old.map((n) => `${n}.png`), android)).toHaveLength(2)
+  })
+
+  it('refuses one device out of two', () => {
+    const problems = uploadProblems(set('iphone'), ios)
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toMatch(/^ipad : il manque ipad_01_/)
+  })
+
+  it('refuses a set short of a single screen, and names it', () => {
+    expect(uploadProblems(set('android').slice(0, -1), android))
+      .toEqual(['android : il manque 08_10-entrainements.png.'])
+  })
+
+  it('refuses an image nobody captured: the upload takes every PNG', () => {
+    expect(uploadProblems([...set('android'), 'Capture.png'], android))
+      .toEqual(['Hors du jeu actuel : Capture.png.'])
   })
 })
 
