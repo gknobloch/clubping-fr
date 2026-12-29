@@ -77,7 +77,7 @@ describe('a licensee who changed club', () => {
   it('gets a profile here on the same person, and the one they leave is archived', async () => {
     const d1 = transferWorld()
     const admin = await as(d1, 'kembs-admin')
-    expect(await (await admin('/players/vincent-rix/profiles', 'POST', body)).json()).toEqual({ ok: true, id: 'minted' })
+    expect(await (await admin('/players/vincent-rix/profiles', 'POST', body)).json()).toMatchObject({ ok: true, id: 'minted' })
     expect(users(d1)).toMatchObject({ minted: `${KEMBS} active 6815464`, 'vincent-rix': `${RIXHEIM} archived 6815464` })
     expect(d1.rows("SELECT person_id FROM users WHERE id = 'minted'")).toEqual([{ person_id: 'person-vincent-rix' }])
   })
@@ -103,7 +103,7 @@ describe('a licensee who changed club', () => {
     await admin('/players/vincent-rix/profiles', 'POST', body)
     addMember(d1.exec, { id: 'rix-admin', firstName: 'Zoé', clubId: RIXHEIM, role: 'club_admin' })
     const back = await (await as(d1, 'rix-admin'))('/players/minted/profiles', 'POST', { ...body, id: 'vincent-rix', clubId: RIXHEIM })
-    expect(await back.json()).toEqual({ ok: true, id: 'vincent-rix' })
+    expect(await back.json()).toMatchObject({ ok: true, id: 'vincent-rix' })
     expect(users(d1)).toMatchObject({ minted: `${KEMBS} archived 6815464`, 'vincent-rix': `${RIXHEIM} active 6815464` })
   })
 

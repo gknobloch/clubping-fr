@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react-native'
+import { act, fireEvent, screen } from '@testing-library/react-native'
 import { render } from '@/__tests__/support/render'
 import { ContactEditor } from '@/components/ContactEditor'
 
@@ -45,6 +45,24 @@ describe('ContactEditor — une adresse, une personne', () => {
     expect(screen.queryByTestId('contact-edit-email-taken')).toBeNull()
     fireEvent.press(screen.getByTestId('contact-edit-save'))
     expect(onSave).toHaveBeenCalledWith({ email: 'sacha.h@example.fr' })
+  })
+
+  it('stays open on an address only the API knew was taken, and says why (#870)', async () => {
+    const onSave = jest.fn().mockResolvedValueOnce('Cette adresse est déjà celle d’une autre personne').mockResolvedValueOnce(null)
+    const onClose = jest.fn()
+    render(
+      <ContactEditor title="Modifier" fields={['email', 'phone']} subject={{ email: '', phone: '' }}
+        addressOwner={addressOwner} onSave={onSave} onClose={onClose} />,
+    )
+    fireEvent.changeText(screen.getByTestId('contact-edit-email'), 'pris@example.fr')
+    await act(async () => { fireEvent.press(screen.getByTestId('contact-edit-save')) })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByTestId('contact-edit-email-taken').props.children).toMatch(/autre personne/)
+
+    fireEvent.changeText(screen.getByTestId('contact-edit-email'), 'libre@example.fr')
+    expect(screen.queryByTestId('contact-edit-email-taken')).toBeNull()
+    await act(async () => { fireEvent.press(screen.getByTestId('contact-edit-save')) })
+    expect(onClose).toHaveBeenCalled()
   })
 
   it('does not judge an address left as it was — a pair the general admin has yet to settle', () => {

@@ -36,6 +36,7 @@
 // src/lib/playerCategories.ts.
 
 import type { Club, Player, PlayerPhasePoints, PlayerSeasonCategory, User } from '../types'
+import { fetchTextFromBrowser } from './ffttClient'
 import { normalizeFfttName } from './ffttNames'
 import { categoryFor } from './seasonCategories'
 import { clubFederationIds, FFTT_FEDERATION_ID } from './federations'
@@ -60,7 +61,6 @@ const otherFederation = (federation?: ImportFederation) =>
   federation && federation.id !== FFTT_FEDERATION_ID ? federation : undefined
 
 const LICENCES_URL = 'https://fftt.dafunker.com/v1/proxy/xml_licence_b.php'
-const TIMEOUT_MS = 15000
 
 /** One licence as FFTT states it, normalized for our own storage. */
 export interface FfttLicence {
@@ -284,25 +284,11 @@ export function parseClubLicencesXml(xml: string): FfttLicence[] {
   })
 }
 
-async function fetchText(url: string): Promise<string | null> {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
-  try {
-    const res = await fetch(url, { signal: controller.signal })
-    if (!res.ok) return null
-    return await res.text()
-  } catch {
-    return null
-  } finally {
-    clearTimeout(timeout)
-  }
-}
-
 /** One licence from the browser: the player, 'not_found', or null when unreachable. */
 export async function fetchFfttPlayerFromBrowser(
   licence: string,
 ): Promise<FfttLicence | 'not_found' | null> {
-  const xml = await fetchText(dafunkerLicenceUrl(licence))
+  const xml = await fetchTextFromBrowser(dafunkerLicenceUrl(licence))
   if (xml === null) return null
   // An unknown licence answers with an empty <liste/>, not an error.
   return parseClubLicencesXml(xml)[0] ?? 'not_found'
@@ -312,7 +298,7 @@ export async function fetchFfttPlayerFromBrowser(
 export async function fetchClubLicencesFromBrowser(
   clubNumber: string,
 ): Promise<FfttLicence[] | null> {
-  const xml = await fetchText(dafunkerClubLicencesUrl(clubNumber))
+  const xml = await fetchTextFromBrowser(dafunkerClubLicencesUrl(clubNumber))
   if (xml === null) return null
   return parseClubLicencesXml(xml)
 }

@@ -145,6 +145,7 @@ test.describe('Invitation d’un club (#852)', () => {
       matchDays: [{ id: 'md', groupId: 'g', number: 1, date: '2025-09-27' }],
       games: [{ id: 'gm', matchDayId: 'md', homeTeamId: 't2', awayTeamId: 't1', date: '2025-09-27' }],
       players: [{ id: 'gael', firstName: 'Gaël', lastName: 'Martin', licenseNumber: '681234', phone: '', status: 'active', clubId: 'club-fftt-06680901' }],
+      playerSeasonLicences: [{ seasonId: '27', playerId: 'gael' }],
     })
     const xml = (body: string) => `<?xml version="1.0"?><liste>${body}</liste>`
     await page.route('**/fftt.dafunker.com/**', (r) => {
@@ -174,7 +175,7 @@ test.describe('Invitation d’un club (#852)', () => {
     await expect(dialog.getByRole('status')).toContainText('1 résultat importé.')
     await dialog.getByRole('button', { name: 'Fermer' }).click()
     await expect(step).toContainText('ont leur score et leur composition')
-    // The members' step is done; the results never counted.
+    // The members' step is done, their list having been imported (#883); the results never counted.
     await page.goto('/club')
     await expect(page.getByRole('link', { name: /Premiers pas.*Il reste 4 étapes/ })).toBeVisible()
   })

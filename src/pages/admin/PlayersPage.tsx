@@ -46,7 +46,7 @@ const formLicences = (byFederation: Record<string, string>) => Object.entries(by
 export function PlayersPage() {
   const { user } = useAuth()
   const {
-    players: allPlayers, users = [], clubs, federations = [], seasons, updatePlayer, addPlayer,
+    players: allPlayers, users = [], clubs, federations = [], seasons, updatePlayer, createPlayer,
     playerSeasonCategories, setPlayerSeasonCategories, clearPlayerSeasonCategory,
     playerSeasonLicences, memberGroups,
   } = useAppData()
@@ -73,6 +73,8 @@ export function PlayersPage() {
   const [editing, setEditing] = useState<PlayerType | null>(null)
   const [creating, setCreating] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({
     firstName: '',
     lastName: '',
@@ -307,6 +309,7 @@ export function PlayersPage() {
   }
 
   const closeModal = () => {
+    setRefusal(null)
     setEditing(null)
     setCreating(false)
   }
@@ -321,18 +324,23 @@ export function PlayersPage() {
     else clearPlayerSeasonCategory(seasonId, playerId)
   }
 
-  const handleSave = () => {
+  // An address somebody of another club uses is the API's to refuse (#870):
+  // the form stays open and says so.
+  const handleSave = async () => {
     // Sent even when empty, unlike the other optional fields: the key has to
-    // reach PATCH for the API to clear a stored address (#315).
+    // reach PATCH for the API to clear a stored address (#315). Left out when
+    // it did not change, so that only an address waits for the API.
     const email = form.email.trim()
+    setRefusal(null)
     if (editing) {
-      updatePlayer(editing.id, {
+      setSaving(true)
+      const refused = await updatePlayer(editing.id, {
         // Only what this admin may write: the person's fields stay out of the
         // patch when they belong to the person (#655).
         ...(personLocked ? {} : {
           firstName: form.firstName,
           lastName: form.lastName,
-          email,
+          ...(email !== (editing.email ?? '') ? { email } : {}),
           phone: form.phone || undefined,
           birthDate: form.birthDate || undefined,
           birthPlace: form.birthPlace || undefined,
@@ -342,12 +350,18 @@ export function PlayersPage() {
         // Archiving takes them from every federation they play in (#877).
         ...(statusLocked ? {} : { status: form.status }),
       })
+      setSaving(false)
+      if (refused) {
+        setRefusal(refused)
+        return
+      }
       saveCategory(editing.id)
       closeModal()
       return
     }
     if (creating && form.clubId && form.firstName && form.lastName) {
-      const created = addPlayer({
+      setSaving(true)
+      const result = await createPlayer({
         firstName: form.firstName,
         lastName: form.lastName,
         licenseNumber: form.licenseNumber,
@@ -359,7 +373,12 @@ export function PlayersPage() {
         status: form.status,
         clubId: form.clubId,
       })
-      saveCategory(created.id)
+      setSaving(false)
+      if (!result.ok) {
+        setRefusal(result.message)
+        return
+      }
+      saveCategory(result.player.id)
       closeModal()
     }
   }
@@ -778,7 +797,7 @@ export function PlayersPage() {
                   id="player-email"
                   type="email"
                   value={form.email}
-                  onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                  onChange={(e) => { setRefusal(null); setForm((f) => ({ ...f, email: e.target.value })) }}
                   readOnly={personLocked}
                   aria-invalid={!!emailOwner}
                   aria-describedby={emailOwner ? 'player-email-taken' : undefined}
@@ -870,6 +889,7 @@ export function PlayersPage() {
                 </div>
               )}
             </div>
+            {refusal && <p role="alert" className="mt-4 text-sm text-red-600">{refusal}</p>}
             <div className="mt-6 flex justify-end gap-2">
               <button
                 type="button"
@@ -886,7 +906,8 @@ export function PlayersPage() {
                   !form.lastName ||
                   missingLicence ||
                   (creating && !form.clubId) ||
-                  !!emailOwner
+                  !!emailOwner ||
+                  saving
                 }
                 className={PRIMARY_BUTTON_CLASS}
               >

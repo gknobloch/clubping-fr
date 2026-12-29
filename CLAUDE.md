@@ -566,8 +566,19 @@ invisible dans le diff comme dans la revue.
   téléphone comme le web depuis le navigateur (la FFTT bloque Cloudflare). Le
   rapprochement est celui de l'import du calendrier — l'id FFTT du match,
   sinon la paire d'équipes sur la journée — et un match « miroir » reçoit le
-  score retourné. La poule se trouve par `xml_equipe.php`, sinon par son id
-  FFTT ; pas de repli sur apiv2, dont la requête ne porte aucun score.
+  score retourné.
+- **La poule se lit par son id FFTT** (`Group.groupId`), et par
+  `xml_equipe.php`, un club à la fois, seulement quand elle n'en a pas ou qu'il
+  ne donne rien (#883) ; l'import du calendrier aussi. Interroger d'abord tous
+  les clubs faisait 30 requêtes pour quatre poules, d'un coup, juste après
+  celles des équipes et des salles.
+- **Une poule non lue n'est pas une poule sans résultat** (#883) : « Aucun
+  nouveau résultat » s'affichait dès qu'une seule requête avait répondu.
+  `unread` les nomme, à la FFTT comme à l'AGR, et les feuilles aussi ; la revue
+  le dit, et « Réessayer » ne redemande qu'elles.
+- **dafunker se lit par `fetchTextFromBrowser`, et rien d'autre**
+  (`ffttClient.ts`, web et app) : quatre requêtes à la fois, et une requête
+  refusée est redemandée deux fois. Un nouvel appel y passe aussi.
 - **Poules FFTT seulement** (`isFfttResultsGroup`) : une division de l'AGR, ou
   créée à la main, n'a pas d'id que dafunker connaisse.
 
@@ -1192,6 +1203,46 @@ invisible dans le diff comme dans la revue.
   la semaine, autre cause — un match d'hier redevenait « aujourd'hui » entre
   minuit et 2 h. `src/lib/weeks.spec.ts` épingle une horloge française, sans
   quoi le défaut est invisible sur une CI en UTC.
+
+### Données personnelles : dans le club, pas au-delà (#870)
+- **E-mail, téléphone et naissance se partagent au sein d'un club, jamais d'un
+  club à l'autre.** `personalDataVisibleTo`, dans `GET /api/data`, est la règle :
+  son club, soi-même sur tous ses profils (`person_id`), tout pour
+  l'administrateur général. Nom, club, équipes, dispos et compositions restent à
+  tous, **et les numéros de licence aussi** : un import y reconnaît un transfert
+  (#852) ou une même personne dans deux fédérations (#731). Une première version
+  les retenait, et chaque import devait demander au serveur qui jouait déjà
+  ailleurs. **C'est le serveur qui retient** : un écran
+  qui n'affiche pas un champ l'a quand même reçu, et les apps installées lisent
+  la même réponse — d'où `phone` vide plutôt qu'absent sur un `Player`, qu'elles
+  attendent.
+- **Un écran ne sait donc rien des adresses d'un autre club** :
+  un blanc n'y veut pas dire « n'en a pas ». `addressOwner` ne prévient que
+  pour le club ; ailleurs, seule l'API sait (409 `address_taken`), et elle ne
+  nomme le titulaire qu'à qui partage un club avec lui (`sharesClubWith`).
+- **Une adresse attend donc l'API**, sur le web comme dans l'app :
+  `updatePlayer` rend la phrase du refus quand le patch porte `email`,
+  `createPlayer` de même pour un nouveau licencié, et le formulaire reste
+  ouvert pour la dire. Le reste demeure optimiste, et un e-mail inchangé n'est
+  pas envoyé.
+- **Les canaux d'un club et les liens WhatsApp de ses équipes** suivent la même
+  portée que ses groupes et ses entraînements (`memberGroupsVisibleTo`) : son
+  club, et l'administrateur général.
+- **Un club ajoute à la main qui il veut, licence ou non** (« Ajouter à un autre
+  club »), mais **seule une licence chez lui ouvre les coordonnées** de quelqu'un
+  qui a un profil ailleurs (`contactWithheld`) : sinon, nommer n'importe qui
+  suffirait à lire son téléphone. Sans licence, le profil existe, et l'e-mail,
+  le téléphone et la naissance restent à l'autre club. Un membre sans licence qui
+  n'est dans aucun autre club n'est pas concerné, ni un administrateur.
+- Le numéro donné à la main est vérifié par l'écran auprès de la fédération — ce
+  licencié, ce club (`licenceInClubRefusal`, `src/lib/licenceCheck.ts`). L'API
+  **le croit**, comme elle croit la liste d'un import : la FFTT bloque
+  Cloudflare. L'administrateur général en est dispensé.
+- Une délégation montre l'adresse du
+  délégué à la personne elle-même, à l'administrateur du club seulement s'il
+  est du sien.
+- La politique de confidentialité (`PrivacyPage`) dit la même règle : la
+  changer, c'est changer les deux.
 
 ### Fédérations (#643, suivi dans #642)
 - **Fédération → compétition → division → poule.** La FFTT et l'AGR (« AGR
@@ -3219,9 +3270,12 @@ invisible dans le diff comme dans la revue.
   (`firstStepOrder`). Le milieu se lit sur la donnée ; la fiche et le partage se
   disent — d'où `club_first_steps`, une ligne seulement pour un club entré par
   une invitation et sans administrateur. Pas de ligne, pas de premiers pas :
-  c'est le cas de tous les autres clubs. **Les licenciés sont faits quand le club
-  en a un qui n'est pas de ses administrateurs** : ceux-là sont venus par
-  l'invitation, pas par un import. **Les équipes sont faites quand chacune
+  c'est le cas de tous les autres clubs. **Les licenciés sont faits quand la
+  liste de chaque fédération du club a été importée** (#883), jamais parce qu'un
+  membre a été saisi à la main : à la FFTT, un licencié que l'import a inscrit
+  pour la saison (`player_season_licences`, #488) ; à l'AGR, dont l'import ne
+  laisse pas d'autre trace, un licencié qui en porte la licence. Les
+  administrateurs ne comptent pas : ils sont venus par l'invitation. **Les équipes sont faites quand chacune
   a sa salle, son capitaine ou un joueur, le calendrier quand chacune a plus d'un
   match** : une équipe sans rien de cela est ce que le calendrier d'un autre club
   laisse d'un adversaire. Le capitaine est facultatif dans chaque import, donc

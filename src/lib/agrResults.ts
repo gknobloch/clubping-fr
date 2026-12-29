@@ -291,8 +291,8 @@ type FetchData = {
 
 /**
  * Each poule's rencontres of its own phase, fetched through the menu. A poule
- * the menu does not list maps to an empty list; `null` when no site asked
- * answered at all — not the same as "no result yet".
+ * the menu does not list maps to an empty list; one that could not be read is
+ * absent, which is not "no result yet" (#883). `null` when none could be.
  */
 export async function fetchAgrResultFixtures(
   groupIds: string[],
@@ -311,10 +311,12 @@ export async function fetchAgrResultFixtures(
     const refs = group && division && site ? agrPoolRefsFor(division, group, menus.get(site) ?? []) : []
     const pages = await Promise.all(refs.map((ref) => fetchPage(ref, site!)))
     const phase = division ? phaseNumberOf(division.phaseId) : null
-    byGroup.set(id, pages.flatMap((html) => (html === null ? [] : parseAgrResultsPage(html).fixtures))
-      .filter((f) => phase === null || f.phase === phase))
+    const fixtures = pages.flatMap((html) => (html === null ? [] : parseAgrResultsPage(html).fixtures))
+      .filter((f) => phase === null || f.phase === phase)
+    const unread = (site && !menus.has(site)) || pages.includes(null)
+    if (fixtures.length > 0 || !unread) byGroup.set(id, fixtures)
   }))
-  return byGroup
+  return pools.length > 0 && byGroup.size === 0 ? null : byGroup
 }
 
 /**
@@ -458,6 +460,8 @@ export async function fetchAgrPublished(
   missing: MissingPoolGame[]
   /** The rencontres matched to our games, by poule: whose sheets say who played (#846). */
   fixtures: (AgrFixtureMatch & { groupId: string })[]
+  /** The poules that could not be read. */
+  unread: string[]
 } | null> {
   const byGroup = await fetchAgrResultFixtures(groupIds, data, fetchPage)
   if (!byGroup) return null
@@ -467,6 +471,7 @@ export async function fetchAgrPublished(
       matchAgrFixtures(byGroup.get(groupId) ?? [], { ...data, groupId }).map((m) => ({ ...m, groupId }))),
     missing: groupIds.flatMap((groupId) => missingAgrGames(byGroup.get(groupId) ?? [],
       { ...data, groupId, poolTeamIds: poolTeamIds(groupId, data) })),
+    unread: groupIds.filter((id) => !byGroup.has(id)),
   }
 }
 

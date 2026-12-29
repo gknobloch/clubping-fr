@@ -6,6 +6,8 @@ import { ModalShell } from '@/components/ModalShell'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
 import { coversFederation } from '@/lib/adminScope'
 import { FFTT_FEDERATION_ID, clubFederationIds } from '@/lib/federations'
+import { fetchFfttPlayerFromBrowser } from '@/lib/ffttPlayers'
+import { licenceInClubRefusal } from '@/lib/licenceCheck'
 import type { Club, Player } from '@/types'
 
 const INPUT_CLASS =
@@ -17,6 +19,11 @@ const INPUT_CLASS =
  * address, phone, birth — so the two profiles share the address that links
  * them (#640); this asks only what belongs to the new club, which one and the
  * licences played there.
+ *
+ * No licence is needed. But one opens the person's contact details to the
+ * receiving club (#870), so a club admin's is read at its federation, and
+ * without any those details stay with the other club. The general admin, who
+ * reads everybody's, is not asked.
  */
 export function AddToClubDialog({
   player,
@@ -30,7 +37,8 @@ export function AddToClubDialog({
 }) {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const { federations = [], addProfileInClub } = useAppData()
+  const { federations = [], addProfileInClub, fetchAgrDirectory } = useAppData()
+  const checksLicence = user?.role !== 'general_admin'
   const sortedClubs = [...clubs].sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'))
   const [clubId, setClubId] = useState(sortedClubs[0].id)
   const [numbers, setNumbers] = useState<Record<string, string>>({})
@@ -45,6 +53,19 @@ export function AddToClubDialog({
   const save = async () => {
     setSaving(true)
     setRefusal(null)
+    if (checksLicence) {
+      const entered = federationIds.filter((id) => (numbers[id] ?? '').trim())
+      for (const federationId of entered) {
+        const message = await licenceInClubRefusal(
+          { federationId, number: numbers[federationId], club, player },
+          { fftt: fetchFfttPlayerFromBrowser, agr: fetchAgrDirectory },
+        )
+        if (message) {
+          setSaving(false)
+          return setRefusal({ message })
+        }
+      }
+    }
     const result = await addProfileInClub(player.id, {
       clubId: club.id,
       licenseNumber: federationIds.includes(FFTT_FEDERATION_ID) ? (numbers[FFTT_FEDERATION_ID] ?? '').trim() : '',
@@ -68,14 +89,16 @@ export function AddToClubDialog({
           Ajouter à un autre club
         </h2>
         <p className="mt-1 text-sm text-slate-600">
-          {player.firstName} {player.lastName} aura un second profil, avec ses nom, e-mail,
-          téléphone et naissance.
+          {player.firstName} {player.lastName} aura un second profil
+          {checksLicence ? '.' : ', avec ses nom, e-mail, téléphone et naissance.'}
           {player.email
             ? ' Avec la même adresse, il passera de l’un à l’autre à la connexion.'
             : ''}
         </p>
         {/* The address is the whole link (#640): without one, nothing joins them. */}
-        {!player.email && (
+        {/* Only the general admin reads another club's addresses (#870): for a
+            club admin a blank says nothing about whether there is one. */}
+        {!player.email && user?.role === 'general_admin' && (
           <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
             Sans adresse e-mail, les deux profils ne seront pas reliés : ajoutez-en une
             pour qu’il passe de l’un à l’autre.
@@ -115,6 +138,12 @@ export function AddToClubDialog({
             </div>
           ))}
         </div>
+        {checksLicence && (
+          <p className="mt-3 text-sm text-slate-600">
+            Facultatif. Sans licence à {club.displayName}, son e-mail, son téléphone et sa naissance
+            restent visibles de son autre club seulement.
+          </p>
+        )}
         {refusal && (
           <p role="alert" className="mt-4 text-sm text-red-700">
             {refusal.message}
@@ -134,8 +163,13 @@ export function AddToClubDialog({
         )}
         <div className="mt-6 flex justify-end gap-2">
           <button type="button" onClick={onClose} className={NEUTRAL_BUTTON_CLASS}>Annuler</button>
-          <button type="button" onClick={save} disabled={saving} className={`${PRIMARY_BUTTON_CLASS} disabled:opacity-40`}>
-            Ajouter
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving}
+            className={`${PRIMARY_BUTTON_CLASS} disabled:opacity-40`}
+          >
+            {saving ? 'Ajout…' : 'Ajouter'}
           </button>
         </div>
       </div>

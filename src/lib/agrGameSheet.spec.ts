@@ -211,8 +211,8 @@ const fetchSheet = (ref: AgrSheetRef | null) =>
 describe('fetchAgrSheetLineups', () => {
   it('finds each played rencontre in the menu and fills our line-up from its sheet, our side only', async () => {
     const fetch = vi.fn(fetchSheet)
-    const { lines, unreachable } = await fetchAgrSheetLineups(fixtures, data, (id) => id === 'landser-1', fetch)
-    expect(unreachable).toBe(0)
+    const { lines, unread } = await fetchAgrSheetLineups(fixtures, data, (id) => id === 'landser-1', fetch)
+    expect(unread).toEqual([])
     expect(lines).toEqual([{
       gameId: 'game-1', teamId: 'landser-1', playedIds: ['m-muller', 'm-faure', 'm-girard'],
       // Landser visits, and the sheet prints it on the right: U, V, W (#869).
@@ -224,20 +224,20 @@ describe('fetchAgrSheetLineups', () => {
 
   it('reads nothing for a rencontre no side of which the viewer runs, nor for one not played', async () => {
     const fetch = vi.fn(fetchSheet)
-    expect(await fetchAgrSheetLineups(fixtures, data, () => false, fetch)).toEqual({ lines: [], unreachable: 0 })
+    expect(await fetchAgrSheetLineups(fixtures, data, () => false, fetch)).toEqual({ lines: [], unread: [] })
     const unplayed = [{ ...fixtures[0], fixture: { ...fixtures[0].fixture, score: null } }]
-    expect(await fetchAgrSheetLineups(unplayed, data, () => true, fetch)).toEqual({ lines: [], unreachable: 0 })
+    expect(await fetchAgrSheetLineups(unplayed, data, () => true, fetch)).toEqual({ lines: [], unread: [] })
     expect(fetch).not.toHaveBeenCalled()
   })
 
   it('counts every sheet as unread when the AGR does not answer', async () => {
     const result = await fetchAgrSheetLineups(fixtures, data, () => true, async () => null)
-    expect(result).toEqual({ lines: [], unreachable: 1 })
+    expect(result).toEqual({ lines: [], unread: fixtures.map((f) => f.gameId) })
   })
 
   it('says nothing of a rencontre whose sheet the AGR does not have', async () => {
     const fetch = (ref: AgrSheetRef | null) => Promise.resolve(ref === null ? AGR_SHEET_MENU : '')
-    expect(await fetchAgrSheetLineups(fixtures, data, () => true, fetch)).toEqual({ lines: [], unreachable: 0 })
+    expect(await fetchAgrSheetLineups(fixtures, data, () => true, fetch)).toEqual({ lines: [], unread: [] })
   })
 })
 

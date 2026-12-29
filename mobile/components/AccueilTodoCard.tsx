@@ -39,7 +39,7 @@ export function AccueilTodoCard({ today }: { today: string }) {
             members: players,
             playerSeasonLicences,
             seasonId: activeSeasonId(seasons),
-            firstSteps: firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, teams, phases, games })),
+            firstSteps: firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, playerSeasonLicences, teams, phases, games })),
           })
         : [],
     [user, today, teams, phases, games, matchDays, groups, divisions, gameSelections, gameAvailabilities, players, playerSeasonLicences, seasons, clubs, clubFirstSteps, users],

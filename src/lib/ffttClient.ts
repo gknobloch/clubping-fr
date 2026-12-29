@@ -24,19 +24,60 @@ export async function fetchSmartpingFromBrowser(url: string): Promise<{ body: un
   }
 }
 
-/** Fetch a URL's raw text body from the browser; null when unreachable. Used for the dafunker XML endpoints (see ffttClub.ts, ffttGamesXml.ts). */
-export async function fetchTextFromBrowser(url: string): Promise<string | null> {
+/**
+ * How dafunker is asked (#883): one small server, for every import. Bringing a
+ * club in reads a hundred pages of it, so they go a few at a time, and one it
+ * drops is asked again after a pause. A request waiting to be retried keeps its
+ * place, so when they all fail the whole queue waits.
+ */
+export const DAFUNKER = {
+  atOnce: 4,
+  /** Milliseconds before the second and the third try. */
+  retryAfter: [700, 2500] as readonly number[],
+}
+
+let running = 0
+const waiting: (() => void)[] = []
+
+async function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  if (running >= DAFUNKER.atOnce) await new Promise<void>((resolve) => waiting.push(resolve))
+  else running++
+  try {
+    return await run()
+  } finally {
+    const next = waiting.shift()
+    if (next) next()
+    else running--
+  }
+}
+
+/** One try: the body, or null and whether asking again may help. */
+async function tryText(url: string): Promise<{ text: string } | { text: null; again: boolean }> {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  let timedOut = false
+  const timeout = setTimeout(() => { timedOut = true; controller.abort() }, TIMEOUT_MS)
   try {
     const res = await fetch(url, { signal: controller.signal })
-    if (!res.ok) return null
-    return await res.text()
+    if (res.ok) return { text: await res.text() }
+    return { text: null, again: res.status === 429 || res.status >= 500 }
   } catch {
-    return null
+    // Dropped, or refused without a CORS header, which reads the same here. A
+    // page that has already taken fifteen seconds is not waited for twice.
+    return { text: null, again: !timedOut }
   } finally {
     clearTimeout(timeout)
   }
+}
+
+/** A dafunker page's text, from the browser or the app; null when it could not be read (ffttClub.ts, ffttGamesXml.ts, ffttPlayers.ts). */
+export function fetchTextFromBrowser(url: string): Promise<string | null> {
+  return inTurn(async () => {
+    for (let tries = 0; ; tries++) {
+      const read = await tryText(url)
+      if (read.text !== null || !read.again || tries >= DAFUNKER.retryAfter.length) return read.text
+      await new Promise((resolve) => setTimeout(resolve, DAFUNKER.retryAfter[tries]))
+    }
+  })
 }
 
 /** The FFTT current season, read on the `Current-Season` header ("27" → "2026/2027"). */

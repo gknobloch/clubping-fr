@@ -67,3 +67,7 @@ jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => true),
   getStringAsync: jest.fn(async () => ''),
 }))
+
+// A refused FFTT request is asked again after a pause (#883), which no test
+// about something else should wait for.
+require('../src/lib/ffttClient').DAFUNKER.retryAfter = []

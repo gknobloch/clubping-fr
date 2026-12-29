@@ -592,6 +592,18 @@ function api(path: string, options?: RequestInit) {
   }).catch(console.error)
 }
 
+/** A player write whose refusal the form has to say (#870): null is success. */
+async function playerWrite(path: string, method: 'POST' | 'PATCH', body: unknown): Promise<string | null> {
+  try {
+    const res = await fetch(`/api${path}`, { method, headers: authHeaders(), body: JSON.stringify(body) })
+    if (res.ok) return null
+    const refusal = (await res.json().catch(() => null)) as { message?: string } | null
+    return refusal?.message ?? "L'enregistrement a échoué."
+  } catch {
+    return 'Connexion indisponible. Réessayez plus tard.'
+  }
+}
+
 /**
  * A member-group write whose refusal the screen has to hear (#602). `null` is
  * success; anything else is the sentence to show.
@@ -630,6 +642,8 @@ export type DelegateResult = { ok: true; delegate: DelegationPerson } | { ok: fa
 
 /** The new profile's id, or why there is none — `id` names one already there. */
 export type ProfileResult = { ok: true; id: string } | { ok: false; message: string; id?: string }
+
+export type CreatePlayerResult = { ok: true; player: Player } | { ok: false; message: string }
 
 /** Who to appoint: a member the club already has, or someone new by name. */
 export type ClubAdminTarget =
@@ -753,9 +767,9 @@ interface DataContextValue extends DataState {
    * nothing: a line-up is written by `setGameSelection`.
    */
   fetchPoolSheetLineups: (
-    published: PublishedPoolResults,
+    published: Pick<PublishedPoolResults, 'ffttFixtures' | 'agrFixtures'>,
     manages: (teamId: string) => boolean,
-  ) => Promise<{ lines: SheetLineupLine[]; unreachable: number }>
+  ) => Promise<{ lines: SheetLineupLine[]; unread: string[] }>
   /**
    * One game's sheet, for « Qui a joué » (#807, #848), from its poule's
    * source (`resultsGroupOf`): the FFTT's read from the browser, the AGR's
@@ -807,7 +821,15 @@ interface DataContextValue extends DataState {
   addTeam: (data: Omit<Team, 'id'>) => Team
   moveDivisionUp: (divisionId: string) => void
   moveDivisionDown: (divisionId: string) => void
-  updatePlayer: (id: string, patch: Partial<Player>) => void
+  /**
+   * Optimistic, except for an address: the API alone knows whether somebody of
+   * another club uses it (#870), so a patch carrying `email` waits for its
+   * answer and changes nothing when refused. Resolves to the sentence to show,
+   * or null.
+   */
+  updatePlayer: (id: string, patch: Partial<Player>) => Promise<string | null>
+  /** Create one licensee and wait for the API's answer — the form's way in (#870). */
+  createPlayer: (data: Omit<Player, 'id'>) => Promise<CreatePlayerResult>
   addPlayer: (data: Omit<Player, 'id'> & { id?: string }) => Player
   /** Appoint a club admin — at most 5 per club, decided by the API (#474). */
   addClubAdmin: (clubId: string, target: ClubAdminTarget, federationId?: string) => Promise<ClubAdminResult>
@@ -1358,16 +1380,12 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   // set so the import sends exactly what the admin previewed.
   //
   // dafunker's xml_result_equ.php returns one pool at a time: `cx_poule`
-  // must be that pool's dafunker-space id, which only aligns with local
-  // Group.id for groups from the original teams-import flow (#229) — other
-  // groups' ids live in a different space (see selectPoolForGroup in
-  // ffttGames.ts). Resolving it is therefore three-tier:
-  //  0. Authoritative lookup: xml_equipe.php lists a club's teams together
-  //     with their real (D1, cx_poule) — query it for the affiliation number
-  //     of any of the group's own teams' clubs, no guessing involved.
-  //  1. Direct guess: try `cx_poule=<Group.id>` (correct for #229-origin
-  //     groups; dafunker validates cx_poule against the division, so a wrong
-  //     guess just comes back empty, never another pool's data).
+  // must be that pool's dafunker-space id. Resolving it is three-tier:
+  //  0. The group's own FFTT pool id (`Group.groupId`), which every import
+  //     stores: one request a group, where asking the clubs first took one
+  //     per club of every poule (#883).
+  //  1. For what that leaves, xml_equipe.php lists a club's teams together
+  //     with their (D1, cx_poule) — asked of the group's own teams' clubs.
   //  2. The division's pools listed on smartping (#853), each read on
   //     dafunker with its id as cx_poule, reconciled via selectPoolForGroup,
   //     for whatever tiers 0-1 still didn't resolve.
@@ -1389,10 +1407,18 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       }
       const isResolved = (g: Group) => !!selectPoolForGroup(byDivision.get(g.divisionId) ?? [], g)
 
-      // Tier 0: look up (D1, cx_poule) via an affiliation number from one of
-      // the group's own teams' clubs.
+      // Tier 0: the group's own FFTT pool id (#278) — one request per group.
+      const direct = await Promise.all(requested.filter((g) => g.groupId).map(async (g) => {
+        const xml = await fetchTextFromBrowser(dafunkerResultsUrl(g.divisionId, g.groupId!))
+        return xml === null ? null : { divisionId: g.divisionId, pools: parseDafunkerResultsXml(xml) }
+      }))
+      for (const r of direct) if (r) addPools(r.divisionId, r.pools)
+
+      // Tier 1: look up (D1, cx_poule) via the affiliation numbers of the
+      // remaining groups' own teams' clubs.
+      const unresolved = requested.filter((g) => !isResolved(g))
       const affiliationNumbers = [...new Set(
-        requested.flatMap((g) => teams
+        unresolved.flatMap((g) => teams
           .filter((t) => t.groupId === g.id)
           .map((t) => clubs.find((c) => c.id === t.clubId)?.affiliationNumber)
           .filter((n): n is string => !!n)),
@@ -1401,23 +1427,13 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         const xml = await fetchTextFromBrowser(dafunkerClubTeamsUrl(aff))
         return xml === null ? [] : parseDafunkerClubTeamsXml(xml)
       }))).flat()
-      const lookedUp = await Promise.all(requested.map(async (g) => {
+      const lookedUp = await Promise.all(unresolved.map(async (g) => {
         const match = clubTeamPools.find((p) => p.divisionId === g.divisionId && p.poolNumber === g.number)
         if (!match) return null
         const xml = await fetchTextFromBrowser(dafunkerResultsUrl(g.divisionId, match.cxPoule))
         return xml === null ? null : { divisionId: g.divisionId, pools: parseDafunkerResultsXml(xml) }
       }))
       for (const r of lookedUp) if (r) addPools(r.divisionId, r.pools)
-
-      // Tier 1: direct per-group guess for whatever tier 0 didn't resolve.
-      // cx_poule is an FFTT-space id, so this uses the group's own FFTT pool
-      // id (#278) — before that field existed it used Group.id, which only
-      // happened to hold a pool id for groups from the FFTT import.
-      const direct = await Promise.all(requested.filter((g) => !isResolved(g) && g.groupId).map(async (g) => {
-        const xml = await fetchTextFromBrowser(dafunkerResultsUrl(g.divisionId, g.groupId!))
-        return xml === null ? null : { divisionId: g.divisionId, pools: parseDafunkerResultsXml(xml) }
-      }))
-      for (const r of direct) if (r) addPools(r.divisionId, r.pools)
 
       // Tier 2: every pool of the divisions still missing one for a requested
       // group — listed on smartping, read on dafunker.
@@ -1482,7 +1498,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   )
 
   const fetchPoolSheetLineups = useCallback(
-    (published: PublishedPoolResults, manages: (teamId: string) => boolean) =>
+    (published: Pick<PublishedPoolResults, 'ffttFixtures' | 'agrFixtures'>, manages: (teamId: string) => boolean) =>
       fetchPoolSheetLineupsFrom(
         published,
         { groups, divisions, matchDays, games, teams, clubs, players, gameSelections },
@@ -2380,7 +2396,12 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   }, [persist, teams, groups, games])
 
   // --- Players ---
-  const updatePlayer = useCallback((id: string, patch: Partial<Player>) => {
+  const updatePlayer = useCallback(async (id: string, patch: Partial<Player>): Promise<string | null> => {
+    const awaited = persist && 'email' in patch
+    if (awaited) {
+      const refusal = await playerWrite(`/players/${id}`, 'PATCH', patch)
+      if (refusal) return refusal
+    }
     const local = withoutEmptyEmail(patch)
     setPlayers((prev) => prev.map((p) => (p.id === id ? { ...p, ...local } : p)))
     // `users` is the same row (#765): the imports read their namesakes there.
@@ -2394,8 +2415,17 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       )))
     }
     // The request keeps the empty key: PATCH only touches the columns it sees.
-    if (persist) api(`/players/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    if (persist && !awaited) api(`/players/${id}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    return null
   }, [persist])
+
+  const showNewPlayer = useCallback((player: Player) => {
+    setPlayers((prev) => [...prev, player])
+    // And in `users`, where the AGR list looks for the club's namesakes
+    // (#765): an FFTT import then an AGR one, without a reload between,
+    // otherwise saw nobody and offered to create every licensee again.
+    setUsers((prev) => [...prev, { ...player, role: 'player', isPlayer: true }])
+  }, [])
 
   /** Licensees whose creation has not landed yet — see `setClubSeasonLicences`. */
   const creatingPlayers = useRef(new Set<Promise<unknown>>())
@@ -2405,32 +2435,41 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   const addPlayer = useCallback((data: Omit<Player, 'id'> & { id?: string }) => {
     const id = data.id ?? nextId('player')
     const player: Player = { ...withoutEmptyEmail(data), id }
-    setPlayers((prev) => [...prev, player])
-    // And in `users`, where the AGR list looks for the club's namesakes
-    // (#765): an FFTT import then an AGR one, without a reload between,
-    // otherwise saw nobody and offered to create every licensee again.
-    setUsers((prev) => [...prev, { ...player, role: 'player', isPlayer: true }])
+    showNewPlayer(player)
     if (persist) {
       const landing = api('/players', { method: 'POST', body: JSON.stringify(player) })
       creatingPlayers.current.add(landing)
       void landing.finally(() => creatingPlayers.current.delete(landing))
     }
     return player
-  }, [persist])
+  }, [persist, showNewPlayer])
+
+  const createPlayer = useCallback(async (data: Omit<Player, 'id'>): Promise<CreatePlayerResult> => {
+    const player: Player = { ...withoutEmptyEmail(data), id: nextId('player') }
+    const refusal = persist ? await playerWrite('/players', 'POST', player) : null
+    if (refusal) return { ok: false, message: refusal }
+    showNewPlayer(player)
+    return { ok: true, player }
+  }, [persist, showNewPlayer])
 
   const addProfileInClub = useCallback(
     async (playerId: string, profile: ProfileInClub): Promise<ProfileResult> => {
       const source = players.find((p) => p.id === playerId)
       if (!source) return { ok: false, message: 'Licencié introuvable.' }
       let id = profile.id ?? nextId('player')
+      // The person's own details: hidden while they were only in another club
+      // (#870), so they come with the answer — or do not, without a licence here.
+      let contact: Pick<Player, 'phone' | 'email' | 'birthDate' | 'birthPlace'> = source
       if (persist) {
         try {
           const res = await fetch(`/api/players/${encodeURIComponent(playerId)}/profiles`, {
             method: 'POST', headers: authHeaders(), body: JSON.stringify(profile),
           })
-          const body = (await res.json().catch(() => null)) as { id?: string; message?: string } | null
+          const body = (await res.json().catch(() => null)) as
+            { id?: string; message?: string; contact?: typeof contact } | null
           if (!res.ok) return { ok: false, message: body?.message ?? "L'opération a échoué.", ...(body?.id ? { id: body.id } : {}) }
           if (body?.id) id = body.id
+          if (body?.contact) contact = body.contact
         } catch {
           return { ok: false, message: 'Connexion indisponible. Réessayez plus tard.' }
         }
@@ -2460,10 +2499,10 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         firstName: source.firstName, lastName: source.lastName,
         licenseNumber: profile.licenseNumber?.trim() ?? '',
         licences: (profile.licences ?? []).filter((l) => l.number.trim()),
-        phone: source.phone,
-        ...(source.email ? { email: source.email } : {}),
-        ...(source.birthDate ? { birthDate: source.birthDate } : {}),
-        ...(source.birthPlace ? { birthPlace: source.birthPlace } : {}),
+        phone: contact.phone,
+        ...(contact.email ? { email: contact.email } : {}),
+        ...(contact.birthDate ? { birthDate: contact.birthDate } : {}),
+        ...(contact.birthPlace ? { birthPlace: contact.birthPlace } : {}),
       }
       // A transfer may take up a profile the person had here: settled above.
       setPlayers((prev) => (prev.some((p) => p.id === id) ? prev : [...prev, created]))
@@ -3208,6 +3247,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       users,
       updatePlayer,
       addPlayer,
+      createPlayer,
       addClubAdmin,
       removeClubAdmin,
       setPlayerPhasePoints,
@@ -3268,7 +3308,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchOrganizations, fetchCompetitionsPreview, importFfttCompetitions, fetchDivisionsPreview, importFfttDivisions, fetchTeamsPreview, importFfttTeams, fetchGamesPreview, importFfttGames, fetchPoolResults, fetchPublishedPoolResults, fetchPoolSheetLineups, fetchPlayedGame, createPublishedGames, fetchGroupsPreview, importFfttGroups, importScheduleDocuments, importFederationSchedule, prepareReturnLeg, updatePhase, archivePhase, deletePhase, updateGroup, archiveGroup, deleteGroup, resetGroupGames, updateTeam, moveTeamToGroup, archiveTeam, deleteTeam,
       addClub, addSeason, addPhase, addDivision, addGroup, addTeam,
       moveDivisionUp, moveDivisionDown,
-      users, updatePlayer, addPlayer, addClubAdmin, removeClubAdmin,
+      users, updatePlayer, addPlayer, createPlayer, addClubAdmin, removeClubAdmin,
       setPlayerPhasePoints, setAvatar, removeAvatar,
       updateMatchDay, addMatchDay, updateGame, setGameScore, fillGameScore, addGame,
       gameAvailabilities, setGameAvailability, clearGameAvailability,

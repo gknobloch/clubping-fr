@@ -215,8 +215,8 @@ describe('fetchAgrResults', () => {
     expect(await fetchAgrResults(['g-exc'], ctx, async () => null)).toBeNull()
   })
 
-  it('is empty for a poule whose page does not answer, once the menu has', async () => {
-    expect(await fetchAgrResults(['g-exc'], ctx, async (ref) => ref === null ? RESULTS_MENU : null)).toEqual([])
+  it('is null for a poule whose page does not answer, though the menu has (#883)', async () => {
+    expect(await fetchAgrResults(['g-exc'], ctx, async (ref) => ref === null ? RESULTS_MENU : null)).toBeNull()
   })
 })
 
@@ -232,6 +232,13 @@ describe('fetchAgrPublished', () => {
       groupId: 'g-exc', round: 2, homeTeamId: 'riedi-1', awayTeamId: 'bald-1',
       date: null, sourceGameId: null, score: { home: 3, away: 11 },
     }])
+  })
+
+  it('says which poule it could not read — not one without results (#883)', async () => {
+    const noPage = async (ref: AgrPoolRef | null) => ref === null ? RESULTS_MENU : null
+    expect(await fetchAgrPublished(['g-exc'], ctx, noPage)).toBeNull()
+    expect((await fetchAgrPublished(['g-exc', 'g-unknown'], ctx, noPage))?.unread).toEqual(['g-exc'])
+    expect((await fetchAgrPublished(['g-exc'], ctx, fetchPage))?.unread).toEqual([])
   })
 
   it('never a team outside the poule: its other clubs are the calendar import’s', async () => {

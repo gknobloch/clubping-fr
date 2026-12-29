@@ -10,7 +10,7 @@ import { PlayersPage } from './PlayersPage'
 // These tests pin the form to the column: an empty e-mail is a valid state, and
 // clearing one has to reach the API as an explicit key so PATCH sees it.
 
-const data = vi.hoisted(() => ({ updatePlayer: vi.fn(), addPlayer: vi.fn() }))
+const data = vi.hoisted(() => ({ updatePlayer: vi.fn(), createPlayer: vi.fn() }))
 
 vi.mock('@/contexts/AuthContext', () => ({
   DEV_LOGIN: true,
@@ -39,7 +39,7 @@ vi.mock('@/contexts/DataContext', () => ({
     players: [withEmail, withoutEmail],
     clubs: [club],
     updatePlayer: data.updatePlayer,
-    addPlayer: data.addPlayer,
+    createPlayer: data.createPlayer,
     // A category is stated per season (#482); these fixtures hold none.
     seasons: [{ id: '26', displayName: '2025/2026', status: 'active' }],
     playerSeasonCategories: [],
@@ -59,8 +59,8 @@ async function openEditor(name: string) {
 }
 
 beforeEach(() => {
-  data.updatePlayer.mockClear()
-  data.addPlayer.mockClear().mockReturnValue({ id: 'p-new' })
+  data.updatePlayer.mockReset().mockResolvedValue(null)
+  data.createPlayer.mockReset().mockResolvedValue({ ok: true, player: { id: 'p-new' } })
 })
 
 describe('PlayersPage — e-mail is optional (#315)', () => {
@@ -88,8 +88,31 @@ describe('PlayersPage — e-mail is optional (#315)', () => {
 
     expect(data.updatePlayer).toHaveBeenCalledWith(
       'p2',
-      expect.objectContaining({ email: '', phone: '0622222222' }),
+      expect.objectContaining({ phone: '0622222222' }),
     )
+    // Unchanged, so not sent: an address is what waits for the API (#870).
+    expect(data.updatePlayer.mock.calls[0][1]).not.toHaveProperty('email')
+  })
+
+  it('stays open on an address the API refuses, and says why (#870)', async () => {
+    data.updatePlayer.mockResolvedValue('Cette adresse est déjà celle d’une autre personne')
+    const { user, dialog } = await openEditor('Gilles Knobloch')
+    await user.type(within(dialog).getByLabelText(/^Email/), 'pris@example.fr')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('déjà celle d’une autre personne')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('stays open on a licensee the API refuses to create', async () => {
+    data.createPlayer.mockResolvedValue({ ok: false, message: 'Cette adresse est déjà celle d’une autre personne' })
+    const user = userEvent.setup()
+    render(<MemoryRouter><PlayersPage /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Ajouter un joueur' }))
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Prénom'), 'Enzo')
+    await user.type(within(dialog).getByLabelText('Nom'), 'Lotz')
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('déjà celle d’une autre personne')
   })
 
   it('still requires a first and last name', async () => {
@@ -108,7 +131,7 @@ describe('PlayersPage — e-mail is optional (#315)', () => {
     await user.type(within(dialog).getByLabelText('Nom'), 'Lotz')
     await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
 
-    expect(data.addPlayer).toHaveBeenCalledWith(
+    expect(data.createPlayer).toHaveBeenCalledWith(
       expect.objectContaining({ firstName: 'Enzo', lastName: 'Lotz', email: '', clubId: 'club-1' }),
     )
   })

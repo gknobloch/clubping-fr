@@ -39,6 +39,8 @@ export function ComptePage() {
   const [uploading, setUploading] = useState(false)
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState({ email: '', phone: '', birthDate: '', birthPlace: '' })
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
 
   async function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -63,6 +65,7 @@ export function ComptePage() {
       birthDate: me.birthDate ?? '',
       birthPlace: me.birthPlace ?? '',
     })
+    setRefusal(null)
     setEditing(true)
   }
 
@@ -76,14 +79,22 @@ export function ComptePage() {
     ? addressOwner(form.email, users, { personId: me.personId, id: me.id })
     : undefined
 
-  function saveEdit() {
+  // An address somebody of another club uses is the API's to refuse (#870):
+  // the form stays open and says so, until the address is typed again.
+  async function saveEdit() {
     if (!me || removingOwnEmail || emailOwner) return
-    updatePlayer(me.id, {
-      email: form.email.trim(),
+    setSaving(true)
+    const refused = await updatePlayer(me.id, {
+      ...(form.email.trim() !== (me.email ?? '') ? { email: form.email.trim() } : {}),
       phone: form.phone || undefined,
       birthDate: form.birthDate || undefined,
       birthPlace: form.birthPlace || undefined,
     })
+    setSaving(false)
+    if (refused) {
+      setRefusal(refused)
+      return
+    }
     setEditing(false)
   }
 
@@ -150,8 +161,10 @@ export function ComptePage() {
           </dl>
         ) : editing ? (
           <div className="mt-3 space-y-3">
-            <Field label="Email" type="email" value={form.email} onChange={(v) => setForm((f) => ({ ...f, email: v }))} />
-            {emailOwner && <p role="alert" className="text-sm text-red-600">{addressTakenMessage(emailOwner)}</p>}
+            <Field label="Email" type="email" value={form.email} onChange={(v) => { setRefusal(null); setForm((f) => ({ ...f, email: v })) }} />
+            {(emailOwner || refusal) && (
+              <p role="alert" className="text-sm text-red-600">{emailOwner ? addressTakenMessage(emailOwner) : refusal}</p>
+            )}
             {removingOwnEmail && (
               <p className="text-sm text-red-600">
                 Votre adresse e-mail sert à vous connecter : vous ne pouvez pas la supprimer vous-même.
@@ -166,7 +179,7 @@ export function ComptePage() {
               <button type="button" onClick={() => setEditing(false)} className={NEUTRAL_BUTTON_CLASS}>
                 Annuler
               </button>
-              <button type="button" onClick={saveEdit} disabled={removingOwnEmail || !!emailOwner} className={PRIMARY_BUTTON_CLASS}>
+              <button type="button" onClick={saveEdit} disabled={removingOwnEmail || !!emailOwner || saving} className={PRIMARY_BUTTON_CLASS}>
                 Enregistrer
               </button>
             </div>

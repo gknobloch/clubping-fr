@@ -207,14 +207,14 @@ export function ffttResultsTargets(
 }
 
 /**
- * Each poule's rencontres, fetched from dafunker the way the calendar import
- * finds a poule (#231): its cx_poule looked up from one of its clubs' teams
- * (xml_equipe.php), else its own FFTT pool id. The apiv2 fallback of that
- * import is not used: its query carries no scores.
+ * Each poule's rencontres, read on dafunker by the poule's own FFTT id
+ * (`cx_poule`). A poule without one, or whose id finds nothing, is looked up in
+ * its clubs' teams (xml_equipe.php), one club at a time — asking all of them
+ * first was 22 requests to find four poules we already knew (#883).
  *
- * A poule found nowhere maps to an empty list. `null` when nothing answered
- * at all — the FFTT is down, or the device has no network — which is not the
- * same as "no result yet", and is said differently.
+ * A poule published nowhere maps to an empty list. One that could not be read
+ * is absent: that is not "no result yet", and is said differently. `null` when
+ * none could be — the FFTT is down, or the device has no network.
  */
 export async function fetchFfttResultFixtures(
   targets: FfttResultsTarget[],
@@ -222,43 +222,50 @@ export async function fetchFfttResultFixtures(
   /** Also tell forfeits and penalties, which takes more requests (ffttFaults.ts). */
   { faults = false }: { faults?: boolean } = {},
 ): Promise<Map<string, FfttResultFixture[]> | null> {
-  let answered = false
-  const affiliations = [...new Set(targets.flatMap((t) => t.affiliationNumbers))]
-  const teamPools = (await Promise.all(affiliations.map(async (aff) => {
-    const xml = await fetchText(dafunkerClubTeamsUrl(aff))
-    if (xml === null) return []
-    answered = true
-    return parseDafunkerTeamPools(xml)
-  }))).flat()
+  /** A page of dafunker's: an error served as a page is no answer either. */
+  const read = async (url: string) => {
+    const xml = await fetchText(url)
+    return xml !== null && /<liste\b/i.test(xml) ? xml : null
+  }
+  // Poules share clubs: each is asked once.
+  const clubs = new Map<string, Promise<DafunkerTeamPool[] | null>>()
+  const poolsOfClub = (aff: string) => {
+    const asked = clubs.get(aff) ?? read(dafunkerClubTeamsUrl(aff)).then((xml) => xml === null ? null : parseDafunkerTeamPools(xml))
+    clubs.set(aff, asked)
+    return asked
+  }
 
-  const fetchPool = async (divisionId: string, cxPoule: string): Promise<FfttResultFixture[]> => {
-    const xml = await fetchText(dafunkerResultsUrl(divisionId, cxPoule))
-    if (xml === null) return []
-    answered = true
-    return parseDafunkerResultFixtures(xml)
+  /** The poule's cx_poule and rencontres; null when it could not be read. */
+  const readPool = async (target: FfttResultsTarget): Promise<{ cxPoule: string; fixtures: FfttResultFixture[] } | null> => {
+    const fetchPool = async (cxPoule: string) => {
+      const xml = await read(dafunkerResultsUrl(target.divisionId, cxPoule))
+      return xml === null ? null : { cxPoule, fixtures: parseDafunkerResultFixtures(xml) }
+    }
+    // dafunker checks cx_poule against D1: a wrong one comes back empty, or as
+    // another poule of the division, which its number tells.
+    const own = target.ffttPoolId ? await fetchPool(target.ffttPoolId) : undefined
+    if (own === null || own?.fixtures.some((f) => f.poolNumber === target.number)) return own
+    let failed = 0
+    for (const aff of target.affiliationNumbers) {
+      const pools = await poolsOfClub(aff)
+      // One club's page may fail alone; a second says the server is down.
+      if (pools === null && ++failed === 2) return null
+      const found = pools?.find((p) => p.divisionId === target.divisionId && p.poolNumber === target.number)
+      // Every club of the poule names the same one.
+      if (found) return found.cxPoule === own?.cxPoule ? own : fetchPool(found.cxPoule)
+    }
+    return own ?? (failed > 0 ? null : { cxPoule: '', fixtures: [] })
   }
 
   const byGroup = new Map<string, FfttResultFixture[]>()
   await Promise.all(targets.map(async (target) => {
-    const candidates = [
-      ...teamPools
-        .filter((p) => p.divisionId === target.divisionId && p.poolNumber === target.number)
-        .map((p) => p.cxPoule),
-      ...(target.ffttPoolId ? [target.ffttPoolId] : []),
-    ]
-    for (const cxPoule of [...new Set(candidates)]) {
-      // dafunker checks cx_poule against D1: a wrong guess comes back empty,
-      // never as another poule's rencontres.
-      const fixtures = await fetchPool(target.divisionId, cxPoule)
-      if (fixtures.length > 0) {
-        byGroup.set(target.groupId, faults
-          ? await settleFfttFaults(fixtures, { divisionId: target.divisionId, cxPoule }, fetchText) : fixtures)
-        return
-      }
-    }
-    byGroup.set(target.groupId, [])
+    const pool = await readPool(target)
+    if (!pool) return
+    byGroup.set(target.groupId, faults && pool.fixtures.length > 0
+      ? await settleFfttFaults(pool.fixtures, { divisionId: target.divisionId, cxPoule: pool.cxPoule }, fetchText)
+      : pool.fixtures)
   }))
-  return answered ? byGroup : null
+  return byGroup.size > 0 ? byGroup : null
 }
 
 // ---------------------------------------------------------------------------
@@ -426,13 +433,14 @@ type FfttResultsData = {
 /**
  * The FFTT's results for the given poules, laid on our games, and the played
  * rencontres we do not hold (#840) — with the rencontres matched to our games,
- * whose sheets say who played. `null` when the FFTT did not answer.
+ * whose sheets say who played, and the poules that could not be read. `null`
+ * when none could.
  */
 export async function fetchFfttPublished(
   groupIds: string[],
   data: FfttResultsData,
   fetchText: (url: string) => Promise<string | null>,
-): Promise<{ results: FfttGameResult[]; missing: MissingPoolGame[]; fixtures: FfttFixtureMatch[] } | null> {
+): Promise<{ results: FfttGameResult[]; missing: MissingPoolGame[]; fixtures: FfttFixtureMatch[]; unread: string[] } | null> {
   const targets = ffttResultsTargets(groupIds, data)
   const byGroup = await fetchFfttResultFixtures(targets, fetchText, { faults: true })
   if (!byGroup) return null
@@ -450,7 +458,7 @@ export async function fetchFfttPublished(
     results.push(...fixtureResults(matches))
     missing.push(...missingFfttGames(fixtures, { ...ctx, poolTeamIds: poolTeamIds(target.groupId, data) }))
   }
-  return { results, missing, fixtures: matched }
+  return { results, missing, fixtures: matched, unread: targets.map((t) => t.groupId).filter((id) => !byGroup.has(id)) }
 }
 
 /**
