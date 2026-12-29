@@ -436,11 +436,13 @@ describe('DataProvider — moveGame', () => {
 describe('DataProvider — a change that does not land', () => {
   const answer = (status: string) => ({ playerId: 'p1', gameId: 'g1', status })
   const refused = (status: number, body: unknown = {}) => ({ ok: false, status, json: async () => body })
+  /** With or without the reader's scope (#889). */
+  const isData = (url: string) => /\/data(\?|$)/.test(url)
   /** `/data` answers `data`; everything else, `write`. */
   function server(data: () => unknown, write: () => unknown) {
-    mockFetch.mockImplementation(async (url: string) => (url.endsWith('/data') ? okResponse(data()) : write()))
+    mockFetch.mockImplementation(async (url: string) => (isData(url) ? okResponse(data()) : write()))
   }
-  const writes = () => mockFetch.mock.calls.filter(([url]) => !String(url).endsWith('/data'))
+  const writes = () => mockFetch.mock.calls.filter(([url]) => !isData(String(url)))
   async function ready() {
     const { result } = render()
     await waitFor(() => expect(result.current.stale).toBe(false))
@@ -516,7 +518,7 @@ describe('DataProvider — a change that does not land', () => {
   it('keeps and sends an answer given before the first fetch is back', async () => {
     await writeCache(MEMBER, payload(), '2026-09-01T10:00:00.000Z')
     const first = deferred<unknown>()
-    mockFetch.mockImplementation(async (url: string) => (url.endsWith('/data') ? first.promise : okResponse({})))
+    mockFetch.mockImplementation(async (url: string) => (isData(url) ? first.promise : okResponse({})))
     const { result } = render()
     await waitFor(() => expect(result.current.stale).toBe(true))
     await act(async () => { await result.current.setAvailability('p1', 'g1', 'available') })

@@ -31,6 +31,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   composition ou un score n'a pas pu être enregistré, l'app le dit, remet
   l'ancienne valeur et propose de réessayer. Et une réponse donnée dès
   l'ouverture de l'app est bien envoyée.
+- **Une ouverture plus rapide.** L'application ne charge que votre club et vos
+  poules, plus les données de tous les clubs.
 - **Vos coordonnées restent dans votre club.** E-mail, téléphone et naissance ne
   sont visibles que des membres de vos clubs, tout comme les canaux du club et
   le groupe WhatsApp de chaque équipe.

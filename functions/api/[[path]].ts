@@ -1,7 +1,8 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { handle } from 'hono/cloudflare-pages'
 import { HTTPException } from 'hono/http-exception'
-import { authApp, requestToken, userFromToken, type Env } from './auth'
+import { authApp, requestToken, sessionRoot, userFromToken, type Env } from './auth'
+import { clubReads, wholeReads, type DataReads } from './dataScope'
 import { needsSession } from './authGuard'
 import { errorReportsApp, reportServerError } from './errorReports'
 import { adminScopeField, jsonParseCategories, jsonParseIds, trainingFromRow } from './rows'
@@ -484,10 +485,27 @@ async function authorityPlayer(db: D1Database, playerId: string): Promise<Author
   return u ? { id: u.id, clubId: u.club_id ?? '' } : null
 }
 
-// --- GET /api/data — return all entities ---
+// --- GET /api/data ---
+//
+// Every row of every club, unless the client asks for its reader's part
+// (`?scope=club`, #889). Opt-in: installed apps and tabs from before it expect
+// the whole, and their imports match against it.
+async function dataReads(c: Context<Env>): Promise<DataReads> {
+  const db = c.env.DB
+  const viewer = c.get('user')
+  const token = requestToken(c.req)
+  if (c.req.query('scope') !== 'club' || !viewer || !token || viewer.role === 'general_admin') return wholeReads(db)
+  const part = await clubReads(
+    db, { id: viewer.id, isAdmin: viewer.role === 'club_admin' },
+    await sessionRoot(db, token, viewer), c.req.query('match'),
+  )
+  return part ?? wholeReads(db)
+}
+
 app.get('/data', async (c) => {
   const db = c.env.DB
   const canSeeLastSeen = lastSeenVisibleTo(c.get('user'))
+  const reads = await dataReads(c)
   const [
     seasonsR, phasesR, divisionsR, clubsR, addressesR, channelsR,
     groupsR, teamsR, phasePointsR, seasonCategoriesR, seasonLicencesR, matchDaysR, gamesR,
@@ -503,19 +521,19 @@ app.get('/data', async (c) => {
     // creation order otherwise, which is what they have always read.
     db.prepare("SELECT * FROM phases ORDER BY CASE COALESCE(federation_id, 'fftt') WHEN 'fftt' THEN 0 ELSE 1 END, rowid").all<PhaseRow>(),
     db.prepare('SELECT * FROM divisions').all<DivisionRow>(),
-    db.prepare('SELECT * FROM clubs').all<ClubRow>(),
-    db.prepare('SELECT * FROM club_addresses').all<ClubAddressRow>(),
-    db.prepare('SELECT * FROM club_channels ORDER BY sort_order').all<ClubChannelRow>(),
-    db.prepare('SELECT * FROM groups').all<GroupRow>(),
-    db.prepare('SELECT * FROM teams').all<TeamRow>(),
-    db.prepare('SELECT * FROM player_phase_points').all<PlayerPhasePointsRow>(),
-    db.prepare('SELECT * FROM player_season_categories').all<PlayerSeasonCategoryRow>(),
-    db.prepare('SELECT * FROM player_season_licences').all<PlayerSeasonLicenceRow>(),
-    db.prepare('SELECT * FROM match_days').all<MatchDayRow>(),
-    db.prepare('SELECT * FROM games').all<GameRow>(),
-    db.prepare('SELECT * FROM game_availabilities').all<GameAvailabilityRow>(),
-    db.prepare('SELECT * FROM game_selections').all<GameSelectionRow>(),
-    db.prepare('SELECT * FROM profiles').all<UserRow>(),
+    reads.all<ClubRow>('clubs'),
+    reads.all<ClubAddressRow>('club_addresses'),
+    reads.all<ClubChannelRow>('club_channels', ' ORDER BY sort_order'),
+    reads.all<GroupRow>('groups'),
+    reads.all<TeamRow>('teams'),
+    reads.all<PlayerPhasePointsRow>('player_phase_points'),
+    reads.all<PlayerSeasonCategoryRow>('player_season_categories'),
+    reads.all<PlayerSeasonLicenceRow>('player_season_licences'),
+    reads.all<MatchDayRow>('match_days'),
+    reads.all<GameRow>('games'),
+    reads.all<GameAvailabilityRow>('game_availabilities'),
+    reads.all<GameSelectionRow>('game_selections'),
+    reads.all<UserRow>('profiles'),
     // Only the version marker — the image bytes are served separately so this
     // bulk payload stays light.
     // A photo is the person's (#741): each profile carries the most recent of
@@ -529,15 +547,15 @@ app.get('/data', async (c) => {
     ).all(),
     db.prepare('SELECT club_id, updated_at FROM club_logos').all(),
     db.prepare('SELECT * FROM competitions ORDER BY sort_order').all<CompetitionRow>(),
-    db.prepare('SELECT * FROM club_competition_groups').all<CompetitionGroupRow>(),
-    db.prepare('SELECT * FROM member_groups').all<MemberGroupRow>(),
-    db.prepare('SELECT * FROM member_group_members').all<MemberGroupMemberRow>(),
-    db.prepare('SELECT * FROM trainings').all<TrainingRow>(),
-    db.prepare('SELECT * FROM training_sessions').all<TrainingSessionRow>(),
-    db.prepare('SELECT * FROM training_availabilities').all<TrainingAvailabilityRow>(),
+    reads.all<CompetitionGroupRow>('club_competition_groups'),
+    reads.all<MemberGroupRow>('member_groups'),
+    reads.all<MemberGroupMemberRow>('member_group_members'),
+    reads.all<TrainingRow>('trainings'),
+    reads.all<TrainingSessionRow>('training_sessions'),
+    reads.all<TrainingAvailabilityRow>('training_availabilities'),
     db.prepare('SELECT * FROM federations ORDER BY sort_order').all<FederationRow>(),
-    db.prepare('SELECT * FROM club_federations').all<ClubFederationRow>(),
-    db.prepare('SELECT * FROM federation_licences').all<FederationLicenceRow>(),
+    reads.all<ClubFederationRow>('club_federations'),
+    reads.all<FederationLicenceRow>('federation_licences'),
     // The organisations that mean something here (#692): another federation's
     // (the AGR's two) and those a division names — not the FFTT's whole list,
     // which only its import dialogs browse.
@@ -629,6 +647,7 @@ app.get('/data', async (c) => {
   // Annotated with the shared contract (#285) so a field renamed or dropped
   // here fails the build instead of reaching the client as undefined.
   const payload: DataState = {
+    ...(reads.partial ? { isPartial: true } : {}),
     organizations: organizationsR.results.map((r) => ({
       id: r.id, type: r.type, identifier: r.identifier, name: r.name, federationId: r.federation_id,
     })),

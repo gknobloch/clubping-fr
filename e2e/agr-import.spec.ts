@@ -44,7 +44,9 @@ async function signIn(page: Page, { site = true, club = HAUT_RHIN, divisions = [
   const sent: { schedule?: Record<string, unknown>; division?: Record<string, unknown> } = {}
   await page.route('**/api/**', (r) => json(r, { ok: true }))
   await page.route('**/api/auth/me', (r) => json(r, { user, profiles: [] }))
-  await page.route('**/api/data', (r) => json(r, data))
+  // A launch gets the club's part; the import asks for every club's (#889).
+  await page.route('**/api/data*', (r) =>
+    json(r, r.request().url().includes('scope=club') ? { ...data, isPartial: true } : data))
   await page.route('**/api/agr-directory', (r) => {
     const ref = r.request().postDataJSON() as { page: string; site: string }
     return site ? json(r, { html: ref.site === '67' ? agr67Page(ref) : agrPage(ref) }) : json(r, { error: 'unreachable' }, 502)

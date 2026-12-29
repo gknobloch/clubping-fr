@@ -627,6 +627,15 @@ export type ClubAdminTarget =
   | { firstName: string; lastName: string; email: string; phone?: string }
 
 interface DataContextValue extends DataState {
+  /** The last reload did not land; what was on screen still is. */
+  reloadFailed: boolean
+  /** Every club's data, for as long as the caller holds it — see `useFullData` (#889). */
+  wantFullData: () => () => void
+  /** A match from outside the reader's part — see `useMatchLookup`. */
+  lookUpMatch: (gameId: string) => void
+  /** The last match looked up, found or not. */
+  matchLookedUp: string | null
+  retryLoad: () => void
   updateDivision: (id: string, patch: Partial<Division>) => void
   /** Create a competition — general admin only, enforced by the API (#482). */
   addCompetition: (data: Omit<Competition, 'id'>) => Competition
@@ -902,6 +911,10 @@ interface DataContextValue extends DataState {
 
 const DataContext = createContext<DataContextValue | null>(null)
 
+/** What a load asks for: this reader's part, plus one match from outside it — or everything (#889). */
+const dataPath = (full: boolean, matchId: string | null) =>
+  full ? '/api/data' : `/api/data?scope=club${matchId ? `&match=${encodeURIComponent(matchId)}` : ''}`
+
 interface DataProviderProps {
   children: React.ReactNode
   /** When provided, skip API fetch and use this data (for tests). */
@@ -958,7 +971,17 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   const [error, setError] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
   /** Set for a load asked for by `reloadData`, over data already on screen. */
-  const quietReload = useRef<{ forget: boolean } | null>(null)
+  const quietReload = useRef<{ forget: boolean; userId: string | null } | null>(null)
+  const [isPartial, setIsPartial] = useState(!!initialData?.isPartial)
+  const partialRef = useRef(isPartial)
+  partialRef.current = isPartial
+  /** How many open dialogs need every club's data, and the outside match asked for (#889). */
+  const fullWanted = useRef(0)
+  const matchWanted = useRef<string | null>(null)
+  const [matchLookedUp, setMatchLookedUp] = useState<string | null>(null)
+  const [reloadFailed, setReloadFailed] = useState(false)
+  /** Whose fetched data is on screen: a reload for them replaces it in place. */
+  const fetchedFor = useRef<string | null>(null)
   /** When set, the screen is showing cached data: the last fetch did not land. */
   const [staleSince, setStaleSince] = useState<string | null>(null)
 
@@ -982,11 +1005,20 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     // fetch the moment they arrived (#387).
     if (authLoading) return
     let cancelled = false
-    const quiet = quietReload.current
-    quietReload.current = null
+    // Kept until it is answered: another reload may take this one's place.
+    const quiet = quietReload.current?.userId === userId ? quietReload.current : null
+    quietReload.current = quiet
     setError(null)
+    setReloadFailed(false)
+    // Their data is already up: neither the spinner, which would close the
+    // dialog that asked for this, nor the older copy the cache holds.
+    const fetched = !!userId && fetchedFor.current === userId
+    if (!fetched) fetchedFor.current = null
+    const inPlace = fetched || !!quiet
+    const matchAsked = matchWanted.current
 
     function applyData(data: DataState) {
+      setIsPartial(!!data.isPartial)
       setSeasons(data.seasons)
       setPhases(data.phases)
       setDivisions(data.divisions)
@@ -1044,9 +1076,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
     // Show the last known data straight away, before the network is asked.
     // Offline that is the whole answer; online it just removes the spinner.
-    const cached = userId && !quiet ? readCache(userId) : null
-    if (quiet) {
-      // The screen is up: neither older data nor a spinner over it.
+    const cached = userId ? readCache(userId) : null
+    if (inPlace) {
+      // Nothing to show meanwhile: it is on screen.
     } else if (cached) {
       applyData(cached.data)
       setStaleSince(cached.fetchedAt)
@@ -1055,7 +1087,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       setLoading(true)
     }
 
-    fetch('/api/data', { headers: authHeaders() })
+    fetch(dataPath(fullWanted.current > 0, matchAsked), { headers: authHeaders() })
       .then((r) => {
         if (isSessionRefused(r)) {
           // Session expired/invalid — force a re-login rather than showing
@@ -1069,20 +1101,25 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       .then((data: DataState | null) => {
         if (cancelled || !data) return
         applyData(data)
+        fetchedFor.current = userId
+        setMatchLookedUp(matchAsked)
         setStaleSince(null)
         if (userId) writeCache(userId, data)
+        quietReload.current = null
         if (quiet?.forget) forgetFailedSaves()
       })
       .catch((err) => {
         if (cancelled) return
-        if (quiet) {
+        setReloadFailed(true)
+        setMatchLookedUp(matchAsked)
+        quietReload.current = null
+        if (inPlace) {
           console.warn('Failed to reload /api/data', err)
+          if (cached) setStaleSince(cached.fetchedAt)
           // « Recharger » offline: what the server last told us is still what
           // is saved, and without it the notice could never be got rid of.
-          const held = quiet.forget && userId ? readCache(userId) : null
-          if (held) {
-            applyData(held.data)
-            setStaleSince(held.fetchedAt)
+          if (cached && quiet?.forget) {
+            applyData(cached.data)
             forgetFailedSaves()
           }
         } else if (cached) {
@@ -1115,6 +1152,21 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     // Refetch when the session token changes (e.g. after login) or on retry.
   }, [initialData, token, retryNonce, logout, userId, authLoading])
 
+  const wantFullData = useCallback(() => {
+    fullWanted.current += 1
+    if (partialRef.current) setRetryNonce((n) => n + 1)
+    return () => { fullWanted.current -= 1 }
+  }, [])
+  const lookUpMatch = useCallback((gameId: string) => {
+    matchWanted.current = gameId
+    setRetryNonce((n) => n + 1)
+  }, [])
+  const retryLoad = useCallback(() => setRetryNonce((n) => n + 1), [])
+  /** A team filed in a poule not loaded yet: its other teams and its calendar. */
+  const loadPoule = useCallback(() => {
+    if (partialRef.current) setRetryNonce((n) => n + 1)
+  }, [])
+
   // Coming back online is the moment the cache stops being the best answer.
   useEffect(() => {
     if (initialData) return
@@ -1127,9 +1179,9 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   useEffect(() => forgetFailedSaves, [token])
 
   const reloadData = useCallback((forget: boolean) => {
-    quietReload.current = { forget }
+    quietReload.current = { forget, userId }
     setRetryNonce((n) => n + 1)
-  }, [])
+  }, [userId])
 
   // --- Seasons ---
   // Mirrors the API's rule (src/lib/seasonActivation.ts): one active season for
@@ -1373,11 +1425,12 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         }))
       }
       applyImportDeletions(result.deletedGames, result.deletedMatchDays)
+      loadPoule()
       return result
     } catch {
       return null
     }
-  }, [applyImportDeletions])
+  }, [applyImportDeletions, loadPoule])
 
   // --- FFTT games import (#231, browser-side transport like the teams) ---
   // The browser fetches each requested group's schedule from dafunker
@@ -1635,11 +1688,12 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         ])
       }
       applyImportDeletions(result.deletedGames, result.deletedMatchDays)
+      loadPoule()
       return result
     } catch {
       return null
     }
-  }, [applyImportDeletions, fillMissingClubVenues])
+  }, [applyImportDeletions, fillMissingClubVenues, loadPoule])
 
   // --- FFTT groups import (#237, same browser-side transport as the games
   // import above: FFTT blocks Cloudflare egress, so the browser lists the
@@ -2338,7 +2392,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     const moved = await r.json().catch(() => null) as
       { deletedGames?: string[]; deletedMatchDays?: string[] } | null
     applyImportDeletions(moved?.deletedGames, moved?.deletedMatchDays)
-  }, [persist, groups, applyImportDeletions])
+    loadPoule()
+  }, [persist, groups, applyImportDeletions, loadPoule])
 
   const addTeam = useCallback((data: Omit<Team, 'id'>) => {
     // Derived from (club, phase, number) (#282) so a team created here and the
@@ -2362,7 +2417,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         return { ...t, playerIds: nextIds }
       })
       if (persist) {
-        api('/teams', { method: 'POST', body: JSON.stringify(team) })
+        void api('/teams', { method: 'POST', body: JSON.stringify(team) }).then((res) => { if (res?.ok) loadPoule() })
         if (batchUpdates.length) {
           api('/teams/batch', { method: 'POST', body: JSON.stringify({ updates: batchUpdates }) })
         }
@@ -2370,7 +2425,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       return [...updated, team]
     })
     return team
-  }, [persist, teams, divisions])
+  }, [persist, teams, divisions, loadPoule])
 
   const archiveTeam = useCallback((id: string) => {
     setTeams((prev) => prev.map((t) => (t.id === id ? { ...t, isArchived: true } : t)))
@@ -3250,6 +3305,12 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       addTeam,
       moveDivisionUp,
       moveDivisionDown,
+      isPartial,
+      reloadFailed,
+      wantFullData,
+      lookUpMatch,
+      matchLookedUp,
+      retryLoad,
       users,
       updatePlayer,
       addPlayer,
@@ -3295,8 +3356,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       setGameSelectionBatch,
     }),
     [
-      staleSince,
       reloadData,
+      staleSince, isPartial, reloadFailed, wantFullData, lookUpMatch, matchLookedUp, retryLoad,
       federations, organizations, divisions, competitions, competitionGroups,
       clubs, seasons, phases, groups, teams, players, playerPhasePoints,
       playerSeasonCategories, setPlayerSeasonCategories, clearPlayerSeasonCategory,

@@ -8,6 +8,7 @@ import { ModalShell } from '@/components/ModalShell'
 import { ImportGroupsModal } from '@/components/ImportGroupsModal'
 import { ImportGamesModal } from '@/components/ImportGamesModal'
 import { ImportScheduleDocumentModal } from '@/components/ImportScheduleDocumentModal'
+import { FullData } from '@/components/FullData'
 import { ImportFederationCalendarModal } from '@/components/ImportFederationCalendarModal'
 import { PageHeader } from '@/components/PageHeader'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
@@ -442,22 +443,28 @@ export function GroupsPage() {
       )}
 
       {importDocOpen && (
-        <ImportScheduleDocumentModal onClose={() => setImportDocOpen(false)} />
+        <FullData onClose={() => setImportDocOpen(false)}>
+          <ImportScheduleDocumentModal onClose={() => setImportDocOpen(false)} />
+        </FullData>
       )}
 
       {importDocForGroup && (
-        <ImportScheduleDocumentModal
-          onClose={() => setImportDocForGroup(null)}
-          lockedGroupId={importDocForGroup.id}
-        />
+        <FullData onClose={() => setImportDocForGroup(null)}>
+          <ImportScheduleDocumentModal
+            onClose={() => setImportDocForGroup(null)}
+            lockedGroupId={importDocForGroup.id}
+          />
+        </FullData>
       )}
 
       {calendarOpen && (
-        <ImportFederationCalendarModal
-          federationId={federationId}
-          viewerClubId={user?.role === 'general_admin' ? undefined : user?.clubId}
-          onClose={() => setCalendarOpen(false)}
-        />
+        <FullData onClose={() => setCalendarOpen(false)}>
+          <ImportFederationCalendarModal
+            federationId={federationId}
+            viewerClubId={user?.role === 'general_admin' ? undefined : user?.clubId}
+            onClose={() => setCalendarOpen(false)}
+          />
+        </FullData>
       )}
 
       {(editing || creating) && (

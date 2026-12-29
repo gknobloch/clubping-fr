@@ -19,15 +19,15 @@ test.describe('Mode hors ligne (#387)', () => {
   test.use({ viewport: { width: 375, height: 812 } })
 
   test.beforeEach(async ({ page }) => {
-    await page.route('**/api/data', (route) =>
+    await page.route('**/api/data*', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOAD) }),
     )
   })
 
   /** Swap the healthy route for a dead one and make the app look again. */
   const goOffline = async (page: import('@playwright/test').Page) => {
-    await page.unroute('**/api/data')
-    await page.route('**/api/data', (route) => route.abort())
+    await page.unroute('**/api/data*')
+    await page.route('**/api/data*', (route) => route.abort())
     await page.evaluate(() => window.dispatchEvent(new Event('online')))
   }
 
@@ -57,8 +57,8 @@ test.describe('Mode hors ligne (#387)', () => {
     await goOffline(page)
     await expect(page.getByRole('status')).toBeVisible()
 
-    await page.unroute('**/api/data')
-    await page.route('**/api/data', (route) =>
+    await page.unroute('**/api/data*')
+    await page.route('**/api/data*', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOAD) }),
     )
     await page.evaluate(() => window.dispatchEvent(new Event('online')))

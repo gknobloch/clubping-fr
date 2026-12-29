@@ -30,7 +30,7 @@ async function mockInvitation(page: Page, federations: Array<typeof FFTT>, hasAd
     'trainingAvailabilities', 'matchDays', 'games', 'gameAvailabilities', 'gameSelections',
   ].map((k) => [k, []]))
   await page.route('**/api/auth/me', (r) => json(r, signedIn ? { user, profiles: [] } : {}, signedIn ? 200 : 401))
-  await page.route('**/api/data', (r) => (signedIn
+  await page.route('**/api/data*', (r) => (signedIn
     ? json(r, {
       ...empty, ...played, clubs: [club, ...played.clubs ?? []], users: [user],
       federations: [{ id: 'fftt', shortName: 'FFTT', name: 'FFTT' }, { id: 'agr', shortName: 'AGR', name: 'AGR' }],

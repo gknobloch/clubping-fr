@@ -12,7 +12,7 @@ test.describe('Une réponse qui n’a pas été enregistrée', () => {
   /** An API holding one answer, whose writes fail until `up`. */
   async function api(page: Page) {
     const server = { up: false, offline: false, status: 503, saved: [] as unknown[] }
-    await page.route('**/api/data', (route) => server.offline ? route.abort() : route.fulfill({
+    await page.route('**/api/data*', (route) => server.offline ? route.abort() : route.fulfill({
       json: {
         seasons: mockSeasons, phases: mockPhases, divisions: mockDivisions, clubs: mockClubs, groups: mockGroups,
         teams: mockTeams, players: mockPlayers, playerPhasePoints: [], matchDays: mockMatchDays, games: mockGames,

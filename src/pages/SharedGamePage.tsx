@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useMatchLookup } from '@/contexts/partialData'
 import { Avatar } from '@/components/Avatar'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { getTeamName } from '@/lib/teamName'
@@ -21,11 +22,12 @@ export function SharedGamePage() {
   const [searchParams] = useSearchParams()
   const hintTeamId = searchParams.get('equipe') ?? undefined
   const { user, profiles, switchProfile } = useAuth()
-  const { games, teams, clubs, gameSelections, players, users } = useAppData()
+  const { games, teams, clubs, gameSelections, players, users, isPartial, reloadFailed } = useAppData()
   const [chosen, setChosen] = useState<SharedGameCandidate | null>(null)
   const [failed, setFailed] = useState(false)
 
   const game = games.find((g) => g.id === gameId)
+  const looking = useMatchLookup(gameId, !!game)
   const opening = useMemo(
     () => (game && user
       ? sharedGameOpening({
@@ -50,11 +52,14 @@ export function SharedGamePage() {
     }
   }, [mustSwitch, target, failed, switchProfile])
 
+  if (looking) return <p className="p-6 text-center text-sm text-slate-500">Chargement du match…</p>
   if (!game) {
     return (
       <div className="flex flex-col gap-4">
         <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-          Match introuvable.
+          {!game && isPartial && reloadFailed
+            ? 'Ce match n’a pas pu être chargé. Vérifiez votre connexion et réessayez.'
+            : 'Match introuvable.'}
         </p>
         <Link to="/journees" className={`text-sm font-medium text-accent-600 hover:text-accent-700 ${TEXT_TARGET_CLASS}`}>
           ← Retour aux journées

@@ -48,7 +48,7 @@ Mobile-friendly web app for managing table tennis club players, teams, availabil
 ## Data architecture
 - **D1 (SQLite)** stores all persistent data (seasons, phases, clubs, teams, players, games, etc.)
 - **Hono API** in `functions/api/[[path]].ts` handles CRUD operations
-- **DataContext** fetches all data from `GET /api/data` on mount, updates state optimistically, and persists mutations via API calls in the background
+- **DataContext** fetches its reader's part of the data (`GET /api/data?scope=club`, #889) on mount, updates state optimistically, and persists mutations via API calls in the background
 - **DataContext** accepts `initialData` prop for tests (skips API fetch)
 - JSON columns used for array fields (playerIds, teamIds, etc.) in D1
 
@@ -4082,6 +4082,35 @@ invisible dans le diff comme dans la revue.
 - **`wrangler d1 insights` est échantillonné** : une migration passée une fois
   s'y lit « 15 exécutions ». Le total qui fait foi est `rows_read_24h`, de
   `wrangler d1 info`.
+
+### Une ouverture ne lit que son club (#889)
+- **`GET /data?scope=club`**, web et app : les clubs que la session atteint
+  (`reaches`), leurs équipes, **tout ce qui est dans leurs poules** —
+  adversaires, rencontres, dispos, compositions —, et les gens que cela nomme.
+  Tout envoyer lisait 30 000 lignes et 4,5 Mo par ouverture à vingt clubs :
+  165 ouvertures épuisaient le quota du jour. La part d'un club ne grandit pas
+  avec le nombre de clubs.
+- `functions/api/dataScope.ts` est la seule copie de la règle. **Rien de ce qui
+  est envoyé ne désigne une ligne absente** (`dataScope.test.ts`) : une table de
+  plus dans `/data` y prend son filtre, et son index.
+- **Sans le paramètre, tout**, pour les apps installées ; tout aussi pour
+  l'administrateur général et pour qui n'a pas de club. Un administrateur de
+  club a en plus **tous les clubs et toutes les poules** (petites tables) : il
+  y choisit où ranger une équipe. Leurs `teamIds` peuvent nommer une équipe
+  qu'il n'a pas.
+- **`DataState.isPartial` le dit.** Un écran qui cherche **au-delà du club** —
+  un import qui rapproche des noms, des licences, des salles, un délégué —
+  demande le reste : `<FullData>` autour du dialogue, ou `useFullData()`
+  (`contexts/partialData.ts`, web et app). Sans cela, il ne trouve personne et
+  crée un doublon, en silence. Tant que le dialogue est ouvert, chaque
+  rechargement est entier ; ensuite, non.
+- **Un match d'un autre club** (lien partagé, #819) se charge à la demande avec
+  sa poule (`&match=`, `useMatchLookup`) : « introuvable » ne se dit qu'après.
+- **Une équipe rangée dans une poule qu'on n'avait pas** recharge
+  (`loadPoule`) : ses adversaires et ses rencontres n'étaient pas là.
+- **Un rechargement ne vide pas l'écran** : ni « Chargement », ni la copie
+  locale par-dessus — il fermerait le dialogue qui l'a demandé.
+- La fiche d'un adversaire ne montre donc que ses matchs dans nos poules.
 
 ### Anciens déploiements Pages (#875)
 - **Deux déploiements gardés, le courant et le précédent** : par PR tant
