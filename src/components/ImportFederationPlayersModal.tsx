@@ -15,7 +15,6 @@ import {
   type FfttLicence, type ImportFederation,
 } from '@/lib/ffttPlayers'
 import { activePhaseOf, clubAffiliations } from '@/lib/federations'
-import { HOLDERS_UNREACHABLE, withLicenceHolders, type LicenceHolder } from '@/lib/licenceHolders'
 
 /**
  * Import an AGR club's player list (#648) — licence, name, classement. The
@@ -39,7 +38,7 @@ export function ImportFederationPlayersModal({
 }) {
   const {
     clubs, phases, federations = [], players, users = [], playerPhasePoints,
-    addPlayer, updatePlayer, setPlayerPhasePoints, fetchAgrDirectory, fetchLicenceHolders,
+    addPlayer, updatePlayer, setPlayerPhasePoints, fetchAgrDirectory,
   } = useAppData()
   const importProfiles = useImportedProfiles()
   const club = clubs.find((c) => c.id === clubId)
@@ -65,31 +64,21 @@ export function ImportFederationPlayersModal({
 
   const candidates = useMemo(() => importCandidates(users, clubId, importFederation), [users, clubId, federationId]) // eslint-disable-line react-hooks/exhaustive-deps
   // People of other clubs (#731): the FFTT licensee at Rixheim this list names.
-  // Their licences are not ours to read: the API says whom the list names (#870).
-  const [holders, setHolders] = useState<LicenceHolder[]>([])
-  const build = (forLicences: FfttLicence[], links: Map<string, string>, held = holders) => {
-    const everybody = withLicenceHolders(users, held)
-    return buildImportRows(forLicences, players, playerPhasePoints, phase?.id ?? '', candidates, [], undefined, links,
-      importFederation, personCandidates(everybody, clubs, clubId, importFederation), { clubId, clubs, users: everybody })
-  }
+  const persons = useMemo(() => personCandidates(users, clubs, clubId, importFederation), [users, clubs, clubId, federationId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const build = (forLicences: FfttLicence[], links: Map<string, string>) =>
+    buildImportRows(forLicences, players, playerPhasePoints, phase?.id ?? '', candidates, [], undefined, links, importFederation, persons, { clubId, clubs, users })
   const rows = useMemo(
     () => build(licences, confirmed),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [licences, confirmed, holders, players, playerPhasePoints, phase?.id, candidates, users],
+    [licences, confirmed, players, playerPhasePoints, phase?.id, candidates, persons],
   )
 
-  /** Opens the review; false when nobody could say whom the list names elsewhere. */
-  const show = async (list: AgrPlayerList, mine: number) => {
-    const held = await fetchLicenceHolders(clubId, federationId, list.licences)
-    if (mine !== reads.current) return true
-    if (held === null) return false
-    setHolders(held)
+  const show = (list: AgrPlayerList) => {
     setLicences(list.licences)
     setUnread(list.unread)
-    const links = presumedLinks(build(list.licences, new Map(), held))
+    const links = presumedLinks(build(list.licences, new Map()))
     setConfirmed(links)
-    setSelected(defaultImportSelection(build(list.licences, links, held)))
-    return true
+    setSelected(defaultImportSelection(build(list.licences, links)))
   }
 
   const readSite = useCallback(async () => {
@@ -99,14 +88,9 @@ export function ImportFederationPlayersModal({
     setNote('')
     const result = await fetchAgrPlayers(club, fetchAgrDirectory)
     if (mine !== reads.current) return
-    if (!result.ok) {
-      setSite('failed')
-      return setNote(result.message)
-    }
-    const shown = await show(result.list, mine)
-    if (mine !== reads.current) return
-    setSite(shown ? 'idle' : 'failed')
-    if (!shown) return setNote(HOLDERS_UNREACHABLE)
+    setSite(result.ok ? 'idle' : 'failed')
+    if (!result.ok) return setNote(result.message)
+    show(result.list)
     if (result.otherNumber) {
       setNote(`L’AGR connaît ce club sous le n° ${result.otherNumber}, et non ${affiliation?.affiliationNumber} : corrigez-le sur la fiche du club.`)
     }
@@ -142,7 +126,7 @@ export function ImportFederationPlayersModal({
         setError(`Cette liste est celle de ${list.clubName} (n° ${list.affiliationNumber}), pas de ${club?.displayName}.`)
         return
       }
-      if (!(await show(list, mine))) setError(`${HOLDERS_UNREACHABLE} Réessayez plus tard.`)
+      show(list)
     } catch {
       setError('Impossible de lire ce fichier.')
     } finally {

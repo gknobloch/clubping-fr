@@ -59,7 +59,7 @@ describe('PrivacyPage', () => {
     const page = document.body.textContent ?? ''
 
     expect(page).toMatch(/membres de votre club ont accès à votre profil/i)
-    expect(page).toMatch(/Ni vos coordonnées, ni votre date et\s+votre lieu de naissance, ni vos numéros de licence/i)
+    expect(page).toMatch(/Ni vos coordonnées, ni votre\s+date et votre lieu de naissance ne leur sont/i)
   })
 
   it('declares the copy of the data kept on the device', () => {

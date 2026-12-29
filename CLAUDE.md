@@ -1194,15 +1194,18 @@ invisible dans le diff comme dans la revue.
   quoi le défaut est invisible sur une CI en UTC.
 
 ### Données personnelles : dans le club, pas au-delà (#870)
-- **Adresse, téléphone, naissance et numéros de licence se partagent au sein
-  d'un club, jamais d'un club à l'autre.** `personalDataVisibleTo`, dans
-  `GET /api/data`, est la règle : son club, soi-même sur tous ses profils
-  (`person_id`), tout pour l'administrateur général. Nom, club, équipes, dispos
-  et compositions restent à tous. **C'est le serveur qui retient** : un écran
+- **E-mail, téléphone et naissance se partagent au sein d'un club, jamais d'un
+  club à l'autre.** `personalDataVisibleTo`, dans `GET /api/data`, est la règle :
+  son club, soi-même sur tous ses profils (`person_id`), tout pour
+  l'administrateur général. Nom, club, équipes, dispos et compositions restent à
+  tous, **et les numéros de licence aussi** : un import y reconnaît un transfert
+  (#852) ou une même personne dans deux fédérations (#731). Une première version
+  les retenait, et chaque import devait demander au serveur qui jouait déjà
+  ailleurs. **C'est le serveur qui retient** : un écran
   qui n'affiche pas un champ l'a quand même reçu, et les apps installées lisent
-  la même réponse — d'où `phone` et `licenseNumber` vides plutôt qu'absents sur
-  un `Player`, qu'elles attendent.
-- **Un écran ne sait donc rien des adresses ni des licences d'un autre club** :
+  la même réponse — d'où `phone` vide plutôt qu'absent sur un `Player`, qu'elles
+  attendent.
+- **Un écran ne sait donc rien des adresses d'un autre club** :
   un blanc n'y veut pas dire « n'en a pas ». `addressOwner` ne prévient que
   pour le club ; ailleurs, seule l'API sait (409 `address_taken`), et elle ne
   nomme le titulaire qu'à qui partage un club avec lui (`sharesClubWith`).
@@ -1214,24 +1217,16 @@ invisible dans le diff comme dans la revue.
 - **Les canaux d'un club et les liens WhatsApp de ses équipes** suivent la même
   portée que ses groupes et ses entraînements (`memberGroupsVisibleTo`) : son
   club, et l'administrateur général.
-- **Un club accueille un licencié d'un autre club s'il a une licence chez lui**,
-  puisque cela lui ouvre ses coordonnées (`contact`, dans la réponse). L'import
-  en a la preuve : la liste de la fédération. À la main (« Ajouter à un autre
-  club »), un administrateur de club donne un numéro, que l'écran vérifie auprès
-  de la fédération — ce licencié, ce club (`licenceInClubRefusal`,
-  `src/lib/licenceCheck.ts`). L'API exige une licence d'une fédération du club
-  (`licence_required`) mais **croit le numéro**, comme elle croit la liste d'un
-  import : la FFTT bloque Cloudflare. L'administrateur général en est dispensé.
-- **Un import demande au serveur qui, sur sa liste, joue déjà ailleurs** (`POST
-  /clubs/:clubId/licence-holders`, `src/lib/licenceHolders.ts`) : c'est ce qui
-  reconnaît un transfert (#852) ou une même personne dans deux fédérations
-  (#731), que le navigateur ne lit plus. La réponse ne porte que les profils que
-  la liste nomme, et un numéro seulement si la liste le porte ; du reste, la
-  fédération. Sans réponse, **l'import s'arrête** : il créerait ces personnes une
-  seconde fois. Ce qu'un transfert fait là-bas est dans la réponse (`effect`),
-  jamais recalculé par un client qui ne sait pas ce qu'on y joue d'autre.
-- « Sans licence » ne se dit sur une fiche qu'aux membres du même club : un autre
-  ne sait pas si l'on a une licence ailleurs.
+- **Un club ajoute à la main qui il veut, licence ou non** (« Ajouter à un autre
+  club »), mais **seule une licence chez lui ouvre les coordonnées** de quelqu'un
+  qui a un profil ailleurs (`contactWithheld`) : sinon, nommer n'importe qui
+  suffirait à lire son téléphone. Sans licence, le profil existe, et l'e-mail,
+  le téléphone et la naissance restent à l'autre club. Un membre sans licence qui
+  n'est dans aucun autre club n'est pas concerné, ni un administrateur.
+- Le numéro donné à la main est vérifié par l'écran auprès de la fédération — ce
+  licencié, ce club (`licenceInClubRefusal`, `src/lib/licenceCheck.ts`). L'API
+  **le croit**, comme elle croit la liste d'un import : la FFTT bloque
+  Cloudflare. L'administrateur général en est dispensé.
 - Une délégation montre l'adresse du
   délégué à la personne elle-même, à l'administrateur du club seulement s'il
   est du sien.

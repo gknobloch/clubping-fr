@@ -154,8 +154,7 @@ export function PlayerDetail({
   })()
 
   // And whether the federation listed their licence at all this season (#488).
-  // Their own club's to say: another does not read what else they hold (#870).
-  const unlicensed = !!player && (user?.role === 'general_admin' || player.clubId === user?.clubId) && clubLicences(
+  const unlicensed = !!player && clubLicences(
     playerSeasonLicences,
     activeSeason?.id,
     players.filter((p) => p.clubId === player.clubId),

@@ -20,8 +20,10 @@ const INPUT_CLASS =
  * them (#640); this asks only what belongs to the new club, which one and the
  * licences played there.
  *
- * A club admin takes in their own licensees only (#870): at least one licence,
- * and each one read at its federation. The general admin is not asked.
+ * No licence is needed. But one opens the person's contact details to the
+ * receiving club (#870), so a club admin's is read at its federation, and
+ * without any those details stay with the other club. The general admin, who
+ * reads everybody's, is not asked.
  */
 export function AddToClubDialog({
   player,
@@ -36,7 +38,7 @@ export function AddToClubDialog({
   const navigate = useNavigate()
   const { user } = useAuth()
   const { federations = [], addProfileInClub, fetchAgrDirectory } = useAppData()
-  const mustHoldLicence = user?.role !== 'general_admin'
+  const checksLicence = user?.role !== 'general_admin'
   const sortedClubs = [...clubs].sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'))
   const [clubId, setClubId] = useState(sortedClubs[0].id)
   const [numbers, setNumbers] = useState<Record<string, string>>({})
@@ -51,7 +53,7 @@ export function AddToClubDialog({
   const save = async () => {
     setSaving(true)
     setRefusal(null)
-    if (mustHoldLicence) {
+    if (checksLicence) {
       const entered = federationIds.filter((id) => (numbers[id] ?? '').trim())
       for (const federationId of entered) {
         const message = await licenceInClubRefusal(
@@ -87,8 +89,8 @@ export function AddToClubDialog({
           Ajouter à un autre club
         </h2>
         <p className="mt-1 text-sm text-slate-600">
-          {player.firstName} {player.lastName} aura un second profil, avec ses nom, e-mail,
-          téléphone et naissance.
+          {player.firstName} {player.lastName} aura un second profil
+          {checksLicence ? '.' : ', avec ses nom, e-mail, téléphone et naissance.'}
           {player.email
             ? ' Avec la même adresse, il passera de l’un à l’autre à la connexion.'
             : ''}
@@ -136,9 +138,10 @@ export function AddToClubDialog({
             </div>
           ))}
         </div>
-        {mustHoldLicence && (
+        {checksLicence && (
           <p className="mt-3 text-sm text-slate-600">
-            Il lui faut une licence à {club.displayName} : son numéro est vérifié auprès de la fédération.
+            Facultatif. Sans licence à {club.displayName}, son e-mail, son téléphone et sa naissance
+            restent visibles de son autre club seulement.
           </p>
         )}
         {refusal && (
@@ -163,10 +166,10 @@ export function AddToClubDialog({
           <button
             type="button"
             onClick={save}
-            disabled={saving || (mustHoldLicence && !federationIds.some((id) => (numbers[id] ?? '').trim()))}
+            disabled={saving}
             className={`${PRIMARY_BUTTON_CLASS} disabled:opacity-40`}
           >
-            {saving && mustHoldLicence ? 'Vérification…' : 'Ajouter'}
+            {saving ? 'Ajout…' : 'Ajouter'}
           </button>
         </div>
       </div>

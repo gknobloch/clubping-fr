@@ -49,7 +49,6 @@ async function signIn(page: Page, { site = true, club = HAUT_RHIN, divisions = [
     const ref = r.request().postDataJSON() as { page: string; site: string }
     return site ? json(r, { html: ref.site === '67' ? agr67Page(ref) : agrPage(ref) }) : json(r, { error: 'unreachable' }, 502)
   })
-  await page.route('**/api/clubs/*/licence-holders', (r) => json(r, { holders: [] }))
   await page.route('**/api/federation-schedules/import', (r) => {
     sent.schedule = r.request().postDataJSON()
     return json(r, { ok: true, created: { division: true, group: true, clubs: 3, teams: 4, matchDays: 2, games: 4 }, updatedGames: 0 })

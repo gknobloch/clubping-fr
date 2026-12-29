@@ -129,14 +129,13 @@ export function PrivacyPage() {
             </p>
             <p>
               <strong>Les membres des autres clubs</strong> ne voient que ce qui relève de la vie
-              sportive : nom, prénom, photo de profil, club, équipes, catégorie et classement,
-              disponibilités, compositions et résultats. Ni vos coordonnées, ni votre date et
-              votre lieu de naissance, ni vos numéros de licence ne leur sont communiqués.
+              sportive : nom, prénom, photo de profil, club, numéros de licence, équipes, catégorie et
+              classement, disponibilités, compositions et résultats. Ni vos coordonnées, ni votre
+              date et votre lieu de naissance ne leur sont communiqués.
             </p>
             <p>
-              Si vous jouez dans plusieurs clubs, chacun d'eux est l'un de vos clubs. Quand un club
-              ajoute l'un de ses licenciés qui a déjà un profil ailleurs, l'application le lui dit, et
-              ses coordonnées le suivent dans ce club. L'administrateur
+              Si vous jouez dans plusieurs clubs, chacun de ceux où vous avez une licence a accès à
+              vos coordonnées. Un club qui vous ajoute sans licence ne les voit pas. L'administrateur
               général de l'application a accès à l'ensemble des données, pour en assurer le
               fonctionnement.
             </p>

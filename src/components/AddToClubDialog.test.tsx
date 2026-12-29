@@ -83,12 +83,11 @@ describe('AddToClubDialog', () => {
       points: '', category: '', ...over,
     })
     const rixheim: Club = { ...landser, id: 'club-fftt-06680011', affiliationNumber: '06680011', displayName: 'Rixheim PPA', affiliations: [] }
-    const add = async () => {
+    const add = async (number = '6812345') => {
       session.role = 'club_admin'
       const user = userEvent.setup()
       render(<MemoryRouter><AddToClubDialog player={gilles} clubs={[rixheim]} onClose={() => {}} /></MemoryRouter>)
-      expect(screen.getByRole('button', { name: 'Ajouter' })).toBeDisabled()
-      await user.type(screen.getByLabelText('N° licence FFTT'), '6812345')
+      if (number) await user.type(screen.getByLabelText('N° licence FFTT'), number)
       await user.click(screen.getByRole('button', { name: 'Ajouter' }))
     }
 
@@ -97,6 +96,16 @@ describe('AddToClubDialog', () => {
       data.addProfileInClub.mockResolvedValue({ ok: true, id: 'p-new' })
       await add()
       expect(data.addProfileInClub).toHaveBeenCalledWith('p-gilles', { clubId: rixheim.id, licenseNumber: '6812345', licences: [] })
+    })
+
+    it('adds somebody without a licence, asking no federation, and says what stays behind', async () => {
+      fftt.fetchFfttPlayerFromBrowser.mockClear()
+      // Refused here so that the dialog stays open to be read.
+      data.addProfileInClub.mockResolvedValue({ ok: false, message: 'Non' })
+      await add('')
+      expect(data.addProfileInClub).toHaveBeenCalledWith('p-gilles', { clubId: rixheim.id, licenseNumber: '', licences: [] })
+      expect(fftt.fetchFfttPlayerFromBrowser).not.toHaveBeenCalled()
+      expect(screen.getByText(/restent visibles de son autre club/)).toBeInTheDocument()
     })
 
     it.each([

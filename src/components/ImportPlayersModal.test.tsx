@@ -25,7 +25,6 @@ const data = vi.hoisted(() => ({
   setPlayerPhasePoints: vi.fn(),
   setPlayerSeasonCategories: vi.fn(),
   setClubSeasonLicences: vi.fn(),
-  fetchLicenceHolders: vi.fn(async (): Promise<unknown[] | null> => []),
   users: [] as User[],
   players: [] as Player[],
 }))
@@ -53,7 +52,6 @@ vi.mock('@/contexts/DataContext', () => ({
     setPlayerPhasePoints: data.setPlayerPhasePoints,
     setPlayerSeasonCategories: data.setPlayerSeasonCategories,
     setClubSeasonLicences: data.setClubSeasonLicences,
-    fetchLicenceHolders: data.fetchLicenceHolders,
   }),
 }))
 
@@ -86,17 +84,6 @@ const loadClub = async () => {
   await screen.findByRole('button', { name: /Importer la sélection/ })
   return user
 }
-
-describe('ImportPlayersModal — whom the list names in other clubs (#870)', () => {
-  it('stops there when it cannot be told: they would be created a second time', async () => {
-    data.fetchLicenceHolders.mockResolvedValueOnce(null)
-    const user = userEvent.setup()
-    render(<ImportPlayersModal clubId="c1" onClose={() => {}} />)
-    await user.click(screen.getByRole('button', { name: /Charger tous les licenciés/ }))
-    expect(await screen.findByText(/joue déjà dans un autre club/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Importer la sélection/ })).toBeNull()
-  })
-})
 
 const linkButton = () => screen.queryByRole('button', { name: /c’est la même/ })
 

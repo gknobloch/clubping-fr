@@ -27,9 +27,9 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
-- **Vos coordonnées restent dans votre club.** E-mail, téléphone, naissance et
-  numéros de licence ne sont visibles que des membres de vos clubs, tout comme
-  les canaux du club et le groupe WhatsApp de chaque équipe.
+- **Vos coordonnées restent dans votre club.** E-mail, téléphone et naissance ne
+  sont visibles que des membres de vos clubs, tout comme les canaux du club et
+  le groupe WhatsApp de chaque équipe.
 - **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
   administrateur de club change le créneau d'un match à domicile, sans passer
   par le site. Il peut aussi inverser la rencontre, à domicile comme à

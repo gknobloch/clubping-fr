@@ -929,12 +929,11 @@ export function playerImportWrites(
     if (!playerId && row.join) {
       const { transfer } = row.join
       playerId = transfer?.profileId ?? newId()
-      // The licence is what lets this club take them in (#870): taking
-      // anything of the row takes it.
-      const licence = row.licence.licence
+      // A transfer IS the licence: taking anything of the row takes it.
+      const licence = transfer || has('licenseNumber') ? row.licence.licence : ''
       writes.profiles.push({
         id: playerId, sourceId: row.join.sourceId, clubId,
-        ...(other ? { licences: licencesFor(licence) } : { licenseNumber: licence }),
+        ...(licence ? (other ? { licences: licencesFor(licence) } : { licenseNumber: licence }) : {}),
         ...(transfer ? { transfer: other ?? FFTT_FEDERATION_ID } : {}),
       })
       writes.joined += 1

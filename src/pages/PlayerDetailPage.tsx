@@ -50,9 +50,8 @@ export function PlayerDetailPage() {
   const seasonId = activeSeasonId(seasons)
   const category = categoryFor(playerSeasonCategories, seasonId, player?.id)
   // Did the federation list their licence this season? (#488) Judged against
-  // their own club, since one club's import says nothing about another's — and
-  // by it: another club does not read what other licence they hold (#870).
-  const unlicensed = player && (user?.role === 'general_admin' || player.clubId === user?.clubId)
+  // their own club, since one club's import says nothing about another's.
+  const unlicensed = player
     && clubLicences(
       playerSeasonLicences,
       seasonId,

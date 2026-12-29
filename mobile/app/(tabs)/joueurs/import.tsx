@@ -42,7 +42,7 @@ import {
   type PlayerSyncField,
 } from '@shared/lib/ffttPlayers'
 import type { Player } from '@shared/types'
-import { activePhaseOf, clubAffiliations, FFTT_FEDERATION_ID } from '@shared/lib/federations'
+import { activePhaseOf, clubAffiliations } from '@shared/lib/federations'
 import { fetchAgrDirectoryDirect, fetchAgrPlayers } from '@shared/lib/agrDirectory'
 import { agrSiteOfAffiliation } from '@shared/lib/agrSites'
 import { isAgrPlayerList, parseAgrPlayerListLines } from '@shared/lib/agrPlayerList'
@@ -50,7 +50,6 @@ import { readPdfLines } from '@/utils/api'
 import { pickPdf as pickPdfFile } from '@/utils/documentPicker'
 import type { ImportFederation } from '@shared/lib/ffttPlayers'
 import { coversFederation } from '@shared/lib/adminScope'
-import { HOLDERS_UNREACHABLE, withLicenceHolders } from '@shared/lib/licenceHolders'
 
 // ---------------------------------------------------------------------------
 // Importer les licenciés FFTT, au doigt (#555)
@@ -77,8 +76,8 @@ type Status =
   /** A federation without an API (#681): waiting for its PDF, or its site did not give the list (#857). */
   | { kind: 'pick'; message?: string }
   | { kind: 'loading' }
-  /** FFTT unreachable — offline, or their proxy down; `message` when it is our own API. */
-  | { kind: 'error'; message?: string }
+  /** FFTT unreachable — offline, or their proxy down. */
+  | { kind: 'error' }
   /** Reached, and it lists nobody for this club. */
   | { kind: 'empty' }
   | { kind: 'review' }
@@ -98,21 +97,18 @@ type Scope = 'club' | 'licence'
 type Search =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  /** FFTT unreachable; `message` when it is our own API. */
-  | { kind: 'error'; message?: string }
+  /** FFTT unreachable. */
+  | { kind: 'error' }
   /** An unknown licence answers with an empty list, not an error. */
   | { kind: 'not_found' }
   /** It exists, and belongs to somebody else's club. */
   | { kind: 'foreign_club'; clubName: string; clubNumber: string }
 
-/** The API could not say whom the list names in other clubs (#870). */
-const HOLDERS_ERROR = { kind: 'error' as const, message: `${HOLDERS_UNREACHABLE} Réessayez plus tard.` }
-
 export default function ImportPlayersScreen() {
   const { user } = useAuth()
   const {
     clubs, phases, seasons = [], players, users, playerPhasePoints, playerSeasonCategories,
-    setClubSeasonLicences, applyPlayerImport, fetchLicenceHolders, federations = [],
+    setClubSeasonLicences, applyPlayerImport, federations = [],
   } = useAppData()
   const router = useRouter()
   // `?federation=agr`: that federation's own list — read off the AGR's site
@@ -200,22 +196,17 @@ export default function ImportPlayersScreen() {
    * Both sources land here — the club's whole listing and a single look-up —
    * so a licence is reviewed the same way however it was reached.
    */
-  const showRows = useCallback(async (licences: FfttLicence[], nextScope: Scope): Promise<boolean> => {
-    // Whom it names in other clubs, whose licences are not ours to read (#870).
-    // False when nobody could say: the caller answers where it was asked.
-    const holders = await fetchLicenceHolders(club?.id ?? '', importFederation?.id ?? FFTT_FEDERATION_ID, licences)
-    if (holders === null) return false
-    const everybody = withLicenceHolders(users, holders)
+  const showRows = useCallback((licences: FfttLicence[], nextScope: Scope) => {
     // Every member of the club, archived included, as candidates for a name
     // match (#566). This argument was `[]` on both clients, which is why a
     // licensee already held under a wrong number was recreated beside himself.
     const candidates = importCandidates(users, club?.id ?? '', importFederation)
     // People of other clubs this federation does not know (#731, #852).
-    const persons = personCandidates(everybody, clubs, club?.id ?? '', importFederation)
+    const persons = personCandidates(users, clubs, club?.id ?? '', importFederation)
     const make = (links: ReadonlyMap<string, string>) => buildImportRows(
       licences, players, playerPhasePoints, phase?.id ?? '', candidates,
       importFederation ? [] : playerSeasonCategories, importFederation ? undefined : phase?.seasonId, links,
-      importFederation, persons, { clubId: club?.id ?? '', clubs, users: everybody },
+      importFederation, persons, { clubId: club?.id ?? '', clubs, users },
     )
     rebuild.current = make
     const links = presumedLinks(make(new Map()))
@@ -224,7 +215,6 @@ export default function ImportPlayersScreen() {
     setIndex(0)
     setScope(nextScope)
     setStatus({ kind: 'review' })
-    return true
     // Read at call time rather than depended on: a refetch landing mid-review
     // must not rebuild the deck under the member's finger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -288,7 +278,7 @@ export default function ImportPlayersScreen() {
     }
     if (list.licences.length === 0) return setStatus({ kind: 'empty' })
     setMissing([])
-    if (!(await showRows(list.licences, 'club'))) setStatus(HOLDERS_ERROR)
+    showRows(list.licences, 'club')
   }, [affiliation?.affiliationNumber, club?.displayName, importFederation?.shortName, showRows])
 
   /** The list off the AGR's site, read by the phone itself: no CORS binds an app (#857). */
@@ -303,7 +293,7 @@ export default function ImportPlayersScreen() {
     if (result.list.licences.length === 0) return setStatus({ kind: 'empty' })
     setOtherNumber(result.otherNumber ?? '')
     setMissing([])
-    if (!(await showRows(result.list.licences, 'club'))) setStatus(HOLDERS_ERROR)
+    showRows(result.list.licences, 'club')
     // Read once, against the data of that moment — see `showRows`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [club?.id, showRows])
@@ -320,7 +310,7 @@ export default function ImportPlayersScreen() {
     const ours = licences.filter((l) => sameClubNumber(l.clubNumber, club.affiliationNumber))
     if (ours.length === 0) return setStatus({ kind: 'empty' })
 
-    if (!(await showRows(ours, 'club'))) return setStatus(HOLDERS_ERROR)
+    showRows(ours, 'club')
     setMissing(playersMissingFromFftt(ours, clubPlayers))
 
     // Who holds a validated licence this season is a fact about this listing,
@@ -362,10 +352,9 @@ export default function ImportPlayersScreen() {
         kind: 'foreign_club', clubName: result.clubName, clubNumber: result.clubNumber,
       })
     }
-    // Asked under the field, so it answers there: the deck stays (#557).
-    if (!(await showRows([result], 'licence'))) return setSearch(HOLDERS_ERROR)
     setSearch({ kind: 'idle' })
     setMissing([])
+    showRows([result], 'licence')
   }, [licenceInput, club?.affiliationNumber, showRows])
 
   useEffect(() => {
@@ -523,7 +512,7 @@ export default function ImportPlayersScreen() {
         <View style={s.centre}>
           <Text style={s.notice}>
             {status.kind === 'error'
-              ? status.message ?? 'Impossible de contacter la FFTT. Réessayez plus tard.'
+              ? 'Impossible de contacter la FFTT. Réessayez plus tard.'
               : fromPdf
                 ? 'Cette liste ne contient aucun licencié.'
                 : `La FFTT ne liste aucun licencié pour le club n° ${club?.affiliationNumber}.`}
@@ -622,7 +611,7 @@ export default function ImportPlayersScreen() {
         )}
         {search.kind === 'error' && (
           <Text testID="import-search-message" style={s.searchNote}>
-            {search.message ?? 'Impossible de contacter la FFTT. Réessayez plus tard.'}
+            Impossible de contacter la FFTT. Réessayez plus tard.
           </Text>
         )}
         {search.kind === 'foreign_club' && (

@@ -3,9 +3,9 @@
 // Shared domain logic — keep it free of any browser/RN/Node deps: the pages are
 // read by the caller's own fetchers.
 //
-// Adding somebody by hand from another club opens their contact details to this
-// one, so a club may only do it for its own licensee. The federation says who
-// that is; the number alone is only what somebody typed.
+// Adding somebody by hand from another club with a licence here opens their
+// contact details to this club. The federation says whose licence it is; the
+// number alone is only what somebody typed.
 import type { Club } from '../types'
 import { fetchAgrPlayers, type AgrDirectoryFetch } from './agrDirectory'
 import { AGR_FEDERATION_ID, FFTT_FEDERATION_ID } from './federations'

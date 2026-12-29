@@ -54,10 +54,7 @@ function fakeDb(viewerId: string, existingProfile?: string) {
     prepare(sql: string) {
       const bound = (params: unknown[]) => ({
         first: () => answer(sql, params),
-        // Landser plays the AGR: what lets it take in a licensee of it (#870).
-        async all() {
-          return { results: sql.includes('FROM club_federations') && params[0] === LANDSER ? [{ federation_id: 'agr' }] : [] }
-        },
+        async all() { return { results: [] } },
         async run() { writes.push({ sql, params }); return { success: true } },
         __write: { sql, params },
       })

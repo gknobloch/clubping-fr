@@ -83,8 +83,7 @@ import { fetchFfttCurrentSeasonFromBrowser, fetchSmartpingFromBrowser, fetchText
 import { parseSmartpingPools, smartpingPoolsUrl, type SmartpingPool } from '@/lib/ffttSmartping'
 import { clubIdFromAffiliation, freeTeamId, gameIdFor } from '@/lib/entityIds'
 import { clubFederationIds, clubIdForAffiliation, FFTT_FEDERATION_ID } from '@/lib/federations'
-import { transferEffect, type TransferEffect } from '@/lib/licenceTransfer'
-import type { LicenceHolder, ListedLicence } from '@/lib/licenceHolders'
+import { transferEffect } from '@/lib/licenceTransfer'
 import { clubTeamsFromDafunker, type FfttClubTeam } from '@/lib/ffttTeams'
 import { selectPoolForGroup, type FfttPool } from '@/lib/ffttGames'
 import {
@@ -182,24 +181,6 @@ async function fetchAgrDirectoryThroughApi(ref: AgrDirectoryRef, site: AgrSite):
     if (!r.ok) return null
     const body = (await r.json()) as { html?: unknown }
     return typeof body.html === 'string' ? body.html : null
-  } catch {
-    return null
-  }
-}
-
-/** Whom a federation's list names in other clubs (#870); null when the API does not answer. */
-async function fetchLicenceHolders(
-  clubId: string, federationId: string, licences: readonly ListedLicence[],
-): Promise<LicenceHolder[] | null> {
-  try {
-    const r = await fetch(`/api/clubs/${encodeURIComponent(clubId)}/licence-holders`, {
-      method: 'POST', headers: authHeaders(),
-      body: JSON.stringify({
-        federationId, licences: licences.map(({ licence, firstName, lastName }) => ({ licence, firstName, lastName })),
-      }),
-    })
-    if (!r.ok) return null
-    return ((await r.json()) as { holders?: LicenceHolder[] }).holders ?? null
   } catch {
     return null
   }
@@ -796,12 +777,6 @@ interface DataContextValue extends DataState {
    */
   /** A page of the directory or calendars of an AGR site (#857, #858); null when unreachable. */
   fetchAgrDirectory: AgrDirectoryFetch
-  /**
-   * Whom, in other clubs, a list being imported names (#870): their licences
-   * are not in the payload. Null when it could not be asked — an import then
-   * stops, since it would create them a second time.
-   */
-  fetchLicenceHolders: (clubId: string, federationId: string, licences: readonly ListedLicence[]) => Promise<LicenceHolder[] | null>
   fetchPlayedGame: (
     game: Pick<Game, 'id' | 'matchDayId'>,
     where: { groupId: string; source: ResultsSource },
@@ -2489,20 +2464,18 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       if (!source) return { ok: false, message: 'Licencié introuvable.' }
       let id = profile.id ?? nextId('player')
       // The person's own details: hidden while they were only in another club
-      // (#870), so they come with the answer.
+      // (#870), so they come with the answer — or do not, without a licence here.
       let contact: Pick<Player, 'phone' | 'email' | 'birthDate' | 'birthPlace'> = source
-      let said: { effect?: TransferEffect } | null = null
       if (persist) {
         try {
           const res = await fetch(`/api/players/${encodeURIComponent(playerId)}/profiles`, {
             method: 'POST', headers: authHeaders(), body: JSON.stringify(profile),
           })
           const body = (await res.json().catch(() => null)) as
-            { id?: string; message?: string; contact?: typeof contact; effect?: TransferEffect } | null
+            { id?: string; message?: string; contact?: typeof contact } | null
           if (!res.ok) return { ok: false, message: body?.message ?? "L'opération a échoué.", ...(body?.id ? { id: body.id } : {}) }
           if (body?.id) id = body.id
           if (body?.contact) contact = body.contact
-          said = body
         } catch {
           return { ok: false, message: 'Connexion indisponible. Réessayez plus tard.' }
         }
@@ -2514,8 +2487,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
           : { ...m, licences: (m.licences ?? []).filter((l) => l.federationId !== transfer) })
         const club = clubs.find((c) => c.id === source.clubId)
         const role = users.find((u) => u.id === source.id)?.role ?? 'player'
-        // The API's word: what else they hold over there is not ours to read (#870).
-        const effect = said ? said.effect : transferEffect({ ...source, role }, club ? clubFederationIds(club) : [], transfer)
+        const effect = transferEffect({ ...source, role }, club ? clubFederationIds(club) : [], transfer)
         const settle = <T extends Player | User>(prev: T[]) => prev.map((m): T => {
           if (m.id === source.id && m.status !== 'archived') return effect === 'archived' ? { ...m, status: 'archived' } : dropped(m)
           if (m.id !== id) return m
@@ -3251,8 +3223,6 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       fetchPublishedPoolResults,
       fetchPoolSheetLineups,
       fetchAgrDirectory: fetchAgrDirectoryThroughApi,
-      // Without a backend, everybody's licences are already in hand.
-      fetchLicenceHolders: persist ? fetchLicenceHolders : async () => [],
       fetchPlayedGame,
       createPublishedGames,
       importFfttGames,

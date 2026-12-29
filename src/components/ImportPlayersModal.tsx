@@ -22,15 +22,14 @@ import {
   writableFields,
   type FfttLicence,
 } from '@/lib/ffttPlayers'
-import { HOLDERS_UNREACHABLE, withLicenceHolders, type LicenceHolder } from '@/lib/licenceHolders'
 import { sortByName } from '@/lib/sortByName'
-import type { Player, User } from '@/types'
-import { activePhaseOf, FFTT_FEDERATION_ID } from '@/lib/federations'
+import type { Player } from '@/types'
+import { activePhaseOf } from '@/lib/federations'
 
 type Status =
   | { kind: 'idle' }
   | { kind: 'loading' }
-  | { kind: 'error'; message?: string }
+  | { kind: 'error' }
   | { kind: 'not_found' }
   /** The licence exists but belongs to another club. */
   | { kind: 'foreign_club'; clubName: string; clubNumber: string }
@@ -49,7 +48,6 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
   const {
     clubs, phases, players, users, playerPhasePoints, addPlayer, updatePlayer, setPlayerPhasePoints,
     playerSeasonCategories, setPlayerSeasonCategories, setClubSeasonLicences,
-    fetchLicenceHolders,
   } = useAppData()
   const importProfiles = useImportedProfiles()
 
@@ -90,45 +88,34 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
    */
   const candidates = useMemo(() => importCandidates(users, clubId), [users, clubId])
   /** People of other clubs the FFTT does not know yet: they play the AGR there (#852). */
-  const personsAmong = (everybody: User[]) => personCandidates(everybody, clubs, clubId)
-  /** Whom the list names in other clubs: their licences are not ours to read (#870). */
-  const [holders, setHolders] = useState<LicenceHolder[]>([])
+  const persons = useMemo(() => personCandidates(users, clubs, clubId), [users, clubs, clubId])
 
   /** The rows, rebuilt whenever a suggestion is accepted or withdrawn. */
-  const build = (forLicences: FfttLicence[], links: Map<string, string>, held = holders) => {
-    const everybody = withLicenceHolders(users, held)
+  const build = (forLicences: FfttLicence[], links: Map<string, string>) =>
     // The category belongs to the season the chosen phase sits in (#482).
-    return buildImportRows(
+    buildImportRows(
       forLicences, players, playerPhasePoints, phaseId, candidates,
-      playerSeasonCategories, seasonId, links, undefined, personsAmong(everybody), { clubId, clubs, users: everybody },
+      playerSeasonCategories, seasonId, links, undefined, persons, { clubId, clubs, users },
     )
-  }
 
   const rows = useMemo(
     () => build(licences, confirmed),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [licences, confirmed, holders, players, playerPhasePoints, phaseId, candidates, playerSeasonCategories, seasonId],
+    [licences, confirmed, players, playerPhasePoints, phaseId, candidates, playerSeasonCategories, seasonId],
   )
 
   /** Without those a line of the list turned out to be. */
   const absent = missing.filter((p) => !rows.some((r) => r.playerId === p.id))
 
   /** Everything a fresh fetch replaces. */
-  const showRows = async (next: FfttLicence[], missingPlayers: Player[]): Promise<boolean> => {
+  const showRows = (next: FfttLicence[], missingPlayers: Player[]) => {
     setClubWide(false)
-    const held = await fetchLicenceHolders(clubId, FFTT_FEDERATION_ID, next)
-    if (held === null) {
-      setStatus({ kind: 'error', message: `${HOLDERS_UNREACHABLE} Réessayez plus tard.` })
-      return false
-    }
-    setHolders(held)
     setLicences(next)
-    const links = presumedLinks(build(next, new Map(), held))
+    const links = presumedLinks(build(next, new Map()))
     setConfirmed(links)
     setMissing(missingPlayers)
-    setSelected(defaultImportSelection(build(next, links, held)))
+    setSelected(defaultImportSelection(build(next, links)))
     setStatus({ kind: 'ready' })
-    return true
   }
 
   /**
@@ -173,7 +160,7 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
     if (!sameClubNumber(result.clubNumber, club?.affiliationNumber)) {
       return setStatus({ kind: 'foreign_club', clubName: result.clubName, clubNumber: result.clubNumber })
     }
-    await showRows([result], [])
+    showRows([result], [])
   }
 
   const importClub = async () => {
@@ -187,7 +174,7 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
     // The endpoint is scoped by club number, but it is FFTT's word for it, not
     // ours — drop anything that came back for another club rather than trust it.
     const ours = fetched.filter((l) => sameClubNumber(l.clubNumber, club.affiliationNumber))
-    if (!(await showRows(ours, playersMissingFromFftt(ours, clubPlayers)))) return
+    showRows(ours, playersMissingFromFftt(ours, clubPlayers))
     // Who holds a validated licence this season is a fact about this listing,
     // not about which fields an admin then ticks — so it is recorded here, and
     // for the whole club at once, since only a club-wide fetch can say who is
@@ -335,7 +322,7 @@ export function ImportPlayersModal({ clubId, onClose }: { clubId: string; onClos
           </div>
 
           {status.kind === 'error' && (
-            <p className="text-sm text-red-600">{status.message ?? 'Impossible de contacter la FFTT. Réessayez plus tard.'}</p>
+            <p className="text-sm text-red-600">Impossible de contacter la FFTT. Réessayez plus tard.</p>
           )}
           {status.kind === 'not_found' && (
             <p className="text-sm text-slate-600">Aucun licencié trouvé.</p>

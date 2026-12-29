@@ -1,4 +1,3 @@
-import { licenceHolders, withLicenceHolders } from './licenceHolders'
 import { describe, expect, it } from 'vitest'
 import type { Player, User } from '@/types'
 import { buildImportRows, defaultImportSelection, importCandidates, listedMemberIds, personCandidates, playerImportDone, playerImportSummary, playerImportWrites, presumedLinks,
@@ -142,13 +141,8 @@ describe('licensees of another club (#852)', () => {
   const clubs = [club('rixheim', 'Rixheim PPA', '06680011', ''), club('kembs', 'Kembs TT', '06680140', '680021'), club('landser', 'ASL Landser', '', '680036')]
   const licence = (over: object = {}) =>
     ({ licence: '6811111', lastName: 'Martin', firstName: 'Paul', clubNumber: '', clubName: '', points: '900', category: 'S', ...over })
-  /** The members as a club admin reads them (#870), with what the API then says of the list. */
-  const asRead = (members: User[], clubId: string, incoming: ReturnType<typeof licence>[], federationId = 'fftt') => withLicenceHolders(
-    members.map((u) => (u.clubId === clubId ? u : { ...u, licenseNumber: '', licences: [] })),
-    licenceHolders(members.filter((u) => u.clubId !== clubId), incoming, federationId))
   /** The review as a screen opens it. */
-  const open = (clubId: string, everybody: User[], incoming = [licence()], federation?: ImportFederation, links?: Map<string, string>) => {
-    const members = asRead(everybody, clubId, incoming, federation?.id)
+  const open = (clubId: string, members: User[], incoming = [licence()], federation?: ImportFederation, links?: Map<string, string>) => {
     const build = (l: Map<string, string>) => buildImportRows(
       incoming, members.filter((u) => u.isPlayer) as unknown as Player[], [], 'ph', importCandidates(members, clubId, federation), [], '27', l,
       federation, personCandidates(members, clubs, clubId, federation), { clubId, clubs, users: members })

@@ -19,7 +19,6 @@ const mockAuth: { user: User | null } = { user: null }
 // handed, which is the whole of what this screen is judged on.
 const applyPlayerImport = jest.fn<Promise<void>, [PlayerImportWrites]>(async () => {})
 const setClubSeasonLicences = jest.fn(async () => {})
-const fetchLicenceHolders = jest.fn(async (): Promise<unknown[] | null> => [])
 const mockBack = jest.fn()
 
 const mockData = {
@@ -31,7 +30,6 @@ const mockData = {
   playerSeasonCategories: [] as never[],
   applyPlayerImport,
   setClubSeasonLicences,
-  fetchLicenceHolders,
 }
 
 // The deck is moved by a gesture, and a PanResponder's gestureState is built
@@ -170,14 +168,6 @@ describe("l'accès à l'import", () => {
     render(<ImportPlayersScreen />)
 
     expect(screen.getByText(/numéro d'affiliation/)).toBeTruthy()
-  })
-
-  it('stops when it cannot be told whom the list names in other clubs (#870)', async () => {
-    ffttAnswersPerScope({ toClubListing: listing(record()), toLicenceLookup: listing(record()) })
-    fetchLicenceHolders.mockResolvedValueOnce(null)
-    render(<ImportPlayersScreen />)
-    await waitFor(() => expect(screen.getByTestId('import-retry')).toBeTruthy())
-    expect(screen.getByText(/joue déjà dans un autre club/)).toBeTruthy()
   })
 
   it('offers a retry rather than an empty deck when FFTT is unreachable', async () => {
@@ -366,15 +356,6 @@ describe('la recherche par licence', () => {
 
     expect(screen.getByTestId('import-card-684545')).toBeTruthy()
     expect(screen.queryByTestId('import-card-425881')).toBeNull()
-  })
-
-  it('keeps the deck when nobody can say whom it names in other clubs (#870)', async () => {
-    await openScreen()
-    fetchLicenceHolders.mockResolvedValueOnce(null)
-    await searchLicence('684545')
-
-    expect(screen.getByText(/joue déjà dans un autre club/)).toBeTruthy()
-    expect(screen.getByTestId('import-card-425881')).toBeTruthy()
   })
 
   it('counts the licensees it has just created as licensed (#488)', async () => {

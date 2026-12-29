@@ -50,7 +50,6 @@ import { clubIdFromAffiliation, freeTeamId, gameIdFor, homeGameDate } from '../.
 import { clubFederationIds, clubIdForAffiliation } from '../../src/lib/federations'
 import { licenceOf } from '../../src/lib/licences'
 import { transferEffect } from '../../src/lib/licenceTransfer'
-import { licenceHolders } from '../../src/lib/licenceHolders'
 import { pickByCompetition, pickTeamOfPoule } from '../../src/lib/teamCompetition'
 import {
   championshipNameFor, competitionsForCalendar, divisionAdmits, knownAgrOrganization, misfiledDivision, misfiledMessage,
@@ -172,26 +171,52 @@ const lastSeenField = (r: UserRow, visible: (row: UserRow) => boolean) =>
   r.last_seen_at && visible(r) ? { lastSeenAt: new Date(r.last_seen_at).toISOString() } : {}
 
 /**
- * Whose address, phone, birth and licence numbers `viewer` may read (#870).
+ * Whose address, phone and birth details `viewer` may read (#870).
  *
  * Personal data stays inside a club: its members read each other's, and nobody
- * reads another club's. Everybody else is still a name, a club and a team —
- * the sporting life every club reads about every other. A general admin sees
+ * reads another club's. Everybody else is still a name, a club, a team and a
+ * licence number — the sporting life every club reads about every other, and
+ * what an import recognises a licensee by (#731, #852). A general admin sees
  * everyone, and a person always sees themselves, whichever of their profiles
  * they opened (#655). Asked here because `GET /api/data` is one payload for
  * every client: a screen that does not print a field has still been sent it.
  *
  * A member with no club shares one with nobody. No viewer is the local hatch
  * (#138), same reasoning as `lastSeenVisibleTo`.
+ *
+ * `withheld` is `contactWithheld`'s answer.
  */
 function personalDataVisibleTo(
-  viewer: UserRow | undefined,
+  viewer: UserRow | undefined, withheld: ReadonlySet<string>,
 ): (row: Pick<UserRow, 'id' | 'club_id' | 'person_id'>) => boolean {
   if (!viewer || viewer.role === 'general_admin') return () => true
   return (row) =>
     row.id === viewer.id
-    || (!!viewer.club_id && row.club_id === viewer.club_id)
+    || (!!viewer.club_id && row.club_id === viewer.club_id && !withheld.has(row.id))
     || (!!viewer.person_id && row.person_id === viewer.person_id)
+}
+
+/**
+ * The profiles whose club does not read the person's contact details (#870).
+ *
+ * A club may enter a player who has no licence, also one who plays elsewhere;
+ * that alone must not open to it what they gave the other club, or naming
+ * anybody would be enough to read their phone. A licence here does. Somebody
+ * who is in no other club gave their details to this one, and an administrator
+ * works for it.
+ */
+function contactWithheld(
+  rows: ReadonlyArray<Pick<UserRow, 'id' | 'role' | 'club_id' | 'person_id' | 'is_player' | 'license_number'>>,
+  licensed: (id: string) => boolean,
+): Set<string> {
+  const clubs = new Map<string, Set<string>>()
+  for (const r of rows) {
+    if (r.person_id && r.club_id) clubs.set(r.person_id, (clubs.get(r.person_id) ?? new Set()).add(r.club_id))
+  }
+  return new Set(rows
+    .filter((r) => r.role === 'player' && bool(r.is_player) && !r.license_number?.trim() && !licensed(r.id)
+      && [...(clubs.get(r.person_id ?? '') ?? [])].some((club) => club !== r.club_id))
+    .map((r) => r.id))
 }
 
 /**
@@ -451,7 +476,6 @@ async function authorityPlayer(db: D1Database, playerId: string): Promise<Author
 app.get('/data', async (c) => {
   const db = c.env.DB
   const canSeeLastSeen = lastSeenVisibleTo(c.get('user'))
-  const canSeePersonal = personalDataVisibleTo(c.get('user'))
   const [
     seasonsR, phasesR, divisionsR, clubsR, addressesR, channelsR,
     groupsR, teamsR, phasePointsR, seasonCategoriesR, seasonLicencesR, matchDaysR, gamesR,
@@ -549,6 +573,9 @@ app.get('/data', async (c) => {
       federationId: r.federation_id, number: r.number,
     }])
   }
+  const canSeePersonal = personalDataVisibleTo(
+    c.get('user'), contactWithheld(usersR.results, (id) => licencesByUser.has(id)),
+  )
 
   // Channels are pre-sorted by sort_order in the query above.
   const channelsByClub = new Map<string, ClubChannel[]>()
@@ -655,12 +682,13 @@ app.get('/data', async (c) => {
     // Players are the projection of users where is_player = 1.
     players: usersR.results.filter(r => bool(r.is_player)).map(r => ({
       id: r.id, firstName: r.first_name ?? '', lastName: r.last_name ?? '',
-      // Always strings on a player: another club's read as blank (#870).
-      licenseNumber: '', phone: '', licences: [],
+      licenseNumber: r.license_number ?? '',
+      licences: licencesByUser.get(r.id) ?? [],
+      // Always a string on a player: another club's reads as blank (#870).
+      phone: '',
       ...(r.person_id ? { personId: r.person_id } : {}),
       ...(canSeePersonal(r) ? {
-        licenseNumber: r.license_number ?? '', phone: r.phone,
-        licences: licencesByUser.get(r.id) ?? [],
+        phone: r.phone,
         ...(r.email ? { email: r.email } : {}),
         ...(r.birth_date ? { birthDate: r.birth_date } : {}),
         ...(r.birth_place ? { birthPlace: r.birth_place } : {}),
@@ -749,11 +777,11 @@ app.get('/data', async (c) => {
       id: r.id, role: r.role, isPlayer: bool(r.is_player),
       ...(r.first_name ? { firstName: r.first_name } : {}),
       ...(r.last_name ? { lastName: r.last_name } : {}),
+      ...(r.license_number ? { licenseNumber: r.license_number } : {}),
+      ...(licencesByUser.has(r.id) ? { licences: licencesByUser.get(r.id) } : {}),
       ...(r.person_id ? { personId: r.person_id } : {}),
       ...(canSeePersonal(r) ? {
         ...(r.email ? { email: r.email } : {}),
-        ...(r.license_number ? { licenseNumber: r.license_number } : {}),
-        ...(licencesByUser.has(r.id) ? { licences: licencesByUser.get(r.id) } : {}),
         ...(r.phone ? { phone: r.phone } : {}),
         ...(r.birth_date ? { birthDate: r.birth_date } : {}),
         ...(r.birth_place ? { birthPlace: r.birth_place } : {}),
@@ -6131,11 +6159,18 @@ async function sharesClubWith(
   if (!viewer || viewer.role === 'general_admin') return () => true
   const visible = new Set(viewer.person_id ? [viewer.person_id] : [])
   if (viewer.club_id && personIds.length) {
-    const r = await c.env.DB.prepare(
-      `SELECT DISTINCT person_id FROM profiles
-        WHERE club_id = ? AND person_id IN (${personIds.map(() => '?').join(',')})`,
-    ).bind(viewer.club_id, ...personIds).all<{ person_id: string }>()
-    for (const row of r.results) visible.add(row.person_id)
+    const theirs = `person_id IN (${personIds.map(() => '?').join(',')})`
+    const [rows, licences] = await Promise.all([
+      c.env.DB.prepare(`SELECT id, role, club_id, person_id, is_player, license_number FROM users WHERE ${theirs}`)
+        .bind(...personIds).all<UserRow>(),
+      c.env.DB.prepare(`SELECT user_id FROM federation_licences WHERE user_id IN (SELECT id FROM users WHERE ${theirs})`)
+        .bind(...personIds).all<{ user_id: string }>(),
+    ])
+    const licensed = new Set(licences.results.map((l) => l.user_id))
+    const withheld = contactWithheld(rows.results, (id) => licensed.has(id))
+    for (const row of rows.results) {
+      if (row.person_id && row.club_id === viewer.club_id && !withheld.has(row.id)) visible.add(row.person_id)
+    }
   }
   return (personId) => visible.has(personId)
 }
@@ -6343,7 +6378,10 @@ app.patch('/players/:id', async (c) => {
  * Writing on the club that receives the profile, so `administers` of it
  * (#558); nothing is written on the source's club, but for `transfer` below.
  * The answer carries the person's contact details, which the caller could not
- * read in the other club (#870) and may now: they are a member of this one.
+ * read in the other club (#870), once they hold a licence here: without one
+ * they are added all the same, and those stay with the other club
+ * (`contactWithheld`). The number is believed, as an import's list is — the
+ * FFTT blocks Cloudflare, so the browser is who checked it.
  *
  * `transfer` names a federation (#852): its list, imported here, gives this
  * club a licence the source still carries over there. One licence is one club,
@@ -6356,44 +6394,8 @@ app.patch('/players/:id', async (c) => {
 const PROFILE_REFUSALS = {
   same_club: 'Ce licencié est déjà dans ce club.',
   already_in_club: 'Ce licencié a déjà un profil dans ce club.',
-  licence_required: 'Il faut à ce licencié une licence dans ce club : importez-le, ou indiquez son numéro.',
   not_held: 'Cette licence n’est plus celle de ce licencié dans son autre club.',
 } as const
-
-/**
- * Whom, in other clubs, a federation's list names (#870): the question an
- * import asks before its review, now that a club does not read another's
- * licences. See `licenceHolders` for what the answer keeps to itself.
- */
-app.post('/clubs/:clubId/licence-holders', async (c) => {
-  const db = c.env.DB
-  const clubId = c.req.param('clubId')
-  const d = await c.req.json<{ federationId?: unknown; licences?: unknown }>()
-  const federationId = typeof d.federationId === 'string' ? d.federationId : ''
-  const viewer = managingViewer(c)
-  if (!federationId || !administers(viewer, clubId) || !coversFederation(viewer, federationId)) return c.json(notAllowed, 403)
-  if (!Array.isArray(d.licences) || d.licences.length > 2000) return c.json({ error: 'bad_request' }, 400)
-  const text = (v: unknown) => (typeof v === 'string' ? v : '')
-  const listed = (d.licences as Array<Record<string, unknown> | null>).map((l) => ({
-    licence: text(l?.licence), firstName: text(l?.firstName), lastName: text(l?.lastName),
-  }))
-  const [profiles, licences] = await Promise.all([
-    db.prepare('SELECT id, first_name, last_name, license_number, person_id FROM profiles WHERE club_id != ?').bind(clubId)
-      .all<Pick<UserRow, 'id' | 'first_name' | 'last_name' | 'license_number' | 'person_id'>>(),
-    db.prepare('SELECT user_id, federation_id, number FROM federation_licences')
-      .all<{ user_id: string; federation_id: string; number: string }>(),
-  ])
-  const others = new Map<string, Array<{ federationId: string; number: string }>>()
-  for (const l of licences.results) {
-    others.set(l.user_id, [...(others.get(l.user_id) ?? []), { federationId: l.federation_id, number: l.number }])
-  }
-  return c.json({
-    holders: licenceHolders(profiles.results.map((r) => ({
-      id: r.id, firstName: r.first_name ?? '', lastName: r.last_name ?? '', licenseNumber: r.license_number ?? '',
-      licences: others.get(r.id) ?? [], ...(r.person_id ? { personId: r.person_id } : {}),
-    })), listed, federationId),
-  })
-})
 
 /** The federations a club is in, as `clubFederationIds` reads them off the payload. */
 async function federationsOfClub(db: D1Database, clubId: string): Promise<string[]> {
@@ -6436,14 +6438,6 @@ app.post('/players/:id/profiles', async (c) => {
       .filter((l) => typeof l?.federationId === 'string' && typeof l?.number === 'string' && l.number.trim())
       .map((l) => ({ federationId: l.federationId as string, number: (l.number as string).trim() }))
     : []
-  // A club takes in its own licensees, not anybody (#870): this opens the
-  // person's contact details to it. The number is believed, as an import's list
-  // is — the FFTT blocks Cloudflare, so the browser is who checked it.
-  if (viewer.role !== 'general_admin') {
-    const claimed = [...(fftt ? ['fftt'] : []), ...others.map((l) => l.federationId)]
-    const played = claimed.length > 0 ? await federationsOfClub(db, clubId) : []
-    if (!claimed.some((f) => played.includes(f))) return refuseProfile('licence_required')
-  }
   const holder = (fftt && await db.prepare(
     // The holder's name is the person's, through `profiles` (#655, step 4).
     `SELECT id, first_name, last_name FROM profiles WHERE club_id = ? AND status != 'archived' AND license_number = ?`,
@@ -6499,12 +6493,12 @@ app.post('/players/:id/profiles', async (c) => {
     })
     await db.prepare('UPDATE users SET person_id = ? WHERE id = ?').bind(personId, source.id).run()
   }
-  const contact = {
+  const contact = viewer.role !== 'general_admin' && !fftt && others.length === 0 ? {} : { contact: {
     phone: source.phone ?? '',
     ...(source.email ? { email: source.email } : {}),
     ...(source.birth_date ? { birthDate: source.birth_date } : {}),
     ...(source.birth_place ? { birthPlace: source.birth_place } : {}),
-  }
+  } }
   if (transfer) {
     const dropLicence = (userId: string) => (transfer === 'fftt'
       ? db.prepare("UPDATE users SET license_number = '' WHERE id = ?").bind(userId)
@@ -6526,16 +6520,14 @@ app.post('/players/:id/profiles', async (c) => {
       ...(effect === 'archived' ? [db.prepare("UPDATE users SET status = 'archived' WHERE id = ?").bind(source.id)]
         : effect === 'licence' ? [dropLicence(source.id)] : []),
     ])
-    // The caller cannot work the effect out: it does not read what else they
-    // are licensed for over there.
-    return c.json({ ok: true, id, contact, ...(effect ? { effect } : {}) })
+    return c.json({ ok: true, id, ...contact })
   }
   await db.prepare(
     `INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id)
      VALUES (?, 'player', 1, ?, 'active', ?, ?)`,
   ).bind(id, licenseNumber, clubId, personId).run()
   await replaceLicences(db, id, d.licences)
-  return c.json({ ok: true, id, contact })
+  return c.json({ ok: true, id, ...contact })
 })
 
 /**

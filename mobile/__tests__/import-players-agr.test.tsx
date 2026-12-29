@@ -37,7 +37,6 @@ const mockData = {
   playerSeasonCategories: [] as never[],
   applyPlayerImport,
   setClubSeasonLicences: jest.fn(async () => {}),
-  fetchLicenceHolders: jest.fn(async () => []),
 }
 jest.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: admin }) }))
 jest.mock('@/contexts/DataContext', () => ({ useAppData: () => mockData }))

@@ -41,7 +41,6 @@ import type {
   User,
 } from '@shared/types'
 import type { PlayerImportWrites } from '@shared/lib/ffttPlayers'
-import type { LicenceHolder, ListedLicence } from '@shared/lib/licenceHolders'
 import { gameScore, scoreBody, withScore, withSides, type GameScore } from '@shared/lib/gameScore'
 import type { SheetSide } from '@shared/lib/matchSheet'
 import type { MissingGameLine } from '@shared/lib/poolResults'
@@ -236,12 +235,6 @@ interface DataContextValue extends DataState {
    * an admin then ticks.
    */
   setClubSeasonLicences: (clubId: string, seasonId: string, playerIds: string[]) => Promise<void>
-  /**
-   * Whom, in other clubs, a list being imported names (#870): their licences
-   * are not in the payload. Null when it could not be asked — the import then
-   * stops, since it would create them a second time.
-   */
-  fetchLicenceHolders: (clubId: string, federationId: string, licences: readonly ListedLicence[]) => Promise<LicenceHolder[] | null>
   /**
    * Write one reviewed FFTT import (#555), and reject if any part of it did
    * not land.
@@ -819,25 +812,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     [write],
   )
 
-  const fetchLicenceHolders = useCallback(
-    async (clubId: string, federationId: string, licences: readonly ListedLicence[]): Promise<LicenceHolder[] | null> => {
-      try {
-        const res = await fetch(apiUrl(`/clubs/${clubId}/licence-holders`), {
-          method: 'POST',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            federationId, licences: licences.map(({ licence, firstName, lastName }) => ({ licence, firstName, lastName })),
-          }),
-        })
-        if (!res.ok) return null
-        return ((await res.json()) as { holders?: LicenceHolder[] }).holders ?? null
-      } catch {
-        return null
-      }
-    },
-    [],
-  )
-
   const applyPlayerImport = useCallback(
     async (writes: PlayerImportWrites) => {
       // Creations first: the points and categories below are filed under ids
@@ -1277,7 +1251,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setAvatar,
       removeAvatar,
       setClubSeasonLicences,
-      fetchLicenceHolders,
       applyPlayerImport,
       addMemberGroup,
       renameMemberGroup,
@@ -1301,7 +1274,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     [
       state, loading, refreshing, error, stale, lastSyncedAt, refresh, updatePlayer, updateTeam,
       setAvailability, clearAvailability, setGameSelection, setGameScore, fillGameScore, moveGame, createPublishedGames, setAvatar, removeAvatar,
-      setClubSeasonLicences, fetchLicenceHolders, applyPlayerImport,
+      setClubSeasonLicences, applyPlayerImport,
       addMemberGroup, renameMemberGroup, deleteMemberGroup, setMemberGroupMembers, setGroupsOfMember,
       setCompetitionGroup, addClubChannel, updateClubChannel, deleteClubChannel,
       addClubAdmin, removeClubAdmin,
