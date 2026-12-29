@@ -166,9 +166,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [serverDevLogin, setServerDevLogin] = useState(false)
 
   // A preview exposes /api/auth/dev/users; anywhere else this 404s or fails
-  // outright, and the mock list stands (#313).
+  // outright, and the mock list stands (#313). Only the sign-in form shows it,
+  // so it is asked for once nobody turned out to be signed in (#880).
+  const wantsDevUsers = DEV_LOGIN && !loading && !realUser
   useEffect(() => {
-    if (!DEV_LOGIN) return
+    if (!wantsDevUsers) return
     let cancelled = false
     fetchDevUsers()
       .then((users) => {
@@ -182,7 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [wantsDevUsers])
 
   // Restore a persisted session on mount.
   useEffect(() => {

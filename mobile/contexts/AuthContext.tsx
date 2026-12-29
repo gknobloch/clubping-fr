@@ -175,8 +175,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // login screen there is no session yet, so `GET /api/data` — which used to
   // feed the picker — answers 401 and left it empty (#358). A 404 here just
   // means the backend has no dev login, and the picker stays empty.
+  // Asked for once nobody turned out to be signed in (#880).
+  const wantsDevUsers = DEV_LOGIN && !loading && !user
   useEffect(() => {
-    if (!DEV_LOGIN) return
+    if (!wantsDevUsers) return
     let cancelled = false
     fetchDevUsers()
       .then((users) => {
@@ -188,7 +190,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [wantsDevUsers])
 
   // --- Real auth actions ---
   const applySession = useCallback(async (session: AuthSession) => {

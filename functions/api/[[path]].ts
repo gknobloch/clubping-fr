@@ -456,9 +456,11 @@ app.get('/data', async (c) => {
     // bulk payload stays light.
     // A photo is the person's (#741): each profile carries the most recent of
     // its person's, so Gilles at Landser shows the one he set at Rixheim.
+    // From the few photos outwards: CROSS JOIN is how SQLite is told to keep
+    // that order, instead of pairing up every member first (#880).
     db.prepare(
       `SELECT u.id AS user_id, MAX(a.updated_at) AS updated_at
-         FROM users u JOIN users o ON ${samePerson('u', 'o')} JOIN user_avatars a ON a.user_id = o.id
+         FROM user_avatars a CROSS JOIN users o ON o.id = a.user_id CROSS JOIN users u ON ${samePerson('o', 'u')}
         GROUP BY u.id`,
     ).all(),
     db.prepare('SELECT club_id, updated_at FROM club_logos').all(),
