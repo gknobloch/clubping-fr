@@ -7,7 +7,7 @@
 // teams and its calendar are in. What
 // the data says is read off the data; the two steps only a person can vouch for — the club's
 // details are right, the app has been shared — are marked by hand.
-import type { Club, ClubFirstSteps, Competition, Division, Game, Phase, Player, Team, User } from '../types'
+import type { Club, ClubFirstSteps, Competition, Division, Game, Phase, Player, PlayerSeasonLicence, Team, User } from '../types'
 import { coversFederation, type ScopedViewer } from './adminScope'
 import { AGR_FEDERATION_ID, clubFederationIds, federationOfPhase, FFTT_FEDERATION_ID } from './federations'
 import { licenceOf } from './licences'
@@ -83,6 +83,8 @@ export interface FirstStepsInput {
   players: ReadonlyArray<Pick<Player, 'id' | 'clubId' | 'status'> & Partial<Pick<Player, 'licenseNumber' | 'licences'>>>
   teams: readonly Team[]
   phases: ReadonlyArray<Pick<Phase, 'id' | 'name' | 'seasonId' | 'status' | 'federationId'>>
+  /** Whom the FFTT's list named (#488): what an import of it leaves behind. */
+  playerSeasonLicences: readonly PlayerSeasonLicence[]
   games: ReadonlyArray<Pick<Game, 'homeTeamId' | 'awayTeamId'>>
   /** For naming a team whose number two championships share (#855). */
   divisions?: ReadonlyArray<Pick<Division, 'id' | 'competitionId'>>
@@ -143,9 +145,15 @@ export function firstSteps(input: FirstStepsInput): FirstStep[] {
     const teams = teamsIn(f)
     return teams.length > 0 && teams.every(isSetUp) && (f === FFTT_FEDERATION_ID || hasCalendar(f))
   }
+  // Members typed in by hand are not the federation's list (#883), licence or
+  // not. The FFTT's import records whom it named, this season; the AGR's
+  // leaves nothing but the licences themselves.
   const members = input.players.filter((p) => p.clubId === club.id && p.status === 'active' && !input.adminIds.includes(p.id))
-  const hasMembers = (f: string) =>
-    members.some((p) => !several || !!licenceOf({ licenseNumber: p.licenseNumber ?? '', licences: p.licences }, f))
+  const seasonIds = new Set(active.map((p) => p.seasonId))
+  const onFfttList = new Set(input.playerSeasonLicences.filter((l) => seasonIds.has(l.seasonId)).map((l) => l.playerId))
+  const hasMembers = (f: string) => members.some((p) =>
+    !!licenceOf({ licenseNumber: p.licenseNumber ?? '', licences: p.licences }, f)
+    && (f !== FFTT_FEDERATION_ID || onFfttList.has(p.id)))
 
   const playing = several ? federationIds.filter((f) => active.some((p) => federationOfPhase(p) === f)) : federationIds
   const asked: Partial<Record<FirstStepId, [ids: readonly string[], done: (f: string) => boolean]>> = {
@@ -234,6 +242,7 @@ export function viewerFirstSteps(
     players: FirstStepsInput['players']
     teams: readonly Team[]
     phases: FirstStepsInput['phases']
+    playerSeasonLicences: FirstStepsInput['playerSeasonLicences']
     games: FirstStepsInput['games']
     divisions?: FirstStepsInput['divisions']
     competitions?: FirstStepsInput['competitions']
@@ -251,6 +260,7 @@ export function viewerFirstSteps(
     state: { ...state, done: state.done || (mine.length > 0 && left.length === 0) },
     federationIds: left.length > 0 ? left : mine,
     club, adminIds, players: data.players, teams: data.teams, phases: data.phases, games: data.games,
+    playerSeasonLicences: data.playerSeasonLicences,
     divisions: data.divisions, competitions: data.competitions,
   }
 }

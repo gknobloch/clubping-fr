@@ -127,17 +127,35 @@ describe('fetchFfttResultFixtures', () => {
     })
     const byGroup = await fetchFfttResultFixtures([target], fetchText)
     expect(byGroup?.get('g1')?.length).toBe(4)
-    expect(fetchText).not.toHaveBeenCalledWith(expect.stringContaining('cx_poule=999'))
+    expect((await fetchFfttResultFixtures([{ ...target, ffttPoolId: undefined }], fetchText))?.get('g1')?.length).toBe(4)
   })
 
-  it("falls back on the poule's own FFTT pool id", async () => {
-    const fetchText = vi.fn(async (url: string) => {
-      if (url.includes('xml_equipe.php')) return '<liste/>'
-      if (url.includes('cx_poule=999')) return RESULTS_XML
-      return '<liste/>'
-    })
+  it("asks for nothing but the poule when it knows the poule's own FFTT id (#883)", async () => {
+    const fetchText = vi.fn(async (url: string) => (url.includes('cx_poule=999') ? RESULTS_XML : '<liste/>'))
     const byGroup = await fetchFfttResultFixtures([target], fetchText)
     expect(byGroup?.get('g1')?.length).toBe(4)
+    expect(fetchText).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves out a poule it could not read, rather than say it has no result (#883)', async () => {
+    const other = { ...target, groupId: 'g2', ffttPoolId: '777' }
+    const down = (answer: string | null) => async (url: string) => (url.includes('cx_poule=999') ? RESULTS_XML : answer)
+    for (const answer of [null, '<html>502 Bad Gateway</html>']) {
+      expect([...(await fetchFfttResultFixtures([target, other], down(answer)))!.keys()]).toEqual(['g1'])
+    }
+    expect([...(await fetchFfttResultFixtures([target, other], down('<liste/>')))!.keys()].sort()).toEqual(['g1', 'g2'])
+  })
+
+  it('looks a poule up past one club that does not answer, not past two', async () => {
+    const clubs = { ...target, ffttPoolId: undefined, affiliationNumbers: ['01', '02', '03', '04'] }
+    const fetchText = (silent: string[]) => vi.fn(async (url: string) =>
+      silent.some((n) => url.endsWith(`numclu=${n}`)) ? null
+        : url.includes('xml_equipe.php') ? CLUB_TEAMS_XML
+          : url.includes('cx_poule=1502291') ? RESULTS_XML : '<liste/>')
+    expect((await fetchFfttResultFixtures([clubs], fetchText(['01'])))?.get('g1')?.length).toBe(4)
+    const down = fetchText(['01', '02'])
+    expect(await fetchFfttResultFixtures([clubs], down)).toBeNull()
+    expect(down).toHaveBeenCalledTimes(2)
   })
 
   it('maps a poule found nowhere to nothing', async () => {

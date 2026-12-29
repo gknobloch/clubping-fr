@@ -567,6 +567,16 @@ describe('Fiche équipe — le classement de la poule (#806)', () => {
     })
     afterEach(() => { mockData.gameSelections = [] })
 
+    it('says a sheet could not be read, not that there is nothing new (#883)', async () => {
+      const answering = fetchMock
+      global.fetch = jest.fn(async (url: string) =>
+        url.includes('xml_chp_renc.php') ? { ok: false, status: 404 } : answering(url)) as never
+      render(<TeamDetailScreen />)
+      fireEvent.press(screen.getByTestId('pool-standings-import'))
+      await waitFor(() => expect(screen.getByTestId('pool-standings-import-status').props.children)
+        .toBe('1 résultat importé. 1 feuille de match n’a pas pu être lue. Réessayez dans un instant.'))
+    })
+
     it('fills an empty line-up, and reads only the sheets of the club’s own teams', async () => {
       render(<TeamDetailScreen />)
       fireEvent.press(screen.getByTestId('pool-standings-import'))

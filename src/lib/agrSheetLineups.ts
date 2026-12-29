@@ -89,38 +89,38 @@ function sheetRefs(
 
 /**
  * The AGR sheets of the played fixtures with a side the viewer manages,
- * against our line-ups (`sheetLineupLines`). `unreachable` counts the sheets
- * the AGR did not answer for — all of them, when its menu did not come.
+ * against our line-ups (`sheetLineupLines`). `unread` names the games whose
+ * sheet could not be read — all of them, when the menu did not come.
  */
 export async function fetchAgrSheetLineups(
   fixtures: AgrSheetFixture[],
   data: AgrSheetData,
   manages: (teamId: string) => boolean,
   fetchSheet: AgrSheetFetch,
-): Promise<{ lines: SheetLineupLine[]; unreachable: number }> {
+): Promise<{ lines: SheetLineupLine[]; unread: string[] }> {
   const ours = fixtures.filter((f) => {
     const game = data.games.find((g) => g.id === f.gameId)
     return !!f.fixture.score && !!game && (manages(game.homeTeamId) || manages(game.awayTeamId))
   })
-  if (!ours.length) return { lines: [], unreachable: 0 }
+  if (!ours.length) return { lines: [], unread: [] }
   const menus = await sheetMenus(ours.map((f) => f.groupId), data, fetchSheet)
-  if (!menus) return { lines: [], unreachable: ours.length }
+  if (!menus) return { lines: [], unread: ours.map((f) => f.gameId) }
   const refs = sheetRefs(ours.map((f) => f.groupId), menus, data)
 
   const queue = ours.filter((f) => refs.has(f.gameId))
   const sheets: GameSheetOf[] = []
-  let unreachable = 0
+  const unread: string[] = []
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const where = refs.get(next.gameId)!
       const html = await fetchSheet(where.ref, where.site).catch(() => null)
-      if (html === null) { unreachable++; continue }
+      if (html === null) { unread.push(next.gameId); continue }
       const played = orientedSheet(html, where)
       if (played) sheets.push({ gameId: next.gameId, played, licenceFederation: AGR_FEDERATION_ID })
     }
   }
   await Promise.all(Array.from({ length: SHEET_CONCURRENCY }, worker))
-  return { lines: sheetLineupLines(sheets, data, manages), unreachable }
+  return { lines: sheetLineupLines(sheets, data, manages), unread }
 }
 
 /**

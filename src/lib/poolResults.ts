@@ -137,6 +137,8 @@ export interface PublishedPoolResults {
    */
   ffttFixtures: FfttFixtureMatch[]
   agrFixtures: AgrSheetFixture[]
+  /** The poules that could not be read (#883): no answer is not « no result ». */
+  unread: string[]
 }
 
 /**
@@ -163,13 +165,14 @@ export async function fetchPublishedPoolResults(
     missing: [...fromFftt?.missing ?? [], ...fromAgr?.missing ?? []],
     ffttFixtures: fromFftt?.fixtures ?? [],
     agrFixtures: fromAgr?.fixtures ?? [],
+    unread: [...fromFftt?.unread ?? fftt, ...fromAgr?.unread ?? agr],
   }
 }
 
 /**
  * The sheets of the published rencontres with a side the viewer manages,
  * against our line-ups — each from its own source: the FFTT's (#844) and
- * the AGR's (#846). `unreachable` counts the sheets neither answered for.
+ * the AGR's (#846). `unread` names the games whose sheet could not be read.
  */
 export async function fetchPoolSheetLineups(
   published: Pick<PublishedPoolResults, 'ffttFixtures' | 'agrFixtures'>,
@@ -179,12 +182,12 @@ export async function fetchPoolSheetLineups(
   },
   manages: (teamId: string) => boolean,
   fetchers: Pick<ResultsFetchers, 'fftt' | 'agrSheet'>,
-): Promise<{ lines: SheetLineupLine[]; unreachable: number }> {
+): Promise<{ lines: SheetLineupLine[]; unread: string[] }> {
   const [fftt, agr] = await Promise.all([
     fetchSheetLineups(published.ffttFixtures, data, manages, fetchers.fftt),
     fetchAgrSheetLineups(published.agrFixtures, data, manages, fetchers.agrSheet),
   ])
-  return { lines: [...fftt.lines, ...agr.lines], unreachable: fftt.unreachable + agr.unreachable }
+  return { lines: [...fftt.lines, ...agr.lines], unread: [...fftt.unread, ...agr.unread] }
 }
 
 // ---------------------------------------------------------------------------
@@ -407,18 +410,18 @@ export async function fetchGameImport(
   game: Pick<Game, 'id'>,
   groupId: string,
   fetchPublished: (groupIds: string[]) => Promise<PublishedPoolResults | null>,
-  fetchSheets: (published: PublishedPoolResults) => Promise<{ lines: SheetLineupLine[]; unreachable: number }>,
+  fetchSheets: (published: PublishedPoolResults) => Promise<{ lines: SheetLineupLine[]; unread: string[] }>,
 ): Promise<GameImport> {
   const published = await fetchPublished([groupId])
   const result = await fetchGameScore(game, groupId, async () => published?.results ?? null)
   if (!published || result.state !== 'found') return { result, lineups: [], sheetUnreachable: false }
   try {
-    const { lines, unreachable } = await fetchSheets({
+    const { lines, unread } = await fetchSheets({
       ...published,
       ffttFixtures: published.ffttFixtures.filter((f) => f.gameId === game.id),
       agrFixtures: published.agrFixtures.filter((f) => f.gameId === game.id),
     })
-    return { result, lineups: lines, sheetUnreachable: unreachable > 0 }
+    return { result, lineups: lines, sheetUnreachable: unread.length > 0 }
   } catch {
     return { result, lineups: [], sheetUnreachable: true }
   }

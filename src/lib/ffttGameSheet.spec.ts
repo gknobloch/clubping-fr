@@ -206,14 +206,14 @@ describe('sheet line-ups of an import (#844)', () => {
   const ours = (teamId: string) => teamId === 't-ill'
   const fetchText = vi.fn(async () => SHEET_XML)
 
-  it('reads the sheets of played fixtures only, and counts the ones dafunker did not answer for', async () => {
+  it('reads the sheets of played fixtures only, and names the ones dafunker did not answer for', async () => {
     const unplayed = { gameId: 'u', fixture: { ...fixture, rencId: '1', score: null }, flipped: false }
     const silent = { gameId: 's', fixture: { ...fixture, rencId: '2' }, flipped: false }
     const text = vi.fn(async (url: string) => (url.endsWith('=2') ? null : SHEET_XML))
-    const { sheets, unreachable } = await fetchGameSheets([{ gameId: 'g', fixture, flipped: false }, unplayed, silent], text)
+    const { sheets, unread } = await fetchGameSheets([{ gameId: 'g', fixture, flipped: false }, unplayed, silent], text)
     expect(sheets.map((s) => s.gameId)).toEqual(['g'])
     expect(sheets[0].played.home.teamName).toBe('ILLZACH TTSJB 2')
-    expect(unreachable).toBe(1)
+    expect(unread).toEqual(['s'])
     expect(text).toHaveBeenCalledTimes(2)
   })
 
@@ -243,7 +243,7 @@ describe('sheet line-ups of an import (#844)', () => {
   it('reads no sheet when no side is the viewer’s', async () => {
     const text = vi.fn(async () => SHEET_XML)
     expect(await fetchSheetLineups([{ gameId: 'g', fixture, flipped: false }], data(), () => false, text))
-      .toEqual({ lines: [], unreachable: 0 })
+      .toEqual({ lines: [], unread: [] })
     expect(text).not.toHaveBeenCalled()
   })
 

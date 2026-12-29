@@ -56,7 +56,7 @@ function Scores() {
   )
 }
 
-function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames, { agr = false, players = mockPlayers, teams = mockTeams } = {}) {
+function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames, { agr = false, players = mockPlayers, teams = mockTeams, groupIds = ['group-1'] } = {}) {
   authState.user = user
   // The same poule, played in the AGR's Haut-Rhin (#831).
   const divisions = agr
@@ -77,7 +77,7 @@ function renderAs(user: Record<string, unknown>, games: Game[] = fixtureGames, {
         games, gameAvailabilities: mockGameAvailabilities,
         gameSelections: mockGameSelections, users: mockUsers,
       }}>
-        <ImportPoolResultsModal source={agr ? 'agr' : 'fftt'} groupIds={['group-1']} context="Saison 2025/2026" onClose={() => {}} />
+        <ImportPoolResultsModal source={agr ? 'agr' : 'fftt'} groupIds={groupIds} context="Saison 2025/2026" onClose={() => {}} />
         <Scores />
       </DataProvider>
     </MemoryRouter>,
@@ -188,10 +188,33 @@ describe('ImportPoolResultsModal (#804)', () => {
     expect(await screen.findByText('Aucun nouveau résultat publié par la FFTT pour ces poules.')).toBeInTheDocument()
   })
 
-  it('says when the FFTT does not answer', async () => {
+  it('says when the FFTT does not answer, and asks it again', async () => {
     stubDafunker(null)
     renderAs(clubAdmin)
     expect(await screen.findByRole('alert')).toHaveTextContent('La FFTT ne répond pas')
+    stubDafunker(TOURS)
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findByText('1 résultat à ajouter')).toBeInTheDocument()
+  })
+
+  // It read « Aucun nouveau résultat » as soon as anything had answered.
+  it('names the poule it could not read, and never calls it a poule without results (#883)', async () => {
+    const dafunker = stubDafunker([])
+    let down = true
+    const fetchMock = vi.fn(async (url: string) =>
+      down && url.includes('D1=198609') ? { ok: false, status: 404 } as Response : dafunker(url))
+    vi.stubGlobal('fetch', fetchMock)
+    renderAs(clubAdmin, fixtureGames, { groupIds: ['group-1', 'group-2'] })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Résultats non lus : PPA Rixheim 1.')
+    expect(screen.queryByText(/Aucun nouveau résultat/)).not.toBeInTheDocument()
+
+    down = false
+    const answering = stubDafunker(TOURS)
+    fireEvent.click(within(alert).getByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findByText('1 résultat à ajouter')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(answering.mock.calls.every(([url]) => !url.includes('xml_result_equ') || url.includes('D1=198609'))).toBe(true)
   })
 })
 
@@ -212,6 +235,25 @@ describe('ImportPoolResultsModal — compositions from the sheets (#844)', () =>
     6490003: sheet({ team: 'RC STRASBOURG 2', score: 7, players: ['A Un'] },
       rixheim(['SZULC Joris', 'LACH Stephane', 'LOTZ Enzo', 'CANAQUE Gregory'])),
   }
+
+  it('says how many sheets it could not read, and reads only those again (#883)', async () => {
+    const dafunker = stubDafunker(TOURS, SHEETS)
+    let down = true
+    const fetchMock = vi.fn(async (url: string) =>
+      down && url.includes('renc_id=6490003') ? { ok: false, status: 404 } as Response : dafunker(url))
+    vi.stubGlobal('fetch', fetchMock)
+    renderAs(clubAdmin)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('La FFTT n’a pas répondu à tout. 1 feuille de match n’a pas pu être lue.')
+    expect(screen.getByRole('button', { name: 'Importer 1 résultat' })).toBeInTheDocument()
+
+    down = false
+    fetchMock.mockClear()
+    fireEvent.click(within(alert).getByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findByRole('button', { name: 'Importer 1 résultat et 1 composition' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([expect.stringContaining('renc_id=6490003')])
+  })
 
   it('fills an empty line-up, and leaves a different one unless asked', async () => {
     stubDafunker(TOURS, SHEETS)

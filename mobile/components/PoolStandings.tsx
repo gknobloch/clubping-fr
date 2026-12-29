@@ -46,8 +46,9 @@ type Import =
     joined: number
     /** Names on the sheets read that no member of the club answers to. */
     unknownNames: number
-    /** Sheets dafunker did not answer for. */
-    sheetsUnreachable: number
+    /** What the source did not answer for (#883): poules, and sheets. */
+    unreadPools: number
+    unreadSheets: number
   }
 
 /**
@@ -149,7 +150,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
       lineupsReplaced: 0,
       candidates, joined: 0,
       unknownNames: sheets.lines.filter((l) => l.status !== 'same').reduce((n, l) => n + l.unknown.length, 0),
-      sheetsUnreachable: sheets.unreachable,
+      unreadPools: published.unread.length, unreadSheets: sheets.unread.length,
     })
   }
 
@@ -202,7 +203,7 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
     ? `${source ? resultsSourceSubject(source) : ''} ne répond pas. Réessayez plus tard.`
     : fetch.state === 'done'
       ? [
-        ...(fetch.written > 0 || (!fetch.created && !fetch.lineupsFilled)
+        ...(fetch.written > 0 || (!fetch.created && !fetch.lineupsFilled && !fetch.unreadPools && !fetch.unreadSheets)
           ? [fetch.written === 0 ? 'Aucun nouveau résultat.'
             : fetch.written === 1 ? '1 résultat importé.' : `${fetch.written} résultats importés.`]
           : []),
@@ -232,11 +233,13 @@ export function PoolStandings({ groupId, highlightTeamId, heading, style }: {
             ? '1 nom des feuilles n’est pas reconnu au club : à compléter sur l’écran du match.'
             : `${fetch.unknownNames} noms des feuilles ne sont pas reconnus au club : à compléter sur l’écran du match.`]
           : []),
-        ...(fetch.sheetsUnreachable > 0
-          ? [fetch.sheetsUnreachable === 1
+        ...(fetch.unreadPools > 0 ? ['Une partie des résultats n’a pas pu être lue.'] : []),
+        ...(fetch.unreadSheets > 0
+          ? [fetch.unreadSheets === 1
             ? '1 feuille de match n’a pas pu être lue.'
-            : `${fetch.sheetsUnreachable} feuilles de match n’ont pas pu être lues.`]
+            : `${fetch.unreadSheets} feuilles de match n’ont pas pu être lues.`]
           : []),
+        ...(fetch.unreadPools + fetch.unreadSheets > 0 ? ['Réessayez dans un instant.'] : []),
       ].join(' ')
       : null
 

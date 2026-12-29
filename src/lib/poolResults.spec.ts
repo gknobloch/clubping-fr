@@ -241,7 +241,7 @@ describe('the line-up with the score', () => {
   })
 
   it('keeps the score when the sheet fails, and reads none when there is no score', async () => {
-    const published = { results: [{ gameId: 'g', score: { home: 4, away: 10 } }], missing: [], ffttFixtures: [], agrFixtures: [] }
+    const published = { results: [{ gameId: 'g', score: { home: 4, away: 10 } }], missing: [], ffttFixtures: [], agrFixtures: [], unread: [] }
     const failing = async () => { throw new Error('offline') }
     expect(await fetchGameImport({ id: 'g' }, 'p', async () => published, failing))
       .toEqual({ result: { state: 'found', score: { home: 4, away: 10 } }, lineups: [], sheetUnreachable: true })

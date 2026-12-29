@@ -18,14 +18,14 @@ import { affiliationsLine } from '@/lib/federations'
 
 export function MyClubPage() {
   const { user } = useAuth()
-  const { clubs, users, federations, clubFirstSteps, players, teams, phases, games } = useAppData()
+  const { clubs, users, federations, clubFirstSteps, players, playerSeasonLicences, teams, phases, games } = useAppData()
   const [editing, setEditing] = useState(false)
 
   const clubId = user?.clubId ?? null
   const currentClub = clubId
     ? (clubs.find((c) => c.id === clubId) ?? null)
     : null
-  const stepsLeft = firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, teams, phases, games }))
+  const stepsLeft = firstStepsLeft(viewerFirstSteps(user, { clubs, users, clubFirstSteps, players, playerSeasonLicences, teams, phases, games }))
   const canEdit = user !== null && user.role === 'club_admin'
   // Its administrators and its competitions are one federation's (#877).
   const side = useClubFederation(currentClub ?? undefined)

@@ -319,15 +319,15 @@ export interface SheetFixture {
 /**
  * The sheets of the played fixtures, oriented on our games. A sheet the FFTT
  * does not serve (not published yet, or no side recognised) is simply absent;
- * one dafunker did not answer for is counted in `unreachable`.
+ * the games whose sheet could not be read are named in `unread`.
  */
 export async function fetchGameSheets(
   fixtures: SheetFixture[],
   fetchText: (url: string) => Promise<string | null>,
-): Promise<{ sheets: { gameId: string; played: PlayedGame }[]; unreachable: number }> {
+): Promise<{ sheets: { gameId: string; played: PlayedGame }[]; unread: string[] }> {
   const queue = fixtures.filter((f) => f.fixture.score)
   const sheets: { gameId: string; played: PlayedGame }[] = []
-  let unreachable = 0
+  const unread: string[] = []
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       let xml: string | null
@@ -336,14 +336,14 @@ export async function fetchGameSheets(
       } catch {
         xml = null
       }
-      if (xml === null) { unreachable++; continue }
+      if (xml === null) { unread.push(next.gameId); continue }
       const sheet = parseFfttGameSheet(xml)
       const oriented = sheet && orientGameSheet(sheet, next.fixture, next.flipped)
       if (oriented) sheets.push({ gameId: next.gameId, played: oriented })
     }
   }
   await Promise.all(Array.from({ length: SHEET_CONCURRENCY }, worker))
-  return { sheets, unreachable }
+  return { sheets, unread }
 }
 
 /**
@@ -428,21 +428,21 @@ export function sheetLineupLines(
 
 /**
  * The sheets of the fixtures with a side the viewer manages, against our
- * line-ups. `unreachable` counts the sheets dafunker did not answer for.
+ * line-ups, and the games whose sheet could not be read (`unread`).
  */
 export async function fetchSheetLineups(
   fixtures: SheetFixture[],
   data: SheetLineupData,
   manages: (teamId: string) => boolean,
   fetchText: (url: string) => Promise<string | null>,
-): Promise<{ lines: SheetLineupLine[]; unreachable: number }> {
+): Promise<{ lines: SheetLineupLine[]; unread: string[] }> {
   const ours = fixtures.filter((f) => {
     const game = data.games.find((g) => g.id === f.gameId)
     return !!game && (manages(game.homeTeamId) || manages(game.awayTeamId))
   })
-  if (!ours.length) return { lines: [], unreachable: 0 }
-  const { sheets, unreachable } = await fetchGameSheets(ours, fetchText)
-  return { lines: sheetLineupLines(sheets, data, manages), unreachable }
+  if (!ours.length) return { lines: [], unread: [] }
+  const { sheets, unread } = await fetchGameSheets(ours, fetchText)
+  return { lines: sheetLineupLines(sheets, data, manages), unread }
 }
 
 /** The line-ups an import would write by default: only the empty ones. */

@@ -1,11 +1,11 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import { ModalShell } from '@/components/ModalShell'
-import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS } from '@/components/Button'
+import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 import {
   RESULTS_SOURCE_ARTICLE, RESULTS_SOURCE_NAME, mayImportPoolResults, missingGameLines, poolResultLines,
-  resultsSourceSubject, resultsToConfirm, type MissingGameLine, type PoolResultLine, type ResultsSource,
+  resultsSourceSubject, resultsToConfirm, type MissingGameLine, type PoolResultLine, type PublishedPoolResults, type ResultsSource,
 } from '@/lib/poolResults'
 import { formatScore, mayEnterPoolScore } from '@/lib/gameScore'
 import { getTeamName } from '@/lib/teamName'
@@ -25,8 +25,11 @@ interface Review {
   lineups: SheetLineupLine[]
   /** Who played and is in no team (#852). */
   candidates: SquadCandidate[]
-  /** Sheets the source did not answer for. */
-  sheetsUnreachable: number
+  /** What could not be read (#883), asked again by « Réessayer » and nothing else: poules, then games whose sheet it is. */
+  unreadPools: string[]
+  unreadSheets: string[]
+  /** The rencontres matched so far, for reading their sheets again. */
+  fixtures: Pick<PublishedPoolResults, 'ffttFixtures' | 'agrFixtures'>
 }
 
 type State =
@@ -88,14 +91,19 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
   const [replaceLineups, setReplaceLineups] = useState(false)
   const [join, setJoin] = useState<ReadonlySet<string>>(new Set())
 
-  // Fetched once, when the dialog opens: a review must not change under the
-  // admin's eyes because a score they just wrote re-rendered the page.
-  useEffect(() => {
-    let cancelled = false
-    fetchPublishedPoolResults(groupIds).then(async (published) => {
-      if (cancelled) return
-      if (!published) return setState({ phase: 'unreachable' })
-      const { results } = published
+  // The reading under way: closing the dialog ends it.
+  const reading = useRef(0)
+  /** Everything, or only what `kept` is still missing. */
+  const load = async (kept: Review | null) => {
+    const turn = ++reading.current
+    setState({ phase: 'loading', step: 'results' })
+    const asked = kept ? kept.unreadPools : groupIds
+    const published = asked.length > 0 ? await fetchPublishedPoolResults(asked) : null
+    if (reading.current !== turn) return
+    if (!published && !kept) return setState({ phase: 'unreachable' })
+    let lines = kept?.lines ?? []
+    let missing = kept?.missing ?? []
+    if (published) {
       const groupOf = new Map(matchDays.map((m) => [m.id, m.groupId]))
       const scorable = games.filter((g) => {
         const groupId = groupOf.get(g.matchDayId)
@@ -106,34 +114,47 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
           { teams: teams.filter((t) => t.groupId === groupId), published: true },
         )
       })
-      const lines = poolResultLines(results, scorable)
+      lines = sortLines([...lines, ...poolResultLines(published.results, scorable)], matchDays)
       // Created under the rule of the import itself: a poule whose results are
       // published, and one of whose teams the viewer runs.
       const importable = new Set(groupIds.filter((id) =>
         mayImportPoolResults(user, groups.find((g) => g.id === id), { teams, divisions, competitions })))
-      const missing = missingGameLines(published.missing.filter((m) => importable.has(m.groupId)), matchDays)
+      missing = [...missing, ...missingGameLines(published.missing.filter((m) => importable.has(m.groupId)), matchDays)]
         .sort((a, b) => a.missing.round - b.missing.round)
-      // Only the viewer's own club's teams: a general admin runs every team,
-      // and a line-up across the table is that club's to write.
-      const manages = (teamId: string) => {
-        const team = teams.find((t) => t.id === teamId)
-        return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(viewerIn(user, source), team)
-      }
-      setState({ phase: 'loading', step: 'sheets' })
-      const sheets = await fetchPoolSheetLineups(published, manages)
-      if (cancelled) return
-      const candidates = squadCandidates(sheets.lines, teams)
-      setJoin(regularKeys(candidates))
-      setState({
-        phase: 'review',
-        lines: sortLines(lines, matchDays),
-        missing,
-        lineups: sortByRound(sheets.lines, (l) => l.gameId, games, matchDays),
-        candidates,
-        sheetsUnreachable: sheets.unreachable,
-      })
+    }
+    // Only the viewer's own club's teams: a general admin runs every team,
+    // and a line-up across the table is that club's to write.
+    const manages = (teamId: string) => {
+      const team = teams.find((t) => t.id === teamId)
+      return !!user && !!team && !team.isArchived && team.clubId === user.clubId && mayManageTeam(viewerIn(user, source), team)
+    }
+    setState({ phase: 'loading', step: 'sheets' })
+    const again = new Set(kept?.unreadSheets)
+    const sheets = await fetchPoolSheetLineups({
+      ffttFixtures: [...(kept?.fixtures.ffttFixtures ?? []).filter((f) => again.has(f.gameId)), ...published?.ffttFixtures ?? []],
+      agrFixtures: [...(kept?.fixtures.agrFixtures ?? []).filter((f) => again.has(f.gameId)), ...published?.agrFixtures ?? []],
+    }, manages)
+    if (reading.current !== turn) return
+    const lineups = [...kept?.lineups ?? [], ...sheets.lines]
+    const candidates = squadCandidates(lineups, teams)
+    setJoin(regularKeys(candidates))
+    setState({
+      phase: 'review', lines, missing, candidates,
+      lineups: sortByRound(lineups, (l) => l.gameId, games, matchDays),
+      unreadPools: published ? published.unread : asked,
+      unreadSheets: sheets.unread,
+      fixtures: {
+        ffttFixtures: [...kept?.fixtures.ffttFixtures ?? [], ...published?.ffttFixtures ?? []],
+        agrFixtures: [...kept?.fixtures.agrFixtures ?? [], ...published?.agrFixtures ?? []],
+      },
     })
-    return () => { cancelled = true }
+  }
+
+  // Fetched once, when the dialog opens: a review must not change under the
+  // admin's eyes because a score they just wrote re-rendered the page.
+  useEffect(() => {
+    void load(null)
+    return () => { reading.current++ }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
   }, [])
 
@@ -180,6 +201,16 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
     const t = teams.find((x) => x.id === id)
     return t ? getTeamName(t, clubs) : '?'
   }
+  /** What was not read, in words: a poule by the club's teams in it. */
+  const unreadLines = state.phase !== 'review' ? [] : [
+    ...(state.unreadPools.length > 0 ? [`Résultats non lus : ${state.unreadPools.map((id) => {
+      const ours = teams.filter((t) => t.groupId === id && t.clubId === user?.clubId).map((t) => nameOf(t.id))
+      return ours.length > 0 ? ours.join(', ') : `poule ${groups.find((g) => g.id === id)?.number ?? '?'}`
+    }).join(', ')}.`] : []),
+    ...(state.unreadSheets.length > 0 ? [state.unreadSheets.length === 1
+      ? '1 feuille de match n’a pas pu être lue.'
+      : `${state.unreadSheets.length} feuilles de match n’ont pas pu être lues.`] : []),
+  ]
   const roundOf = (game: Game) => matchDays.find((m) => m.id === game.matchDayId)?.number
   const playerName = (id: string) => {
     const p = players.find((x) => x.id === id)
@@ -235,7 +266,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
           )}
           {state.phase === 'unreachable' && (
             <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-red-800">
-              {resultsSourceSubject(source)} ne répond pas. Réessayez plus tard.
+              {resultsSourceSubject(source)} ne répond pas.
             </p>
           )}
           {state.phase === 'done' && (
@@ -265,7 +296,7 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
           {reviewing && (
             <>
               {of.new.length === 0 && of.updated.length === 0 && of.differs.length === 0 && missing.length === 0
-                && lineups.new.length === 0 && lineups.differs.length === 0 && (
+                && lineups.new.length === 0 && lineups.differs.length === 0 && unreadLines.length === 0 && (
                 <p role="status">Aucun nouveau résultat publié par {who} pour ces poules.</p>
               )}
 
@@ -409,12 +440,17 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
                 </p>
               )}
 
-              {state.sheetsUnreachable > 0 && (
-                <p className="text-slate-500">
-                  {state.sheetsUnreachable === 1
-                    ? '1 feuille de match n’a pas pu être lue. Réessayez plus tard.'
-                    : `${state.sheetsUnreachable} feuilles de match n’ont pas pu être lues. Réessayez plus tard.`}
-                </p>
+              {state.phase === 'review' && unreadLines.length > 0 && (
+                <div role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+                  <p>{resultsSourceSubject(source)} n’a pas répondu à tout. {unreadLines.join(' ')}</p>
+                  <button
+                    type="button"
+                    className={`font-semibold underline ${TEXT_TARGET_CLASS}`}
+                    onClick={() => state.phase === 'review' && void load(state)}
+                  >
+                    Réessayer
+                  </button>
+                </div>
               )}
             </>
           )}
@@ -424,6 +460,9 @@ export function ImportPoolResultsModal({ source, groupIds, context, onClose }: {
           <button type="button" className={NEUTRAL_BUTTON_CLASS} onClick={onClose}>
             {reviewing && toApply > 0 ? 'Annuler' : 'Fermer'}
           </button>
+          {state.phase === 'unreachable' && (
+            <button type="button" className={PRIMARY_BUTTON_CLASS} onClick={() => void load(null)}>Réessayer</button>
+          )}
           {reviewing && toApply > 0 && (
             <button
               type="button"

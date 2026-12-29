@@ -6,7 +6,8 @@ const club = { id: 'c', displayName: 'Valmont TT', affiliationNumber: '06680901'
 const team = (o: Partial<Team> = {}) => ({ id: 't1', clubId: 'c', phaseId: 'p', number: 1, captainId: '', gameLocationId: '', playerIds: [], isArchived: false, ...o }) as Team
 const input = (o: Partial<FirstStepsInput> = {}): FirstStepsInput => ({
   state: { clubId: 'c', checked: false, shared: false, done: false },
-  club, adminIds: ['me'], players: [], teams: [], phases: [{ id: 'p', status: 'active' } as Phase], games: [], ...o,
+  club, adminIds: ['me'], players: [], teams: [], phases: [{ id: 'p', status: 'active', seasonId: '27' } as Phase], games: [],
+  playerSeasonLicences: [{ seasonId: '27', playerId: 'x' }], ...o,
 })
 const done = (i: FirstStepsInput) => firstSteps(i).filter((s) => s.done).map((s) => s.id)
 
@@ -18,9 +19,10 @@ describe('the first steps of an invited club (#852)', () => {
   it('reads the members, the teams and the calendar off the data', () => {
     const me = { id: 'me', clubId: 'c', status: 'active' } as Player
     expect(done(input({ players: [me] }))).toEqual([])
-    expect(done(input({ players: [me, { ...me, id: 'x' }] }))).toEqual(['members'])
+    const x = { ...me, id: 'x', licenseNumber: '6890001' }
+    expect(done(input({ players: [me, x] }))).toEqual(['members'])
     // Invited together, two administrators are not an imported list (#852).
-    expect(done(input({ adminIds: ['me', 'x'], players: [me, { ...me, id: 'x' }] }))).toEqual([])
+    expect(done(input({ adminIds: ['me', 'x'], players: [me, x] }))).toEqual([])
     // A team is imported once it is set up, and its matches are another import.
     const captained = team({ captainId: 'x' })
     expect(done(input({ teams: [captained] }))).toEqual(['teams'])
@@ -28,6 +30,18 @@ describe('the first steps of an invited club (#852)', () => {
     const home = { homeTeamId: 't1', awayTeamId: 'z' } as Game
     const away = { homeTeamId: 'y', awayTeamId: 't1' } as Game
     expect(done(input({ teams: [captained], games: [home, away] }))).toEqual(['teams', 'calendar'])
+  })
+  it('does not take a member typed in by hand for the federation’s list (#883)', () => {
+    const typed = { id: 'x', clubId: 'c', status: 'active', licenseNumber: '' } as Player
+    expect(done(input({ players: [typed] }))).toEqual([])
+    // With a licence number either: nobody has read the FFTT's list this season.
+    const licensed = [{ ...typed, licenseNumber: '6890001' }]
+    expect(done(input({ players: licensed, playerSeasonLicences: [] }))).toEqual([])
+    expect(done(input({ players: licensed, playerSeasonLicences: [{ seasonId: '26', playerId: 'x' }] }))).toEqual([])
+    // At the AGR alone, its licence is what tells.
+    const agr = { ...club, affiliationNumber: '', affiliations: [{ federationId: 'agr', affiliationNumber: '680901' }] }
+    expect(done(input({ club: agr, players: licensed }))).toEqual([])
+    expect(done(input({ club: agr, players: [{ ...typed, licences: [{ federationId: 'agr', number: '351101' }] }] }))).toEqual(['members'])
   })
   it('does not wait for a captain, which every import leaves optional', () => {
     const teams = [team({ gameLocationId: 'hall', captainId: 'x' }), team({ id: 't2', number: 2, gameLocationId: 'hall' })]
@@ -91,7 +105,7 @@ describe('the first steps of an invited club (#852)', () => {
   })
   describe('of a club of two federations', () => {
     const both = { ...club, affiliations: [{ federationId: 'agr', affiliationNumber: '680901' }] }
-    const phases = [{ id: 'p', status: 'active' }, { id: 'a', status: 'active', federationId: 'agr' }] as Phase[]
+    const phases = [{ id: 'p', status: 'active', seasonId: '27' }, { id: 'a', status: 'active', seasonId: '27', federationId: 'agr' }] as Phase[]
     const games = ['t1', 't2'].flatMap((id) => [{ homeTeamId: id, awayTeamId: 'z' }, { homeTeamId: 'y', awayTeamId: id }]) as Game[]
     const fftt = team({ captainId: 'x' })
     const agr = team({ id: 't2', phaseId: 'a', captainId: 'x' })

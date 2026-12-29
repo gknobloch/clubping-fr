@@ -767,9 +767,9 @@ interface DataContextValue extends DataState {
    * nothing: a line-up is written by `setGameSelection`.
    */
   fetchPoolSheetLineups: (
-    published: PublishedPoolResults,
+    published: Pick<PublishedPoolResults, 'ffttFixtures' | 'agrFixtures'>,
     manages: (teamId: string) => boolean,
-  ) => Promise<{ lines: SheetLineupLine[]; unreachable: number }>
+  ) => Promise<{ lines: SheetLineupLine[]; unread: string[] }>
   /**
    * One game's sheet, for « Qui a joué » (#807, #848), from its poule's
    * source (`resultsGroupOf`): the FFTT's read from the browser, the AGR's
@@ -1380,16 +1380,12 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   // set so the import sends exactly what the admin previewed.
   //
   // dafunker's xml_result_equ.php returns one pool at a time: `cx_poule`
-  // must be that pool's dafunker-space id, which only aligns with local
-  // Group.id for groups from the original teams-import flow (#229) — other
-  // groups' ids live in a different space (see selectPoolForGroup in
-  // ffttGames.ts). Resolving it is therefore three-tier:
-  //  0. Authoritative lookup: xml_equipe.php lists a club's teams together
-  //     with their real (D1, cx_poule) — query it for the affiliation number
-  //     of any of the group's own teams' clubs, no guessing involved.
-  //  1. Direct guess: try `cx_poule=<Group.id>` (correct for #229-origin
-  //     groups; dafunker validates cx_poule against the division, so a wrong
-  //     guess just comes back empty, never another pool's data).
+  // must be that pool's dafunker-space id. Resolving it is three-tier:
+  //  0. The group's own FFTT pool id (`Group.groupId`), which every import
+  //     stores: one request a group, where asking the clubs first took one
+  //     per club of every poule (#883).
+  //  1. For what that leaves, xml_equipe.php lists a club's teams together
+  //     with their (D1, cx_poule) — asked of the group's own teams' clubs.
   //  2. The division's pools listed on smartping (#853), each read on
   //     dafunker with its id as cx_poule, reconciled via selectPoolForGroup,
   //     for whatever tiers 0-1 still didn't resolve.
@@ -1411,10 +1407,18 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
       }
       const isResolved = (g: Group) => !!selectPoolForGroup(byDivision.get(g.divisionId) ?? [], g)
 
-      // Tier 0: look up (D1, cx_poule) via an affiliation number from one of
-      // the group's own teams' clubs.
+      // Tier 0: the group's own FFTT pool id (#278) — one request per group.
+      const direct = await Promise.all(requested.filter((g) => g.groupId).map(async (g) => {
+        const xml = await fetchTextFromBrowser(dafunkerResultsUrl(g.divisionId, g.groupId!))
+        return xml === null ? null : { divisionId: g.divisionId, pools: parseDafunkerResultsXml(xml) }
+      }))
+      for (const r of direct) if (r) addPools(r.divisionId, r.pools)
+
+      // Tier 1: look up (D1, cx_poule) via the affiliation numbers of the
+      // remaining groups' own teams' clubs.
+      const unresolved = requested.filter((g) => !isResolved(g))
       const affiliationNumbers = [...new Set(
-        requested.flatMap((g) => teams
+        unresolved.flatMap((g) => teams
           .filter((t) => t.groupId === g.id)
           .map((t) => clubs.find((c) => c.id === t.clubId)?.affiliationNumber)
           .filter((n): n is string => !!n)),
@@ -1423,23 +1427,13 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         const xml = await fetchTextFromBrowser(dafunkerClubTeamsUrl(aff))
         return xml === null ? [] : parseDafunkerClubTeamsXml(xml)
       }))).flat()
-      const lookedUp = await Promise.all(requested.map(async (g) => {
+      const lookedUp = await Promise.all(unresolved.map(async (g) => {
         const match = clubTeamPools.find((p) => p.divisionId === g.divisionId && p.poolNumber === g.number)
         if (!match) return null
         const xml = await fetchTextFromBrowser(dafunkerResultsUrl(g.divisionId, match.cxPoule))
         return xml === null ? null : { divisionId: g.divisionId, pools: parseDafunkerResultsXml(xml) }
       }))
       for (const r of lookedUp) if (r) addPools(r.divisionId, r.pools)
-
-      // Tier 1: direct per-group guess for whatever tier 0 didn't resolve.
-      // cx_poule is an FFTT-space id, so this uses the group's own FFTT pool
-      // id (#278) — before that field existed it used Group.id, which only
-      // happened to hold a pool id for groups from the FFTT import.
-      const direct = await Promise.all(requested.filter((g) => !isResolved(g) && g.groupId).map(async (g) => {
-        const xml = await fetchTextFromBrowser(dafunkerResultsUrl(g.divisionId, g.groupId!))
-        return xml === null ? null : { divisionId: g.divisionId, pools: parseDafunkerResultsXml(xml) }
-      }))
-      for (const r of direct) if (r) addPools(r.divisionId, r.pools)
 
       // Tier 2: every pool of the divisions still missing one for a requested
       // group — listed on smartping, read on dafunker.
@@ -1504,7 +1498,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   )
 
   const fetchPoolSheetLineups = useCallback(
-    (published: PublishedPoolResults, manages: (teamId: string) => boolean) =>
+    (published: Pick<PublishedPoolResults, 'ffttFixtures' | 'agrFixtures'>, manages: (teamId: string) => boolean) =>
       fetchPoolSheetLineupsFrom(
         published,
         { groups, divisions, matchDays, games, teams, clubs, players, gameSelections },

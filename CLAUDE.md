@@ -566,8 +566,19 @@ invisible dans le diff comme dans la revue.
   téléphone comme le web depuis le navigateur (la FFTT bloque Cloudflare). Le
   rapprochement est celui de l'import du calendrier — l'id FFTT du match,
   sinon la paire d'équipes sur la journée — et un match « miroir » reçoit le
-  score retourné. La poule se trouve par `xml_equipe.php`, sinon par son id
-  FFTT ; pas de repli sur apiv2, dont la requête ne porte aucun score.
+  score retourné.
+- **La poule se lit par son id FFTT** (`Group.groupId`), et par
+  `xml_equipe.php`, un club à la fois, seulement quand elle n'en a pas ou qu'il
+  ne donne rien (#883) ; l'import du calendrier aussi. Interroger d'abord tous
+  les clubs faisait 30 requêtes pour quatre poules, d'un coup, juste après
+  celles des équipes et des salles.
+- **Une poule non lue n'est pas une poule sans résultat** (#883) : « Aucun
+  nouveau résultat » s'affichait dès qu'une seule requête avait répondu.
+  `unread` les nomme, à la FFTT comme à l'AGR, et les feuilles aussi ; la revue
+  le dit, et « Réessayer » ne redemande qu'elles.
+- **dafunker se lit par `fetchTextFromBrowser`, et rien d'autre**
+  (`ffttClient.ts`, web et app) : quatre requêtes à la fois, et une requête
+  refusée est redemandée deux fois. Un nouvel appel y passe aussi.
 - **Poules FFTT seulement** (`isFfttResultsGroup`) : une division de l'AGR, ou
   créée à la main, n'a pas d'id que dafunker connaisse.
 
@@ -3259,9 +3270,12 @@ invisible dans le diff comme dans la revue.
   (`firstStepOrder`). Le milieu se lit sur la donnée ; la fiche et le partage se
   disent — d'où `club_first_steps`, une ligne seulement pour un club entré par
   une invitation et sans administrateur. Pas de ligne, pas de premiers pas :
-  c'est le cas de tous les autres clubs. **Les licenciés sont faits quand le club
-  en a un qui n'est pas de ses administrateurs** : ceux-là sont venus par
-  l'invitation, pas par un import. **Les équipes sont faites quand chacune
+  c'est le cas de tous les autres clubs. **Les licenciés sont faits quand la
+  liste de chaque fédération du club a été importée** (#883), jamais parce qu'un
+  membre a été saisi à la main : à la FFTT, un licencié que l'import a inscrit
+  pour la saison (`player_season_licences`, #488) ; à l'AGR, dont l'import ne
+  laisse pas d'autre trace, un licencié qui en porte la licence. Les
+  administrateurs ne comptent pas : ils sont venus par l'invitation. **Les équipes sont faites quand chacune
   a sa salle, son capitaine ou un joueur, le calendrier quand chacune a plus d'un
   match** : une équipe sans rien de cela est ce que le calendrier d'un autre club
   laisse d'un adversaire. Le capitaine est facultatif dans chaque import, donc
