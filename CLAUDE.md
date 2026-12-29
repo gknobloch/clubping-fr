@@ -311,6 +311,11 @@ invisible dans le diff comme dans la revue.
   `MatchDay` que le club a de poules, et la ligne d'une équipe est celle de son
   propre groupe. Filtrer sur le numéro seul attraperait la phase suivante, qui
   renumérote à partir de 1.
+- **Deux équipes du club l'une contre l'autre font une seule carte** sur les
+  Journées du téléphone (#886) : les deux badges, dans l'ordre du titre, et une
+  ligne « Compo » par équipe. Elle s'ouvre sur l'équipe du membre, sinon sur le
+  plus petit numéro ; l'autre côté reste une étape du balayage, l'écran du
+  match étant la vue d'une équipe.
 - L'ordre de l'axe journée est celui des équipes par numéro — celui de la
   matrice, et celui dans lequel les cartes du téléphone sont construites. Le
   match du membre qui regarde passe en tête de cette liste-là, mais c'est une

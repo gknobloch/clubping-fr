@@ -34,6 +34,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 - **Vos coordonnées restent dans votre club.** E-mail, téléphone et naissance ne
   sont visibles que des membres de vos clubs, tout comme les canaux du club et
   le groupe WhatsApp de chaque équipe.
+- **Un derby, une seule carte.** Quand deux équipes de votre club se rencontrent,
+  les Journées ne montrent plus le match deux fois : une carte, avec les deux équipes.
 - **Récupérer les résultats de la FFTT, plus sûrement.** L'application redemande
   ce que la FFTT n'a pas donné du premier coup, et dit ce qu'elle n'a pas pu lire.
 - **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
