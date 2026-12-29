@@ -38,6 +38,8 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   le groupe WhatsApp de chaque équipe.
 - **Un derby, une seule carte.** Quand deux équipes de votre club se rencontrent,
   les Journées ne montrent plus le match deux fois : une carte, avec les deux équipes.
+- **FFTT | AGR, toujours au même endroit.** Le choix de la fédération ne change plus
+  de place ni de taille d'un onglet à l'autre.
 - **Récupérer les résultats de la FFTT, plus sûrement.** L'application redemande
   ce que la FFTT n'a pas donné du premier coup, et dit ce qu'elle n'a pas pu lire.
 - **Un écran en panne le dit.** Au lieu de se fermer, l'app propose de recharger,

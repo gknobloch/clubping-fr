@@ -14,7 +14,7 @@ import { useAppData } from '@/contexts/DataContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { colors } from '@/constants/colors'
-import { LIST_PANE_WIDTH, useLayout } from '@/constants/layout'
+import { HEADER_GAP, LIST_PANE_WIDTH, SCREEN_PADDING, useLayout } from '@/constants/layout'
 import { usePaneSelection } from '@/utils/paneSelection'
 import type { Player } from '@shared/types'
 import { sortByName } from '@shared/lib/sortByName'
@@ -401,8 +401,8 @@ export default function JoueursScreen() {
 }
 
 const styles = StyleSheet.create({
-  searchBar: { padding: 12, paddingBottom: 4 },
-  federations: { marginBottom: 10 },
+  searchBar: { padding: SCREEN_PADDING, paddingBottom: 4 },
+  federations: { marginBottom: HEADER_GAP },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   inputGrow: { flex: 1 },
   importButton: {
@@ -431,7 +431,7 @@ const styles = StyleSheet.create({
   followUpText: { fontSize: 12, fontFamily: fonts.semiBold, color: '#92400E' },
   nameRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
   filterLabel: { fontSize: 13, color: colors.textSecondary },
-  list: { padding: 12, gap: 8 },
+  list: { padding: SCREEN_PADDING, paddingTop: 12, gap: 8 },
 
   split: { flexDirection: 'row' },
   listPane: {

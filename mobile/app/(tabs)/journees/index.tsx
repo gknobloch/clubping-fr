@@ -30,7 +30,7 @@ import {
   type MatrixDay,
   type MatrixRow,
 } from '@/components/MatchDayMatrix'
-import { useLayout } from '@/constants/layout'
+import { HEADER_GAP, SCREEN_PADDING, useLayout } from '@/constants/layout'
 import { isLineupLocked } from '@shared/lib/importedResults'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@shared/lib/teamAuthority'
 import { declinedPickQuestion } from '@shared/lib/declinedPicks'
@@ -849,6 +849,7 @@ export default function JourneesScreen() {
             style={styles.matrixColumn}
             onLayout={(e) => setPaneWidth(e.nativeEvent.layout.width)}
           >
+            <View style={styles.header}>
             {federationSwitch}
             {/* The share button at the end of the season row, not a row of
                 its own above the grids. */}
@@ -856,6 +857,7 @@ export default function JourneesScreen() {
               <View style={styles.seasonSwitcher}>{seasonSwitcher(false)}</View>
               {standingsButton}
               {shareButton}
+            </View>
             </View>
 
             {matchDayGroups.length === 0 && (
@@ -994,11 +996,12 @@ export default function JourneesScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, gap: 12 },
+  scroll: { padding: SCREEN_PADDING, gap: HEADER_GAP },
   // Accueil's margins, so the grid sits on the same rails as the rest of the
   // app — and no reading cap: the grid is the width, that is its whole point.
-  matrix: { padding: 16 },
+  matrix: { padding: SCREEN_PADDING },
   matrixColumn: { gap: 16 },
+  header: { gap: HEADER_GAP },
   empty: { fontSize: 14, color: colors.textSecondary },
   shareBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,

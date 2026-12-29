@@ -1643,6 +1643,10 @@ invisible dans le diff comme dans la revue.
   fédération, et `/clubs`, qui part de « Tous » mais dont le choix vaut
   ensuite ailleurs. Un nouvel écran avec un `FederationSwitch` passe par ce
   hook, jamais par un état à lui.
+- **Dans l'app, l'interrupteur ne bouge pas d'un onglet à l'autre** : large comme
+  la colonne (400 pt au plus) et non comme ses libellés, « Tous » compris, et
+  posé par `SCREEN_PADDING` / `HEADER_GAP` (`mobile/constants/layout.ts`).
+  `federation-switch-place.test.ts` lit les sources.
 - **La phase regardée aussi** (`usePhaseInUse`, le même contexte, web et app) :
   passer à la phase 1 sur Équipes vaut sur Journées, Groupes, Divisions et « Mes
   matchs » ; ouvrir une équipe ou un match prend la sienne, et la changer sur la

@@ -10,6 +10,7 @@ import { useFederationInUse, usePhaseInUse } from '@/contexts/FederationContext'
 import { poolBadge } from '@shared/lib/poolLabel'
 import { getTeamName } from '@/utils/roles'
 import { colors } from '@/constants/colors'
+import { HEADER_GAP, SCREEN_PADDING } from '@/constants/layout'
 import { Screen, contentWidth } from '@/components/Screen'
 import { Switcher } from '@/components/Switcher'
 import { FederationSwitch } from '@/components/FederationSwitch'
@@ -206,7 +207,7 @@ export default function MesMatchsScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, gap: 12 },
+  scroll: { padding: SCREEN_PADDING, gap: HEADER_GAP },
   empty: { fontSize: 14, color: colors.textSecondary },
 
   card: {

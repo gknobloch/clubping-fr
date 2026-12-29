@@ -17,7 +17,7 @@ import { TeamDetail } from '@/components/TeamDetail'
 import { PoolStandingsSheet } from '@/components/PoolStandingsSheet'
 import { teamsWithStandings } from '@shared/lib/poolStandings'
 import { colors } from '@/constants/colors'
-import { LIST_PANE_WIDTH, useLayout } from '@/constants/layout'
+import { HEADER_GAP, LIST_PANE_WIDTH, SCREEN_PADDING, useLayout } from '@/constants/layout'
 import { paneDefault, usePaneSelection } from '@/utils/paneSelection'
 import type { Team } from '@shared/types'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -252,8 +252,9 @@ export default function EquipesScreen() {
 }
 
 const styles = StyleSheet.create({
-  list: { padding: 16, gap: 8 },
-  header: { gap: 8 },
+  list: { padding: SCREEN_PADDING, gap: 8 },
+  // With the list's own gap, HEADER_GAP above the first team too.
+  header: { gap: HEADER_GAP, marginBottom: HEADER_GAP - 8 },
 
   split: { flexDirection: 'row' },
   listPane: {
@@ -299,5 +300,5 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   chevron: { fontSize: 22, color: colors.textSecondary, paddingRight: 12 },
-  empty: { fontSize: 14, color: colors.textSecondary, paddingHorizontal: 4 },
+  empty: { fontSize: 14, color: colors.textSecondary },
 })
