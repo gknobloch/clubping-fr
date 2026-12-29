@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useMatchLookup } from '@/contexts/partialData'
 import { useViewedPhase } from '@/contexts/FederationContext'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { ChevronRightIcon, LockIcon } from '@/components/icons'
@@ -49,10 +50,11 @@ export function MatchDayDetailPage() {
   const {
     teams, players, clubs, matchDays, games, divisions, gameSelections, playerPhasePoints,
     competitions, competitionGroups, memberGroups, setGameSelection,
-    playerSeasonCategories, playerSeasonLicences, seasons, phases,
+    playerSeasonCategories, playerSeasonLicences, seasons, phases, isPartial, reloadFailed,
   } = useAppData()
 
   const game = games.find((g) => g.id === gameId)
+  const looking = useMatchLookup(gameId, !!game)
   // A link without `?equipe=`, or naming neither side, still opens the match
   // (#819): on the viewer's side, else their club's, else the home team's.
   const teamId = game
@@ -96,11 +98,14 @@ export function MatchDayDetailPage() {
     )
   }, [team, players])
 
+  if (looking) return <p className="p-6 text-center text-sm text-slate-500">Chargement du match…</p>
   if (!game || !team || !matchDay) {
     return (
       <div className="flex flex-col gap-4">
         <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-          Match introuvable.
+          {!game && isPartial && reloadFailed
+            ? 'Ce match n’a pas pu être chargé. Vérifiez votre connexion et réessayez.'
+            : 'Match introuvable.'}
         </p>
         <Link to="/journees" className={`text-sm font-medium text-accent-600 hover:text-accent-700 ${TEXT_TARGET_CLASS}`}>
           ← Retour aux journées

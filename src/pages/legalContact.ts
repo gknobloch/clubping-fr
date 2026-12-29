@@ -7,7 +7,7 @@
  * and a member who reads both should not find two different ways to write.
  */
 
-export const CONTACT_EMAIL = 'clubping@leskno.fr'
+export { CONTACT_EMAIL } from '@/lib/contact'
 
 // Confirmed before the Play Store listing went up (#434): Club Ping is the name
 // that appears as data controller, and clubping@leskno.fr identifies it. Left as

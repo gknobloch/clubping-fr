@@ -40,6 +40,7 @@ export function MatchHeader({
   poolLabel,
   teamColor,
   teamNumber,
+  clubOpponent,
   isHome,
   teamName,
   opponentName,
@@ -59,6 +60,12 @@ export function MatchHeader({
   poolLabel?: string
   teamColor?: string
   teamNumber: number
+  /**
+   * The other side, when it is the club's too (#886): one card stands for the
+   * match, so it carries both badges, in the title's order, and reads as a
+   * home match — the hall is the club's whichever side is looked at.
+   */
+  clubOpponent?: { color?: string; number: number }
   isHome: boolean
   teamName: string
   opponentName: string
@@ -97,20 +104,25 @@ export function MatchHeader({
   const title = isHome ? `${teamName} – ${opponentName}` : `${opponentName} – ${teamName}`
   const countdown = showCountdown ? countdownLabel(matchDayDate) : null
   const venueInfo = venue ? venueText(venue) : null
+  const opponentBadge = clubOpponent
+    ? <TeamBadge color={clubOpponent.color} label={`Équipe ${clubOpponent.number}`} />
+    : null
 
   return (
     <View style={s.wrap}>
       <View style={s.badgeRow}>
-        <View style={s.badges}>
+        <View style={[s.badges, clubOpponent && s.badgesWrap]}>
           <Text style={s.badge}>J{matchDayNumber}</Text>
           {divisionLabel ? <Text style={s.badge}>{divisionShortName(divisionLabel)}</Text> : null}
           {poolLabel ? <Text style={s.badge}>{poolLabel}</Text> : null}
+          {isHome ? null : opponentBadge}
           <TeamBadge color={teamColor} label={`Équipe ${teamNumber}`} />
           {label ? (
             <View style={[s.label, labelMine && s.labelMine]}>
               <Text style={[s.labelTxt, labelMine && s.labelTxtMine]}>{label}</Text>
             </View>
           ) : null}
+          {isHome ? opponentBadge : null}
         </View>
         {countdown ? (
           <View style={s.countdown}>
@@ -122,7 +134,7 @@ export function MatchHeader({
 
       <View style={s.titleRow}>
         <Ionicons
-          name={isHome ? 'home' : 'paper-plane-outline'}
+          name={isHome || clubOpponent ? 'home' : 'paper-plane-outline'}
           size={15}
           color={colors.textSecondary}
           style={{ marginTop: 3 }}
@@ -193,6 +205,8 @@ const s = StyleSheet.create({
   wrap: { gap: 8 },
   badgeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   badges: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
+  // Two teams and « Mon équipe » are wider than a phone.
+  badgesWrap: { flexWrap: 'wrap' },
   badge: {
     fontSize: 11, fontFamily: fonts.semiBold, color: colors.textSecondary,
     backgroundColor: colors.bg, borderWidth: 1, borderColor: colors.border,

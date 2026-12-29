@@ -64,3 +64,12 @@ it('fait tourner tout modal avec le téléphone', () => {
   expect(seen).toBeGreaterThan(0)
   expect(offenders).toEqual([])
 })
+
+// #884 — « Non enregistré » opens by itself, and iOS drops a `Modal` asked for
+// while another is up: each has to say that it is there.
+it('fait savoir que tout modal est ouvert', () => {
+  const files = ROOTS.flatMap((root) => sourceFiles(root))
+    .filter((file) => modalTags(readFileSync(file, 'utf8')).length > 0)
+  expect(files.length).toBeGreaterThan(0)
+  expect(files.filter((file) => !/\buseOverlay\(/.test(readFileSync(file, 'utf8')))).toEqual([])
+})

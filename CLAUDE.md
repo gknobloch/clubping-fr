@@ -48,7 +48,7 @@ Mobile-friendly web app for managing table tennis club players, teams, availabil
 ## Data architecture
 - **D1 (SQLite)** stores all persistent data (seasons, phases, clubs, teams, players, games, etc.)
 - **Hono API** in `functions/api/[[path]].ts` handles CRUD operations
-- **DataContext** fetches all data from `GET /api/data` on mount, updates state optimistically, and persists mutations via API calls in the background
+- **DataContext** fetches its reader's part of the data (`GET /api/data?scope=club`, #889) on mount, updates state optimistically, and persists mutations via API calls in the background
 - **DataContext** accepts `initialData` prop for tests (skips API fetch)
 - JSON columns used for array fields (playerIds, teamIds, etc.) in D1
 
@@ -145,6 +145,73 @@ invisible dans le diff comme dans la revue.
   plus tard, et sans membre il n'y a pas de cache à lire. `DataContext`
   n'hydrate donc rien tant qu'aucun membre n'est connu — et ce n'est pas une
   déconnexion : seul le jeton qui passe à `null` en est une.
+
+### Une modification qui n'a pas été enregistrée (#884)
+- **L'écran change avant l'envoi, et un échec se dit.** Hors ligne, un refus ou
+  une panne du serveur laissaient la valeur à l'écran jusqu'au prochain
+  chargement, qui la reprenait sans un mot. « Non enregistré : disponibilité »,
+  la raison, et « Réessayer » là où ça peut servir : `src/lib/saveFailures.ts`
+  porte les mots, web et app. **Rien ne part plus tard tout seul** : c'est le
+  membre qui redemande.
+- **Une nouvelle écriture optimiste passe par `save`** (app, `DataContext`) **ou
+  `api()`** (web, `src/lib/apiWrite.ts`), jamais par un `fetch` avec
+  `.catch(() => {})`. Ce qui est attendu (une adresse, le créneau d'un match,
+  un import) garde sa phrase dans son formulaire. `quiet` : une écriture que
+  personne n'a demandée (le score d'une feuille ouverte, #865).
+- **Dans l'app, l'écran revient à ce que le serveur tient.** `SaveLedger`
+  (`mobile/utils/saveLedger.ts`) garde ce qui est enregistré, et ce qui est en
+  route par-dessus ; un échec retire sa modification, sans défaire à la main ce
+  que les autres ont fait. `apply` est donc **idempotent** : un chargement
+  parti avant une écriture la fait rejouer par-dessus sa réponse.
+- **Juste après le lancement**, l'écran est celui du cache et le premier
+  chargement est en route : une réponse donnée là n'était pas envoyée, et le
+  chargement la remplaçait. Elle l'attend maintenant, puis part.
+- **Dans l'app, l'avis est la feuille de l'app** (`Sheet`, `SaveFailureNotice`) :
+  du bas sur un téléphone, centrée sur une tablette. Elle s'ouvre toute seule,
+  et iOS ignore en silence un `Modal` demandé pendant qu'un autre est là ou s'en
+  va — c'est justement « Enregistrer », qui ferme la feuille de composition, qui
+  la provoque. Tout `Modal` déclare donc sa présence (`useOverlay`,
+  `utils/overlays.ts`), et une feuille que personne n'a ouverte attend
+  (`useOverlayFree`).
+- **« Réessayer » n'écrase jamais plus récent.** L'app recharge d'abord, puis ne
+  renvoie que si `read` rend encore ce qu'il rendait ; une composition refaite
+  entre-temps reste, et l'app le dit. Le web n'a pas ce `read` : il ne compare
+  qu'à ses propres écritures (`saveTargets`, par champ, routes simple et `batch`
+  confondues).
+- **Sur le web, la valeur reste à l'écran**, donc l'avis n'a pas de « Fermer » :
+  « Recharger » montre ce qui est enregistré, et l'avis ne part qu'à ce
+  moment-là. `reloadData` ne repasse ni par le cache ni par l'écran
+  d'attente ; sans réseau, « Recharger » rend les dernières données connues, sans
+  quoi l'avis resterait sur le pied de chaque feuille.
+- Un échec est à la session qui l'a eu : une déconnexion ou un autre profil
+  l'oublie, sans quoi « Réessayer » l'enverrait au nom de quelqu'un d'autre.
+- « Une réponse Oui » n'appelle la demande d'avis (#781) qu'une fois enregistrée.
+
+### Quand quelque chose plante (#887)
+- **Une erreur d'affichage se dit** : « Quelque chose s'est mal passé »,
+  « Recharger », « Signaler un problème ». Sur le web, `ErrorBoundary` est posé
+  deux fois : autour de la page (le menu reste, aller ailleurs réessaie) et
+  autour de tout. Dans l'app, une fois, autour des contextes ; le même écran
+  répond à une erreur levée par un geste, qui fermait l'app (`onFatalError`).
+- **Et elle se sait** : `POST /api/error-reports`, puis un e-mail à
+  `CONTACT_EMAIL` (`src/lib/contact.ts`). `src/lib/errorReports.ts` est la
+  règle, web, app et API ; les 500 de l'API passent par `app.onError`, et une
+  route qui rattrape sa propre erreur appelle `reportServerError`.
+- **Un rapport ne dit jamais qui** : ni session, ni membre, ni club, et l'écran
+  par sa forme (`/joueurs/:id`, `match/[gameId]`), une adresse pouvant porter un
+  jeton d'invitation. Le message est nettoyé par qui l'envoie **et** par l'API
+  (`scrubErrorText`). La politique de confidentialité et les formulaires des
+  stores le disent : y ajouter un champ, c'est changer les trois.
+- **Une ligne par erreur, pas par occurrence** (`error_reports`, 0090) : un
+  e-mail par jour et par erreur, dix par jour en tout. La route est publique, et
+  ces e-mails partagent leur quota avec les codes de connexion. Oubliée 90 jours
+  après sa dernière apparition.
+- **Une base qui ne répond plus n'envoie rien** : c'est elle qui compte.
+- Une perte de réseau, un refus de l'API ou une extension du navigateur ne sont
+  pas des pannes (`isWorthReporting`). Rien ne part d'un build de développement
+  de l'app.
+- **Lire une pile du web** : le rapport porte le commit ; `npx vite build
+  --sourcemap` sur ce commit, avec le même `COMMIT_SHA`, rend les positions.
 
 ### Mobile UI
 - **Page-header actions use `HeaderAction`** (`src/components/Button.tsx`) — icon
@@ -270,6 +337,11 @@ invisible dans le diff comme dans la revue.
   `MatchDay` que le club a de poules, et la ligne d'une équipe est celle de son
   propre groupe. Filtrer sur le numéro seul attraperait la phase suivante, qui
   renumérote à partir de 1.
+- **Deux équipes du club l'une contre l'autre font une seule carte** sur les
+  Journées du téléphone (#886) : les deux badges, dans l'ordre du titre, et une
+  ligne « Compo » par équipe. Elle s'ouvre sur l'équipe du membre, sinon sur le
+  plus petit numéro ; l'autre côté reste une étape du balayage, l'écran du
+  match étant la vue d'une équipe.
 - L'ordre de l'axe journée est celui des équipes par numéro — celui de la
   matrice, et celui dans lequel les cartes du téléphone sont construites. Le
   match du membre qui regarde passe en tête de cette liste-là, mais c'est une
@@ -1571,6 +1643,10 @@ invisible dans le diff comme dans la revue.
   fédération, et `/clubs`, qui part de « Tous » mais dont le choix vaut
   ensuite ailleurs. Un nouvel écran avec un `FederationSwitch` passe par ce
   hook, jamais par un état à lui.
+- **Dans l'app, l'interrupteur ne bouge pas d'un onglet à l'autre** : large comme
+  la colonne (400 pt au plus) et non comme ses libellés, « Tous » compris, et
+  posé par `SCREEN_PADDING` / `HEADER_GAP` (`mobile/constants/layout.ts`).
+  `federation-switch-place.test.ts` lit les sources.
 - **La phase regardée aussi** (`usePhaseInUse`, le même contexte, web et app) :
   passer à la phase 1 sur Équipes vaut sur Journées, Groupes, Divisions et « Mes
   matchs » ; ouvrir une équipe ou un match prend la sienne, et la changer sur la
@@ -4010,6 +4086,35 @@ invisible dans le diff comme dans la revue.
 - **`wrangler d1 insights` est échantillonné** : une migration passée une fois
   s'y lit « 15 exécutions ». Le total qui fait foi est `rows_read_24h`, de
   `wrangler d1 info`.
+
+### Une ouverture ne lit que son club (#889)
+- **`GET /data?scope=club`**, web et app : les clubs que la session atteint
+  (`reaches`), leurs équipes, **tout ce qui est dans leurs poules** —
+  adversaires, rencontres, dispos, compositions —, et les gens que cela nomme.
+  Tout envoyer lisait 30 000 lignes et 4,5 Mo par ouverture à vingt clubs :
+  165 ouvertures épuisaient le quota du jour. La part d'un club ne grandit pas
+  avec le nombre de clubs.
+- `functions/api/dataScope.ts` est la seule copie de la règle. **Rien de ce qui
+  est envoyé ne désigne une ligne absente** (`dataScope.test.ts`) : une table de
+  plus dans `/data` y prend son filtre, et son index.
+- **Sans le paramètre, tout**, pour les apps installées ; tout aussi pour
+  l'administrateur général et pour qui n'a pas de club. Un administrateur de
+  club a en plus **tous les clubs et toutes les poules** (petites tables) : il
+  y choisit où ranger une équipe. Leurs `teamIds` peuvent nommer une équipe
+  qu'il n'a pas.
+- **`DataState.isPartial` le dit.** Un écran qui cherche **au-delà du club** —
+  un import qui rapproche des noms, des licences, des salles, un délégué —
+  demande le reste : `<FullData>` autour du dialogue, ou `useFullData()`
+  (`contexts/partialData.ts`, web et app). Sans cela, il ne trouve personne et
+  crée un doublon, en silence. Tant que le dialogue est ouvert, chaque
+  rechargement est entier ; ensuite, non.
+- **Un match d'un autre club** (lien partagé, #819) se charge à la demande avec
+  sa poule (`&match=`, `useMatchLookup`) : « introuvable » ne se dit qu'après.
+- **Une équipe rangée dans une poule qu'on n'avait pas** recharge
+  (`loadPoule`) : ses adversaires et ses rencontres n'étaient pas là.
+- **Un rechargement ne vide pas l'écran** : ni « Chargement », ni la copie
+  locale par-dessus — il fermerait le dialogue qui l'a demandé.
+- La fiche d'un adversaire ne montre donc que ses matchs dans nos poules.
 
 ### Anciens déploiements Pages (#875)
 - **Deux déploiements gardés, le courant et le précédent** : par PR tant

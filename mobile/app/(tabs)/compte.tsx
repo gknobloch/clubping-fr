@@ -26,6 +26,7 @@ import { ProfileSwitcherSheet } from '@/components/ProfileSwitcherSheet'
 import { DelegationsSection } from '@/components/DelegationsSection'
 import { hasOtherProfiles, managedSession, profileName } from '@shared/lib/profiles'
 import { openReviewPage, recordReviewEvent } from '@/utils/storeReview'
+import { reportProblem } from '@/utils/support'
 import { licenceLabel, licencesOf } from '@shared/lib/licences'
 import { activePhaseIdsOf, clubFederationIds } from '@shared/lib/federations'
 
@@ -357,6 +358,23 @@ export default function MonCompteScreen() {
             </View>
           </TouchableOpacity>
         )}
+
+        {/* Signaler un problème (#887) */}
+        <TouchableOpacity
+          testID="compte-report-problem"
+          style={styles.section}
+          accessibilityRole="button"
+          onPress={() => void reportProblem()}
+        >
+          <View style={styles.switchRow}>
+            <Ionicons name="mail-outline" size={20} color={colors.accent} />
+            <View style={styles.switchLabels}>
+              <Text style={styles.switchTitle}>Signaler un problème</Text>
+              <Text style={styles.switchHint}>Par e-mail</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+          </View>
+        </TouchableOpacity>
 
         {/* Logout */}
         <TouchableOpacity style={styles.logoutBtn} onPress={confirmLogout}>

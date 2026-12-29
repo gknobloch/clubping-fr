@@ -102,3 +102,13 @@ export function useLayout(): Layout {
     isTwoPane: isTablet,
   }
 }
+
+/**
+ * The top of a tab: the same margin around it and the same gap under the
+ * federation switch on every screen, so that « FFTT | AGR » does not move when
+ * the member changes tab.
+ */
+export const SCREEN_PADDING = 16
+export const HEADER_GAP = 12
+/** The switch fills a phone; on a tablet it stays a control, centred. */
+export const FEDERATION_SWITCH_MAX_WIDTH = 400

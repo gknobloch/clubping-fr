@@ -4,6 +4,7 @@ import { useNavigation, useRouter } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useMatchLookup } from '@/contexts/partialData'
 import {
   getTeamName,
 } from '@/utils/roles'
@@ -89,6 +90,7 @@ export function MatchDetail({
   const [paneWidth, setPaneWidth] = useState(0)
   const twoColumns = paneWidth >= TWO_COLUMNS_MIN_WIDTH
   const game = games.find((g) => g.id === id)
+  const looking = useMatchLookup(id, !!game)
   const team = teams.find((t) => t.id === teamId)
   const matchDay = game ? matchDays.find((md) => md.id === game.matchDayId) : undefined
 
@@ -161,7 +163,7 @@ export function MatchDetail({
   if (!game || !team || !matchDay) {
     return (
       <Screen pane={embedded}>
-        <Text style={styles.notFound}>Match introuvable.</Text>
+        <Text style={styles.notFound}>{looking ? 'Chargement du match…' : 'Match introuvable.'}</Text>
       </Screen>
     )
   }

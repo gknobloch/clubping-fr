@@ -359,9 +359,8 @@ describe('DataProvider — setAvailability', () => {
     expect(JSON.parse(init.body)).toEqual({ playerId: 'p1', gameId: 'g1' })
   })
 
-  it('still updates the UI while offline, without a request', async () => {
-    // No successful fetch, so `apiAvailable` is false — the tap must still
-    // register on screen rather than doing nothing.
+  // #884 — it used to show the answer, send nothing, and say nothing.
+  it('says an answer given offline is not saved, and takes it back', async () => {
     mockFetch.mockRejectedValue(new Error('Network request failed'))
     const { result } = render()
     await waitFor(() => expect(result.current.stale).toBe(true))
@@ -371,8 +370,9 @@ describe('DataProvider — setAvailability', () => {
       await result.current.setAvailability('p1', 'g1', 'available')
     })
 
-    expect(result.current.gameAvailabilities).toEqual([
-      { playerId: 'p1', gameId: 'g1', status: 'available' },
+    expect(result.current.gameAvailabilities).toEqual([])
+    expect(result.current.saveFailures).toEqual([
+      expect.objectContaining({ what: 'disponibilité', reason: 'Connexion indisponible.' }),
     ])
     expect(mockFetch).not.toHaveBeenCalled()
   })
@@ -429,5 +429,128 @@ describe('DataProvider — moveGame', () => {
     await act(async () => { refusal = await result.current.moveGame('g1', { date: '2027-05-22' }) })
     expect(refusal).toBeTruthy()
     expect(result.current.games[0].date).toBe('2026-05-22')
+  })
+})
+
+// #884 — a change shown on screen and never saved, without a word.
+describe('DataProvider — a change that does not land', () => {
+  const answer = (status: string) => ({ playerId: 'p1', gameId: 'g1', status })
+  const refused = (status: number, body: unknown = {}) => ({ ok: false, status, json: async () => body })
+  /** With or without the reader's scope (#889). */
+  const isData = (url: string) => /\/data(\?|$)/.test(url)
+  /** `/data` answers `data`; everything else, `write`. */
+  function server(data: () => unknown, write: () => unknown) {
+    mockFetch.mockImplementation(async (url: string) => (isData(url) ? okResponse(data()) : write()))
+  }
+  const writes = () => mockFetch.mock.calls.filter(([url]) => !isData(String(url)))
+  async function ready() {
+    const { result } = render()
+    await waitFor(() => expect(result.current.stale).toBe(false))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    return result
+  }
+
+  it('goes back to the saved answer, then sends it again when asked', async () => {
+    let up = false
+    server(() => payload({ gameAvailabilities: [answer('unavailable')] }),
+      () => { if (!up) throw new TypeError('Network request failed'); return okResponse({}) })
+    const result = await ready()
+    await act(async () => { await result.current.setAvailability('p1', 'g1', 'available') })
+    expect(result.current.gameAvailabilities).toEqual([answer('unavailable')])
+    expect(result.current.saveFailures).toHaveLength(1)
+
+    up = true
+    await act(async () => { await result.current.retrySaves() })
+    expect(result.current.gameAvailabilities[0].status).toBe('available')
+    expect(result.current.saveFailures).toEqual([])
+    expect(writes()).toHaveLength(2)
+  })
+
+  it('never sends a line-up again over one somebody has changed since', async () => {
+    let held = [{ teamId: 't1', gameId: 'g1', playerIds: ['a', 'b'] }]
+    server(() => payload({ gameSelections: held }), () => refused(503))
+    const result = await ready()
+    await act(async () => { await result.current.setGameSelection('t1', 'g1', ['a', 'c']) })
+    expect(result.current.saveFailures[0]).toMatchObject({ what: 'composition', reason: 'Le serveur ne répond pas.' })
+
+    held = [{ teamId: 't1', gameId: 'g1', playerIds: ['d', 'e'] }]
+    await act(async () => { await result.current.retrySaves() })
+    expect(result.current.gameSelections[0].playerIds).toEqual(['d', 'e'])
+    expect(result.current.saveFailures).toEqual([
+      expect.objectContaining({ reason: 'Modifié entre-temps : vérifiez avant de refaire ce changement.', retry: null }),
+    ])
+    expect(writes()).toHaveLength(1)
+  })
+
+  it('forgets a failure the server turns out to hold', async () => {
+    let held = [answer('unavailable')]
+    server(() => payload({ gameAvailabilities: held }), () => { throw new TypeError('timeout') })
+    const result = await ready()
+    await act(async () => { await result.current.setAvailability('p1', 'g1', 'available') })
+    held = [answer('available')]
+    await act(async () => { result.current.refresh() })
+    await waitFor(() => expect(result.current.saveFailures).toEqual([]))
+    expect(result.current.gameAvailabilities[0].status).toBe('available')
+  })
+
+  it('says why the server refused, and does not offer to insist', async () => {
+    server(() => payload(), () => refused(403, { error: 'not_allowed' }))
+    const result = await ready()
+    await act(async () => { await result.current.setAvailability('p1', 'g1', 'available') })
+    expect(result.current.saveFailures).toEqual([
+      expect.objectContaining({ reason: 'Vous n’avez pas le droit de faire cette modification.', retry: null }),
+    ])
+    act(() => result.current.dismissSaveFailures())
+    expect(result.current.saveFailures).toEqual([])
+  })
+
+  it('shows the result imported meanwhile, and says so', async () => {
+    server(() => payload({ games: [{ id: 'g1', matchDayId: 'm', homeTeamId: 't1', awayTeamId: 't2' }] }),
+      () => refused(409, { error: 'score_imported', homeScore: 9, awayScore: 5, scoreImported: true }))
+    const result = await ready()
+    await act(async () => { await result.current.setGameScore('g1', { home: 8, away: 6 }) })
+    expect(result.current.games[0]).toMatchObject({ homeScore: 9, awayScore: 5, scoreImported: true })
+    expect(result.current.saveFailures[0].reason).toBe('Le résultat officiel a été importé entre-temps.')
+  })
+
+  // The cache is on screen before the first fetch is back: an answer given then
+  // was never sent, and the fetch put the old one back over it.
+  it('keeps and sends an answer given before the first fetch is back', async () => {
+    await writeCache(MEMBER, payload(), '2026-09-01T10:00:00.000Z')
+    const first = deferred<unknown>()
+    mockFetch.mockImplementation(async (url: string) => (isData(url) ? first.promise : okResponse({})))
+    const { result } = render()
+    await waitFor(() => expect(result.current.stale).toBe(true))
+    await act(async () => { await result.current.setAvailability('p1', 'g1', 'available') })
+    expect(writes()).toHaveLength(0)
+    await act(async () => { first.resolve(okResponse(payload())) })
+    await waitFor(() => expect(writes()).toHaveLength(1))
+    expect(result.current.gameAvailabilities[0].status).toBe('available')
+    expect(result.current.saveFailures).toEqual([])
+  })
+
+  it('sends two answers to the same question in the order given', async () => {
+    const slow = deferred<unknown>()
+    let sent = 0
+    server(() => payload(), () => (sent++ === 0 ? slow.promise : okResponse({})))
+    const result = await ready()
+    await act(async () => {
+      void result.current.setAvailability('p1', 'g1', 'available')
+      void result.current.setAvailability('p1', 'g1', 'unavailable')
+    })
+    expect(writes()).toHaveLength(1)
+    expect(result.current.gameAvailabilities[0].status).toBe('unavailable')
+    await act(async () => { slow.resolve(okResponse({})) })
+    await waitFor(() => expect(writes()).toHaveLength(2))
+    expect(JSON.parse(writes()[1][1].body).status).toBe('unavailable')
+  })
+
+  it('leaves nothing of it to the next member', async () => {
+    server(() => payload(), () => { throw new TypeError('Network request failed') })
+    const result = await ready()
+    await act(async () => { await result.current.setAvailability('p1', 'g1', 'available') })
+    expect(result.current.saveFailures).toHaveLength(1)
+    await act(async () => { setSession('other-token', 'u-other') })
+    expect(result.current.saveFailures).toEqual([])
   })
 })

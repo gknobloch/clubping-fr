@@ -553,6 +553,12 @@ export interface ClubFirstSteps {
  * still go missing from the payload without a type error — see #292.
  */
 export interface DataState {
+  /**
+   * Set when this is the reader's part of the data (#889): their clubs, those
+   * clubs' teams and all that is in their poules. Absent, it is every club's.
+   * A screen that searches beyond the club asks for the rest (`useFullData`).
+   */
+  isPartial?: boolean
   /** The federations (#643), ordered — reference data, the same for everyone. */
   federations: Federation[]
   /**

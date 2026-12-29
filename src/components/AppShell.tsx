@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { BrandMark } from '@/components/BrandMark'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { COMMIT_SHA, IS_PR_PREVIEW, PR_NUMBER } from '@/lib/preview'
 import { useConfirm } from '@/components/useConfirm'
 import { OfflineBanner } from '@/components/OfflineBanner'
+import { SaveFailureNotice } from '@/components/SaveFailureNotice'
 import { AccountMenu } from '@/components/AccountMenu'
 import { ManagedProfileBanner } from '@/components/ManagedProfileBanner'
 
@@ -113,6 +115,7 @@ export function AppShell() {
       {confirmDialog}
       <PreviewBanner />
       <OfflineBanner />
+      <SaveFailureNotice />
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="relative mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link
@@ -214,7 +217,8 @@ export function AppShell() {
         )}
       </header>
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
-        {user ? <Outlet /> : null}
+        {/* A page that breaks leaves the menu around it (#887): the others work. */}
+        <ErrorBoundary resetKey={location.pathname}>{user ? <Outlet /> : null}</ErrorBoundary>
       </main>
     </div>
   )

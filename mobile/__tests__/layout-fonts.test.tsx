@@ -44,7 +44,7 @@ MockStack.Screen = () => null
 MockStack.Protected = ({ children, guard }: { children?: ReactNode; guard: boolean }) =>
   guard ? <>{children}</> : null
 
-jest.mock('expo-router', () => ({ Stack: MockStack }))
+jest.mock('expo-router', () => ({ Stack: MockStack, useSegments: () => [] }))
 
 // The real provider renders nothing until it has measured a window, and there
 // is none here. Insets are not what this test is about — pass the tree through.
@@ -54,6 +54,7 @@ jest.mock('react-native-safe-area-context', () => ({
 
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }))
 jest.mock('@/components/OfflineBanner', () => ({ OfflineBanner: () => null }))
+jest.mock('@/components/SaveFailureNotice', () => ({ SaveFailureNotice: () => null }))
 // Same reason, and the same non-subject: the version gate reads the insets
 // this file has just stubbed away, and asks the network for a floor (#508).
 jest.mock('@/components/VersionGate', () => ({

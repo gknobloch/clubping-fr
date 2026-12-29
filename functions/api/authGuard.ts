@@ -49,6 +49,11 @@ const PUBLIC_DISPATCH_PATH = /^\/api\/notifications\/dispatch$/
 // two version numbers that already travel inside every published binary.
 const PUBLIC_CLIENT_VERSION_PATH = /^\/api\/client-version$/
 
+// An error report (#887). A screen can break before anybody is signed in — the
+// sign-in screen included — and a report names nobody. POST only, and bounded
+// by the handler: nothing here reads what was reported.
+const PUBLIC_ERROR_REPORT_PATH = /^\/api\/error-reports$/
+
 // A guided series' calendar (#608). « Toute la série » in the app opens this
 // in the phone's browser, which hands the .ics to the calendar — and neither
 // carries a session. The link holds its own key instead, checked by the
@@ -74,6 +79,7 @@ export function needsSession(method: string, path: string): boolean {
   if (method === 'POST' && PUBLIC_INVITATION_PATH.test(path)) return false
   if (method === 'POST' && PUBLIC_DISPATCH_PATH.test(path)) return false
   if (method === 'GET' && PUBLIC_CLIENT_VERSION_PATH.test(path)) return false
+  if (method === 'POST' && PUBLIC_ERROR_REPORT_PATH.test(path)) return false
   if (method === 'GET' && PUBLIC_TRAINING_CALENDAR_PATH.test(path)) return false
   return true
 }

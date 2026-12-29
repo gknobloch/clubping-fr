@@ -18,6 +18,7 @@ import {
   PLAYER_SEARCH_THRESHOLD,
   filterPlayersBySearch,
 } from '@shared/lib/playerSearch'
+import { useOverlay } from '@/utils/overlays'
 import { colors } from '@/constants/colors'
 import { LicenceTag } from '@/components/LicenceTag'
 import { federationOfTeam } from '@shared/lib/licences'
@@ -79,6 +80,7 @@ export function TeamDetail({
   const navigation = useNavigation()
   const router = useRouter()
   const [showRosterPicker, setShowRosterPicker] = useState(false)
+  useOverlay(showRosterPicker)
   // Draft line-up edited inside the modal; only committed on "Enregistrer".
   const [draftPlayerIds, setDraftPlayerIds] = useState<string[]>([])
   const [draftCaptainId, setDraftCaptainId] = useState<string>('')

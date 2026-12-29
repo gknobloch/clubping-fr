@@ -8,7 +8,7 @@ import { FederationSwitch } from '@/components/FederationSwitch'
 import { Screen, contentWidth } from '@/components/Screen'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
-import { LIST_PANE_WIDTH, useLayout } from '@/constants/layout'
+import { HEADER_GAP, LIST_PANE_WIDTH, SCREEN_PADDING, useLayout } from '@/constants/layout'
 import { ClubOverview } from '@/components/club/ClubOverview'
 import { ClubChannels } from '@/components/club/ClubChannels'
 import { ClubAdminsSection } from '@/components/club/ClubAdminsSection'
@@ -186,7 +186,9 @@ export default function ClubScreen() {
       <Screen>
         <ScrollView contentContainerStyle={[s.scroll, contentWidth()]} refreshControl={refreshControl}>
           {federationSwitch}
-          {sections.map((x) => <View key={x.id} style={s.stacked}>{render(x.id)}</View>)}
+          <View style={s.stacked}>
+            {sections.map((x) => <View key={x.id} style={s.stacked}>{render(x.id)}</View>)}
+          </View>
         </ScrollView>
       </Screen>
     )
@@ -213,17 +215,15 @@ export default function ClubScreen() {
         })}
       </ScrollView>
       <ScrollView style={s.pane} contentContainerStyle={[s.scroll, contentWidth()]} refreshControl={refreshControl}>
-        <View style={s.stacked}>
-          {(selected === 'administrateurs' || selected === 'competitions') && federationSwitch}
-          {render(selected)}
-        </View>
+        {(selected === 'administrateurs' || selected === 'competitions') && federationSwitch}
+        <View style={s.stacked}>{render(selected)}</View>
       </ScrollView>
     </Screen>
   )
 }
 
 const s = StyleSheet.create({
-  scroll: { padding: 16, gap: 16 },
+  scroll: { padding: SCREEN_PADDING, gap: HEADER_GAP },
   stacked: { gap: 16 },
   split: { flexDirection: 'row' },
   rail: {

@@ -117,6 +117,10 @@ DELETE FROM push_tokens;
 -- would send is already marked sent.
 DELETE FROM notifications_sent;
 
+-- Production's errors (#887). They name nobody, but a preview answers for its
+-- own: left here, each would count as already told.
+DELETE FROM error_reports;
+
 -- ---------------------------------------------------------------------------
 -- Clubs (#359)
 --

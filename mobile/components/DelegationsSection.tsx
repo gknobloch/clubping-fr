@@ -4,6 +4,7 @@ import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFullData } from '@/contexts/partialData'
 import { addDelegate, fetchDelegations, removeDelegate } from '@/utils/api'
 import { matchesSearch } from '@shared/lib/playerSearch'
 import type { DelegationPerson, Delegations } from '@shared/types'
@@ -33,6 +34,8 @@ export function DelegationsSection({ personId, mode = 'self' }: { personId: stri
   const [failed, setFailed] = useState(false)
   const [adding, setAdding] = useState(false)
   const [email, setEmail] = useState('')
+  // A delegate may be of another club (#889).
+  const everybody = useFullData(admin && adding)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -186,7 +189,10 @@ export function DelegationsSection({ personId, mode = 'self' }: { personId: stri
                 </TouchableOpacity>
               ))}
               {email.trim() !== '' && candidates.length === 0 && (
-                <Text style={styles.hint}>Aucun membre ne correspond.</Text>
+                <Text style={styles.hint}>
+                  {everybody.ready ? 'Aucun membre ne correspond.'
+                    : everybody.failed ? 'Les autres clubs n’ont pas pu être chargés.' : 'Recherche dans les autres clubs…'}
+                </Text>
               )}
               {refusal ? <Text style={styles.refusal} accessibilityRole="alert">{refusal}</Text> : null}
               <View style={styles.actions}>

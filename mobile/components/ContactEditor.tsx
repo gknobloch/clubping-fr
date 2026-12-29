@@ -6,6 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
+import { useOverlay } from '@/utils/overlays'
 import { contentWidth } from '@/components/Screen'
 import { MODAL_ORIENTATIONS } from '@/components/Sheet'
 import type { Player } from '@shared/types'
@@ -114,6 +115,7 @@ export function ContactEditor({
   onSave: (patch: ContactPatch) => Promise<string | null> | void
   onClose: () => void
 }) {
+  useOverlay()
   const [was] = useState<Draft>(() => draftOf(subject))
   const [draft, setDraft] = useState<Draft>(was)
   const emailChanged = draft.email.trim().toLowerCase() !== was.email.trim().toLowerCase()

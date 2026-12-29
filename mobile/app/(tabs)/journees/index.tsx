@@ -30,7 +30,7 @@ import {
   type MatrixDay,
   type MatrixRow,
 } from '@/components/MatchDayMatrix'
-import { useLayout } from '@/constants/layout'
+import { HEADER_GAP, SCREEN_PADDING, useLayout } from '@/constants/layout'
 import { isLineupLocked } from '@shared/lib/importedResults'
 import { answerOverride, mayAnswerFor, mayManageTeam } from '@shared/lib/teamAuthority'
 import { declinedPickQuestion } from '@shared/lib/declinedPicks'
@@ -55,7 +55,7 @@ import { viewerIn } from '@shared/lib/adminScope'
 // ---------------------------------------------------------------------------
 function MatchCard({
   game, team, teamName, label, mine, divisionLabel, poolLabel, playersPerGame,
-  matchDayNumber, matchDayDate, time, confirmed, opponentName, isHome, selectedCount, availableCount, onPress,
+  matchDayNumber, matchDayDate, time, confirmed, opponentName, isHome, selectedCount, availableCount, clubOpponent, onPress,
 }: {
   game: Game
   team: Team; teamName: string; label?: string; mine?: boolean
@@ -65,9 +65,16 @@ function MatchCard({
   time?: string
   confirmed: boolean
   opponentName: string; isHome: boolean
-  selectedCount: number; availableCount: number | null; onPress: () => void
+  selectedCount: number; availableCount: number | null
+  /** The other side, when it is the club's too (#886), with its own line-up count. */
+  clubOpponent?: { team: Team; selectedCount: number }
+  onPress: () => void
 }) {
-  const short = selectedCount < playersPerGame || (availableCount !== null && availableCount < playersPerGame)
+  // One line per side of ours, in the title's order; each names its team only
+  // when there are two to tell apart.
+  const own = { team, selectedCount, availableCount }
+  const other = clubOpponent && { ...clubOpponent, availableCount: null }
+  const sides = !other ? [own] : isHome ? [own, other] : [other, own]
   // Once the match is played, its result says what the availabilities and the
   // line-up no longer need to (#801).
   const played = matchDayDate <= todayIso()
@@ -80,6 +87,7 @@ function MatchCard({
           poolLabel={poolLabel}
           teamColor={team.color}
           teamNumber={team.number}
+          clubOpponent={clubOpponent?.team}
           isHome={isHome}
           teamName={teamName}
           opponentName={opponentName}
@@ -90,11 +98,16 @@ function MatchCard({
           labelMine={!!mine && label === 'Mon équipe'}
           result={<GameResult game={game} teamId={team.id} date={matchDayDate} />}
         />
-        {!played && (
-          <Text style={[mc.status, short && mc.statusWarn]}>
-            {availableCount !== null ? `${availableCount} dispo · ` : ''}Compo {selectedCount}/{playersPerGame}
-          </Text>
-        )}
+        {!played && sides.map((side) => {
+          const short = side.selectedCount < playersPerGame
+            || (side.availableCount !== null && side.availableCount < playersPerGame)
+          return (
+            <Text key={side.team.id} style={[mc.status, short && mc.statusWarn]}>
+              {clubOpponent ? `Équipe ${side.team.number} : ` : ''}
+              {side.availableCount !== null ? `${side.availableCount} dispo · ` : ''}Compo {side.selectedCount}/{playersPerGame}
+            </Text>
+          )
+        })}
       </View>
       <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
     </TouchableOpacity>
@@ -347,8 +360,17 @@ export default function JourneesScreen() {
     return map
   }, [clubGames, gameSelections, myPlayerId])
 
-  const mine = clubGames.filter((cg) => mineLabel.has(cg.team.id))
-  const others = clubGames.filter((cg) => !mineLabel.has(cg.team.id))
+  // One card per match: two of the club's teams meeting each other is one
+  // match, not two (#886). It is the viewer's own side's card, else the first
+  // team's — which is also the side a tap opens.
+  const sideRank = (t: Team) => (mineLabel.get(t.id) === 'Mon équipe' ? 0 : mineLabel.has(t.id) ? 1 : 2)
+  const cards = clubGames.flatMap(({ team, game }) => {
+    const sides = clubGames.filter((cg) => cg.game.id === game.id).map((cg) => cg.team)
+      .sort((a, b) => sideRank(a) - sideRank(b))
+    return sides[0].id === team.id ? [{ team, game, other: sides[1] as Team | undefined }] : []
+  })
+  const mine = cards.filter((c) => mineLabel.has(c.team.id))
+  const others = cards.filter((c) => !mineLabel.has(c.team.id))
 
   // -------------------------------------------------------------------------
   // La matrice, au-dessus du seuil tablette (#468)
@@ -701,14 +723,15 @@ export default function JourneesScreen() {
     else await setAvailability(player.id, game.id, status, answerOverride(viewer, team, player))
   }
 
-  function renderCard({ team, game }: { team: Team; game: Game }) {
+  function renderCard({ team, game, other }: { team: Team; game: Game; other?: Team }) {
     const md = matchDays.find((m) => m.id === game.matchDayId)
     if (!md) return null
     const isHome = game.homeTeamId === team.id
     const oppId = isHome ? game.awayTeamId : game.homeTeamId
     const opp = teams.find((t) => t.id === oppId)
     const isMine = mineLabel.has(team.id)
-    const selectedCount = gameSelections.find((s) => s.teamId === team.id && s.gameId === game.id)?.playerIds.length ?? 0
+    const selectedCountOf = (t: Team) =>
+      gameSelections.find((s) => s.teamId === t.id && s.gameId === game.id)?.playerIds.length ?? 0
     const availableCount = isMine
       ? team.playerIds.filter((pid) => gameAvailabilities.find((a) => a.playerId === pid && a.gameId === game.id)?.status === 'available').length
       : null
@@ -729,8 +752,9 @@ export default function JourneesScreen() {
         confirmed={isSlotConfirmed(game, md, teams.find((t) => t.id === game.homeTeamId))}
         opponentName={opp ? getTeamName(opp, clubs) : '?'}
         isHome={isHome}
-        selectedCount={selectedCount}
+        selectedCount={selectedCountOf(team)}
         availableCount={availableCount}
+        clubOpponent={other && { team: other, selectedCount: selectedCountOf(other) }}
         // `from` names the axis the match screen pages along (#552): opened
         // from here, the neighbours are the club's other matches of this
         // journée.
@@ -825,6 +849,7 @@ export default function JourneesScreen() {
             style={styles.matrixColumn}
             onLayout={(e) => setPaneWidth(e.nativeEvent.layout.width)}
           >
+            <View style={styles.header}>
             {federationSwitch}
             {/* The share button at the end of the season row, not a row of
                 its own above the grids. */}
@@ -832,6 +857,7 @@ export default function JourneesScreen() {
               <View style={styles.seasonSwitcher}>{seasonSwitcher(false)}</View>
               {standingsButton}
               {shareButton}
+            </View>
             </View>
 
             {matchDayGroups.length === 0 && (
@@ -970,11 +996,12 @@ export default function JourneesScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, gap: 12 },
+  scroll: { padding: SCREEN_PADDING, gap: HEADER_GAP },
   // Accueil's margins, so the grid sits on the same rails as the rest of the
   // app — and no reading cap: the grid is the width, that is its whole point.
-  matrix: { padding: 16 },
+  matrix: { padding: SCREEN_PADDING },
   matrixColumn: { gap: 16 },
+  header: { gap: HEADER_GAP },
   empty: { fontSize: 14, color: colors.textSecondary },
   shareBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,

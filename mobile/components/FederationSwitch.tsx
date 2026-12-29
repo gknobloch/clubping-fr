@@ -1,5 +1,6 @@
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { colors } from '@/constants/colors'
+import { FEDERATION_SWITCH_MAX_WIDTH } from '@/constants/layout'
 import { fonts } from '@/constants/typography'
 import type { Federation } from '@shared/types'
 
@@ -8,6 +9,10 @@ import type { Federation } from '@shared/types'
  * a club in two federations has two active phases, so the federation comes
  * first. Nothing when there is nothing to choose — a club of one federation
  * never sees it.
+ *
+ * As wide as the screen's column and not as its labels: « Tous », which only
+ * Joueurs has, would otherwise make it another control there. Its place is
+ * `SCREEN_PADDING` and `HEADER_GAP`.
  */
 export function FederationSwitch({
   options, value, onChange,
@@ -41,10 +46,10 @@ export function FederationSwitch({
 
 const styles = StyleSheet.create({
   row: {
-    flexDirection: 'row', alignSelf: 'center', borderRadius: 10, overflow: 'hidden',
+    flexDirection: 'row', alignSelf: 'center', width: '100%', maxWidth: FEDERATION_SWITCH_MAX_WIDTH, borderRadius: 10, overflow: 'hidden',
     borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card,
   },
-  segment: { minHeight: 44, minWidth: 72, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: colors.accent },
   label: { fontSize: 14, fontFamily: fonts.semiBold, color: colors.textSecondary },
   labelOn: { color: '#fff' },

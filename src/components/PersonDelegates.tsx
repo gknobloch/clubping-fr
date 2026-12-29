@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
+import { useFullData } from '@/contexts/partialData'
 import { useConfirm } from '@/components/useConfirm'
 import { NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 import { matchesSearch } from '@/lib/playerSearch'
@@ -39,6 +40,8 @@ export function PersonDelegates({
   const [adding, setAdding] = useState(false)
   const [email, setEmail] = useState('')
   const [query, setQuery] = useState('')
+  // A delegate may be of another club (#889).
+  const everybody = useFullData(mode === 'admin' && adding)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -192,6 +195,13 @@ export function PersonDelegates({
                       </li>
                     ))}
                   </ul>
+                )}
+                {query.trim() && candidates.length === 0 && !everybody.ready && (
+                  <p role="status" className="text-sm text-slate-500">
+                    {everybody.failed
+                      ? 'Les autres clubs n’ont pas pu être chargés.'
+                      : 'Recherche dans les autres clubs…'}
+                  </p>
                 )}
               </>
             )}

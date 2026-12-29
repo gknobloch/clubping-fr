@@ -27,11 +27,25 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
+- **Une réponse perdue ne passe plus inaperçue.** Quand une disponibilité, une
+  composition ou un score n'a pas pu être enregistré, l'app le dit, remet
+  l'ancienne valeur et propose de réessayer. Et une réponse donnée dès
+  l'ouverture de l'app est bien envoyée.
+- **Une ouverture plus rapide.** L'application ne charge que votre club et vos
+  poules, plus les données de tous les clubs.
 - **Vos coordonnées restent dans votre club.** E-mail, téléphone et naissance ne
   sont visibles que des membres de vos clubs, tout comme les canaux du club et
   le groupe WhatsApp de chaque équipe.
+- **Un derby, une seule carte.** Quand deux équipes de votre club se rencontrent,
+  les Journées ne montrent plus le match deux fois : une carte, avec les deux équipes.
+- **FFTT | AGR, toujours au même endroit.** Le choix de la fédération ne change plus
+  de place ni de taille d'un onglet à l'autre.
 - **Récupérer les résultats de la FFTT, plus sûrement.** L'application redemande
   ce que la FFTT n'a pas donné du premier coup, et dit ce qu'elle n'a pas pu lire.
+- **Un écran en panne le dit.** Au lieu de se fermer, l'app propose de recharger,
+  et nous recevons un rapport technique, qui ne dit pas qui vous êtes.
+- **Signaler un problème.** Dans Mon compte, un e-mail à l'équipe de Club Ping,
+  avec la version de l'app déjà écrite.
 - **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
   administrateur de club change le créneau d'un match à domicile, sans passer
   par le site. Il peut aussi inverser la rencontre, à domicile comme à

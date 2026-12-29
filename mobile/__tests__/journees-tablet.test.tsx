@@ -176,6 +176,59 @@ describe('sur un téléphone', () => {
   })
 })
 
+describe('deux équipes du club l’une contre l’autre (#886)', () => {
+  /** Journée 1 is Rixheim 4 receiving Rixheim 3, in the same poule. */
+  function derby() {
+    mockData.teams = [team, { ...teamB, groupId: 'grp1' }, ...opponents]
+    mockData.players = [captain, mate, keeper]
+    mockData.games = mockData.games.map((g) => (g.id === 'g1' ? { ...g, homeTeamId: 't2', awayTeamId: 't1' } : g))
+    mockData.gameSelections = [{ teamId: 't2', gameId: 'g1', playerIds: ['p9'] }]
+    setWindowSize(PHONE_WIDTH)
+  }
+
+  it('fait une seule carte, avec les deux équipes dans l’ordre du titre', () => {
+    derby()
+    render(<JourneesScreen />)
+
+    expect(screen.getAllByText('Rixheim PPA 4 – Rixheim PPA 3')).toHaveLength(1)
+    expect(screen.getAllByText(/^Équipe \d$/).map((n) => n.props.children)).toEqual(['Équipe 4', 'Équipe 3'])
+    // Each side's line-up, and the answers of the viewer's own only.
+    expect(screen.getByText('Équipe 4 : Compo 1/4')).toBeTruthy()
+    expect(screen.getByText('Équipe 3 : 0 dispo · Compo 0/4')).toBeTruthy()
+  })
+
+  it('s’ouvre sur l’équipe de qui regarde', () => {
+    derby()
+    mockAuth.user = { ...keeper, role: 'player', isPlayer: true } as User
+    render(<JourneesScreen />)
+
+    expect(screen.getAllByText('Mon équipe')).toHaveLength(1)
+    fireEvent.press(screen.getByText('Rixheim PPA 4 – Rixheim PPA 3'))
+    expect(mockPush).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { id: 'g1', teamId: 't2', from: 'round' } }),
+    )
+  })
+
+  it('s’ouvre sur la première équipe pour qui ne joue dans aucune des deux', () => {
+    derby()
+    mockAuth.user = { ...captain, id: 'p0', role: 'club_admin', isPlayer: false } as User
+    render(<JourneesScreen />)
+
+    expect(screen.queryByText('Mon équipe')).toBeNull()
+    fireEvent.press(screen.getByText('Rixheim PPA 4 – Rixheim PPA 3'))
+    expect(mockPush).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { id: 'g1', teamId: 't1', from: 'round' } }),
+    )
+  })
+
+  it('ne nomme pas l’équipe sur la carte d’un match ordinaire', () => {
+    setWindowSize(PHONE_WIDTH)
+    render(<JourneesScreen />)
+
+    expect(screen.getByText('0 dispo · Compo 0/4')).toBeTruthy()
+  })
+})
+
 describe('partager la journée (#783)', () => {
   it('est une icône dans la carte de la journée du téléphone, et s’ouvre sur elle', () => {
     setWindowSize(PHONE_WIDTH)

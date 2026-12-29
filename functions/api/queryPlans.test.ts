@@ -45,7 +45,7 @@ describe('lookups use an index (#880)', () => {
     ['teams', 'group_id'], ['teams', 'club_id'], ['teams', 'phase_id'],
     ['games', 'match_day_id'], ['games', 'home_team_id'], ['games', 'away_team_id'],
     ['match_days', 'group_id'], ['groups', 'division_id'], ['divisions', 'phase_id'],
-    ['users', 'club_id'],
+    ['users', 'club_id'], ['error_reports', 'key'],
   ])('%s by %s', (table, column) => {
     const steps = plan(migratedD1(), `SELECT * FROM ${table} WHERE ${column} = ?`, 'x')
     expect(steps).toEqual([expect.stringMatching(new RegExp(`^SEARCH ${table} USING INDEX`))])

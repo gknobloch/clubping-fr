@@ -9,6 +9,7 @@ import { isLicenseeOf, licencesOf } from '@/lib/licences'
 import { FederationSwitch } from '@/components/FederationSwitch'
 import { useFederationInUse, useOwnFederations } from '@/contexts/FederationContext'
 import { ImportFederationPlayersModal } from '@/components/ImportFederationPlayersModal'
+import { FullData } from '@/components/FullData'
 import { ImportPlayersModal } from '@/components/ImportPlayersModal'
 import { HeaderAction, NEUTRAL_BUTTON_CLASS, PRIMARY_BUTTON_CLASS, TEXT_TARGET_CLASS } from '@/components/Button'
 import { useAuth } from '@/contexts/AuthContext'
@@ -678,14 +679,18 @@ export function PlayersPage() {
 
 
       {importingList && scopedClub && (
-        <ImportFederationPlayersModal
-          clubId={scopedClub.id}
-          federationId={importingList}
-          onClose={() => setImportingList(null)}
-        />
+        <FullData onClose={() => setImportingList(null)}>
+          <ImportFederationPlayersModal
+            clubId={scopedClub.id}
+            federationId={importingList}
+            onClose={() => setImportingList(null)}
+          />
+        </FullData>
       )}
       {importing && scopedClub && (
-        <ImportPlayersModal clubId={scopedClub.id} onClose={() => setImporting(false)} />
+        <FullData onClose={() => setImporting(false)}>
+          <ImportPlayersModal clubId={scopedClub.id} onClose={() => setImporting(false)} />
+        </FullData>
       )}
 
       {(editing || creating) && (
