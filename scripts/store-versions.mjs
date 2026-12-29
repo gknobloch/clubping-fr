@@ -16,18 +16,21 @@
 //              caches it), which is the harmless direction.
 //   Play       No public endpoint. The Play Developer API, with the service
 //              account EAS Submit already uses: the most public track that
-//              holds a release (see PUBLIC_TRACKS). Only a `completed` release
-//              counts: a staged rollout cannot be installed by anyone outside
-//              its fraction, even by hand.
+//              holds a release (see PUBLIC_TRACKS). Only a release Google has
+//              PUBLISHED counts, and to everyone: one in review is not in the
+//              store yet (#903), and a staged rollout cannot be
+//              installed by anyone outside its fraction, even by hand.
 //
 // A store that cannot be read is NOT written: the last known row stays, and the
 // script exits non-zero so the run is red. Unknown never becomes a version.
 //
-// And a store's row never goes backwards (#838). Apple's lookup answers the
-// old version and the new one in turn for hours after a release (1.11.0 at
+// And the App Store's row never goes backwards (#838). Apple's lookup answers
+// the old version and the new one in turn for hours after a release (1.11.0 at
 // 08:54, 1.10.0 at 09:25), so writing every read made the banner come and go.
 // A read older than the stored row is logged and left out. A release actually
-// pulled from a store is rare enough to fix by hand in the table.
+// pulled from the App Store is rare enough to fix by hand in the table. Play is
+// not held: Google's API states each release's own state, so an older answer
+// there is a release halted, or one announced too early.
 //
 // Run by .github/workflows/store-versions.yml every hour. By hand it prints
 // what it read and writes nothing without --apply.
@@ -97,32 +100,61 @@ export function releaseVersion(name) {
  */
 export const PUBLIC_TRACKS = ['production', 'beta', 'alpha']
 
-/** The newest version a track serves to EVERYONE on it, or null. */
-export function trackVersion(track) {
-  // During a staged rollout a track holds two releases: the previous one,
-  // `completed`, and the new one, `inProgress` with a `userFraction`. Only the
-  // first is installable by every member — the others get "no update" from the
-  // store however often they press the banner.
-  const versions = (track?.releases ?? [])
-    .filter((r) => r.status === 'completed')
-    .map((r) => releaseVersion(r.name))
+const PUBLISHED = 'RELEASE_LIFECYCLE_STATE_PUBLISHED'
+
+/**
+ * The newest version a track serves to EVERYONE on it, or null.
+ *
+ * Two lists of the same releases, because neither says enough (#903):
+ *
+ *   `summaries`  (tracks.releases.list) says whether Google has published a
+ *                release — but calls a 10% rollout, or a halted one, published.
+ *   `track`      (edits.tracks) says how far a release is rolled out — but as
+ *                the console was last left: `completed` from the moment it is
+ *                sent for review, with the version members still have gone from
+ *                the list. 1.13.0 was announced that way hours before Google
+ *                had looked at it.
+ *
+ * So: published by the first, and not partial by the second. A release also
+ * listed in another state (a change to it in review) waits for the answer.
+ */
+export function trackVersion(track, summaries) {
+  const codes = (releases, of) => new Set(releases.flatMap(of).map(String))
+  const codesOf = (r) => (r.activeArtifacts ?? []).map((a) => a.versionCode)
+  const all = summaries?.releases ?? []
+  const waiting = codes(all.filter((r) => r.releaseLifecycleState !== PUBLISHED), codesOf)
+  const partial = codes(
+    (track?.releases ?? []).filter((r) => r.status !== 'completed'),
+    (r) => r.versionCodes ?? [],
+  )
+  const versions = all
+    .filter((r) => r.releaseLifecycleState === PUBLISHED)
+    .filter((r) => !codesOf(r).some((code) => waiting.has(String(code)) || partial.has(String(code))))
+    .map((r) => releaseVersion(r.releaseName))
     .filter(isDotted)
   if (versions.length === 0) return null
   return versions.reduce((a, b) => (compareDotted(a, b) >= 0 ? a : b))
 }
 
-/** What Play serves members: the most public track that has a version. */
-export function playPublicVersion(listing) {
+/**
+ * What Play serves members: the most public track that has a version.
+ * `summaries` is each public track's release list, by track name.
+ */
+export function playPublicVersion(listing, summaries) {
   const tracks = listing?.tracks ?? []
   for (const name of PUBLIC_TRACKS) {
-    const version = trackVersion(tracks.find((t) => t.track === name))
+    const version = trackVersion(tracks.find((t) => t.track === name), summaries?.[name])
     if (version) return { track: name, version }
   }
   return null
 }
 
+/** Whose reads can lag behind themselves, and are held for it. */
+const LAGGING = ['ios']
+
 /**
- * What may be written: each read that is not older than its stored row (#838).
+ * What may be written: every read, but an App Store one older than its stored
+ * row (#838).
  * `held` lists the reads left out, to be said in the log — a lagging lookup is
  * expected after a release, not a failure, so it does not turn the run red.
  * A stored value that is not a version does not hold anything back.
@@ -132,7 +164,7 @@ export function forwardOnly(found, stored) {
   const held = []
   for (const [platform, read] of Object.entries(found)) {
     const kept = stored?.[platform]
-    if (isDotted(read) && isDotted(kept) && compareDotted(read, kept) < 0) held.push({ platform, read, kept })
+    if (LAGGING.includes(platform) && isDotted(read) && isDotted(kept) && compareDotted(read, kept) < 0) held.push({ platform, read, kept })
     else write[platform] = read
   }
   return { write, held }
@@ -226,20 +258,26 @@ function playKey() {
 
 async function readPlay() {
   const token = await googleAccessToken(playKey())
-  const api = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${APP_ID}/edits`
+  const app = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${APP_ID}`
+  const api = `${app}/edits`
   const call = async (url, method = 'GET') => {
     const res = await fetch(url, { method, headers: { Authorization: `Bearer ${token}` } })
     const body = res.status === 204 ? null : await res.json().catch(() => null)
     if (!res.ok) throw new Error(`Play answered ${res.status} to ${method} ${url}: ${body?.error?.message ?? ''}`)
     return body
   }
+  // Whether Google has published each release (#903). A track this
+  // cannot be read for fails the whole read: guessing is how 1.13.0 went out.
+  const summaries = Object.fromEntries(
+    await Promise.all(PUBLIC_TRACKS.map(async (t) => [t, await call(`${app}/tracks/${t}/releases`)])),
+  )
   // Tracks are only readable inside an edit. Nothing is changed in it, and it
   // is deleted rather than committed: an edit left open blocks nothing, but it
   // is somebody else's console state.
   const edit = await call(api, 'POST')
   try {
-    const found = playPublicVersion(await call(`${api}/${edit.id}/tracks`))
-    if (!found) throw new Error(`no completed release with a version name on ${PUBLIC_TRACKS.join(', ')}`)
+    const found = playPublicVersion(await call(`${api}/${edit.id}/tracks`), summaries)
+    if (!found) throw new Error(`no release published to everyone, with a version name, on ${PUBLIC_TRACKS.join(', ')}`)
     console.log(`  (Play track: ${found.track})`)
     return found.version
   } finally {
