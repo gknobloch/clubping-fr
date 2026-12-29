@@ -3836,8 +3836,13 @@ invisible dans le diff comme dans la revue.
   portent un (905 à 1520) et lui n'en avait pas : c'était la seule ligne de
   l'écran avec un blanc là où va un nombre, sur sa propre carte d'accueil comme
   en tête de l'effectif qu'il capitaine. Les points se déclarent par **phase**
-  (0038), donc la ligne est clavée sur la phase de `demo-team-1`, lue sur
-  l'équipe et non supposée active.
+  (0038), donc le script écrit ceux de tout l'effectif dans la phase du club.
+- **Le club de démo suit la phase active de la FFTT** (`ACTIVE_PHASE_SQL`) :
+  `demo:refresh` y amène ses divisions et ses équipes. Il restait dans la phase
+  de son seed : à l'ouverture de la phase 2, le compte de revue n'avait plus
+  d'équipe « cette phase », donc l'accueil vide de #818, pour un examinateur
+  comme pour la capture de la 1.13.0. Un essai en local n'y voit rien si sa base
+  n'a qu'une phase.
 - **La fiche de Camille Durand est remplie**, parce que `07-joueur-profil`
   est son écran à elle : une catégorie (V40, saison active — une catégorie
   appartient à une saison, #482) et un numéro de téléphone, sans lequel
