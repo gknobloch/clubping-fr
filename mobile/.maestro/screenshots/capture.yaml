@@ -14,17 +14,17 @@
 # written against a visible label does not match, however it is spelled.
 #
 # The set walks one thread rather than touring the tabs: a captain opens the
-# app, opens the coming match, composes the line-up, reads the feuille de
-# match, looks at his whole phase, then goes to his team, opens a player's
-# profile, reads the calendar, and ends on the club's trainings. Screen 7 is
-# Camille Durand, who has played twice and is therefore burned into team 1 — a
-# rule this app explains and its competitors do not.
+# app, opens the coming match, composes the line-up, looks at his whole phase,
+# then goes to his teams and their classements, opens a player's profile, reads
+# the calendar, shares last journée's results, and ends on the club's
+# trainings. Screen 7 is Camille Durand, who carries the brûlage badge — a rule
+# this app explains and its competitors do not.
 #
-# The numbers are the store page's order, not this walk's: 09-planning is shot
-# fourth, because it is reached from the match screen, and lands near the end
-# of the listing. 04 and 06 are unused since #634 — see REQUIRED_SCREENS.
+# A number names a screen for good, and is neither this walk's order nor the
+# store page's: that one is REQUIRED_SCREENS', which the script writes into the
+# file names (#893). 03, 04, 05 and 06 are retired.
 #
-# Both sheets are closed by their OWN footer button, never by a tap on the
+# Every sheet is closed by its OWN footer button, never by a tap on the
 # backdrop. The backdrop's free area is the top 12% of a phone, but on a tablet
 # `Sheet` becomes a 520pt dialog centred in a 1032pt window — so the point that
 # is backdrop on one is the panel on the other, and no single coordinate works
@@ -90,21 +90,14 @@ appId: fr.clubping.app
       - tapOn:
           id: "selection-cancel"
 
-# 3 — the feuille de match, the read-only sheet every member can open, captain
-# or not.
-- tapOn:
-    id: "match-sheet-open"
-- takeScreenshot: 03-feuille
-- tapOn:
-    id: "match-sheet-close"
-
 # 9 — the planning de la phase (#623): every journée of the phase, every
 # player, with who answered what and who is in which line-up. Reached the way
 # a captain reaches it, from the match: « Tous les matchs de l'équipe ».
 #
-# The demo phase is six journées for this (#634) — three columns read as a
-# stub — with a team-1 player lent to team 2 (the hatched cell) and one from
-# team 2 borrowed (the Renforts row). scripts/demo-data.mjs states all of it.
+# The demo phase is a real one's seven journées for this (#634, #893) — three
+# columns read as a stub — three of them played, with a team-1 player lent to team 2 (the
+# hatched cell) and one from team 2 borrowed (the Renforts row).
+# scripts/demo-data.mjs states all of it.
 - tapOn:
     id: "match-phase-games"
 
@@ -135,26 +128,33 @@ appId: fr.clubping.app
           id: "phase-panel"
       - takeScreenshot: 09-planning
 
-# 5 — one of the club's teams, in full. The list in front of it was 04 until
-# #634: on a phone it said nothing this one does not, on a tablet it was a
-# placeholder.
+# 11 — the classement of each poule the club plays in (#806, #893), from the
+# button above its teams. Computed from the scores the app holds, so it is only
+# as full as what scripts/demo-data.mjs wrote: every match of both poules on
+# the three journées played. A stale demo club shows a table of zeros.
 - tapOn:
     id: "tab-equipes"
 - tapOn:
-    id: "team-row-demo-team-1"
-- takeScreenshot: 05-equipe
+    id: "standings-button"
+- assertVisible:
+    id: "pool-standings-sheet"
+- takeScreenshot: 11-classements
+- tapOn:
+    id: "pool-standings-close"
 
 # 7 — Camille Durand, who carries the brûlage badge. How you get to her is
 # the one place the two devices genuinely want different screens, so this is a
 # branch rather than one path that reads badly on both.
 #
-# On a PHONE, through the quick view that opens from a squad row, to the full
-# profile behind it. The quick view was 06 until #634 — the same player twice,
+# On a PHONE, through her team and the quick view that opens from a squad row,
+# to the full profile behind it. The quick view was 06 until #634 — the same player twice,
 # for two places the trainings and the planning needed more.
 - runFlow:
     when:
       true: ${TWO_PANE == 'false'}
     commands:
+      - tapOn:
+          id: "team-row-demo-team-1"
       - tapOn:
           id: "squad-player-demo-player-2"
       - tapOn:
@@ -183,6 +183,24 @@ appId: fr.clubping.app
 - tapOn:
     id: "tab-journees"
 - takeScreenshot: 08-journees
+
+# 12 — last journée's results, ready to share (#783, #793, #893): the text for a
+# conversation, and the poster beside it. The sheet opens on the journée the
+# screen is on, the coming one, which has none — so one step back, and it opens
+# on its results by itself.
+#
+# `share-round-kind-resultats` only exists for a journée with a score: asserted,
+# so that a demo club without any fails here rather than filing a programme
+# under this name.
+- tapOn:
+    id: "share-round-button"
+- tapOn:
+    id: "share-round-journee-prev"
+- assertVisible:
+    id: "share-round-kind-resultats"
+- takeScreenshot: 12-resultats
+- tapOn:
+    id: "share-round-close"
 
 # 10 — the club's trainings (#608): a free slot every Tuesday and a coached
 # series on Thursdays, one session answered, one called off with its reason.

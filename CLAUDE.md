@@ -3697,9 +3697,8 @@ invisible dans le diff comme dans la revue.
   se connecte donc à l'endroit, et on ne tourne l'appareil qu'ensuite.
   **Sur un iPhone 17 en iOS 27, ils n'atterrissent plus** (#625) : un flow
   couché enchaînant `tapOn: id:` a rapporté chaque tap « COMPLETED » et fini
-  sur l'onglet Équipes, loin de l'écran visé. Le flow iPad, lui, n'a pas été
-  rejoué sous iOS 27 : avant une session de captures sur ce runtime, vérifier
-  qu'un tap couché atteint bien sa cible.
+  sur l'onglet Équipes, loin de l'écran visé. Le flow iPad, lui, passe
+  en entier, couché, sur un iPad Pro 13 pouces en iOS 27.0 (#893).
 - **L'appareil de capture se voit refuser les notifications**
   (`permissions` sur `launchApp`). Pas par hygiène : le compte de revue est
   capitaine d'un match à six jours, donc le balayage nocturne (#495) poserait
@@ -3738,13 +3737,20 @@ invisible dans le diff comme dans la revue.
   redisaient autre chose : `04-equipes`, la liste que `05-equipe` montre avec
   une équipe dedans (sur tablette, une liste à côté d'un écran d'attente), et
   `06-joueur-apercu`, la même joueuse que `07-joueur-profil` dans une
-  feuille. **Un numéro désigne un écran pour toujours** : 04 et 06 restent
-  vides plutôt que d'être donnés aux nouveaux, et la fiche suit l'ordre des
-  numéros, pas celui du parcours.
+  feuille. **#893 a refait de même** : `11-classements` et `12-resultats`
+  (« Partager la journée » sur la dernière jouée) à la place de `03-feuille`,
+  un formulaire, et de `05-equipe`, une liste de noms que 02 et 09 montrent
+  déjà. **Un numéro désigne un écran pour toujours** : 03 à 06 restent vides
+  plutôt que d'être donnés aux nouveaux.
+- **Le numéro n'est pas le rang** (#893). La fiche suit l'ordre de
+  `REQUIRED_SCREENS` ; `deliver` et `supply` rangent par nom de fichier, donc
+  `fileNameFor` met le rang devant : `iphone_03_11-classements.png`. Ni l'un
+  ni l'autre n'est l'ordre du parcours.
 - **Une capture qui sort du jeu est retirée du dossier** (`staleScreenshots`).
   `store:fastlane -- notes` téléverse tous les PNG qu'il y trouve et remplace
   la fiche avec : un `04-equipes` resté d'une capture antérieure partait sinon
   avec les autres — dix images pour Play, qui en refuse au-delà de huit.
+  Une image dont le rang a changé en fait partie : la fiche l'aurait deux fois.
   Seulement les fichiers de la cible : iPhone et iPad partagent un dossier.
 - **Le n° 8 n'est pas le même selon l'appareil.**
   Un téléphone liste les journées, une tablette affiche la matrice de
@@ -3773,7 +3779,7 @@ invisible dans le diff comme dans la revue.
   toucher à sa place. Et viser un point ne marche que sur un téléphone :
   au-dessus du seuil tablette, `Sheet` devient un dialogue de 520 pt centré
   dans une fenêtre de 1032, donc le point qui est du fond sur l'un est le
-  panneau sur l'autre. `match-sheet-close` et `selection-cancel` répondent aux
+  panneau sur l'autre. `pool-standings-close` et `selection-cancel` répondent aux
   deux. *Annuler*, pas *Enregistrer* : une session de captures ne doit pas
   réécrire la composition que `demo:refresh` vient de poser.
 - **Tout se sélectionne par `testID` — le texte n'existe pas.** L'app n'expose
@@ -3803,7 +3809,7 @@ invisible dans le diff comme dans la revue.
   fixes se périment par construction : le club de démo portait une journée au
   18 mai 2030, une date choisie pour que « prochaines journées » cesse de se
   vider — le problème rustiné plutôt que résolu. `scripts/demo-data.mjs`
-  recalcule tout depuis aujourd'hui : une journée qui vient d'être jouée, une
+  recalcule tout depuis aujourd'hui : trois journées jouées, une
   dans la semaine qui vient, puis le reste de la phase de quinze en quinze.
   À relancer avant une session de captures **et avant une revue de store** :
   un examinateur qui
@@ -3839,21 +3845,38 @@ invisible dans le diff comme dans la revue.
   numéro est pris dans la plage réservée à la fiction par l'ARCEP
   (07 99 98 xx xx) : la capture part sur une fiche publique, et « qui a l'air
   inventé » n'est pas « qui n'est attribué à personne ».
-- **La phase de démo fait six journées, et le club de démo s'entraîne**
+- **La phase de démo fait sept journées, et le club de démo s'entraîne**
   (#634). Trois colonnes faisaient d'un planning de la phase un moignon : une
-  poule de quatre en joue six, aller puis retour, et les journées 4 à 6 sont
-  **créées** par `demo:refresh` — les rencontres sont dérivées dans le script
+  vraie poule FFTT a huit équipes et en joue sept, chacune une fois (#893), et
+  ce que la base n'a pas, clubs adverses compris, est **créé** par
+  `demo:refresh` — les rencontres sont dérivées dans le script
   (`demoFixtures`) et non relues en base, parce qu'un calendrier qu'on ne fait
   que mettre à jour ne peut pas grandir. Les réponses s'éclaircissent avec la
   distance, comme celles d'une vraie équipe ; un joueur de l'équipe 1 est
-  prêté à l'équipe 2 (la case hachurée), et jamais Camille Durand, dont le
-  brûlage doit rester le seul. Prêté **pour une raison** : Hugo Girard, de
+  prêté à l'équipe 2 (la case hachurée) : Noah Fontaine, qui n'a pas joué en
+  équipe 1 et peut donc descendre. Prêté **pour une raison** : Hugo Girard, de
   l'équipe 2, a dit non ce jour-là, et la composition ne le nomme pas (#636).
-- **L'équipe 2 aussi a sa journée jouée déclarée** (#636), à quatre : non
+- **Trois journées jouées, avec le score de toute la poule** (#893) : la
+  quatrième est celle de la semaine. Un classement compte la poule entière
+  (#806), donc les rencontres **entre adversaires** sont écrites aussi ; avec
+  les seuls matchs du club, la plupart n'auraient jamais joué. Les scores
+  ne laissent aucun rang partagé, et la dernière journée porte une victoire et
+  un nul.
+- **Le club de démo s'appelle « Démo TT »** (#893), et `demo:refresh` écrit son
+  nom : « Club Démo Pongiste 2 » était coupé dans le classement d'une tablette.
+  **Les adversaires ne s'appellent pas « Démo »** : des noms inventés, mêlés
+  comme en vrai — l'équipe 3 d'un club dans la poule de Démo TT 1, quatre clubs
+  dans les deux poules, trois dans une seule.
+- **Un essai se fait en local** : `demo:refresh -- --local --persist-to=<dossier>`
+  écrit le même club de démo dans une D1 à part (migrations, `seed.sql`,
+  `seed-demo.sql`), et l'app construite avec `EXPO_PUBLIC_API_URL` la lit.
+  `demo-data.test.ts` passe les mêmes instructions sur un SQLite migré.
+- **L'équipe 2 aussi a ses compositions déclarées** (#636), à quatre : non
   déclarée, la production en tenait trois, et la matrice des journées — la
   capture 08 sur tablette — l'imprimait en rouge, « Compo 3/4 ». L'erreur de
   #598, corrigée pour l'équipe 1 et restée chez sa voisine : ce que le script
-  n'énonce pas dérive, y compris d'une équipe à l'autre.
+  n'énonce pas dérive, y compris d'une équipe à l'autre. Celle du match à venir
+  aussi (#893) : sans elle, « À faire » la réclame en tête de la capture 01.
 - **Le script décrit tous les entraînements du club de démo**, et supprime
   ceux qu'il ne nomme pas — deux séries créées à la main pour essayer #608,
   aux dates figées, y traînaient. Un créneau libre le mardi, une série
@@ -3864,7 +3887,7 @@ invisible dans le diff comme dans la revue.
   d'agenda est posée une fois, jamais renouvelée par un nouveau passage.
 - **Chaque club des poules de démo a sa salle**, dans une ville qui n'existe
   pas (Démoville) : le prochain match se joue **à l'extérieur**, et sans
-  adresse chez l'adversaire l'accueil tirait une ville de « Démo TT Bravo ».
+  adresse chez l'adversaire l'accueil tirait une ville de « ASTT Delta ».
   Une vraie rue d'une vraie ville est la porte de quelqu'un, et un toucher
   sur l'adresse ouvre le plan.
 - **`demo:refresh` lit la date sur le calendrier local**, plus en UTC : lancé

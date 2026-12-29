@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest'
 // @ts-expect-error — plain ESM script, no type declarations by design
 import {
@@ -14,15 +15,19 @@ import {
   KICK_OFF,
   KICK_OFF_DAY,
   DEMO_LINEUP,
-  DEMO_PLAYED_LINEUP,
-  PLAYED_JOURNEE,
+  DEMO_PLAYED_LINEUPS,
+  PLAYED_JOURNEES,
   UPCOMING_JOURNEE,
   JOURNEES,
   DEMO_POULES,
   demoFixtures,
+  demoLineupsAndAnswers,
+  demoStatements,
+  DEMO_TEAM,
+  DEMO_CLUBS,
   PHASE_AVAILABILITY,
   LENT,
-  TEAM2_PLAYED_LINEUP,
+  TEAM2_LINEUPS,
   DEMO_ADDRESSES,
   DEMO_TRAININGS,
   guidedDates,
@@ -33,6 +38,10 @@ import {
   wranglerAuthHint,
 } from './demo-data.mjs'
 import { normalizeCategory } from '../src/lib/playerCategories'
+import { poolStandings } from '../src/lib/poolStandings'
+import { migratedD1 } from '../functions/api/migratedD1.testkit'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 
 // ---------------------------------------------------------------------------
 // The demo club's calendar (#520)
@@ -79,19 +88,18 @@ describe('journeeDates', () => {
   const today = '2026-09-13'
   const dates = journeeDates(today)
 
-  it('puts one journée behind today and the rest of the phase ahead', () => {
-    expect(dates[1] < today).toBe(true)
-    for (let n = 2; n <= JOURNEES; n++) expect(dates[n] > today).toBe(true)
+  it('puts the journées played behind today and the rest of the phase ahead', () => {
+    for (let n = 1; n <= JOURNEES; n++) expect(dates[n] < today).toBe(PLAYED_JOURNEES.includes(n))
   })
 
   it('dates every journée of the phase — the planning reads all of them (#634)', () => {
     expect(Object.keys(dates)).toHaveLength(JOURNEES)
   })
 
-  it('puts journée 2 inside the coming week — the whole point', () => {
+  it('puts the coming journée inside the week — the whole point', () => {
     // The Accueil hero card, the availability prompts and the line-up all
     // hang off a match being close.
-    const days = (Date.parse(`${dates[2]}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000
+    const days = (Date.parse(`${dates[UPCOMING_JOURNEE]}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000
     expect(days).toBeGreaterThan(0)
     expect(days).toBeLessThanOrEqual(7)
   })
@@ -101,7 +109,7 @@ describe('journeeDates', () => {
   })
 
   it('never produces the same calendar twice from different days', () => {
-    expect(journeeDates('2026-09-13')[2]).not.toBe(journeeDates('2026-09-20')[2])
+    expect(journeeDates('2026-09-13')[1]).not.toBe(journeeDates('2026-09-20')[1])
   })
 })
 
@@ -247,50 +255,39 @@ describe('the declared slot and the fixtures agree', () => {
 })
 
 // ---------------------------------------------------------------------------
-// The journée already played (#598)
+// The journées already played (#598, #893)
 //
-// Left undeclared, it drifted: seed-demo.sql puts four players on it and
-// production held five, so the journées matrix — one of the eight store
+// Left undeclared, the first one drifted: seed-demo.sql puts four players on it
+// and production held five, so the journées matrix — one of the eight store
 // screenshots — printed « Résumé — Compo 5/4 » in red onto both listings.
 // That is the impossible line-up #583 added the row to catch, illustrating
-// the feature by failing it.
-//
-// The size is the defect, so the size is what is pinned. The two names are
-// pinned as well, because each carries a screen somewhere else in the set and
-// a well-meaning edit would take it away silently.
+// the feature by failing it. The size is the defect, so the size is pinned.
 // ---------------------------------------------------------------------------
 
-describe('the journée already played', () => {
-  it('fields exactly what the division asks for — the 5/4 is the bug', () => {
-    expect(DEMO_PLAYED_LINEUP).toHaveLength(4)
+describe('the journées already played', () => {
+  const lineups = DEMO_PLAYED_LINEUPS as Record<number, string[]>
+
+  it('are three, right before the one being composed', () => {
+    expect(PLAYED_JOURNEES).toEqual([1, 2, 3])
+    expect(UPCOMING_JOURNEE).toBe(4)
   })
 
-  it('names nobody twice', () => {
-    expect(new Set(DEMO_PLAYED_LINEUP).size).toBe(DEMO_PLAYED_LINEUP.length)
+  it('field exactly what the division asks for, nobody twice', () => {
+    for (const lineup of Object.values(lineups)) {
+      expect(lineup).toHaveLength(4)
+      expect(new Set(lineup).size).toBe(4)
+    }
   })
 
-  it('names only demo rows — this writes to production', () => {
-    for (const id of DEMO_PLAYED_LINEUP) expect(isDemoId(id)).toBe(true)
-  })
-
-  it('keeps Camille Durand, whose brûlage needs both matches', () => {
-    // computeBrulage counts two games across the club's teams; her badge is
-    // the subject of screenshot 07.
-    expect(DEMO_PLAYED_LINEUP).toContain('demo-player-2')
+  it('keep Camille Durand, whose brûlage needs two matches', () => {
+    // Her badge is the subject of screenshot 07.
+    const played = Object.values(lineups).filter((l) => l.includes('demo-player-2'))
+    expect(played.length).toBeGreaterThanOrEqual(2)
     expect(DEMO_LINEUP).toContain('demo-player-2')
   })
 
-  it('keeps the review account, so his card still reads « 1/1 » and not « 0/1 »', () => {
-    expect(DEMO_PLAYED_LINEUP).toContain(DEMO_USER)
-  })
-
-  it('is a different journée from the one being composed', () => {
-    expect(PLAYED_JOURNEE).not.toBe(UPCOMING_JOURNEE)
-  })
-
-  it('sits in the past of the calendar the offsets build', () => {
-    const dates = journeeDates('2026-09-20')
-    expect(dates[PLAYED_JOURNEE] < dates[UPCOMING_JOURNEE]).toBe(true)
+  it('keep the review account, a captain who plays the matches he captains', () => {
+    for (const lineup of Object.values(lineups)) expect(lineup).toContain(DEMO_USER)
   })
 })
 
@@ -298,41 +295,79 @@ describe('the journée already played', () => {
 // The whole phase (#634)
 //
 // The planning de la phase reads every journée of one team's phase, so the
-// demo phase grew from three journées to a poule's full six — and the
+// demo phase grew from three journées to a poule's full seven (#893) — and the
 // fixtures are derived here, since a calendar that is only ever updated can
-// never grow. The aller has to land exactly on the rows the database already
-// held, or the upsert would turn the coming match into somebody else's.
+// never grow. Team 1's first three keep the rows, and the opponents, the
+// database already held.
 // ---------------------------------------------------------------------------
 
 type Fixture = {
-  poule: string; number: number; gameId: string; matchDayId: string
-  groupId: string; homeTeamId: string; awayTeamId: string
+  poule: string; number: number; own: boolean; gameId: string; matchDayId: string
+  groupId: string; homeTeamId: string; awayTeamId: string; score: [number, number] | null
 }
+type Poule = {
+  key: string; groupId: string; teamId: string
+  opponents: { id: string; clubId: string; number: number }[]
+}
+const teamIds = (p: Poule) => [p.teamId, ...p.opponents.map((o) => o.id)]
 
 describe('demoFixtures', () => {
   const fixtures = demoFixtures() as Fixture[]
+  const poules = DEMO_POULES as Poule[]
 
-  it('keeps the aller the database already held', () => {
+  it('keeps team 1’s first journées as the database already held them', () => {
     const g = (id: string) => fixtures.find((f) => f.gameId === id)
     expect(g('demo-g-1-1')).toMatchObject({ homeTeamId: 'demo-team-1', awayTeamId: 'demo-opp-a1' })
-    // The coming match is AWAY — which is why the opponents need a hall.
     expect(g('demo-g-1-2')).toMatchObject({ homeTeamId: 'demo-opp-b1', awayTeamId: 'demo-team-1' })
     expect(g('demo-g-1-3')).toMatchObject({ homeTeamId: 'demo-team-1', awayTeamId: 'demo-opp-c1' })
-    expect(g('demo-g-2-2')).toMatchObject({ homeTeamId: 'demo-opp-b2', awayTeamId: 'demo-team-2' })
   })
 
-  it('plays each opponent twice, once at each end', () => {
-    for (const p of DEMO_POULES as { key: string; teamId: string; opponents: string[] }[]) {
-      const own = fixtures.filter((f) => f.poule === p.key)
-      expect(own).toHaveLength(JOURNEES)
-      for (const opp of p.opponents) {
-        expect(own.filter((f) => f.homeTeamId === opp && f.awayTeamId === p.teamId)).toHaveLength(1)
-        expect(own.filter((f) => f.homeTeamId === p.teamId && f.awayTeamId === opp)).toHaveLength(1)
+  it('has the coming match away — which is why the opponents need a hall', () => {
+    const coming = fixtures.find((f) => f.own && f.poule === '1' && f.number === UPCOMING_JOURNEE)
+    expect(coming).toMatchObject({ homeTeamId: 'demo-opp-d1', awayTeamId: 'demo-team-1' })
+  })
+
+  it('is a poule of eight over seven journées, every pair once (#893)', () => {
+    for (const p of poules) {
+      const all = teamIds(p)
+      expect(all).toHaveLength(8)
+      const pairs = fixtures.filter((f) => f.poule === p.key)
+        .map((f) => [f.homeTeamId, f.awayTeamId].sort().join('|'))
+      const expected = all.flatMap((x) => all.filter((y) => x < y).map((y) => `${x}|${y}`))
+      expect(pairs.sort()).toEqual(expected.sort())
+    }
+  })
+
+  it('mixes clubs and team numbers the way real poules do', () => {
+    const [one, two] = poules.map((p) => new Map(p.opponents.map((o) => [o.clubId, o.number])))
+    expect(new Set(one.values())).toEqual(new Set([1, 2, 3]))
+    const both = [...one.keys()].filter((club) => two.has(club))
+    expect(both).toHaveLength(4)
+    // A club's lower team is in the lower division.
+    for (const club of both) expect(two.get(club)).toBeGreaterThan(one.get(club)!)
+    // Only the demo club is called « Démo ».
+    expect(DEMO_CLUBS.filter((c: { name: string }) => c.name.includes('Démo'))).toHaveLength(1)
+  })
+
+  it('has every team of a poule play once a journée', () => {
+    for (const p of poules) {
+      for (let n = 1; n <= JOURNEES; n++) {
+        const sides = fixtures.filter((f) => f.poule === p.key && f.number === n)
+          .flatMap((f) => [f.homeTeamId, f.awayTeamId])
+        expect([...sides].sort()).toEqual(teamIds(p).sort())
       }
     }
   })
 
+  it('has a score for every match played, of the fourteen parties four players make, and none to come', () => {
+    for (const f of fixtures) {
+      if (!PLAYED_JOURNEES.includes(f.number)) expect(f.score).toBeNull()
+      else expect(f.score![0] + f.score![1]).toBe(14)
+    }
+  })
+
   it('files each game under its own journée, and names only demo rows', () => {
+    expect(new Set(fixtures.map((f) => f.gameId)).size).toBe(fixtures.length)
     for (const f of fixtures) {
       expect(f.matchDayId).toBe(`demo-md-${f.poule}-${f.number}`)
       expect(() => assertDemoOnly([f.gameId, f.matchDayId, f.groupId, f.homeTeamId, f.awayTeamId])).not.toThrow()
@@ -360,9 +395,11 @@ describe('the squad’s answers across the phase', () => {
   })
 
   it('leaves no played match with a « sans réponse »', () => {
-    const played = new Set([...DEMO_PLAYED_LINEUP, ...Object.keys(answers[PLAYED_JOURNEE] ?? {})])
-    // The squad is the six DEMO_AVAILABILITY speaks for, plus the silent one.
-    expect(played.size).toBe(Object.keys(DEMO_AVAILABILITY).length + 1)
+    for (const n of PLAYED_JOURNEES) {
+      const given = new Set([...DEMO_PLAYED_LINEUPS[n], ...Object.keys(answers[n] ?? {})])
+      // The squad is the six DEMO_AVAILABILITY speaks for, plus the silent one.
+      expect(given.size).toBe(Object.keys(DEMO_AVAILABILITY).length + 1)
+    }
   })
 
   it('names only demo rows and statuses the app knows', () => {
@@ -385,10 +422,9 @@ describe('the player lent to team 2', () => {
     expect((PHASE_AVAILABILITY as Record<number, Record<string, string>>)[LENT.journee][lent]).toBe('available')
   })
 
-  it('lends somebody team 1 has not fielded — Camille Durand’s brûlage stays hers alone', () => {
+  it('lends somebody team 1 has not fielded, whom the brûlage lets come down', () => {
     expect(DEMO_LINEUP).not.toContain(lent)
-    expect(DEMO_PLAYED_LINEUP).not.toContain(lent)
-    expect(LENT.lineup).not.toContain('demo-player-2')
+    expect(Object.values(DEMO_PLAYED_LINEUPS).flat()).not.toContain(lent)
   })
 
   it('happens on a journée still to come', () => {
@@ -399,7 +435,7 @@ describe('the player lent to team 2', () => {
     // The first version named Hugo Girard, whose answer for that match was
     // « non »: a refusal printed inside a composition.
     expect(LENT.lineup).not.toContain(LENT.absent)
-    expect(TEAM2_PLAYED_LINEUP).toContain(LENT.absent) // one of team 2's own
+    expect(Object.values(TEAM2_LINEUPS).flat()).toContain(LENT.absent) // one of team 2's own
   })
 
   it('names only demo rows', () => {
@@ -407,20 +443,120 @@ describe('the player lent to team 2', () => {
   })
 })
 
-describe('team 2’s journée already played (#636)', () => {
-  it('fields what its division asks for — « Compo 3/4 » was the bug', () => {
-    expect(TEAM2_PLAYED_LINEUP).toHaveLength(4)
-    expect(new Set(TEAM2_PLAYED_LINEUP).size).toBe(4)
+describe('team 2’s own line-ups (#636, #893)', () => {
+  const lineups = TEAM2_LINEUPS as Record<number, string[]>
+
+  it('cover the journées played and the coming one, or « À faire » asks for it on screen 01', () => {
+    expect(Object.keys(lineups).map(Number)).toEqual([...PLAYED_JOURNEES, UPCOMING_JOURNEE])
   })
 
-  it('fields only team 2’s own, never Camille Durand', () => {
-    // A team-1 player in team 2's played match would be one more game in her
-    // count, and the brûlage on screen 07 has to be hers for the reason given.
-    for (const id of DEMO_PLAYED_LINEUP) expect(TEAM2_PLAYED_LINEUP).not.toContain(id)
+  it('field what its division asks for — « Compo 3/4 » was the bug', () => {
+    for (const lineup of Object.values(lineups)) {
+      expect(lineup).toHaveLength(4)
+      expect(new Set(lineup).size).toBe(4)
+    }
   })
 
-  it('names only demo rows', () => {
-    expect(() => assertDemoOnly(TEAM2_PLAYED_LINEUP)).not.toThrow()
+  it('never share a player with team 1 on one journée', () => {
+    const team1 = { ...(DEMO_PLAYED_LINEUPS as Record<number, string[]>), [UPCOMING_JOURNEE]: DEMO_LINEUP as string[] }
+    for (const [n, lineup] of Object.entries(lineups)) {
+      for (const id of lineup) expect(team1[Number(n)]).not.toContain(id)
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The statements, against the real schema (#893)
+//
+// They had only ever run on production, so a column renamed under them was
+// found there. Here they run on every migration, over seed-demo.sql — twice,
+// since re-running must change nothing — and the app's own code reads the
+// result back: what the classement prints is what screenshot 11 shows.
+// ---------------------------------------------------------------------------
+
+describe('demoStatements, on a migrated database', () => {
+  const today = '2026-12-29'
+  const { exec, rows, script } = migratedD1()
+  script(`INSERT INTO seasons (id, display_name, status) VALUES ('27', '2026/2027', 'active');
+    INSERT INTO phases (id, season_id, name, display_name, status) VALUES ('phase-27-1', '27', 'Phase 1', '2026/2027 Phase 1', 'active')`)
+  script(readFileSync(path.join(__dirname, '../seed-demo.sql'), 'utf8'))
+  type Row = Record<string, string | number | null>
+  const all = (sql: string) => rows(sql) as Row[]
+  const roster = () => JSON.parse(all(`SELECT player_ids FROM teams WHERE id = '${DEMO_TEAM}'`)[0].player_ids as string)
+  const run = () => {
+    for (const sql of demoStatements({ today, phaseId: 'phase-27-1', seasonId: '27', roster: roster() })) exec(sql)
+  }
+  const tables = ['clubs', 'teams', 'match_days', 'games', 'game_availabilities', 'game_selections', 'trainings', 'training_sessions', 'club_addresses']
+  const counts = () => tables.map((t) => all(`SELECT COUNT(*) AS n FROM ${t}`)[0].n)
+  run()
+  const first = counts()
+  // A result, a forfeit and a line-up tried out by hand on a match to come,
+  // and the name the club had until #893.
+  script(`UPDATE games SET home_score = 14, away_score = 0, forfeit = 'away' WHERE id = 'demo-g-1-6';
+    INSERT INTO game_selections (game_id, team_id, player_ids) VALUES ('demo-g-1-6', 'demo-team-1', '["demo-player-1"]');
+    UPDATE clubs SET display_name = 'Club Démo Pongiste' WHERE id = 'demo-club'`)
+  run()
+
+  const standings = (groupId: string) => {
+    const games = all('SELECT * FROM games').map((g) => ({
+      id: g.id, matchDayId: g.match_day_id, homeTeamId: g.home_team_id, awayTeamId: g.away_team_id, date: g.date,
+      homeScore: g.home_score ?? undefined, awayScore: g.away_score ?? undefined,
+    }))
+    const matchDays = all('SELECT * FROM match_days').map((m) => ({ id: m.id, groupId: m.group_id, date: m.date }))
+    const groups = all('SELECT * FROM groups').map((g) => ({ id: g.id, teamIds: JSON.parse(g.team_ids as string) }))
+    return poolStandings(groupId, { games, matchDays, groups } as never, today)
+  }
+
+  it('can be run again, and clears what was tried out by hand', () => {
+    expect(counts()).toEqual(first)
+    expect(all("SELECT home_score, away_score, forfeit FROM games WHERE id = 'demo-g-1-6'")[0])
+      .toEqual({ home_score: null, away_score: null, forfeit: null })
+    expect(all("SELECT * FROM game_selections WHERE game_id = 'demo-g-1-6'")).toEqual([])
+  })
+
+  it('grows both poules to eight teams, each with its club, and renames ours', () => {
+    expect(all('SELECT id, display_name AS name FROM clubs ORDER BY id'))
+      .toEqual(DEMO_CLUBS.map((c: { id: string; name: string }) => ({ id: c.id, name: c.name })))
+    for (const p of DEMO_POULES as Poule[]) {
+      const group = all(`SELECT team_ids FROM groups WHERE id = '${p.groupId}'`)[0]
+      expect(JSON.parse(group.team_ids as string)).toEqual(teamIds(p))
+      const teams = all(`SELECT id, club_id AS clubId, number FROM teams
+        WHERE group_id = '${p.groupId}' AND phase_id = 'phase-27-1' AND id <> '${p.teamId}'`)
+      expect(teams.sort((x, y) => String(x.id).localeCompare(String(y.id))))
+        .toEqual([...p.opponents].sort((x, y) => x.id.localeCompare(y.id)))
+    }
+    expect(all('SELECT id FROM teams WHERE club_id NOT IN (SELECT id FROM clubs)')).toEqual([])
+  })
+
+  it('gives classements with nothing missing and no rank shared', () => {
+    const [one, two] = ['demo-grp-1', 'demo-grp-2'].map(standings)
+    for (const t of [one, two]) {
+      expect(t.missing).toBe(0)
+      expect(t.rows.map((r) => r.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+      expect(t.rows.every((r) => r.played === PLAYED_JOURNEES.length)).toBe(true)
+    }
+    expect(one.rows[0].teamId).toBe('demo-team-1')
+    expect(two.rows[3].teamId).toBe('demo-team-2')
+    // The coming match is the first against the second.
+    expect(one.rows[1].teamId).toBe('demo-opp-d1')
+  })
+
+  it('writes every line-up and answer once, for demo rows only', () => {
+    const { lineups, answers } = demoLineupsAndAnswers() as {
+      lineups: { gameId: string; teamId: string; playerIds: string[] }[]
+      answers: { gameId: string; playerId: string }[]
+    }
+    expect(all('SELECT * FROM game_selections')).toHaveLength(lineups.length)
+    expect(all('SELECT * FROM game_availabilities')).toHaveLength(answers.length)
+    expect(() => assertDemoOnly(lineups.flatMap((l) => [l.gameId, l.teamId, ...l.playerIds]))).not.toThrow()
+  })
+
+  it('refuses a statement about anybody else', () => {
+    const poule = (DEMO_POULES as Poule[])[0]
+    const own = poule.teamId
+    poule.teamId = 'team-06680011-27-1-5'
+    expect(() => demoStatements({ today, phaseId: 'p', seasonId: '27', roster: [] })).toThrow('team-06680011-27-1-5')
+    poule.teamId = own
   })
 })
 
@@ -429,10 +565,8 @@ describe('the halls', () => {
 
   it('gives every club of the demo poules one, the coming away match first', () => {
     const clubs = new Set(addresses.map((a) => a.clubId))
-    for (const c of ['demo-club', 'demo-club-adv-a', 'demo-club-adv-b', 'demo-club-adv-c']) {
-      expect(clubs.has(c)).toBe(true)
-    }
-    expect(addresses.filter((a) => a.clubId === 'demo-club-adv-b')).toHaveLength(1)
+    expect([...clubs]).toEqual(DEMO_CLUBS.map((c: { id: string }) => c.id))
+    expect(addresses).toHaveLength(clubs.size)
   })
 
   it('names a hall, which is what the venue line prints first', () => {

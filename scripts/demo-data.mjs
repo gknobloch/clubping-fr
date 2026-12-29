@@ -12,8 +12,8 @@
 // problem being patched rather than solved. An App Store reviewer opening the
 // app in November should not find a season that ended in September.
 //
-// So the dates are not data here; the OFFSETS are. One journée just played,
-// one this coming week, the rest of the phase a fortnight apart — recomputed from today's date
+// So the dates are not data here; the OFFSETS are. Three journées played, one
+// this coming week, the rest of the phase a fortnight apart — recomputed from today's date
 // every time this runs, which is before a screenshot session and before a
 // store review.
 //
@@ -24,10 +24,16 @@
 // It writes to PRODUCTION, so it refuses to touch anything that is not the
 // demo club: see assertDemoOnly. And it prints its plan and changes nothing
 // unless given --apply.
+//
+// `--local` aims it at the local D1 instead — `--persist-to=<dir>` for one kept
+// apart — which is how a new screenshot is tried before production is touched
+// (#893). The demo club has to exist there: seed.sql, then seed-demo.sql.
 // ---------------------------------------------------------------------------
 
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -113,16 +119,14 @@ export const KICK_OFF_DAY = 'Samedi'
  * what "Autres joueurs du club" is for, and the only way a screenshot shows
  * that the picker reaches beyond one squad.
  *
- * Camille Durand is the point of the fourth name being hers rather than
- * anyone's: she also played journée 1, and two games across the club's teams
- * is what `computeBrulage` counts as burned. Her player screens therefore
- * carry the brûlage badge, which is a rule no other app in this niche
- * explains, and worth a screenshot of its own.
+ * Camille Durand has to be one of them for screen 07: two games across the
+ * club's teams is what `computeBrulage` counts as burned, and she has them —
+ * as anybody who has played most of a phase does.
  */
 export const DEMO_LINEUP = [
   'user-appstore-demo', // Julien Mercier — oui
   'demo-player-1', //      Alex Martin — oui
-  'demo-player-2', //      Camille Durand — oui, et brûlée par la journée 1
+  'demo-player-2', //      Camille Durand — oui
   'demo-player-7', //      Hugo Girard — équipe 2, monté en équipe 1
 ]
 
@@ -182,11 +186,10 @@ export const DEMO_LAST_SEEN = {
 }
 
 /** The journée whose match the Accueil hero card shows: the one coming up. */
-export const UPCOMING_JOURNEE = 2
+export const UPCOMING_JOURNEE = 4
 
 /**
- * The journée already played — the club's past, and the other half of the
- * matrix a store screenshot shows.
+ * Who played what is behind us, journée by journée — demo-team-1.
  *
  * Declared rather than inherited, for the reason the dates are (#520): what
  * this script does not state drifts, and nobody notices, because four names
@@ -194,88 +197,159 @@ export const UPCOMING_JOURNEE = 2
  * `demo-g-1-1`; production had five, so the journées matrix printed
  * « Résumé — Compo 5/4 » in red onto both store listings — the impossible
  * line-up that #583 added that row to catch (#598).
+ *
+ * Three journées, not one (#893): a classement after a single one is eight
+ * teams told apart by nothing. Four players each, because that is what the
+ * division asks for, and they rotate, because a squad of six does.
+ *
+ * - **The review account** plays all three, so « Matchs joués » on the first
+ *   screen of the listing says he plays the matches he captains.
+ * - **Camille Durand** plays two, which is what burns her: her badge is the
+ *   subject of screenshot 07.
+ * - **Noah Fontaine** plays none — see LENT.
  */
-export const PLAYED_JOURNEE = 1
+export const DEMO_PLAYED_LINEUPS = {
+  1: ['user-appstore-demo', 'demo-player-2', 'demo-player-3', 'demo-player-4'],
+  2: ['user-appstore-demo', 'demo-player-1', 'demo-player-2', 'demo-player-3'],
+  3: ['user-appstore-demo', 'demo-player-1', 'demo-player-3', 'demo-player-4'],
+}
 
-/**
- * Who played it. Four, because that is what the division asks for.
- *
- * Two of these names are load-bearing and must not be swapped out:
- *
- * - **Camille Durand** is what makes her brûlée — this match plus the coming
- *   one, across two of the club's teams, is exactly what `computeBrulage`
- *   counts. Her badge is the subject of screenshot 07, and
- *   `DEMO_LINEUP` names her for the same reason.
- * - **The review account** keeps « Matchs joués 1/1 » true on the first screen
- *   of the listing. Drop him and his own card reads 0/1: a captain who played
- *   none of his matches.
- */
-export const DEMO_PLAYED_LINEUP = [
-  'user-appstore-demo', //  Julien Mercier — capitaine, et « 1/1 » sur sa carte
-  'demo-player-2', //       Camille Durand — et brûlée par la journée à venir
-  'demo-player-3', //       Sam Petit
-  'demo-player-4', //       Léa Moreau
-]
+/** The journées already played — the club's past, and its classements. */
+export const PLAYED_JOURNEES = Object.keys(DEMO_PLAYED_LINEUPS).map(Number)
 
 /** The demo club itself — the key every club-wide statement below is pinned to. */
 export const DEMO_CLUB = 'demo-club'
+/**
+ * Its name, stated like the rest. Short on purpose (#893): « Club Démo
+ * Pongiste 2 » was cut off in the classement a tablet draws, on a store image.
+ */
+export const DEMO_CLUB_NAME = 'Démo TT'
 
 /**
  * How many journées the demo phase holds (#634).
  *
- * Three was enough for the Accueil card and the journées matrix, which only
- * ever look at a handful around today. The planning de la phase (#623) reads
- * the WHOLE phase for one team, and three columns read as a stub rather than
- * as a season — screenshot 09 is that grid. Six is what a poule of four plays:
- * each opponent twice, aller then retour.
+ * The planning de la phase (#623) reads the WHOLE phase for one team, and the
+ * three it started with read as a stub — screenshot 09 is that grid. Seven is
+ * what a real FFTT phase plays: a poule of eight, each opponent once (#893).
  */
-export const JOURNEES = 6
+export const JOURNEES = 7
 
 /**
- * The two poules the demo club plays in, and who it meets.
+ * The clubs the demo club meets. Invented, and none of them called « Démo »:
+ * in a real poule nothing but its own line tells a club apart.
+ *
+ * The first three are seed-demo.sql's; the others are written by this script,
+ * which is how a poule already in production grows from four teams to eight.
+ *
+ * The halls (#611, #613): the coming match is AWAY — at ASTT Delta — and the
+ * Accueil card and the match screen show where it is played, the home club's
+ * address. With none, both fell back to a town read out of the club's name,
+ * which is no town.
+ */
+export const DEMO_OPPONENTS = [
+  { letter: 'a', name: 'Alpha TT', hall: 'Salle Alpha', street: '14 rue du Stade' },
+  { letter: 'b', name: 'Bravo PPC', hall: 'Gymnase Bravo', street: '8 avenue des Sports' },
+  { letter: 'c', name: 'CTT Charlie', hall: 'Complexe Charlie', street: '3 allée des Tilleuls' },
+  { letter: 'd', name: 'ASTT Delta', hall: 'Halle Delta', street: '21 rue des Raquettes' },
+  { letter: 'e', name: 'Echo TT', hall: 'Salle Echo', street: '5 place du Filet' },
+  { letter: 'f', name: 'TTC Foxtrot', hall: 'Gymnase Foxtrot', street: '12 chemin du Rebond' },
+  { letter: 'k', name: 'Kilo PPC', hall: 'Complexe Kilo', street: '9 rue du Service' },
+  { letter: 'o', name: 'Oscar TT', hall: 'Salle Oscar', street: '2 rue de la Balle' },
+  { letter: 's', name: 'CTT Sierra', hall: 'Gymnase Sierra', street: '17 avenue du Top-Spin' },
+  { letter: 't', name: 'AS Tango TT', hall: 'Halle Tango', street: '6 impasse du Lob' },
+]
+
+/** Every club of the demo poules, the numbers continuing seed-demo.sql's. */
+export const DEMO_CLUBS = [
+  { id: DEMO_CLUB, affiliationNumber: '09990001', name: DEMO_CLUB_NAME },
+  ...DEMO_OPPONENTS.map(({ letter, name }, i) => ({
+    id: `demo-club-adv-${letter}`, affiliationNumber: String(9990002 + i).padStart(8, '0'), name,
+  })),
+]
+
+/** The opposing teams of a poule, from (club, team number) pairs. */
+const opposing = (poule, teams) =>
+  teams.map(([letter, number]) => ({
+    id: `demo-opp-${letter}${poule}`, clubId: `demo-club-adv-${letter}`, number,
+  }))
+
+/**
+ * The two poules the demo club plays in, who it meets, and what the journées
+ * played ended on — home first, as every score is stored (#793).
+ *
+ * `opponents` is in the order the club meets them, one a journée. Mixed the
+ * way real poules are: a club's second or third team plays the first team of
+ * another, four clubs are in both poules — with a lower team in the lower
+ * division — and three are in one only.
+ *
+ * `scores[n]` holds the four matches of journée n, in `demoFixtures`' order:
+ * the club's own, then the three between its opponents. All of them, because a
+ * classement counts the whole poule (#806): with the club's matches alone,
+ * most opponents would not have played at all. Fourteen parties a match, what
+ * four players make (#801). And chosen so nobody shares a rank, the club wins,
+ * draws and loses somewhere, and journée 3 — the poster of screenshot 12 — is
+ * not two identical victories.
  *
  * The fixtures are DERIVED from this rather than read back from the database:
- * journées 4 to 6 did not exist until #634, and a calendar that is only
- * updated can never grow. The opponent of journée n is `opponents[(n-1) % 3]`,
- * and the club receives on odd journées — which is exactly the aller the
- * database already held (demo-team-1 at home to Alpha, away at Bravo, at home
- * to Charlie), followed by its retour.
+ * a calendar that is only updated can never grow. The club receives on odd
+ * journées, which keeps the first three as the database already held them
+ * for demo-team-1 (at home to Alpha, away at Bravo, at home to Charlie).
  */
 export const DEMO_POULES = [
   {
     key: '1',
     groupId: 'demo-grp-1',
     teamId: 'demo-team-1',
-    opponents: ['demo-opp-a1', 'demo-opp-b1', 'demo-opp-c1'],
+    opponents: opposing('1', [['a', 2], ['b', 1], ['c', 3], ['d', 1], ['e', 2], ['f', 1], ['k', 1]]),
+    // Premier, à égalité de points avec Delta — le prochain adversaire.
+    scores: {
+      1: [[9, 5], [8, 6], [6, 8], [9, 5]],
+      2: [[7, 7], [5, 9], [7, 7], [7, 7]],
+      3: [[10, 4], [8, 6], [8, 6], [10, 4]],
+    },
   },
   {
     key: '2',
     groupId: 'demo-grp-2',
     teamId: 'demo-team-2',
-    opponents: ['demo-opp-a2', 'demo-opp-b2', 'demo-opp-c2'],
+    opponents: opposing('2', [['o', 1], ['a', 3], ['s', 2], ['b', 2], ['t', 1], ['d', 3], ['c', 4]]),
+    // Quatrième : une défaite, une victoire, un nul.
+    scores: {
+      1: [[6, 8], [9, 5], [7, 7], [6, 8]],
+      2: [[5, 9], [6, 8], [6, 8], [10, 4]],
+      3: [[7, 7], [4, 10], [9, 5], [8, 6]],
+    },
   },
 ]
 
 /**
- * Every journée of the phase for demo-team-1, beyond the two above: how the
- * squad answered (#634).
+ * How demo-team-1 answered for the rest of the phase (#634): the journées to
+ * come after this week's, and, for those played, whoever did not play.
  *
  * This is what the planning de la phase prints, row by row, so it is written
  * the way a real squad answers: nearly everybody for the next fortnight,
  * fewer the further out, and nobody yet for the last one but the captain and
- * one hesitant player. A grid of six full columns would read as invented; a
+ * one hesitant player. A grid of seven full columns would read as invented; a
  * grid of four empty ones would read as unused.
  *
- * Journée 1 states its two non-players as well. Leaving them without a row
- * made the played match print « sans réponse » for two of its six — on a
- * fixture already played, which reads as a squad nobody asked.
+ * The played ones state their two non-players as well. Leaving them without a
+ * row made a played match print « sans réponse » for two of its six, which
+ * reads as a squad nobody asked.
  */
 export const PHASE_AVAILABILITY = {
   1: {
     'demo-player-1': 'unavailable', // Alex Martin — absent ce jour-là
     'demo-player-5': 'available', //   Noah Fontaine — disponible, pas retenu
   },
+  2: {
+    'demo-player-4': 'unavailable',
+    'demo-player-5': 'maybe',
+  },
   3: {
+    'demo-player-2': 'unavailable',
+    'demo-player-5': 'available',
+  },
+  5: {
     'user-appstore-demo': 'available',
     'demo-player-1': 'available',
     'demo-player-2': 'maybe',
@@ -283,22 +357,15 @@ export const PHASE_AVAILABILITY = {
     'demo-player-4': 'available',
     'demo-player-5': 'available', // …and lent to team 2 that day, see LENT
   },
-  4: {
-    'user-appstore-demo': 'available',
-    'demo-player-1': 'unavailable',
-    'demo-player-2': 'available',
-    'demo-player-3': 'available',
-    'demo-player-4': 'maybe',
-  },
-  5: {
+  6: {
     'user-appstore-demo': 'available',
     'demo-player-1': 'available',
     'demo-player-2': 'available',
     'demo-player-3': 'unavailable',
   },
-  6: {
+  7: {
     'user-appstore-demo': 'available',
-    'demo-player-2': 'maybe',
+    'demo-player-1': 'maybe',
   },
 }
 
@@ -306,9 +373,8 @@ export const PHASE_AVAILABILITY = {
  * A team-1 player that team 2 fields, so the planning shows its hatched
  * « En renfort » cell (#623) — with its yes still under the hatching.
  *
- * Noah Fontaine, because he has not played for team 1 at all: lending him down
- * burns nothing, which keeps `computeBrulage` saying about Camille Durand
- * exactly what screen 07 is there to show, and about nobody else.
+ * Noah Fontaine, because he has not played for team 1 at all: two matches
+ * there and the rule would not let him come down (`isPlayerEligibleForTeam`).
  *
  * And lent for a reason (#636): Hugo Girard, of team 2's own four, said no
  * for that journée — an answer somebody once entered by hand, kept, and now
@@ -318,37 +384,36 @@ export const PHASE_AVAILABILITY = {
  * the answer filed on its own fixture.
  */
 export const LENT = {
-  journee: 3,
+  journee: 5,
   teamId: 'demo-team-2',
   lineup: ['demo-player-5', 'demo-player-6', 'demo-player-8', 'demo-player-9'],
   absent: 'demo-player-7',
 }
 
 /**
- * Team 2's journée already played (#636) — four, what its division asks for.
+ * Team 2's own line-ups (#636) — four each, what its division asks for.
  *
- * Never stated until now, and production held three: the journées matrix,
- * which is screenshot 08 on a tablet, prints a line-up short of its division
- * as « Compo 3/4 » in red — the error #598 corrected for team 1, still there
- * for its neighbour. Its whole roster, since all four played; all of them
- * answered yes, the only story a finished fixture tells.
+ * Never stated until #636, and production held three on the journée played:
+ * the journées matrix, which is screenshot 08 on a tablet, prints a line-up
+ * short of its division as « Compo 3/4 » in red — the error #598 corrected for
+ * team 1, still there for its neighbour.
  *
- * Hugo Girard is in it, and also played up in team 1 the journée after:
- * one match in a higher team burns nobody, so the brûlage stays Camille
- * Durand's alone.
+ * The coming journée too (#893). Left out, the review account — who
+ * administers the club — was asked for it by « À faire », above his own match
+ * on the first screen of the listing. Without Hugo Girard, whom team 1 fields
+ * that day: one player, one team a journée.
  */
-export const TEAM2_PLAYED_LINEUP = ['demo-player-6', 'demo-player-7', 'demo-player-8', 'demo-player-9']
+export const TEAM2_LINEUPS = {
+  1: ['demo-player-6', 'demo-player-7', 'demo-player-8', 'demo-player-9'],
+  2: ['demo-player-6', 'demo-player-7', 'demo-player-8', 'demo-player-10'],
+  3: ['demo-player-6', 'demo-player-7', 'demo-player-9', 'demo-player-10'],
+  4: ['demo-player-6', 'demo-player-8', 'demo-player-9', 'demo-player-10'],
+}
 
 /**
- * The halls (#611, #613).
+ * The halls, one per club — the opponents' are explained at DEMO_OPPONENTS.
  *
- * The coming match is AWAY — at Démo TT Bravo — and the Accueil card and the
- * match screen show where it is played: the home club's address. The demo
- * opponents had none, so both screens fell back to a town read out of
- * « Démo TT Bravo », which is no town. Each opponent gets the hall an import
- * would have filled from FFTT.
- *
- * The demo club's own hall was entered by hand once; it is stated here like
+ * The demo club's own was entered by hand once; it is stated here like
  * everything else, so it cannot drift away from what the screenshots assume.
  *
  * A town that does not exist, on purpose — the same reason Camille Durand's
@@ -357,10 +422,10 @@ export const TEAM2_PLAYED_LINEUP = ['demo-player-6', 'demo-player-7', 'demo-play
  * front door.
  */
 export const DEMO_ADDRESSES = [
-  { id: 'demo-addr-1', clubId: 'demo-club', label: 'Gymnase Démo', street: '1 rue de la Démonstration' },
-  { id: 'demo-addr-adv-a', clubId: 'demo-club-adv-a', label: 'Salle Alpha', street: '14 rue du Stade' },
-  { id: 'demo-addr-adv-b', clubId: 'demo-club-adv-b', label: 'Gymnase Bravo', street: '8 avenue des Sports' },
-  { id: 'demo-addr-adv-c', clubId: 'demo-club-adv-c', label: 'Complexe Charlie', street: '3 allée des Tilleuls' },
+  { id: 'demo-addr-1', clubId: DEMO_CLUB, label: 'Gymnase Démo', street: '1 rue de la Démonstration' },
+  ...DEMO_OPPONENTS.map(({ letter, hall, street }) => ({
+    id: `demo-addr-adv-${letter}`, clubId: `demo-club-adv-${letter}`, label: hall, street,
+  })),
 ].map((a) => ({ ...a, postalCode: '68000', city: 'Démoville' }))
 
 /**
@@ -473,42 +538,82 @@ export function nextSaturday(today) {
 /**
  * What date each journée should carry, given today.
  *
- * Journée 2 is the one everything is arranged around: inside the coming week,
- * so the Accueil screen shows its hero card, the availability prompts mean
- * something, and a captain has a line-up worth composing. One journée behind
- * it so the season has a past, and the rest of the phase a fortnight apart
- * after it, so it has a future.
+ * UPCOMING_JOURNEE is the one everything is arranged around: inside the coming
+ * week, so the Accueil screen shows its hero card, the availability prompts
+ * mean something, and a captain has a line-up worth composing. The journées
+ * played are behind it, so the season has a past, and the rest of the phase a
+ * fortnight apart after it, so it has a future.
  */
 export function journeeDates(today) {
-  const j2 = nextSaturday(today)
+  const coming = nextSaturday(today)
   const dates = {}
-  for (let n = 1; n <= JOURNEES; n++) dates[n] = shiftDate(j2, 14 * (n - 2))
+  for (let n = 1; n <= JOURNEES; n++) dates[n] = shiftDate(coming, 14 * (n - UPCOMING_JOURNEE))
   return dates
 }
 
 /**
- * Every fixture of the demo phase, both poules — see DEMO_POULES.
+ * Every fixture of the demo phase, both poules — see DEMO_POULES: the club's
+ * own (`own`), and the three its opponents play that journée (#893).
+ *
+ * The usual round-robin: the club meets opponent i, and the others pair off
+ * around it, i + k with i − k. Who receives alternates with k, so nobody plays
+ * three journées running at home.
  *
  * Ids follow what the database already holds (`demo-md-1-2`, `demo-g-1-2`),
- * so journées 1 to 3 are upserted onto themselves and 4 to 6 are new rows.
+ * so a run upserts those onto themselves and the rest are new rows.
  */
 export function demoFixtures() {
   return DEMO_POULES.flatMap((p) =>
     Array.from({ length: JOURNEES }, (_, i) => {
       const number = i + 1
-      const opponent = p.opponents[i % p.opponents.length]
-      const home = number % 2 === 1
-      return {
+      const opponent = (shift) => p.opponents[(i + shift + p.opponents.length) % p.opponents.length].id
+      const matches = [
+        number % 2 === 1 ? [p.teamId, opponent(0)] : [opponent(0), p.teamId],
+        [opponent(1), opponent(-1)],
+        [opponent(-2), opponent(2)],
+        [opponent(3), opponent(-3)],
+      ]
+      return matches.map(([homeTeamId, awayTeamId], m) => ({
         poule: p.key,
         number,
+        own: m === 0,
         groupId: p.groupId,
         matchDayId: `demo-md-${p.key}-${number}`,
-        gameId: `demo-g-${p.key}-${number}`,
-        homeTeamId: home ? p.teamId : opponent,
-        awayTeamId: home ? opponent : p.teamId,
-      }
-    }),
+        gameId: `demo-g-${p.key}-${number}${m === 0 ? '' : `-adv${m}`}`,
+        homeTeamId,
+        awayTeamId,
+        score: p.scores[number]?.[m] ?? null,
+      }))
+    }).flat(),
   )
+}
+
+/**
+ * Every line-up and every answer the demo phase holds, by fixture — all there
+ * is, since the statements below clear these fixtures first.
+ */
+export function demoLineupsAndAnswers() {
+  const gameId = (poule, number) => `demo-g-${poule}-${number}`
+  const saidYes = (players) => Object.fromEntries(players.map((id) => [id, 'available']))
+  const lineups = [
+    ...PLAYED_JOURNEES.map((n) => [gameId('1', n), DEMO_TEAM, DEMO_PLAYED_LINEUPS[n]]),
+    [gameId('1', UPCOMING_JOURNEE), DEMO_TEAM, DEMO_LINEUP],
+    ...Object.entries(TEAM2_LINEUPS).map(([n, players]) => [gameId('2', n), LENT.teamId, players]),
+    [gameId('2', LENT.journee), LENT.teamId, LENT.lineup],
+  ].map(([game, teamId, playerIds]) => ({ gameId: game, teamId, playerIds }))
+
+  // Whoever played said yes, which is the only story a finished fixture tells.
+  const answers = [
+    ...Object.entries(PHASE_AVAILABILITY).map(([n, given]) => [
+      gameId('1', n), { ...saidYes(DEMO_PLAYED_LINEUPS[n] ?? []), ...given },
+    ]),
+    [gameId('1', UPCOMING_JOURNEE), DEMO_AVAILABILITY],
+    ...Object.entries(TEAM2_LINEUPS).map(([n, players]) => [gameId('2', n), saidYes(players)]),
+    [gameId('2', LENT.journee), { ...saidYes(LENT.lineup), [LENT.absent]: 'unavailable' }],
+  ].flatMap(([game, given]) =>
+    Object.entries(given).map(([playerId, status]) => ({ gameId: game, playerId, status })),
+  )
+  return { lineups, answers }
 }
 
 /**
@@ -579,8 +684,15 @@ function wrangler(args) {
   }
 }
 
-function query(sql) {
-  const out = wrangler(['d1', 'execute', DB, '--remote', '--json', '--command', sql])
+/** Which database: production, or a local one to try things in. */
+function databaseFlags(argv) {
+  if (!argv.includes('--local')) return ['--remote']
+  const dir = argv.find((a) => a.startsWith('--persist-to='))
+  return ['--local', ...(dir ? ['--persist-to', path.resolve(dir.slice('--persist-to='.length))] : [])]
+}
+
+function query(sql, database) {
+  const out = wrangler(['d1', 'execute', DB, ...database, '--json', '--command', sql])
   // wrangler prints a banner before the JSON.
   for (let i = 0; i < out.length; i++) {
     if (out[i] !== '[') continue
@@ -609,101 +721,77 @@ class JSONDecoderShim {
 
 const sqlStr = (v) => `'${String(v).replace(/'/g, "''")}'`
 
-function main(argv) {
-  const apply = argv.includes('--apply')
-  const today = localToday()
+/**
+ * Every statement a run sends, from the few things read off the database: the
+ * team's phase and squad, and the active season. Apart from `main` so a test
+ * can run them against the real schema (#893).
+ */
+export function demoStatements({ today, phaseId, seasonId, roster }) {
   const dates = journeeDates(today)
   const fixtures = demoFixtures()
+  const { lineups, answers } = demoLineupsAndAnswers()
+  const gameIds = fixtures.map((f) => sqlStr(f.gameId)).join(', ')
   const sessionDates = guidedDates(today)
   const guided = DEMO_TRAININGS.find((t) => t.kind === 'guided')
+  // The coached series' sessions held — the ones an answer can attach to.
+  const heldDates = sessionDates.filter((_, i) => i !== CANCELLED_SESSION.index)
+  const newRoster = roster.includes(DEMO_USER) ? roster : [...roster, DEMO_USER]
 
-  // What the club holds that this script does not name — trainings created by
-  // hand while trying a feature out. Read to be SAID, not to be trusted: the
-  // statements below replace them, and the plan has to show what goes.
-  const strayTrainings = query(
-    `SELECT id, display_name FROM trainings WHERE club_id = ${sqlStr(DEMO_CLUB)} ` +
-      `AND id NOT IN (${DEMO_TRAININGS.map((t) => sqlStr(t.id)).join(', ')})`,
-  )
-  const team = query(
-    `SELECT id, phase_id, captain_id, player_ids FROM teams WHERE id = ${sqlStr(DEMO_TEAM)}`,
-  )[0]
-  if (!team) throw new Error(`${DEMO_TEAM} introuvable.`)
-
-  // A category is stated per season (#482), and everything unqualified in the
-  // app means the ACTIVE one. Read it: hard-coding the id would file next
-  // season's demo data under a season nobody is looking at.
-  const season = query("SELECT id FROM seasons WHERE status = 'active'")[0]
-  if (!season) throw new Error('Aucune saison active — la catégorie n’a pas de saison où aller.')
-
+  // Here, where the writing is decided, so nothing can be sent unchecked.
   assertDemoOnly([
     ...fixtures.flatMap((f) => [f.gameId, f.matchDayId, f.groupId, f.homeTeamId, f.awayTeamId]),
-    ...Object.keys(DEMO_AVAILABILITY),
-    ...Object.values(PHASE_AVAILABILITY).flatMap((answers) => Object.keys(answers)),
+    ...lineups.flatMap((l) => [l.gameId, l.teamId, ...l.playerIds]),
+    ...answers.flatMap((a) => [a.gameId, a.playerId]),
     ...Object.keys(DEMO_PROFILE),
     ...Object.keys(DEMO_LAST_SEEN),
-    ...DEMO_LINEUP,
-    ...DEMO_PLAYED_LINEUP,
-    ...LENT.lineup,
-    LENT.absent,
-    LENT.teamId,
-    ...TEAM2_PLAYED_LINEUP,
+    ...DEMO_CLUBS.map((c) => c.id),
+    ...DEMO_POULES.flatMap((p) => [p.groupId, p.teamId, ...p.opponents.flatMap((o) => [o.id, o.clubId])]),
     ...DEMO_ADDRESSES.flatMap((a) => [a.id, a.clubId]),
     ...DEMO_TRAININGS.flatMap((t) => [t.id, ...t.managerIds]),
-    ...GUIDED_ANSWERS.flatMap((answers) => Object.keys(answers)),
+    ...GUIDED_ANSWERS.flatMap((given) => Object.keys(given)),
     DEMO_CLUB,
-    team.id,
+    DEMO_TEAM,
     DEMO_USER,
   ])
 
-  // demo-team-1's fixture of a given journée.
-  const teamGame = (journee) => {
-    const f = fixtures.find((x) => x.poule === '1' && x.number === journee)
-    if (!f) throw new Error(`Aucun match de ${DEMO_TEAM} en journée ${journee}.`)
-    return { id: f.gameId }
-  }
-  // The upcoming one is the one the hero card shows; the played one is the
-  // club's past.
-  const upcoming = teamGame(UPCOMING_JOURNEE)
-  const played = teamGame(PLAYED_JOURNEE)
-  const lentGame = fixtures.find(
-    (f) => f.number === LENT.journee && (f.homeTeamId === LENT.teamId || f.awayTeamId === LENT.teamId),
-  )
-  if (!lentGame) throw new Error(`Aucun match de ${LENT.teamId} en journée ${LENT.journee}.`)
-  const team2Played = fixtures.find(
-    (f) => f.number === PLAYED_JOURNEE && (f.homeTeamId === LENT.teamId || f.awayTeamId === LENT.teamId),
-  )
-  if (!team2Played) throw new Error(`Aucun match de ${LENT.teamId} en journée ${PLAYED_JOURNEE}.`)
-
-  // The journées nobody has played or composed yet, whose answers are what
-  // the planning de la phase reads.
-  const laterJournees = Object.keys(PHASE_AVAILABILITY)
-    .map(Number)
-    .filter((n) => n !== PLAYED_JOURNEE && n !== UPCOMING_JOURNEE)
-
-  // The coached series' sessions held — the ones an answer can attach to.
-  const heldDates = sessionDates.filter((_, i) => i !== CANCELLED_SESSION.index)
-
-  const roster = JSON.parse(team.player_ids)
-  const newRoster = roster.includes(DEMO_USER) ? roster : [...roster, DEMO_USER]
-
-  const statements = [
-    // Upserted, not updated: journées 4 to 6 did not exist before #634, and a
-    // calendar that is only ever updated can never grow.
-    ...fixtures.map(
-      (f) =>
-        `INSERT INTO match_days (id, group_id, number, date) ` +
-        `VALUES (${sqlStr(f.matchDayId)}, ${sqlStr(f.groupId)}, ${f.number}, ${sqlStr(dates[f.number])}) ` +
-        `ON CONFLICT(id) DO UPDATE SET group_id = excluded.group_id, number = excluded.number, date = excluded.date`,
+  return [
+    // The poules themselves: eight teams each, four of them unknown to a
+    // database from before #893. The club's name too — see DEMO_CLUB_NAME.
+    `INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES ` +
+      DEMO_CLUBS.map((c) => `(${sqlStr(c.id)}, ${sqlStr(c.affiliationNumber)}, ${sqlStr(c.name)}, 0)`).join(', ') +
+      ` ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name`,
+    // No squad and no captain, like any opponent a calendar brought in.
+    `INSERT INTO teams (id, club_id, phase_id, number, group_id) VALUES ` +
+      DEMO_POULES.flatMap((p) =>
+        p.opponents.map((o) =>
+          `(${[o.id, o.clubId, phaseId].map(sqlStr).join(', ')}, ${o.number}, ${sqlStr(p.groupId)})`),
+      ).join(', ') +
+      ` ON CONFLICT(id) DO UPDATE SET number = excluded.number, group_id = excluded.group_id`,
+    ...DEMO_POULES.map(
+      (p) =>
+        `UPDATE groups SET team_ids = ${sqlStr(JSON.stringify([p.teamId, ...p.opponents.map((o) => o.id)]))} ` +
+        `WHERE id = ${sqlStr(p.groupId)}`,
     ),
-    ...fixtures.map(
-      (f) =>
-        `INSERT INTO games (id, match_day_id, home_team_id, away_team_id, time, date) ` +
-        `VALUES (${sqlStr(f.gameId)}, ${sqlStr(f.matchDayId)}, ${sqlStr(f.homeTeamId)}, ` +
-        `${sqlStr(f.awayTeamId)}, ${sqlStr(KICK_OFF)}, ${sqlStr(dates[f.number])}) ` +
-        `ON CONFLICT(id) DO UPDATE SET match_day_id = excluded.match_day_id, ` +
-        `home_team_id = excluded.home_team_id, away_team_id = excluded.away_team_id, ` +
-        `time = excluded.time, date = excluded.date`,
-    ),
+    // Upserted, not updated: journées 4 to 7 were not in the seed, nor the
+    // opponents' own matches before #893, and a calendar that is only ever
+    // updated can never grow.
+    `INSERT INTO match_days (id, group_id, number, date) VALUES ` +
+      fixtures.filter((f) => f.own).map(
+        (f) => `(${sqlStr(f.matchDayId)}, ${sqlStr(f.groupId)}, ${f.number}, ${sqlStr(dates[f.number])})`,
+      ).join(', ') +
+      ` ON CONFLICT(id) DO UPDATE SET group_id = excluded.group_id, number = excluded.number, date = excluded.date`,
+    // The score with it (#893), and its absence just as much: a result somebody
+    // tried out on a match to come would otherwise stay there.
+    `INSERT INTO games (id, match_day_id, home_team_id, away_team_id, time, date, home_score, away_score) VALUES ` +
+      fixtures.map(
+        (f) =>
+          `(${sqlStr(f.gameId)}, ${sqlStr(f.matchDayId)}, ${sqlStr(f.homeTeamId)}, ${sqlStr(f.awayTeamId)}, ` +
+          `${sqlStr(KICK_OFF)}, ${sqlStr(dates[f.number])}, ${f.score?.[0] ?? 'NULL'}, ${f.score?.[1] ?? 'NULL'})`,
+      ).join(', ') +
+      ` ON CONFLICT(id) DO UPDATE SET match_day_id = excluded.match_day_id, ` +
+      `home_team_id = excluded.home_team_id, away_team_id = excluded.away_team_id, ` +
+      `time = excluded.time, date = excluded.date, home_score = excluded.home_score, ` +
+      `away_score = excluded.away_score, forfeit = NULL, penalty = 0, score_imported = 0`,
     // The reviewer's account is a club_admin with no team, so the Accueil
     // screen had no match to show and no line-up to compose. Being captain of
     // demo-team-1 is what puts the hero card on the first screen they see.
@@ -723,89 +811,17 @@ function main(argv) {
     // Keyed (phase_id, player_id) since 0038 — the team's own phase, not the
     // active one: they are the same today and need not be forever.
     `INSERT INTO player_phase_points (phase_id, player_id, points) ` +
-      `VALUES (${sqlStr(team.phase_id)}, ${sqlStr(DEMO_USER)}, ${sqlStr(DEMO_IDENTITY.points)}) ` +
+      `VALUES (${sqlStr(phaseId)}, ${sqlStr(DEMO_USER)}, ${sqlStr(DEMO_IDENTITY.points)}) ` +
       `ON CONFLICT(phase_id, player_id) DO UPDATE SET points = excluded.points`,
-    // Rewritten rather than merged, so re-running cannot accumulate a state
-    // nobody chose — and so the member left silent stays silent.
-    `DELETE FROM game_availabilities WHERE game_id = ${sqlStr(upcoming.id)}`,
-    ...Object.entries(DEMO_AVAILABILITY).map(
-      ([playerId, status]) =>
-        `INSERT INTO game_availabilities (game_id, player_id, status, overridden_by) ` +
-        `VALUES (${sqlStr(upcoming.id)}, ${sqlStr(playerId)}, ${sqlStr(status)}, NULL)`,
-    ),
-    // Upserted on (game_id, team_id), the table's own key since 0033.
-    `INSERT INTO game_selections (game_id, team_id, player_ids) ` +
-      `VALUES (${sqlStr(upcoming.id)}, ${sqlStr(DEMO_TEAM)}, ${sqlStr(JSON.stringify(DEMO_LINEUP))}) ` +
-      `ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids`,
-    // The journée already played, stated for the same reason (#598). Upserted
-    // like the one above rather than left alone: an inherited line-up is how
-    // the matrix came to print « Compo 5/4 » onto two store listings.
-    `INSERT INTO game_selections (game_id, team_id, player_ids) ` +
-      `VALUES (${sqlStr(played.id)}, ${sqlStr(DEMO_TEAM)}, ${sqlStr(JSON.stringify(DEMO_PLAYED_LINEUP))}) ` +
-      `ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids`,
-    // …and its availabilities, so the played journée reads as settled rather
-    // than as a match nobody answered for. Everyone who played said yes, which
-    // is the only story a finished fixture tells. Rewritten, not merged, for
-    // the reason the upcoming one is.
-    //
-    // No « sans réponse » here, deliberately: the absent row is the point on
-    // the COMING journée, where the captain is still waiting on somebody. On a
-    // match already played it would read as a fixture fielded without a squad.
-    `DELETE FROM game_availabilities WHERE game_id = ${sqlStr(played.id)}`,
-    ...DEMO_PLAYED_LINEUP.map(
-      (playerId) =>
-        `INSERT INTO game_availabilities (game_id, player_id, status, overridden_by) ` +
-        `VALUES (${sqlStr(played.id)}, ${sqlStr(playerId)}, 'available', NULL)`,
-    ),
-    // …and the two who did not play, who still answered — see
-    // PHASE_AVAILABILITY.
-    ...Object.entries(PHASE_AVAILABILITY[PLAYED_JOURNEE] ?? {}).map(
-      ([playerId, status]) =>
-        `INSERT INTO game_availabilities (game_id, player_id, status, overridden_by) ` +
-        `VALUES (${sqlStr(played.id)}, ${sqlStr(playerId)}, ${sqlStr(status)}, NULL)`,
-    ),
-    // The rest of the phase (#634): answers, rewritten like the two above, and
-    // no line-up yet — stated as none, so a composition somebody tried out by
-    // hand does not survive into a screenshot.
-    ...laterJournees.flatMap((n) => {
-      const game = teamGame(n)
-      return [
-        `DELETE FROM game_availabilities WHERE game_id = ${sqlStr(game.id)}`,
-        `DELETE FROM game_selections WHERE game_id = ${sqlStr(game.id)} AND team_id = ${sqlStr(DEMO_TEAM)}`,
-        ...Object.entries(PHASE_AVAILABILITY[n]).map(
-          ([playerId, status]) =>
-            `INSERT INTO game_availabilities (game_id, player_id, status, overridden_by) ` +
-            `VALUES (${sqlStr(game.id)}, ${sqlStr(playerId)}, ${sqlStr(status)}, NULL)`,
-        ),
-      ]
-    }),
-    // Team 2's line-up on the lent journée — the only one this script states
-    // for team 2, because it is the one that puts a hatched cell in team 1's
-    // planning. See LENT.
-    `INSERT INTO game_selections (game_id, team_id, player_ids) ` +
-      `VALUES (${sqlStr(lentGame.gameId)}, ${sqlStr(LENT.teamId)}, ${sqlStr(JSON.stringify(LENT.lineup))}) ` +
-      `ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids`,
-    // …and the answers on that match, rewritten: the four fielded say yes,
-    // and the one they replace says no — see LENT.
-    `DELETE FROM game_availabilities WHERE game_id = ${sqlStr(lentGame.gameId)}`,
-    ...[
-      ...LENT.lineup.map((playerId) => [playerId, 'available']),
-      [LENT.absent, 'unavailable'],
-    ].map(
-      ([playerId, status]) =>
-        `INSERT INTO game_availabilities (game_id, player_id, status, overridden_by) ` +
-        `VALUES (${sqlStr(lentGame.gameId)}, ${sqlStr(playerId)}, ${sqlStr(status)}, NULL)`,
-    ),
-    // Team 2's played journée — see TEAM2_PLAYED_LINEUP.
-    `INSERT INTO game_selections (game_id, team_id, player_ids) ` +
-      `VALUES (${sqlStr(team2Played.gameId)}, ${sqlStr(LENT.teamId)}, ${sqlStr(JSON.stringify(TEAM2_PLAYED_LINEUP))}) ` +
-      `ON CONFLICT(game_id, team_id) DO UPDATE SET player_ids = excluded.player_ids`,
-    `DELETE FROM game_availabilities WHERE game_id = ${sqlStr(team2Played.gameId)}`,
-    ...TEAM2_PLAYED_LINEUP.map(
-      (playerId) =>
-        `INSERT INTO game_availabilities (game_id, player_id, status, overridden_by) ` +
-        `VALUES (${sqlStr(team2Played.gameId)}, ${sqlStr(playerId)}, 'available', NULL)`,
-    ),
+    // Line-ups and answers, rewritten rather than merged: re-running cannot
+    // accumulate a state nobody chose, a composition somebody tried out by hand
+    // does not survive into a screenshot, and whoever is left silent stays so.
+    `DELETE FROM game_availabilities WHERE game_id IN (${gameIds})`,
+    `INSERT INTO game_availabilities (game_id, player_id, status, overridden_by) VALUES ` +
+      answers.map((a) => `(${sqlStr(a.gameId)}, ${sqlStr(a.playerId)}, ${sqlStr(a.status)}, NULL)`).join(', '),
+    `DELETE FROM game_selections WHERE game_id IN (${gameIds})`,
+    `INSERT INTO game_selections (game_id, team_id, player_ids) VALUES ` +
+      lineups.map((l) => `(${sqlStr(l.gameId)}, ${sqlStr(l.teamId)}, ${sqlStr(JSON.stringify(l.playerIds))})`).join(', '),
     // The halls — see DEMO_ADDRESSES. One per club, so each is its default.
     ...DEMO_ADDRESSES.map(
       (a) =>
@@ -873,16 +889,52 @@ function main(argv) {
       // Keyed (season_id, player_id) since 0050 — upserted, so re-running is
       // a no-op rather than a duplicate the PRIMARY KEY would reject.
       `INSERT INTO player_season_categories (season_id, player_id, category) ` +
-        `VALUES (${sqlStr(season.id)}, ${sqlStr(playerId)}, ${sqlStr(category)}) ` +
+        `VALUES (${sqlStr(seasonId)}, ${sqlStr(playerId)}, ${sqlStr(category)}) ` +
         `ON CONFLICT(season_id, player_id) DO UPDATE SET category = excluded.category`,
     ]),
   ]
+}
 
+function main(argv) {
+  const apply = argv.includes('--apply')
+  const database = databaseFlags(argv)
+  const local = database[0] === '--local'
+  const today = localToday()
+  const dates = journeeDates(today)
+  const fixtures = demoFixtures()
+  const sessionDates = guidedDates(today)
+
+  // What the club holds that this script does not name — trainings created by
+  // hand while trying a feature out. Read to be SAID, not to be trusted: the
+  // statements replace them, and the plan has to show what goes.
+  const strayTrainings = query(
+    `SELECT id, display_name FROM trainings WHERE club_id = ${sqlStr(DEMO_CLUB)} ` +
+      `AND id NOT IN (${DEMO_TRAININGS.map((t) => sqlStr(t.id)).join(', ')})`,
+    database,
+  )
+  const team = query(
+    `SELECT id, phase_id, captain_id, player_ids FROM teams WHERE id = ${sqlStr(DEMO_TEAM)}`,
+    database,
+  )[0]
+  if (!team) throw new Error(`${DEMO_TEAM} introuvable.`)
+
+  // A category is stated per season (#482), and everything unqualified in the
+  // app means the ACTIVE one. Read it: hard-coding the id would file next
+  // season's demo data under a season nobody is looking at.
+  const season = query("SELECT id FROM seasons WHERE status = 'active'", database)[0]
+  if (!season) throw new Error('Aucune saison active — la catégorie n’a pas de saison où aller.')
+
+  const roster = JSON.parse(team.player_ids)
+  const statements = demoStatements({ today, phaseId: team.phase_id, seasonId: season.id, roster })
+
+  console.log(local ? 'Base LOCALE' : 'Base de PRODUCTION')
   console.log(`Aujourd'hui : ${today}`)
   for (const [journee, date] of Object.entries(dates)) {
-    const when = date < today ? 'passée' : 'à venir'
-    console.log(`  journée ${journee} → ${date}  (${when})`)
+    const results = fixtures.filter((f) => f.own && f.score && f.number === Number(journee))
+      .map((f) => `${f.homeTeamId} ${f.score.join('-')} ${f.awayTeamId}`)
+    console.log(`  journée ${journee} → ${date}  (${date < today ? `jouée : ${results.join(', ')}` : 'à venir'})`)
   }
+  console.log(`  rencontres → ${fixtures.length}, dont ${fixtures.filter((f) => !f.own).length} entre adversaires`)
   console.log(
     `  ${DEMO_USER} → ${DEMO_IDENTITY.firstName} ${DEMO_IDENTITY.lastName}, joueur et ` +
       `capitaine de ${DEMO_TEAM}, ${DEMO_IDENTITY.points} points (${team.phase_id})` +
@@ -895,16 +947,15 @@ function main(argv) {
   const silent = roster.length + (roster.includes(DEMO_USER) ? 0 : 1) -
     Object.keys(DEMO_AVAILABILITY).length
   console.log(
-    `  dispos sur ${upcoming.id} → ${counts.available ?? 0} oui, ${counts.maybe ?? 0} ` +
+    `  dispos sur la journée ${UPCOMING_JOURNEE} → ${counts.available ?? 0} oui, ${counts.maybe ?? 0} ` +
       `peut-être, ${counts.unavailable ?? 0} non, ${silent} sans réponse`,
   )
   console.log(`  composition → ${DEMO_LINEUP.length} joueurs, coup d'envoi ${KICK_OFF}`)
   // Stated, because this is the line that was wrong on two store listings and
   // nobody could see it: the plan has to say what it writes (#598).
-  console.log(
-    `  journée ${PLAYED_JOURNEE} (${played.id}) → composition de ${DEMO_PLAYED_LINEUP.length} ` +
-      `joueurs, tous disponibles`,
-  )
+  const sizes = (byJournee) => Object.entries(byJournee).map(([n, l]) => `J${n} ${l.length}`).join(', ')
+  console.log(`  ${DEMO_TEAM}, compositions jouées → ${sizes(DEMO_PLAYED_LINEUPS)}`)
+  console.log(`  ${LENT.teamId}, compositions → ${sizes(TEAM2_LINEUPS)}`)
   console.log(
     `  créneau déclaré des équipes → ${KICK_OFF_DAY} ${KICK_OFF} ` +
       `(le même que les matchs, sinon la fiche équipe les contredit)`,
@@ -917,18 +968,17 @@ function main(argv) {
   for (const [playerId, { category, phone }] of Object.entries(DEMO_PROFILE)) {
     console.log(`  ${playerId} → catégorie ${category} (saison ${season.id}), ${phone}`)
   }
-  const later = laterJournees
-    .map((n) => `J${n} ${Object.keys(PHASE_AVAILABILITY[n]).length}`)
+  const later = Object.entries(PHASE_AVAILABILITY)
+    .filter(([n]) => Number(n) > UPCOMING_JOURNEE)
+    .map(([n, given]) => `J${n} ${Object.keys(given).length}`)
     .join(', ')
   console.log(`  reste de la phase → réponses (${later}), sans composition`)
   console.log(
-    `  prêt → ${LENT.lineup[0]} aligné par ${LENT.teamId} en journée ${LENT.journee} ` +
-      `(${lentGame.gameId}), à la place de ${LENT.absent}, absent`,
+    `  prêt → ${LENT.lineup[0]} aligné par ${LENT.teamId} en journée ${LENT.journee}, ` +
+      `à la place de ${LENT.absent}, absent`,
   )
-  console.log(
-    `  ${LENT.teamId}, journée ${PLAYED_JOURNEE} (${team2Played.gameId}) → composition de ` +
-      `${TEAM2_PLAYED_LINEUP.length} joueurs, tous disponibles`,
-  )
+  console.log(`  poules → ${DEMO_POULES.map((p) => `${p.groupId} ${p.opponents.length + 1} équipes`).join(', ')}`)
+  console.log(`  clubs → ${DEMO_CLUBS.map((c) => c.name).join(', ')}`)
   for (const a of DEMO_ADDRESSES) {
     console.log(`  ${a.clubId} → ${a.label}, ${a.street}, ${a.postalCode} ${a.city}`)
   }
@@ -951,12 +1001,26 @@ function main(argv) {
     return
   }
 
+  // Nobody is reading a local database meanwhile, so one file does it.
+  if (local) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'demo-data-'))
+    try {
+      const file = path.join(dir, 'demo.sql')
+      writeFileSync(file, `${statements.join(';\n')};\n`)
+      wrangler(['d1', 'execute', DB, ...database, '--file', file])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    console.log('\n✓ Club de démo réancré, en local.')
+    return
+  }
+
   // The login is checked by the first query, so this only fails mid-way for
   // another reason — and then the statements already sent are said, since
   // they are written.
   statements.forEach((sql, i) => {
     try {
-      wrangler(['d1', 'execute', DB, '--remote', '--command', sql])
+      wrangler(['d1', 'execute', DB, ...database, '--command', sql])
     } catch (err) {
       if (err instanceof WranglerError && i > 0) {
         err.message += `\n${i} instruction(s) sur ${statements.length} déjà appliquée(s).`

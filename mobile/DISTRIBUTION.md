@@ -288,8 +288,8 @@ npm run demo:refresh -- --apply
 
 The demo club's fixtures used to carry fixed dates, which go stale by definition — it
 had a journée on 18 May 2030, a date somebody picked to stop "prochaines journées"
-emptying. What is stored now are offsets recomputed from today: one journée just played,
-one in the coming week, the rest of the phase a fortnight apart. That is also worth running **before a store
+emptying. What is stored now are offsets recomputed from today: three journées played, with
+the scores of the whole poule, one in the coming week, the rest of the phase a fortnight apart. That is also worth running **before a store
 review**, so a reviewer opening the app in November does not find a season that ended in
 September.
 
@@ -299,7 +299,12 @@ club_admin — that gets a different Accueil entirely, see #522) and captain of
 read as test data wherever the app printed a member's name. Change the name in one place,
 `DEMO_IDENTITY` in the script.
 
-It writes to production and refuses to touch any id outside the demo club. It signs in as the **review account** — the same
+It writes to production and refuses to touch any id outside the demo club. To try a new
+screenshot without touching it, `-- --local --persist-to=<dir> --apply` writes the same demo
+club to a local D1 — one that has had the migrations, `seed.sql` and `seed-demo.sql` — which
+an app built with `EXPO_PUBLIC_API_URL=http://localhost:8788` then reads.
+
+The capture signs in as the **review account** — the same
 `REVIEW_LOGIN_EMAIL` / `REVIEW_LOGIN_CODE` pair the App Store and Play reviewers use,
 which `auth.ts` accepts in place of the emailed code — so nothing needs reading from an
 inbox. Both must be in the environment; they are Cloudflare Pages secrets and are never
@@ -328,25 +333,27 @@ availability buttons and no "Composer l'équipe", only ids. A selector written a
 visible label will not match, however it is spelled.
 
 **The set is eight screens** — Google Play's limit for a phone; the App Store takes ten —
-walked as one thread rather than a tour of the tabs: Accueil, the line-up sheet, the
-feuille de match, the planning de la phase, one team in full, a player's profile, the
-calendar, and the club's trainings. The match screen itself is not in it — it is the way
-to the sheets that are. The numbers are the listing's order, not the walk's.
+in this order on the store page, which is not the order the flow walks them in. The match
+screen itself is not in it — it is the way to the sheets that are.
 
 | | |
 | --- | --- |
 | `01-accueil` | the hero card — the match, the answers, the line-up |
 | `02-composition` | the captain's line-up sheet |
-| `03-feuille` | the feuille de match, read-only and open to everyone |
-| `05-equipe` | team 1 in full |
-| `07-joueur-profil` | Camille Durand's profile, carrying the brûlage badge |
-| `08-journees` | the calendar |
+| `11-classements` | the classement of both poules the club plays in |
 | `09-planning` | the planning de la phase — a sheet on a phone, the pane on a tablet |
+| `12-resultats` | « Partager la journée » on the last one played: its results, and their poster |
+| `08-journees` | the calendar |
+| `07-joueur-profil` | Camille Durand's profile, carrying the brûlage badge |
 | `10-entrainements` | the club's trainings, one coached session called off |
 
-`04` and `06` are unused since #634: `04-equipes` (the teams list) and `06-joueur-apercu`
-(the quick view) made way for the planning and the trainings, and a number never names a
-second screen. The script **removes** an image whose screen left the set from the
+`04` and `06` are unused since #634, `03` and `05` since #893: `04-equipes` (the teams list)
+and `06-joueur-apercu` (the quick view) made way for the planning and the trainings,
+`03-feuille` and `05-equipe` for the classements and the results, and a number never names a
+second screen. So the number is not the place on the page: `deliver` and `supply` list a set
+by file name, and the script puts the place in front — `iphone_03_11-classements.png`.
+Reordering the listing is reordering `REQUIRED_SCREENS`. The script **removes** an image
+whose screen left the set, or changed place, from the
 fastlane folders before copying — otherwise a capture from before would ride along on the
 next upload, and Play refuses a ninth phone image.
 
@@ -365,12 +372,14 @@ review account has stopped being captain of `demo-team-1`.
 `demo:refresh` is what makes all of this true: it makes the review account captain of
 `demo-team-1` and fills the line-up, which is what makes the Accueil card read 4/4 rather
 than 0/4 and what burns Camille Durand into team 1 for screen 7. Since #634 it also gives
-the phase six journées with answers across them, a player lent to team 2, every demo club
-a hall, and the club its two trainings — without it, screens 9 and 10 have nothing to
-show, and the trainings tab does not exist at all.
+the phase seven journées in poules of eight, with answers across them, a player lent to
+team 2, every demo club a hall, and the club its two trainings — without it, screens 9 and 10 have nothing to
+show, and the trainings tab does not exist at all. Since #893 three journées are played, each
+with the score of **every** match of both poules: a classement counts the whole poule, and
+screens 11 and 12 are empty without them.
 
-**Both sheets are closed by their own footer button** — `match-sheet-close`,
-`selection-cancel` — never by a tap on the backdrop. The backdrop's free area is the top
+**Every sheet is closed by its own footer button** — `selection-cancel`,
+`pool-standings-close`, `share-round-close` — never by a tap on the backdrop. The backdrop's free area is the top
 12% of a phone, but on a tablet `Sheet` becomes a 520pt dialog centred in a 1032pt
 window, so a coordinate that is backdrop on one is the panel on the other. `selection-cancel`
 rather than the save button, so a capture run cannot rewrite the line-up `demo:refresh`
@@ -409,14 +418,14 @@ set for everyone since #634, and `dropScreens` is kept for the next screen that 
 one device class only.
 
 The flow forks twice on `TWO_PANE`, passed by the target the way `ORIENTATION` is rather
-than sniffed from a tablet-only element. For the player, a phone walks squad row → quick
-view → profile, and a tablet goes to the Joueurs tab and selects Camille there. For the
+than sniffed from a tablet-only element. For the player, a phone walks team → squad row →
+quick view → profile, and a tablet goes to the Joueurs tab and selects Camille there. For the
 planning, a phone opens it as a sheet from « Tous les matchs », and a tablet draws it in
 the pane beside the rail (`rail-planning`).
 
 The flow still captures every screen its branch reaches; `dropScreens` on the target
 decides what ships, which is why the numbering has a gap rather than a reshuffle:
-`05-equipe` has to be the same screen in every set.
+`08-journees` has to be the same screen in every set.
 
 **The upload is automatic, the capture is not.** `npm run store:fastlane -- notes`
 sends whatever is in `fastlane/screenshots/` (iOS) and in the Android
