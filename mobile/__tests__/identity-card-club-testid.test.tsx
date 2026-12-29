@@ -23,13 +23,13 @@ const club = (id: string, displayName: string) =>
 
 describe('PlayerIdentityCard', () => {
   it('keys the club line by id, which is what the capture flow asserts', () => {
-    render(<PlayerIdentityCard playerId="p1" name="Julien Mercier" club={club('demo-club', 'Club Démo Pongiste')} />)
+    render(<PlayerIdentityCard playerId="p1" name="Julien Mercier" club={club('demo-club', 'Démo TT')} />)
     expect(screen.getByTestId('identity-club-demo-club')).toBeTruthy()
   })
 
   it('still prints the club’s name, which is what a member reads', () => {
-    render(<PlayerIdentityCard playerId="p1" name="Julien Mercier" club={club('demo-club', 'Club Démo Pongiste')} />)
-    expect(screen.getByTestId('identity-club-demo-club')).toHaveTextContent('Club Démo Pongiste')
+    render(<PlayerIdentityCard playerId="p1" name="Julien Mercier" club={club('demo-club', 'Démo TT')} />)
+    expect(screen.getByTestId('identity-club-demo-club')).toHaveTextContent('Démo TT')
   })
 
   it('gives another club another id — the assertion must not pass for any club', () => {

@@ -96,7 +96,9 @@ export function migratedD1() {
   /** Raw SQL for a test's own fixtures and assertions. */
   const exec = (sql: string, ...params: unknown[]) => sqlite.prepare(sql).run(...(params as never[]))
   const rows = <T>(sql: string, ...params: unknown[]) => sqlite.prepare(sql).all(...(params as never[])) as T[]
-  return { db, exec, rows }
+  /** A whole .sql file, or several statements: `exec` runs the first alone. */
+  const script = (sql: string) => sqlite.exec(sql)
+  return { db, exec, rows, script }
 }
 
 /**

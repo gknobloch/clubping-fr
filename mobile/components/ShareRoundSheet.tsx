@@ -125,6 +125,7 @@ export function ShareRoundSheet({ clubId, phaseId, numbers, initialNumber, onClo
       <Text style={selection.title}>Partager la journée</Text>
       {numbers.length > 1 ? (
         <Switcher
+          testID="share-round-journee"
           title={`Journée ${number}`}
           onPrev={index > 0 ? () => go(numbers[index - 1]) : undefined}
           onNext={index >= 0 && index < numbers.length - 1 ? () => go(numbers[index + 1]) : undefined}

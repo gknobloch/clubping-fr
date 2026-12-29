@@ -17,6 +17,9 @@
 --
 -- Apply:  npx wrangler d1 execute clubping-fr-prod --remote --file=seed-demo.sql
 -- Local:  npx wrangler d1 execute clubping-fr-prod --local  --file=seed-demo.sql
+--
+-- Then `npm run demo:refresh` (`-- --local` for a local database), which states
+-- everything that moves: dates, scores, line-ups, answers, trainings.
 
 -- ---------------------------------------------------------------------------
 -- Clean up any previous run (children before parents).
@@ -31,16 +34,18 @@ DELETE FROM groups              WHERE id LIKE 'demo-%';
 DELETE FROM divisions           WHERE id LIKE 'demo-%';
 DELETE FROM club_addresses      WHERE id LIKE 'demo-%';
 DELETE FROM users               WHERE id LIKE 'demo-player-%';
+DELETE FROM people              WHERE id LIKE 'person-demo-player-%';
 DELETE FROM clubs               WHERE id LIKE 'demo-%';
 
 -- ---------------------------------------------------------------------------
--- Clubs — the demo club plus three fictional opponents.
+-- Clubs — the demo club plus three fictional opponents. `demo:refresh` brings
+-- each poule to eight teams, with the clubs, halls and matches they need.
 -- ---------------------------------------------------------------------------
 INSERT INTO clubs (id, affiliation_number, display_name, is_archived) VALUES
-  ('demo-club',       '09990001', 'Club Démo Pongiste', 0),
-  ('demo-club-adv-a', '09990002', 'Démo TT Alpha',      0),
-  ('demo-club-adv-b', '09990003', 'Démo TT Bravo',      0),
-  ('demo-club-adv-c', '09990004', 'Démo TT Charlie',    0);
+  ('demo-club',       '09990001', 'Démo TT', 0),
+  ('demo-club-adv-a', '09990002', 'Alpha TT', 0),
+  ('demo-club-adv-b', '09990003', 'Bravo PPC', 0),
+  ('demo-club-adv-c', '09990004', 'CTT Charlie', 0);
 
 INSERT INTO club_addresses (id, club_id, label, street, postal_code, city, is_default) VALUES
   ('demo-addr-1', 'demo-club', 'Gymnase Démo', '1 rue de la Démonstration', '68000', 'Démoville', 1);
@@ -48,25 +53,34 @@ INSERT INTO club_addresses (id, club_id, label, street, postal_code, city, is_de
 -- ---------------------------------------------------------------------------
 -- Users — the review admin (repointed) and a fabricated roster of 10 players.
 -- ---------------------------------------------------------------------------
--- Repoint the review account (created in #396) at the demo club.
-INSERT OR REPLACE INTO users
-  (id, email, role, is_player, first_name, last_name, license_number, phone, birth_date, birth_place, status, club_id)
-VALUES
-  ('user-appstore-demo', 'clubping.demo@leskno.fr', 'club_admin', 0, 'Démo', 'App Store', NULL, '', NULL, NULL, 'active', 'demo-club');
-
-INSERT INTO users
-  (id, email, role, is_player, first_name, last_name, license_number, phone, birth_date, birth_place, status, club_id)
-VALUES
-  ('demo-player-1',  'alex.martin@demo.clubping.invalid',    'player', 1, 'Alex',    'Martin',    '99990001', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-2',  'camille.durand@demo.clubping.invalid', 'player', 1, 'Camille', 'Durand',    '99990002', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-3',  'sam.petit@demo.clubping.invalid',      'player', 1, 'Sam',     'Petit',     '99990003', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-4',  'lea.moreau@demo.clubping.invalid',     'player', 1, 'Léa',     'Moreau',    '99990004', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-5',  'noah.fontaine@demo.clubping.invalid',  'player', 1, 'Noah',    'Fontaine',  '99990005', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-6',  'jade.robert@demo.clubping.invalid',    'player', 1, 'Jade',    'Robert',    '99990006', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-7',  'hugo.girard@demo.clubping.invalid',    'player', 1, 'Hugo',    'Girard',    '99990007', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-8',  'manon.bonnet@demo.clubping.invalid',   'player', 1, 'Manon',   'Bonnet',    '99990008', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-9',  'louis.dupont@demo.clubping.invalid',   'player', 1, 'Louis',   'Dupont',    '99990009', '', NULL, NULL, 'active', 'demo-club'),
-  ('demo-player-10', 'emma.lambert@demo.clubping.invalid',   'player', 1, 'Emma',    'Lambert',   '99990010', '', NULL, NULL, 'active', 'demo-club');
+-- Listed once, then split between the person (name, address — #655) and their
+-- club profile, as seed.sql does. The review account (created in #396) is
+-- repointed at the demo club rather than replaced: replacing its row would
+-- cascade into everything that references it.
+DROP TABLE IF EXISTS demo_members;
+CREATE TABLE demo_members (
+  id TEXT PRIMARY KEY, email TEXT, role TEXT, is_player INTEGER, first_name TEXT, last_name TEXT,
+  license_number TEXT, status TEXT, club_id TEXT
+);
+INSERT INTO demo_members (id, email, role, is_player, first_name, last_name, license_number, status, club_id) VALUES
+  ('user-appstore-demo', 'clubping.demo@leskno.fr', 'club_admin', 0, 'Démo', 'App Store', NULL, 'active', 'demo-club'),
+  ('demo-player-1',  'alex.martin@demo.clubping.invalid',    'player', 1, 'Alex',    'Martin',    '99990001', 'active', 'demo-club'),
+  ('demo-player-2',  'camille.durand@demo.clubping.invalid', 'player', 1, 'Camille', 'Durand',    '99990002', 'active', 'demo-club'),
+  ('demo-player-3',  'sam.petit@demo.clubping.invalid',      'player', 1, 'Sam',     'Petit',     '99990003', 'active', 'demo-club'),
+  ('demo-player-4',  'lea.moreau@demo.clubping.invalid',     'player', 1, 'Léa',     'Moreau',    '99990004', 'active', 'demo-club'),
+  ('demo-player-5',  'noah.fontaine@demo.clubping.invalid',  'player', 1, 'Noah',    'Fontaine',  '99990005', 'active', 'demo-club'),
+  ('demo-player-6',  'jade.robert@demo.clubping.invalid',    'player', 1, 'Jade',    'Robert',    '99990006', 'active', 'demo-club'),
+  ('demo-player-7',  'hugo.girard@demo.clubping.invalid',    'player', 1, 'Hugo',    'Girard',    '99990007', 'active', 'demo-club'),
+  ('demo-player-8',  'manon.bonnet@demo.clubping.invalid',   'player', 1, 'Manon',   'Bonnet',    '99990008', 'active', 'demo-club'),
+  ('demo-player-9',  'louis.dupont@demo.clubping.invalid',   'player', 1, 'Louis',   'Dupont',    '99990009', 'active', 'demo-club'),
+  ('demo-player-10', 'emma.lambert@demo.clubping.invalid',   'player', 1, 'Emma',    'Lambert',   '99990010', 'active', 'demo-club');
+INSERT INTO people (id, first_name, last_name, email, phone)
+  SELECT 'person-' || id, first_name, last_name, email, '' FROM demo_members
+  WHERE id NOT IN (SELECT id FROM users);
+INSERT INTO users (id, role, is_player, license_number, status, club_id, person_id)
+  SELECT id, role, is_player, license_number, status, club_id, 'person-' || id FROM demo_members WHERE true
+  ON CONFLICT(id) DO UPDATE SET role = excluded.role, is_player = excluded.is_player, club_id = excluded.club_id;
+DROP TABLE demo_members;
 
 -- ---------------------------------------------------------------------------
 -- Divisions — attached to the active phase via subquery (single-active
@@ -104,17 +118,17 @@ SELECT 'demo-team-2', 'demo-club', (SELECT id FROM phases WHERE status = 'active
 -- phase-id subquery has to sit inside the SELECT, so a derived VALUES list is
 -- not an option here.
 INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, whatsapp_link, is_archived)
-SELECT 'demo-opp-a1', 'demo-club-adv-a', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 1, 'demo-grp-1', '', '', '', '', '[]', NULL, NULL, 0;
+SELECT 'demo-opp-a1', 'demo-club-adv-a', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 2, 'demo-grp-1', '', '', '', '', '[]', NULL, NULL, 0;
 INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, whatsapp_link, is_archived)
 SELECT 'demo-opp-b1', 'demo-club-adv-b', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 1, 'demo-grp-1', '', '', '', '', '[]', NULL, NULL, 0;
 INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, whatsapp_link, is_archived)
-SELECT 'demo-opp-c1', 'demo-club-adv-c', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 1, 'demo-grp-1', '', '', '', '', '[]', NULL, NULL, 0;
+SELECT 'demo-opp-c1', 'demo-club-adv-c', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 3, 'demo-grp-1', '', '', '', '', '[]', NULL, NULL, 0;
 INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, whatsapp_link, is_archived)
-SELECT 'demo-opp-a2', 'demo-club-adv-a', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 2, 'demo-grp-2', '', '', '', '', '[]', NULL, NULL, 0;
+SELECT 'demo-opp-a2', 'demo-club-adv-a', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 3, 'demo-grp-2', '', '', '', '', '[]', NULL, NULL, 0;
 INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, whatsapp_link, is_archived)
 SELECT 'demo-opp-b2', 'demo-club-adv-b', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 2, 'demo-grp-2', '', '', '', '', '[]', NULL, NULL, 0;
 INSERT INTO teams (id, club_id, phase_id, number, group_id, game_location_id, default_day, default_time, captain_id, player_ids, color, whatsapp_link, is_archived)
-SELECT 'demo-opp-c2', 'demo-club-adv-c', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 2, 'demo-grp-2', '', '', '', '', '[]', NULL, NULL, 0;
+SELECT 'demo-opp-c2', 'demo-club-adv-c', (SELECT id FROM phases WHERE status = 'active' ORDER BY id LIMIT 1), 4, 'demo-grp-2', '', '', '', '', '[]', NULL, NULL, 0;
 
 -- ---------------------------------------------------------------------------
 -- Player points for the active phase (stored as text, as in seed.sql).

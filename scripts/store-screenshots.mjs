@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // Store screenshots (#520)
 //
-// The five images a store listing shows are captured, not hand-taken: this
+// The images a store listing shows are captured, not hand-taken: this
 // drives the review account (REVIEW_LOGIN_EMAIL / REVIEW_LOGIN_CODE — the same
 // bypass that lets App Store and Play reviewers sign in, see auth.ts) through
 // mobile/.maestro/screenshots/capture.yaml on a real simulator and a real
@@ -36,8 +36,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const MOBILE = path.join(ROOT, 'mobile')
 const FLOW = path.join(MOBILE, '.maestro/screenshots/capture.yaml')
 
-// The set, in the order a store page lists it — see capture.yaml for the
-// thread it walks.
+// The set, IN THE ORDER A STORE PAGE LISTS IT — capture.yaml walks another one.
 //
 // The images themselves are NOT in git: `fastlane/screenshots/` has been
 // ignored since #492, alongside the generated metadata, because `deliver` and
@@ -45,21 +44,27 @@ const FLOW = path.join(MOBILE, '.maestro/screenshots/capture.yaml')
 // has none, and re-running this script is how you get them back.
 //
 // Eight, because that is all Google Play takes for a phone (the App Store
-// takes ten): the 1.6.0 trainings and the 1.7.0 planning de la phase came in
-// as 09 and 10 by taking out two that said something another screen already
-// says (#634). `04-equipes` was the plain list `05-equipe` shows with a team
-// in it; `06-joueur-apercu` was the same player as `07-joueur-profil`, once as
-// a sheet. Their numbers stay unused rather than being handed to the new
-// screens: a number names one screen, in every set and every capture since
-// #520, so an old image left on disk can never pass for a new one.
+// takes ten), so a screen comes in by taking one out:
+//
+// - #634: the planning (09) and the trainings (10), for `04-equipes`, the plain
+//   list 05 showed with a team in it, and `06-joueur-apercu`, the player of 07
+//   again as a sheet.
+// - #893: the classements (11) and a journée's results (12), for `03-feuille`,
+//   a form, and `05-equipe`, a list of names 02 and 09 already show.
+//
+// Their numbers stay unused rather than being handed to the new screens: a
+// number names one screen, in every set and every capture since #520, so an
+// old image left on disk can never pass for a new one. Which is why the number
+// is not the place on the page: that is the position here, and `fileNameFor`
+// writes it.
 export const REQUIRED_SCREENS = [
   '01-accueil',
   '02-composition',
-  '03-feuille',
-  '05-equipe',
-  '07-joueur-profil',
-  '08-journees',
+  '11-classements',
   '09-planning',
+  '12-resultats',
+  '08-journees',
+  '07-joueur-profil',
   '10-entrainements',
 ]
 
@@ -81,13 +86,28 @@ export const OPTIONAL_SCREENS = []
  * it draws — and the target decides which of them ship. No target drops
  * anything today (#634), and the mechanism stays for the next screen that
  * exists on one device class only. Dropping a shot here
- * rather than branching the flow keeps the numbering fixed: `05-equipe` is the
- * same screen in every set, and a missing number is a deliberate omission
+ * rather than branching the flow keeps the numbering fixed: `08-journees` is
+ * the same screen in every set, and a missing number is a deliberate omission
  * rather than a renumbering nobody can follow.
  */
 export function screensFor(target) {
   const dropped = new Set(target.dropScreens ?? [])
   return REQUIRED_SCREENS.filter((name) => !dropped.has(name))
+}
+
+/**
+ * The file a screen is uploaded as: « iphone_03_11-classements.png ».
+ *
+ * `deliver` and `supply` both list a set by file name, so the place on the
+ * page goes in front of the screen's own name (#893) — which keeps its number,
+ * whatever place it takes next.
+ *
+ * @param {{filePrefix: string, dropScreens?: string[]}} target
+ * @param {string} name — one of `screensFor(target)`
+ */
+export function fileNameFor(target, name) {
+  const place = String(screensFor(target).indexOf(name) + 1).padStart(2, '0')
+  return `${target.filePrefix}${place}_${name}.png`
 }
 
 // ---------------------------------------------------------------------------
@@ -166,7 +186,7 @@ export const TARGETS = [
     destDir: path.join(MOBILE, 'fastlane/screenshots/fr-FR'),
     // Prefixed: the iPad target writes into the SAME locale folder (deliver
     // buckets iOS screenshots by pixel size, not by folder), so both cannot
-    // use the bare "01-accueil.png" or one overwrites the other.
+    // use the bare "01_01-accueil.png" or one overwrites the other.
     filePrefix: 'iphone_',
   },
   {
@@ -254,18 +274,21 @@ export function isPlausibleScreenshot({ width, height }, orientation = 'PORTRAIT
  * target only ever claims names that look like a capture — never the other
  * device's, and never something somebody put there by hand.
  *
+ * An image under another place than its screen's is just as stale: the set
+ * was reordered since, and the listing would carry it twice. So is one from
+ * before #893, whose name had no place at all.
+ *
  * @param {string[]} filenames — what the folder holds, e.g. "iphone_04-equipes.png"
  * @param {{filePrefix: string}} target
- * @param {string[]} wanted — the target's set, as `screensFor` gives it
  */
-export function staleScreenshots(filenames, target, wanted) {
-  const keep = new Set(wanted.map((name) => `${target.filePrefix}${name}.png`))
+export function staleScreenshots(filenames, target) {
+  const keep = new Set(screensFor(target).map((name) => fileNameFor(target, name)))
   const prefixes = TARGETS.map((t) => t.filePrefix).filter((p) => p && p !== target.filePrefix)
   return filenames.filter((f) => {
     if (keep.has(f) || !f.startsWith(target.filePrefix)) return false
     // An unprefixed target must not claim another target's prefixed files.
     if (!target.filePrefix && prefixes.some((p) => f.startsWith(p))) return false
-    return /^\d{2}-[a-z-]+\.png$/.test(f.slice(target.filePrefix.length))
+    return /^(\d{2}_)?\d{2}-[a-z-]+\.png$/.test(f.slice(target.filePrefix.length))
   })
 }
 
@@ -880,7 +903,7 @@ function validateAndInstall(target, captured) {
   }
   mkdirSync(target.destDir, { recursive: true })
   // Before copying, and said out loud: see staleScreenshots.
-  for (const stale of staleScreenshots(readdirSync(target.destDir), target, wanted)) {
+  for (const stale of staleScreenshots(readdirSync(target.destDir), target)) {
     rmSync(path.join(target.destDir, stale))
     console.log(`  — ${target.id}/${stale} : retiré, hors du jeu actuel.`)
   }
@@ -902,7 +925,7 @@ function validateAndInstall(target, captured) {
       )
       continue
     }
-    const dest = path.join(target.destDir, `${target.filePrefix}${basename}.png`)
+    const dest = path.join(target.destDir, fileNameFor(target, basename))
     copyFileSync(file, dest)
     console.log(`  ✓ ${dest}  (${dims.width}x${dims.height})`)
   }

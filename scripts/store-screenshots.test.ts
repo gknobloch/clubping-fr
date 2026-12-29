@@ -5,6 +5,7 @@ import {
   isPlausibleScreenshot,
   missingRequiredScreens,
   screensFor,
+  fileNameFor,
   javaMajorFromRelease,
   gradleInstallationPaths,
   parseDevVars,
@@ -96,12 +97,13 @@ describe('missingRequiredScreens', () => {
     expect(missingRequiredScreens(partial)).toEqual(['02-composition'])
   })
 
-  it('expects the whole set, in order', () => {
-    // The numbers are the listing's order on the store page. 04 and 06 left
-    // the set in #634 and stay unused: a number names one screen for good, so
-    // an old capture left on disk cannot pass for a new screen.
+  it('expects the whole set, in the order of the store page', () => {
+    // A number names one screen for good, so an old capture left on disk
+    // cannot pass for a new screen: 04 and 06 left the set in #634, 03 and 05
+    // in #893, and none of the four is ever used again. The order is the
+    // listing's, which the numbers stopped saying then.
     expect(REQUIRED_SCREENS.map((s: string) => s.slice(0, 2))).toEqual([
-      '01', '02', '03', '05', '07', '08', '09', '10',
+      '01', '02', '11', '09', '12', '08', '07', '10',
     ])
   })
 
@@ -112,9 +114,10 @@ describe('missingRequiredScreens', () => {
     for (const t of TARGETS) expect(screensFor(t).length).toBeLessThanOrEqual(PLAY_MAX_SCREENSHOTS)
   })
 
-  it('shows what 1.6.0 and 1.7.0 shipped (#634)', () => {
-    expect(REQUIRED_SCREENS).toContain('09-planning')
-    expect(REQUIRED_SCREENS).toContain('10-entrainements')
+  it('shows the trainings and the planning (#634), the classements and the results (#893)', () => {
+    for (const s of ['09-planning', '10-entrainements', '11-classements', '12-resultats']) {
+      expect(REQUIRED_SCREENS).toContain(s)
+    }
   })
 
   it('reports everything missing from an empty capture', () => {
@@ -128,7 +131,7 @@ describe('screensFor', () => {
   })
 
   it('drops what a target names, and renumbers nothing', () => {
-    // The gap is the point: 05-equipe must be the same screen in every set,
+    // The gap is the point: 08-journees must be the same screen in every set,
     // so an omission reads as an omission rather than a reshuffle.
     const dropScreens = ['02-composition', '09-planning']
     const set = screensFor({ id: 'ipad', dropScreens })
@@ -149,33 +152,58 @@ describe('screensFor', () => {
   })
 })
 
+describe('fileNameFor', () => {
+  const iphone = { id: 'iphone', filePrefix: 'iphone_' }
+
+  it('puts the place on the page in front of the screen’s own number', () => {
+    expect(fileNameFor(iphone, '11-classements')).toBe('iphone_03_11-classements.png')
+    expect(fileNameFor({ id: 'android', filePrefix: '' }, '01-accueil')).toBe('01_01-accueil.png')
+  })
+
+  it('sorts into the listing’s order, which is how deliver and supply list a set', () => {
+    for (const t of TARGETS) {
+      const names = screensFor(t).map((s: string) => fileNameFor(t, s))
+      expect([...names].sort()).toEqual(names)
+    }
+  })
+
+  it('leaves no hole in the places of a target that drops a screen', () => {
+    expect(fileNameFor({ ...iphone, dropScreens: ['02-composition'] }, '11-classements'))
+      .toBe('iphone_02_11-classements.png')
+  })
+})
+
 describe('staleScreenshots', () => {
-  // What the folders held after the last capture before #634.
-  const iosFolder = [
-    ...['01-accueil', '02-composition', '03-feuille', '04-equipes', '05-equipe',
-      '06-joueur-apercu', '07-joueur-profil', '08-journees'].map((n) => `iphone_${n}.png`),
-    ...['01-accueil', '05-equipe', '08-journees'].map((n) => `ipad_${n}.png`),
-    '.DS_Store',
-  ]
   const iphone = { id: 'iphone', filePrefix: 'iphone_' }
   const ipad = { id: 'ipad', filePrefix: 'ipad_' }
   const android = { id: 'android', filePrefix: '' }
+  const set = (target: { filePrefix: string }) => REQUIRED_SCREENS.map((s: string) => fileNameFor(target, s))
 
-  it('names the screens that left the set, so the upload cannot carry them', () => {
-    expect(staleScreenshots(iosFolder, iphone, REQUIRED_SCREENS)).toEqual([
-      'iphone_04-equipes.png',
-      'iphone_06-joueur-apercu.png',
-    ])
+  it('leaves a current set alone', () => {
+    expect(staleScreenshots([...set(iphone), ...set(ipad)], iphone)).toEqual([])
+    expect(staleScreenshots(set(android), android)).toEqual([])
+  })
+
+  it('names the screens that left the set, and every image from before places (#893)', () => {
+    // What the folder held after the capture of 5 October.
+    const before = ['01-accueil', '03-feuille', '05-equipe', '10-entrainements'].map((n) => `iphone_${n}.png`)
+    expect(staleScreenshots([...before, ...set(iphone)], iphone)).toEqual(before)
+  })
+
+  it('names a screen filed under a place it no longer has', () => {
+    expect(staleScreenshots(['iphone_08_11-classements.png', ...set(iphone)], iphone))
+      .toEqual(['iphone_08_11-classements.png'])
   })
 
   it('never touches the other device’s files in a shared folder', () => {
-    expect(staleScreenshots(iosFolder, ipad, REQUIRED_SCREENS)).toEqual([])
-    expect(staleScreenshots(iosFolder, android, REQUIRED_SCREENS)).toEqual([])
+    const folder = ['iphone_04-equipes.png', 'iphone_08_11-classements.png', '.DS_Store']
+    expect(staleScreenshots(folder, ipad)).toEqual([])
+    expect(staleScreenshots(folder, android)).toEqual([])
   })
 
   it('claims only what looks like a capture', () => {
-    const folder = ['04-equipes.png', '01-accueil.png', 'notes.txt', 'Capture.png', 'iphone_04-equipes.png']
-    expect(staleScreenshots(folder, android, REQUIRED_SCREENS)).toEqual(['04-equipes.png'])
+    const folder = ['04-equipes.png', 'notes.txt', 'Capture.png', 'iphone_04-equipes.png']
+    expect(staleScreenshots(folder, android)).toEqual(['04-equipes.png'])
   })
 })
 
