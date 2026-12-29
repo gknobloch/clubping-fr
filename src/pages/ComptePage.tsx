@@ -8,6 +8,8 @@ import { IdentityCard } from '@/components/IdentityCard'
 import { ProfileList } from '@/components/ProfileSwitcher'
 import { PersonDelegates } from '@/components/PersonDelegates'
 import { hasOtherProfiles } from '@/lib/profiles'
+import { CONTACT_EMAIL, problemMailto } from '@/lib/contact'
+import { SITE_VERSION } from '@/lib/reportError'
 import { fileToAvatar } from '@/lib/avatarFile'
 import { getTeamName } from '@/lib/teamName'
 import { currentRankings } from '@/lib/ranking'
@@ -243,6 +245,20 @@ export function ComptePage() {
           <PersonDelegates personId={user.personId} mode="self" idPrefix="compte" />
         </section>
       )}
+
+      {/* Signaler un problème (#887) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Aide</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Quelque chose ne marche pas, ou manque ? Écrivez-nous à {CONTACT_EMAIL}.
+        </p>
+        <a
+          href={problemMailto({ version: SITE_VERSION, device: navigator.userAgent })}
+          className={`mt-1 text-sm font-medium text-accent-600 hover:text-accent-800 ${TEXT_TARGET_CLASS}`}
+        >
+          Signaler un problème
+        </a>
+      </section>
 
       {/* Logout */}
       <button

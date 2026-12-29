@@ -38,6 +38,10 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
   les Journées ne montrent plus le match deux fois : une carte, avec les deux équipes.
 - **Récupérer les résultats de la FFTT, plus sûrement.** L'application redemande
   ce que la FFTT n'a pas donné du premier coup, et dit ce qu'elle n'a pas pu lire.
+- **Un écran en panne le dit.** Au lieu de se fermer, l'app propose de recharger,
+  et nous recevons un rapport technique, qui ne dit pas qui vous êtes.
+- **Signaler un problème.** Dans Mon compte, un e-mail à l'équipe de Club Ping,
+  avec la version de l'app déjà écrite.
 - **Modifier la date et l'heure d'un match.** Sur l'écran du match, un
   administrateur de club change le créneau d'un match à domicile, sans passer
   par le site. Il peut aussi inverser la rencontre, à domicile comme à

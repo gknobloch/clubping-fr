@@ -187,6 +187,32 @@ invisible dans le diff comme dans la revue.
   l'oublie, sans quoi « Réessayer » l'enverrait au nom de quelqu'un d'autre.
 - « Une réponse Oui » n'appelle la demande d'avis (#781) qu'une fois enregistrée.
 
+### Quand quelque chose plante (#887)
+- **Une erreur d'affichage se dit** : « Quelque chose s'est mal passé »,
+  « Recharger », « Signaler un problème ». Sur le web, `ErrorBoundary` est posé
+  deux fois : autour de la page (le menu reste, aller ailleurs réessaie) et
+  autour de tout. Dans l'app, une fois, autour des contextes ; le même écran
+  répond à une erreur levée par un geste, qui fermait l'app (`onFatalError`).
+- **Et elle se sait** : `POST /api/error-reports`, puis un e-mail à
+  `CONTACT_EMAIL` (`src/lib/contact.ts`). `src/lib/errorReports.ts` est la
+  règle, web, app et API ; les 500 de l'API passent par `app.onError`, et une
+  route qui rattrape sa propre erreur appelle `reportServerError`.
+- **Un rapport ne dit jamais qui** : ni session, ni membre, ni club, et l'écran
+  par sa forme (`/joueurs/:id`, `match/[gameId]`), une adresse pouvant porter un
+  jeton d'invitation. Le message est nettoyé par qui l'envoie **et** par l'API
+  (`scrubErrorText`). La politique de confidentialité et les formulaires des
+  stores le disent : y ajouter un champ, c'est changer les trois.
+- **Une ligne par erreur, pas par occurrence** (`error_reports`, 0090) : un
+  e-mail par jour et par erreur, dix par jour en tout. La route est publique, et
+  ces e-mails partagent leur quota avec les codes de connexion. Oubliée 90 jours
+  après sa dernière apparition.
+- **Une base qui ne répond plus n'envoie rien** : c'est elle qui compte.
+- Une perte de réseau, un refus de l'API ou une extension du navigateur ne sont
+  pas des pannes (`isWorthReporting`). Rien ne part d'un build de développement
+  de l'app.
+- **Lire une pile du web** : le rapport porte le commit ; `npx vite build
+  --sourcemap` sur ce commit, avec le même `COMMIT_SHA`, rend les positions.
+
 ### Mobile UI
 - **Page-header actions use `HeaderAction`** (`src/components/Button.tsx`) — icon
   only below `md:`, icon + label above. Their labels are long ("Importer depuis

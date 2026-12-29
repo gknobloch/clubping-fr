@@ -53,6 +53,16 @@ describe('PrivacyPage', () => {
     expect(page).toMatch(/visible que des personnes administrant votre club/i)
   })
 
+  // #887 — an error report, which the stores' forms call diagnostics.
+  it('declares error reports, what they hold and for how long', () => {
+    render(<PrivacyPage />)
+    const page = document.body.textContent ?? ''
+
+    expect(page).toMatch(/Rapports d'erreur/i)
+    expect(page).toMatch(/Il ne dit pas qui l'a rencontrée/i)
+    expect(page).toMatch(/90 jours/)
+  })
+
   // #870 — what /api/data sends, said in words: the club, and nobody else.
   it('says personal data is shared within the club and not with the others', () => {
     render(<PrivacyPage />)

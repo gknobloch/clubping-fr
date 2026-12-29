@@ -13,6 +13,7 @@ import {
 } from '@expo-google-fonts/dm-sans'
 import { Outfit_600SemiBold, Outfit_700Bold } from '@expo-google-fonts/outfit'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { ErrorBoundary, ScreenTracker } from '@/components/ErrorBoundary'
 import { SaveFailureNotice } from '@/components/SaveFailureNotice'
 import { OfflineBanner } from '@/components/OfflineBanner'
 import { DataProvider } from '@/contexts/DataContext'
@@ -22,6 +23,10 @@ import { PushNotifications } from '@/components/PushNotifications'
 import { SharedGameLinks } from '@/components/SharedGameLinks'
 import { ReviewPrompt } from '@/components/ReviewPrompt'
 import { UnsupportedOverlay, UpdateBanner } from '@/components/VersionGate'
+import { listenForErrors } from '@/utils/reportError'
+
+// Before anything is drawn (#887).
+listenForErrors()
 
 // Hold the native splash until the persisted session has been restored —
 // otherwise the splash hides while expo-router is still mounting the right
@@ -128,6 +133,7 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
+      <ErrorBoundary>
       <DataProvider>
         <AuthProvider>
           {/* Banner sits above the navigator so it pushes screen headers down
@@ -137,6 +143,7 @@ export default function RootLayout() {
                 "your data is", and the two are never both worth reading. */}
             <UpdateBanner />
             <OfflineBanner />
+            <ScreenTracker />
             <FederationProvider>
               <AuthedRoutes fontsReady={loaded || error !== null} />
             </FederationProvider>
@@ -158,6 +165,7 @@ export default function RootLayout() {
           <StatusBar style="light" />
         </AuthProvider>
       </DataProvider>
+      </ErrorBoundary>
     </SafeAreaProvider>
   )
 }

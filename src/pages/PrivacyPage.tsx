@@ -23,7 +23,7 @@ import { CONTACT_EMAIL, CONTROLLER } from './legalContact'
  */
 
 /** Last substantive review of this text. Shown to the reader; update when the content changes. */
-const LAST_UPDATED = '28 décembre 2026'
+const LAST_UPDATED = '29 décembre 2026'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -90,6 +90,13 @@ export function PrivacyPage() {
                 l'application pour la dernière fois, afin que les responsables du club sachent qui
                 a pu accéder à son compte et qui reste à accompagner. Aucune autre trace d'usage
                 n'est conservée : ni les écrans consultés, ni les actions effectuées.
+              </li>
+              <li>
+                <strong>Rapports d'erreur</strong> : quand un écran ou une opération échoue,
+                l'application envoie à nos serveurs un rapport technique — le message d'erreur,
+                l'écran concerné, la version de l'application, le modèle du système ou du
+                navigateur. Il ne dit pas qui l'a rencontrée, sert uniquement à corriger la panne,
+                et est effacé 90 jours après sa dernière apparition.
               </li>
             </ul>
             <p>

@@ -44,7 +44,7 @@ MockStack.Screen = () => null
 MockStack.Protected = ({ children, guard }: { children?: ReactNode; guard: boolean }) =>
   guard ? <>{children}</> : null
 
-jest.mock('expo-router', () => ({ Stack: MockStack }))
+jest.mock('expo-router', () => ({ Stack: MockStack, useSegments: () => [] }))
 
 // The real provider renders nothing until it has measured a window, and there
 // is none here. Insets are not what this test is about — pass the tree through.

@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
 import { handle } from 'hono/cloudflare-pages'
+import { HTTPException } from 'hono/http-exception'
 import { authApp, requestToken, userFromToken, type Env } from './auth'
 import { needsSession } from './authGuard'
+import { errorReportsApp, reportServerError } from './errorReports'
 import { adminScopeField, jsonParseCategories, jsonParseIds, trainingFromRow } from './rows'
 import { pinAdminsTo } from './pinAdmins'
 import {
@@ -137,6 +139,16 @@ app.route('/invitations', invitationsApp)
 
 // The version floor the store clients check themselves against (#508).
 app.route('/client-version', clientVersionApp)
+
+// Errors, the clients' and our own (#887). The answer is what Hono's default
+// handler gave; what is new is that somebody hears of it.
+app.route('/error-reports', errorReportsApp)
+app.onError(async (err, c) => {
+  if (err instanceof HTTPException) return err.getResponse()
+  console.error(err)
+  await reportServerError(c, err)
+  return c.text('Internal Server Error', 500)
+})
 
 // --- Helpers ---
 const bool = (v: unknown) => v === 1 || v === true
@@ -2912,6 +2924,7 @@ app.post('/games/import', async (c) => {
     for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50))
   } catch (err) {
     console.error('games/import batch failed', err)
+    await reportServerError(c, err)
     return c.json({ error: 'import_failed', message: err instanceof Error ? err.message : String(err) }, 500)
   }
 
@@ -3496,6 +3509,7 @@ app.post('/schedule-documents/import', async (c) => {
     for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50))
   } catch (err) {
     console.error('schedule-documents/import batch failed', err)
+    await reportServerError(c, err)
     return c.json({ error: 'import_failed', message: err instanceof Error ? err.message : String(err) }, 500)
   }
 
@@ -4127,6 +4141,7 @@ app.post('/federation-schedules/import', async (c) => {
     for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50))
   } catch (err) {
     console.error('federation-schedules/import failed', err)
+    await reportServerError(c, err)
     return c.json({ error: 'import_failed' }, 500)
   }
   // Their fixtures in the poule they left go with them (#422) — after the
