@@ -58,8 +58,8 @@ function render() {
 beforeEach(() => {
   useStorage(true)
   mockFetch.mockReset()
-  // The picker's list is fetched on mount when dev login is on, which it is in
-  // a test build; answer it so it never reaches the assertions below.
+  // The picker's list is fetched once nobody is signed in when dev login is on,
+  // which it is in a test build; answer it so it never reaches the assertions below.
   mockFetch.mockImplementation(async (url: string) =>
     String(url).includes('/auth/dev/users') ? ok({ users: [] }) : unauthorized,
   )
@@ -381,5 +381,30 @@ describe('switching profile with no backend — local dev and E2E (#640)', () =>
     await act(() => result.current.devLoginAs('p2-player-4'))
     expect(result.current.profiles.map((p) => p.id)).toEqual(['p2-player-4'])
     await expect(result.current.switchProfile('p2-player-17')).rejects.toThrow('not_allowed')
+  })
+})
+
+// The picker's list is a query over every member, and only the sign-in form
+// shows it: asked on every start, it was most of what a preview read (#880).
+describe('the preview picker', () => {
+  it('is not asked for when a session is restored', async () => {
+    mockFetch.mockImplementation(async (url: string) =>
+      String(url).includes('/auth/me') ? ok({ user: member }) : ok({ users: [] }),
+    )
+    const { result } = render()
+
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true))
+    await act(async () => {})
+    expect(callTo('/auth/dev/users')).toBeUndefined()
+  })
+
+  it('is asked for when nobody is signed in, and again after signing out', async () => {
+    const { result } = render()
+    await waitFor(() => expect(callTo('/auth/dev/users')).toBeDefined())
+
+    act(() => result.current.adoptSession({ token: 't', user: member }))
+    mockFetch.mockClear()
+    act(() => result.current.logout())
+    await waitFor(() => expect(callTo('/auth/dev/users')).toBeDefined())
   })
 })

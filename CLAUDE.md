@@ -3987,6 +3987,21 @@ invisible dans le diff comme dans la revue.
   Passer `WRANGLER_CACHE_DIR=$(mktemp -d)`. `deploy` et `secret put` lisent
   bien la variable.
 
+### Les lignes lues se comptent (#880)
+- **D1 facture les lignes parcourues, pas les lignes rendues.** Une recherche
+  sans index lit toute la table, donne la bonne réponse, et ne se voit dans
+  aucun autre test. Une nouvelle colonne de recherche (`WHERE x_id = ?`) sur une
+  table qui grandit prend son index dans la même migration ;
+  `functions/api/queryPlans.test.ts` lit les plans sur la base migrée.
+- **Reconstruire une table supprime ses index** : les recréer dans la même
+  migration (0089).
+- **Pas de sous-requête corrélée par membre** : le sélecteur des préversions
+  parcourait toutes les équipes pour chacun, ~100 000 lignes par appel. Il
+  n'est demandé que sans session.
+- **`wrangler d1 insights` est échantillonné** : une migration passée une fois
+  s'y lit « 15 exécutions ». Le total qui fait foi est `rows_read_24h`, de
+  `wrangler d1 info`.
+
 ### Anciens déploiements Pages (#875)
 - **Deux déploiements gardés, le courant et le précédent** : par PR tant
   qu'elle est ouverte, et en production — plus celui qui est en ligne, s'il a

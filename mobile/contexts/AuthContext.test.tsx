@@ -108,6 +108,18 @@ describe('AuthProvider — dev user list', () => {
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.availableUsers).toEqual([])
   })
+
+  it('is not asked for when a session is restored', async () => {
+    // A query over every member, for a list only the sign-in screen shows (#880).
+    await SecureStore.setItemAsync('pp-club-session', 'stored-token')
+    mockFetch.mockResolvedValue(okResponse({ user: captain }))
+
+    const { result } = render()
+
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(requestedUrls().some((url) => url.endsWith('/dev/users'))).toBe(false)
+  })
 })
 
 describe('AuthProvider — devLoginAs', () => {

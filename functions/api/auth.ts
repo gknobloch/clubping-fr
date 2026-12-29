@@ -859,18 +859,21 @@ authApp.get('/dev/users', async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT u.*,
             c.display_name AS club_name,
-            -- Scoped to the active phase (at most one at a time, across
-            -- seasons). Unscoped, a captain who has held team 5 for three
-            -- phases came back as "5, 5, 5", and past captaincies are not what
-            -- one is about to test anyway.
-            (SELECT group_concat(t.number)
-               FROM teams t
-               JOIN phases p ON p.id = t.phase_id
-              WHERE t.captain_id = u.id
-                AND t.is_archived = 0
-                AND p.status = 'active') AS captain_team_numbers
+            k.numbers AS captain_team_numbers
        FROM profiles u
        LEFT JOIN clubs c ON c.id = u.club_id
+       -- Every captaincy in one pass over the teams (#880): asked per member,
+       -- it read the whole table once for each of them.
+       -- Scoped to the active phases. Unscoped, a captain who has held team 5
+       -- for three phases came back as "5, 5, 5", and past captaincies are not
+       -- what one is about to test anyway.
+       LEFT JOIN (SELECT t.captain_id, group_concat(t.number) AS numbers
+                    FROM teams t
+                    JOIN phases p ON p.id = t.phase_id
+                   WHERE t.captain_id <> ''
+                     AND t.is_archived = 0
+                     AND p.status = 'active'
+                   GROUP BY t.captain_id) k ON k.captain_id = u.id
       ORDER BY CASE u.role
                  WHEN 'general_admin' THEN 0
                  WHEN 'club_admin' THEN 1
