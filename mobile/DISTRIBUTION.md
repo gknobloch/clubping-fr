@@ -720,9 +720,9 @@ Then:
 npm run store:fastlane -- notes
 ```
 
-which regenerates the files and runs the three lanes: `ios notes` (deliver — creates the
-App Store version record and fills it), `ios testflight_notes` (pilot), `android notes`
-(supply). Nothing is submitted to review and nothing is promoted to production: iOS
+which regenerates the files and runs four lanes: `ios_notes` (deliver — creates the App
+Store version record and fills it), `testflight_notes` (pilot), `attach_build` (gives that
+version its build), `android_notes` (supply). Nothing is submitted to review and nothing is promoted to production: iOS
 stays in TestFlight, Android stays on `internal`, and the buttons that make a release
 public stay manual.
 
@@ -755,18 +755,23 @@ this is here to prevent. So a revoked-but-well-formed key passes it, and so does
 account missing a per-app permission — the failure this release actually hit on the Android
 side. Both surface at upload, in the platform's own wording.
 
-### The lane attaches the build too
+### A lane attaches the build too
 
-Without `build_number`, App Store Connect refuses *Add for Review* with *"You must choose
-a build"* — a dropdown somebody has to find, on a page that otherwise arrives complete.
-`deliver` runs with `skip_binary_upload: true` because EAS already uploaded the binary,
-but the version record still has to be told **which** build it is for.
+Until the version record names its build, App Store Connect refuses *Add for Review* with
+*"You must choose a build"* — a dropdown somebody has to find, on a page that otherwise
+arrives complete. `attach_build` does it, through the App Store Connect API.
+
+**Not deliver's `build_number`** (#901): deliver reads it only on its way to submitting for
+review, which no lane here does. It was passed from #545 to 1.13.0, attached nothing, and
+the lane announced the build all the same. So `attach_build` reads the version back and
+fails unless it shows that very build.
 
 The number comes from `build-context.json`, read off the finished production build of this
 exact version — the same one `testflight_notes` attaches its text to, so the two cannot
-drift. It needs Apple to have **finished processing** the upload, five to ten minutes
-after `eas build --auto-submit` reports success. Run too early and deliver says the build
-does not exist: true, and temporary. Wait for the TestFlight mail and run the lane again.
+drift. Apple has to have **finished processing** the upload, which is why `notes` runs it
+after `testflight_notes`: that lane waits for it. Run alone too early, it says so; wait for
+the TestFlight mail and run it again. It submits nothing, and running it twice changes
+nothing.
 
 ### The App Store window closes
 
@@ -851,7 +856,7 @@ resolves the same fastlane. Check it with:
 npm run store:fastlane -- lanes
 ```
 
-which lists the five lanes without touching a store or needing a credential.
+which lists the lanes without touching a store or needing a credential.
 
 ### The 500-character field
 
