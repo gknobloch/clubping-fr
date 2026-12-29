@@ -3948,14 +3948,18 @@ invisible dans le diff comme dans la revue.
   notes` envoie ce qui se trouve dans `fastlane/screenshots/` et dans les
   `phoneScreenshots` d'Android, et remplace ce que la fiche montre. Trois
   états, parce qu'un téléversement écrase : rien de capturé laisse les images
-  en place (le cas ordinaire) ; un jeu complet les remplace ; **une moitié de
-  jeu arrête la lane**, parce qu'une exécution qui n'a fait que `iphone`
-  ressemble exactement à une qui a fait les deux, jusqu'à ce qu'une fiche App
-  Store n'ait plus ses images iPad. `overwrite_screenshots` suit la même
+  en place (le cas ordinaire) ; un jeu complet les remplace ; **tout le reste
+  arrête la lane** : une moitié de jeu, parce qu'une exécution qui n'a fait que
+  `iphone` ressemble exactement à une qui a fait les deux, jusqu'à ce qu'une
+  fiche App Store n'ait plus ses images iPad ; et un jeu d'avant un changement
+  de liste (#895), que la lane laissait passer en ne cherchant qu'une image par
+  appareil. `uploadProblems` est la règle, `store:screenshots -- --check` la
+  pose, et `preflight` l'appelle **avant les builds**. `overwrite_screenshots` suit la même
   réponse et n'est pas une option à part : laissé à `false`, deliver *ajoute*
   et la fiche accumule deux versions de chaque écran.
 - `demo:refresh` est dans la compétence `mobile-release`, **à chaque version**
-  et pas seulement avant une capture : un examinateur ouvre l'app en vrai.
+  et pas seulement avant une capture : un examinateur ouvre l'app en vrai. Il
+  passe avant la capture, et la capture avant les builds.
 
 ### Notifications push (#495)
 - **Un registre d'envois, pas un calcul de date.** La règle n'est pas « les

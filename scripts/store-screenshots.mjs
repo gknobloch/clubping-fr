@@ -5,9 +5,8 @@
 // drives the review account (REVIEW_LOGIN_EMAIL / REVIEW_LOGIN_CODE — the same
 // bypass that lets App Store and Play reviewers sign in, see auth.ts) through
 // mobile/.maestro/screenshots/capture.yaml on a real simulator and a real
-// emulator, and drops the PNGs where `deliver` and `supply` already expect
-// them (mobile/fastlane/…), both currently switched off in the Fastfile until
-// there is something real to upload.
+// emulator, and drops the PNGs where `deliver` and `supply` expect them
+// (mobile/fastlane/…): `store:fastlane -- notes` uploads what it finds there.
 //
 // Maestro rather than fastlane's own `snapshot`/`screengrab`: both need a test
 // target INSIDE ios/ or android/ (XCUITest, Espresso), and those directories
@@ -16,8 +15,10 @@
 // A test target added there would not survive the next one. Maestro drives the
 // installed app from outside, so it has nothing to lose.
 //
-// This is NOT part of a release. It is manual, run only when a captured
-// screen's content has visibly changed — mobile-release does not call it.
+// The capture is manual, run when a captured screen's content has visibly
+// changed — before the builds of that release, see the mobile-release skill.
+// `--check` is what every release runs (#895): it only reads the folders, and
+// the Fastfile calls it before anything is built or uploaded.
 //
 // What is pure enough to test lives here as exported functions; the rest is
 // shelling out to Xcode, an Android emulator and Maestro, none of which a unit
@@ -27,7 +28,7 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
-  mkdirSync, readFileSync, readdirSync, copyFileSync, rmSync, existsSync, writeFileSync,
+  mkdirSync, readFileSync, readdirSync, copyFileSync, rmSync, existsSync, statSync, writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -290,6 +291,37 @@ export function staleScreenshots(filenames, target) {
     if (!target.filePrefix && prefixes.some((p) => f.startsWith(p))) return false
     return /^(\d{2}_)?\d{2}-[a-z-]+\.png$/.test(f.slice(target.filePrefix.length))
   })
+}
+
+/**
+ * Why a folder of images must not be uploaded, or nothing (#895).
+ *
+ * An upload REPLACES the listing, so the folder has to hold exactly the set of
+ * every target that writes into it: a missing image is a listing cut short (an
+ * iPhone-only page, say), and one more is a screen that left the set, or a
+ * file somebody dropped there — `deliver` and `supply` take every PNG. An
+ * empty folder is no problem: the lane then leaves the live images alone.
+ *
+ * @param {string[]} filenames — what the folder holds
+ * @param {{id: string, filePrefix: string, dropScreens?: string[]}[]} targets
+ *   — every target whose folder this is
+ * @returns {string[]} one sentence per problem, in French: the lane prints them
+ */
+export function uploadProblems(filenames, targets) {
+  const images = filenames.filter((f) => /\.png$/i.test(f))
+  if (!images.length) return []
+  const present = new Set(images)
+  const expected = new Set()
+  const problems = []
+  for (const target of targets) {
+    const names = screensFor(target).map((name) => fileNameFor(target, name))
+    names.forEach((name) => expected.add(name))
+    const missing = names.filter((name) => !present.has(name))
+    if (missing.length) problems.push(`${target.id} : il manque ${missing.join(', ')}.`)
+  }
+  const extra = images.filter((f) => !expected.has(f)).sort()
+  if (extra.length) problems.push(`Hors du jeu actuel : ${extra.join(', ')}.`)
+  return problems
 }
 
 /**
@@ -907,6 +939,10 @@ function validateAndInstall(target, captured) {
     rmSync(path.join(target.destDir, stale))
     console.log(`  — ${target.id}/${stale} : retiré, hors du jeu actuel.`)
   }
+  // This target's previous set goes too: were a screen missing below, the last
+  // capture's would stand in for it, under the right name, and `--check` would
+  // take the set for a whole one (#895).
+  for (const name of wanted) rmSync(path.join(target.destDir, fileNameFor(target, name)), { force: true })
   const keep = new Set(wanted)
   for (const { file, basename } of captured) {
     // Captured but not wanted here — the flow is one file for every target.
@@ -935,7 +971,45 @@ function validateAndInstall(target, captured) {
 // CLI
 // ---------------------------------------------------------------------------
 
+/**
+ * Is what the next `store:fastlane -- notes` would upload a whole, current set?
+ *
+ * Reads folders and nothing else — no credentials, no device — so the preflight
+ * lane can ask it before a build exists. Exits 1 when the answer is no.
+ */
+function check() {
+  let ok = true
+  for (const dir of new Set(TARGETS.map((t) => t.destDir))) {
+    const targets = TARGETS.filter((t) => t.destDir === dir)
+    const label = targets.map((t) => t.id).join(' + ')
+    const files = existsSync(dir) ? readdirSync(dir) : []
+    const images = files.filter((f) => /\.png$/i.test(f))
+    const problems = uploadProblems(files, targets)
+    if (problems.length) {
+      ok = false
+      console.error(`✗ ${label} — ${path.relative(ROOT, dir)}`)
+      problems.forEach((p) => console.error(`    ${p}`))
+    } else if (!images.length) {
+      console.log(`✓ ${label} : aucune capture, la fiche garde ses images.`)
+    } else {
+      // The date, because a whole set may still be an old one: only a person
+      // knows whether a screen has changed since.
+      const oldest = Math.min(...images.map((f) => statSync(path.join(dir, f)).mtimeMs))
+      const day = new Date(oldest).toLocaleDateString('fr-FR', { dateStyle: 'long' })
+      console.log(`✓ ${label} : ${images.length} images, la plus ancienne du ${day}. Elles remplaceront celles de la fiche.`)
+    }
+  }
+  if (!ok) {
+    console.error(
+      '\nCe jeu remplacerait la fiche tel quel. Recapturez (`npm run store:screenshots`), ' +
+        'ou videz le dossier pour garder les images en ligne.',
+    )
+    process.exit(1)
+  }
+}
+
 function main(argv) {
+  if (argv.includes('--check')) return check()
   loadDevVars()
   const email = process.env.REVIEW_LOGIN_EMAIL
   const code = process.env.REVIEW_LOGIN_CODE
@@ -996,9 +1070,8 @@ function main(argv) {
   }
 
   rmSync(path.join(ROOT, '.screenshots-tmp'), { recursive: true, force: true })
-  console.log('\nRelisez chaque image avant de commiter — ce script ne juge pas le contenu, ' +
-    'seulement la taille. deliver/supply restent désactivés (skip_screenshots) tant que ' +
-    'quelqu\'un ne les rallume pas à la main dans le Fastfile.')
+  console.log('\nRelisez chaque image : ce script ne juge pas le contenu, seulement la taille, ' +
+    'et le prochain `npm run store:fastlane -- notes` les met sur les fiches.')
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2))
