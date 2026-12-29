@@ -7,6 +7,7 @@ import { useAppData } from '@/contexts/DataContext'
 import { ProfileAvatar } from '@/components/ProfileAvatar'
 import { ProfileChoices } from '@/components/ProfileChoices'
 import { MODAL_ORIENTATIONS } from '@/components/Sheet'
+import { useOverlay } from '@/utils/overlays'
 import { getRoleLabel } from '@/utils/roles'
 import { colors } from '@/constants/colors'
 import { fonts } from '@/constants/typography'
@@ -33,6 +34,7 @@ export function AccountMenu({ top, onClose }: {
   top: number
   onClose: () => void
 }) {
+  useOverlay()
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const { width, height } = useWindowDimensions()

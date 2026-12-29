@@ -147,6 +147,8 @@ test.describe('Invitation d’un club (#852)', () => {
       players: [{ id: 'gael', firstName: 'Gaël', lastName: 'Martin', licenseNumber: '681234', phone: '', status: 'active', clubId: 'club-fftt-06680901' }],
       playerSeasonLicences: [{ seasonId: '27', playerId: 'gael' }],
     })
+    await page.route('**/api/games/gm/score', (r) => json(r, { ok: true }))
+    await page.route('**/api/game-selections/set', (r) => json(r, { ok: true }))
     const xml = (body: string) => `<?xml version="1.0"?><liste>${body}</liste>`
     await page.route('**/fftt.dafunker.com/**', (r) => {
       const url = r.request().url()

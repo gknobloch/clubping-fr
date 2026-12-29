@@ -13,6 +13,7 @@ import {
 import { SafeAreaInsetsContext, type EdgeInsets } from 'react-native-safe-area-context'
 import { colors } from '@/constants/colors'
 import { CONTENT_MAX_WIDTH, useLayout } from '@/constants/layout'
+import { useOverlay } from '@/utils/overlays'
 
 // ---------------------------------------------------------------------------
 // The app's one modal container (#446)
@@ -163,6 +164,7 @@ export function Sheet({
   dense?: boolean
   children: ReactNode
 }) {
+  useOverlay()
   const { isTablet, isLandscape } = useLayout()
   const { height } = useWindowDimensions()
   // The context and not `useSafeAreaInsets`, which throws without a provider —

@@ -27,6 +27,10 @@ Les versions antérieures à la 1.2.0 sont décrites dans leur issue de release
 
 ## À paraître
 
+- **Une réponse perdue ne passe plus inaperçue.** Quand une disponibilité, une
+  composition ou un score n'a pas pu être enregistré, l'app le dit, remet
+  l'ancienne valeur et propose de réessayer. Et une réponse donnée dès
+  l'ouverture de l'app est bien envoyée.
 - **Vos coordonnées restent dans votre club.** E-mail, téléphone et naissance ne
   sont visibles que des membres de vos clubs, tout comme les canaux du club et
   le groupe WhatsApp de chaque équipe.

@@ -1,3 +1,4 @@
+import { api, authHeaders, forgetFailedSaves } from '@/lib/apiWrite'
 import {
   createContext,
   useCallback,
@@ -567,31 +568,6 @@ export interface ScheduleDocImportResult {
   skippedMatchDetails: Array<{ side: 'home' | 'away'; name: string; number: number }>
 }
 
-// Read the current session token (set by AuthContext) for the Authorization
-// header. Read at call time so mutations always use the latest token.
-function sessionToken(): string | null {
-  try {
-    return window.localStorage.getItem('pp-club-session')
-  } catch {
-    return null
-  }
-}
-
-function authHeaders(): Record<string, string> {
-  const token = sessionToken()
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  }
-}
-
-function api(path: string, options?: RequestInit) {
-  return fetch(`/api${path}`, {
-    headers: authHeaders(),
-    ...options,
-  }).catch(console.error)
-}
-
 /** A player write whose refusal the form has to say (#870): null is success. */
 async function playerWrite(path: string, method: 'POST' | 'PATCH', body: unknown): Promise<string | null> {
   try {
@@ -911,6 +887,11 @@ interface DataContextValue extends DataState {
    * data came from the network. Drives the offline banner (#387).
    */
   staleSince: string | null
+  /**
+   * Fetch everything again, over what is on screen. `forget` the changes that
+   * were not saved (#884) once it is back: the screen no longer shows them.
+   */
+  reloadData: (forget: boolean) => void
   getGameSelectionPlayerIds: (gameId: string, teamId: string) => string[]
   /** `imported` when it is the published sheet's, every name known (#866). */
   setGameSelection: (gameId: string, teamId: string, playerIds: string[], imported?: boolean, sheetSide?: SheetSide) => void
@@ -976,6 +957,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   const [persist, setPersist] = useState(!initialData)
   const [error, setError] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
+  /** Set for a load asked for by `reloadData`, over data already on screen. */
+  const quietReload = useRef<{ forget: boolean } | null>(null)
   /** When set, the screen is showing cached data: the last fetch did not land. */
   const [staleSince, setStaleSince] = useState<string | null>(null)
 
@@ -999,6 +982,8 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     // fetch the moment they arrived (#387).
     if (authLoading) return
     let cancelled = false
+    const quiet = quietReload.current
+    quietReload.current = null
     setError(null)
 
     function applyData(data: DataState) {
@@ -1059,8 +1044,10 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
     // Show the last known data straight away, before the network is asked.
     // Offline that is the whole answer; online it just removes the spinner.
-    const cached = userId ? readCache(userId) : null
-    if (cached) {
+    const cached = userId && !quiet ? readCache(userId) : null
+    if (quiet) {
+      // The screen is up: neither older data nor a spinner over it.
+    } else if (cached) {
       applyData(cached.data)
       setStaleSince(cached.fetchedAt)
       setLoading(false)
@@ -1084,10 +1071,21 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
         applyData(data)
         setStaleSince(null)
         if (userId) writeCache(userId, data)
+        if (quiet?.forget) forgetFailedSaves()
       })
       .catch((err) => {
         if (cancelled) return
-        if (cached) {
+        if (quiet) {
+          console.warn('Failed to reload /api/data', err)
+          // « Recharger » offline: what the server last told us is still what
+          // is saved, and without it the notice could never be got rid of.
+          const held = quiet.forget && userId ? readCache(userId) : null
+          if (held) {
+            applyData(held.data)
+            setStaleSince(held.fetchedAt)
+            forgetFailedSaves()
+          }
+        } else if (cached) {
           // Cached data is on screen already: say it is old and let the member
           // carry on reading. Replacing a readable line-up with an error page
           // is the failure this issue is about.
@@ -1124,6 +1122,14 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     window.addEventListener('online', onOnline)
     return () => window.removeEventListener('online', onOnline)
   }, [initialData])
+
+  // What another session could not save is not this one's to send (#884).
+  useEffect(() => forgetFailedSaves, [token])
+
+  const reloadData = useCallback((forget: boolean) => {
+    quietReload.current = { forget }
+    setRetryNonce((n) => n + 1)
+  }, [])
 
   // --- Seasons ---
   // Mirrors the API's rule (src/lib/seasonActivation.ts): one active season for
@@ -2950,12 +2956,11 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     const now = new Date().toISOString()
     setPlayers((prev) => prev.map((p) => (p.id === id ? { ...p, avatarUpdatedAt: now } : p)))
     if (!persist) return
-    const res = await fetch(`/api/users/${id}/avatar`, {
+    const res = await api(`/users/${id}/avatar`, {
       method: 'PUT',
-      headers: authHeaders(),
       body: JSON.stringify({ data: base64, contentType }),
     })
-    if (res.ok) {
+    if (res?.ok) {
       const { avatarUpdatedAt } = (await res.json()) as { avatarUpdatedAt?: string }
       if (avatarUpdatedAt) {
         setPlayers((prev) => prev.map((p) => (p.id === id ? { ...p, avatarUpdatedAt } : p)))
@@ -2965,7 +2970,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   const removeAvatar = useCallback(async (id: string) => {
     setPlayers((prev) => prev.map((p) => (p.id === id ? { ...p, avatarUpdatedAt: undefined } : p)))
-    if (persist) await fetch(`/api/users/${id}/avatar`, { method: 'DELETE', headers: authHeaders() })
+    if (persist) await api(`/users/${id}/avatar`, { method: 'DELETE' })
   }, [persist])
 
   // --- Match Days ---
@@ -3010,7 +3015,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
 
   // A 409 from the score route carries the result held — entered or imported
   // since this page loaded: that one stands, and is shown.
-  const showHeldScore = async (id: string, res: Response | void) => {
+  const showHeldScore = async (id: string, res: Response | undefined) => {
     if (res?.status !== 409) return
     const body = await res.json()
     const held = gameScore(body)
@@ -3035,7 +3040,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     void api(`/games/${id}/score`, {
       method: 'POST',
       body: JSON.stringify({ ...scoreBody(score), onlyIfEmpty: true }),
-    }).then((res) => showHeldScore(id, res)).catch(console.error)
+    }, { quiet: true }).then((res) => showHeldScore(id, res)).catch(console.error)
   }, [persist])
 
   const addGame = useCallback((data: Omit<Game, 'id'>) => {
@@ -3154,6 +3159,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
   const value = useMemo<DataContextValue>(
     () => ({
       staleSince,
+      reloadData,
       federations,
       organizations,
       divisions,
@@ -3290,6 +3296,7 @@ export function DataProvider({ children, initialData }: DataProviderProps) {
     }),
     [
       staleSince,
+      reloadData,
       federations, organizations, divisions, competitions, competitionGroups,
       clubs, seasons, phases, groups, teams, players, playerPhasePoints,
       playerSeasonCategories, setPlayerSeasonCategories, clearPlayerSeasonCategory,

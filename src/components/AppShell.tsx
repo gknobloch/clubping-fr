@@ -5,6 +5,7 @@ import { BrandMark } from '@/components/BrandMark'
 import { COMMIT_SHA, IS_PR_PREVIEW, PR_NUMBER } from '@/lib/preview'
 import { useConfirm } from '@/components/useConfirm'
 import { OfflineBanner } from '@/components/OfflineBanner'
+import { SaveFailureNotice } from '@/components/SaveFailureNotice'
 import { AccountMenu } from '@/components/AccountMenu'
 import { ManagedProfileBanner } from '@/components/ManagedProfileBanner'
 
@@ -113,6 +114,7 @@ export function AppShell() {
       {confirmDialog}
       <PreviewBanner />
       <OfflineBanner />
+      <SaveFailureNotice />
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="relative mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <Link

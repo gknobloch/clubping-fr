@@ -59,6 +59,8 @@ import { clubFederationIds } from '@shared/lib/federations'
 import { apiUrl } from '@/constants/api'
 import { dataHeaders, getSessionToken, getSessionUserId, onSessionChange } from '@/utils/api'
 import { noteOwnYes } from '@/utils/storeReview'
+import { SaveLedger, type Change } from '@/utils/saveLedger'
+import { SAVE_OUTDATED, saveLabel, saveRefusal } from '@shared/lib/saveFailures'
 import { clearCache, readCache, writeCache } from '@/utils/offlineCache'
 
 const MOVE_FAILED = 'Le match n’a pas pu être modifié. Réessayez.'
@@ -154,6 +156,53 @@ const withDefaults = (data: DataState): DataState => ({
 })
 
 // ---------------------------------------------------------------------------
+// Saving (#884)
+// ---------------------------------------------------------------------------
+
+/** After which a write is said not to have landed: a member is waiting on it. */
+const SAVE_TIMEOUT_MS = 20_000
+
+/** One change: what it does here, and the request that makes it true there. */
+interface Save extends Change<DataState> {
+  /** The thing it changes: a newer change of the same thing replaces its failure. */
+  key: string
+  path: string
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+  body?: unknown
+  /** The value it changes, to tell whether somebody else has changed it since. */
+  read: (state: DataState) => unknown
+  /** A 409 carrying what the server holds instead: show that. */
+  held?: (body: unknown) => ((state: DataState) => DataState) | null
+  onSaved?: () => void
+}
+
+export interface SaveFailure {
+  key: string
+  /** « disponibilité », « composition »… */
+  what: string
+  reason: string
+  /** Null when asking again would change nothing, or undo somebody's change. */
+  retry: { save: Save; was: string } | null
+}
+
+const reading = (job: Save, state: DataState) => JSON.stringify(job.read(state) ?? null)
+const isSaved = (job: Save, state: DataState) => reading(job, state) === reading(job, job.apply(state))
+
+const answerOf = (playerId: string, gameId: string) => (state: DataState) => {
+  const answer = state.gameAvailabilities.find((a) => a.playerId === playerId && a.gameId === gameId)
+  return [answer?.status ?? null, answer?.overriddenBy ?? null]
+}
+
+const channelsOf = (state: DataState, clubId: string): ClubChannel[] =>
+  state.clubs.find((c) => c.id === clubId)?.channels ?? []
+
+const withClubChannels = (clubId: string, update: (channels: ClubChannel[]) => ClubChannel[]) =>
+  (state: DataState): DataState => ({
+    ...state,
+    clubs: state.clubs.map((c) => (c.id === clubId ? { ...c, channels: update(c.channels ?? []) } : c)),
+  })
+
+// ---------------------------------------------------------------------------
 // Context value
 // ---------------------------------------------------------------------------
 type PlayerProfilePatch = Partial<Pick<Player, 'email' | 'phone' | 'birthDate' | 'birthPlace'>>
@@ -173,6 +222,11 @@ interface DataContextValue extends DataState {
   /** ISO timestamp of the last successful fetch, or null if never synced. */
   lastSyncedAt: string | null
   refresh: () => void
+  /** Changes that did not reach the server, already taken off the screen (#884). */
+  saveFailures: SaveFailure[]
+  /** Send them again, unless the same thing has changed since. */
+  retrySaves: () => Promise<void>
+  dismissSaveFailures: () => void
   /**
    * Optimistic, except for an address: the API alone knows whether somebody of
    * another club uses it (#870), so a patch carrying `email` waits for its
@@ -315,7 +369,23 @@ const federationsOf = (clubs: Club[], clubId: string) => {
 }
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<DataState>(emptyState)
+  // What the server holds and what is on its way to it; `state` is the two
+  // together, as last shown (#884). Everything below writes through `save`, or
+  // `commit` for what the server has already confirmed.
+  const [ledger] = useState(() => new SaveLedger<DataState>(emptyState))
+  const [state, setShown] = useState<DataState>(emptyState)
+  const show = useCallback(() => setShown(ledger.shown), [ledger])
+  const commit = useCallback((apply: (prev: DataState) => DataState) => {
+    ledger.commit(apply)
+    show()
+  }, [ledger, show])
+  const [saveFailures, setSaveFailures] = useState<SaveFailure[]>([])
+  const failuresRef = useRef(saveFailures)
+  failuresRef.current = saveFailures
+  /** Whether the last fetch answered; what `apiAvailable` renders. */
+  const online = useRef(false)
+  const loadUnderWay = useRef<Promise<void> | null>(null)
+  const saveLines = useRef(new Map<string, Promise<void>>())
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -329,17 +399,28 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   // (pull-to-refresh, foreground refetch) doesn't blank out existing content,
   // and 'background' uses neither — it's the cold start that already hydrated
   // from cache, where a spinner would hide content we can display right now.
-  const load = useCallback(
-    async (mode: 'initial' | 'refresh' | 'background' = 'initial') => {
+  const fetchData = useCallback(
+    async (mode: 'initial' | 'refresh' | 'background') => {
       if (mode === 'refresh') setRefreshing(true)
       else if (mode === 'initial') setLoading(true)
       setError(null)
+      const token = ledger.refreshing()
+      const session = getSessionToken()
       try {
         const res = await fetch(apiUrl('/data'), { headers: dataHeaders() })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data: DataState = await res.json()
+        // Asked for by a member who has left since: not for whoever is here now.
+        if (getSessionToken() !== session) {
+          ledger.abandoned(token)
+          return
+        }
         const syncedAt = new Date().toISOString()
-        setState(withDefaults(data))
+        ledger.refreshed(token, withDefaults(data))
+        show()
+        // One that timed out may have landed all the same.
+        setSaveFailures((all) => all.filter((f) => !f.retry || !isSaved(f.retry.save, ledger.saved)))
+        online.current = true
         setApiAvailable(true)
         setStale(false)
         setLastSyncedAt(syncedAt)
@@ -349,6 +430,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         writeCache(getSessionUserId(), data, syncedAt)
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Erreur réseau')
+        ledger.abandoned(token)
+        online.current = false
         setApiAvailable(false)
         // Keep whatever data we already have (cached or previously loaded) on
         // screen and flag it as stale so the offline banner appears.
@@ -358,10 +441,102 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         setRefreshing(false)
       }
     },
-    [],
+    [ledger, show],
   )
+  const load = useCallback((mode: 'initial' | 'refresh' | 'background' = 'initial') => {
+    const run = fetchData(mode)
+    loadUnderWay.current = run
+    void run.then(() => { if (loadUnderWay.current === run) loadUnderWay.current = null })
+    return run
+  }, [fetchData])
 
-  const refresh = useCallback(() => load('refresh'), [load])
+  const refresh = useCallback(() => { void load('refresh') }, [load])
+
+  // --- Saving (#884) ---------------------------------------------------------
+
+  /**
+   * Show a change, send it, and take it back off the screen if it did not land
+   * — saying so, with « Réessayer » where that could work. Nothing here is ever
+   * sent later on its own: the member asks.
+   */
+  const submit = useCallback((job: Save): Promise<void> => {
+    const session = getSessionToken()
+    ledger.begin(job)
+    show()
+    setSaveFailures((all) => all.filter((f) => f.key !== job.key))
+
+    const send = async () => {
+      // Right after a cold start the screen is the cache's and the first fetch
+      // is still on its way: an answer given then is worth waiting for it.
+      if (!online.current && loadUnderWay.current) await loadUnderWay.current
+      let res: Response | null = null
+      if (online.current && getSessionToken() === session) {
+        const timeout = new AbortController()
+        const timer = setTimeout(() => timeout.abort(), SAVE_TIMEOUT_MS)
+        try {
+          res = await fetch(apiUrl(job.path), {
+            method: job.method,
+            headers: job.body === undefined ? dataHeaders() : dataHeaders({ 'Content-Type': 'application/json' }),
+            ...(job.body === undefined ? {} : { body: JSON.stringify(job.body) }),
+            signal: timeout.signal,
+          })
+        } catch {
+          // No network, or no answer in time: said below.
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+      // Signed out, or another profile, since: neither the change nor what
+      // became of it is theirs to see.
+      if (getSessionToken() !== session) return
+      if (res?.ok) {
+        ledger.land(job)
+        show()
+        job.onSaved?.()
+        return
+      }
+      const body: unknown = res ? await res.json().catch(() => null) : null
+      if (getSessionToken() !== session) return
+      ledger.drop(job)
+      const held = res?.status === 409 && body ? job.held?.(body) : null
+      if (held) ledger.commit(held)
+      show()
+      const { reason, retryable } = saveRefusal(res?.status ?? null, body)
+      setSaveFailures((all) => [...all.filter((f) => f.key !== job.key), {
+        key: job.key, what: saveLabel(job.path), reason,
+        retry: retryable ? { save: job, was: reading(job, ledger.saved) } : null,
+      }])
+    }
+    // Two taps on the same thing arrive in the order they were made.
+    const before = saveLines.current.get(job.key)
+    const line = before ? before.then(send) : send()
+    saveLines.current.set(job.key, line)
+    void line.then(() => { if (saveLines.current.get(job.key) === line) saveLines.current.delete(job.key) })
+    return line
+  }, [ledger, show])
+  /** Nobody waits for it: what goes wrong is said by `SaveFailureNotice`. */
+  const save = useCallback((job: Save) => { void submit(job) }, [submit])
+
+  /**
+   * Send again what failed — against what the server holds now, not what this
+   * phone remembers: a line-up the captain has changed since is left alone.
+   */
+  const retrySaves = useCallback(async () => {
+    const session = getSessionToken()
+    await load('background')
+    if (getSessionToken() !== session || !online.current) return
+    const sent: Promise<void>[] = []
+    for (const { key, retry } of failuresRef.current) {
+      if (!retry) continue
+      if (reading(retry.save, ledger.saved) === retry.was) sent.push(submit(retry.save))
+      else {
+        setSaveFailures((all) => all.map((f) => (f.key === key ? { ...f, reason: SAVE_OUTDATED, retry: null } : f)))
+      }
+    }
+    await Promise.all(sent)
+  }, [load, ledger, submit])
+
+  const dismissSaveFailures = useCallback(() => setSaveFailures([]), [])
 
   useEffect(() => {
     let cancelled = false
@@ -392,7 +567,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const cached = await readCache<DataState>(memberId)
       if (cancelled) return
       if (cached) {
-        setState(withDefaults(cached.data))
+        ledger.reset(withDefaults(cached.data))
+        show()
         setLastSyncedAt(cached.lastSyncedAt)
         setStale(true)
         setLoading(false)
@@ -414,20 +590,28 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       if (getSessionToken() === null) {
         clearCache()
         hydratedFor = null
-        setState(emptyState)
+        ledger.reset(emptyState)
+        show()
+        setSaveFailures([])
         setStale(false)
         setLastSyncedAt(null)
         load()
         return
       }
-      hydrate(getSessionUserId())
+      const memberId = getSessionUserId()
+      // Another profile: what the last one could not save is not theirs to send.
+      if (hydratedFor && memberId && memberId !== hydratedFor) {
+        ledger.reset(ledger.saved)
+        setSaveFailures([])
+      }
+      hydrate(memberId)
     })
 
     return () => {
       cancelled = true
       unsubscribe()
     }
-  }, [load])
+  }, [load, ledger, show])
 
   // Refetch when the app returns to the foreground, so changes made elsewhere
   // (e.g. on the web app) show up without a full restart. Throttled so rapid
@@ -462,25 +646,36 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       // The API turns an empty e-mail into NULL and then omits the key, so the
       // optimistic row holds undefined rather than '' to match a reload (#315).
       const local = 'email' in patch && !patch.email ? { ...patch, email: undefined } : patch
-      setState((prev) => ({
+      const apply = (prev: DataState): DataState => ({
         ...prev,
         players: prev.players.map((p) => (p.id === id ? { ...p, ...local } : p)),
-      }))
-      if (apiAvailable && !awaited) {
-        fetch(apiUrl(`/players/${id}`), {
+      })
+      if (awaited) commit(apply)
+      else {
+        save({
+          key: `player:${id}`,
+          path: `/players/${id}`,
           method: 'PATCH',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(patch),
-        }).catch(() => {})
+          body: patch,
+          apply,
+          read: (now) => {
+            const player = now.players.find((p) => p.id === id)
+            return (Object.keys(patch) as (keyof PlayerProfilePatch)[]).map((field) => player?.[field] || null)
+          },
+        })
       }
       return null
     },
-    [apiAvailable],
+    [commit, save],
   )
 
   const updateTeam = useCallback(
-    (id: string, patch: TeamPatch) => {
-      setState((prev) => ({
+    (id: string, patch: TeamPatch) => save({
+      key: `team:${id}:${Object.keys(patch).sort().join()}`,
+      path: `/teams/${id}`,
+      method: 'PATCH',
+      body: patch,
+      apply: (prev) => ({
         ...prev,
         teams: prev.teams.map((t) => {
           if (t.id !== id) return t
@@ -490,16 +685,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           if ('whatsappLink' in patch) next.whatsappLink = patch.whatsappLink ?? undefined
           return next
         }),
-      }))
-      if (apiAvailable) {
-        fetch(apiUrl(`/teams/${id}`), {
-          method: 'PATCH',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(patch),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      }),
+      read: (now) => {
+        const team = now.teams.find((t) => t.id === id)
+        return (Object.keys(patch) as (keyof TeamPatch)[]).map((field) => team?.[field] ?? null)
+      },
+    }),
+    [save],
   )
 
   const setAvailability = useCallback(
@@ -508,65 +700,50 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       gameId: string,
       status: AvailabilityStatus,
       overriddenBy?: AvailabilityOverriddenBy,
-    ) => {
+    ) => save({
+      key: `availability:${gameId}:${playerId}`,
+      path: '/game-availabilities/set',
+      method: 'POST',
+      // The upsert writes this column every time, so answering for
+      // yourself sends `undefined` and clears somebody else's override.
+      body: { playerId, gameId, status, overriddenBy },
       // Availabilities are keyed on (gameId, playerId) since 0033 (#282) — there
       // is no record ID to carry, and the API upserts on that pair.
-      setState((prev) => {
-        const existing = prev.gameAvailabilities.find(
-          (a) => a.playerId === playerId && a.gameId === gameId,
-        )
-        if (existing) {
-          return {
-            ...prev,
-            gameAvailabilities: prev.gameAvailabilities.map((a) =>
-              a.playerId === playerId && a.gameId === gameId ? { ...a, status, overriddenBy } : a,
-            ),
-          }
-        }
+      apply: (prev) => {
+        const mine = (a: GameAvailability) => a.playerId === playerId && a.gameId === gameId
         return {
           ...prev,
-          gameAvailabilities: [
-            ...prev.gameAvailabilities,
-            { playerId, gameId, status, overriddenBy },
-          ],
+          gameAvailabilities: prev.gameAvailabilities.some(mine)
+            ? prev.gameAvailabilities.map((a) => (mine(a) ? { ...a, status, overriddenBy } : a))
+            : [...prev.gameAvailabilities, { playerId, gameId, status, overriddenBy }],
         }
-      })
-
-      // A « Oui » of one's own is when the app may ask for a review (#781).
-      if (status === 'available' && !overriddenBy && playerId === getSessionUserId()) noteOwnYes()
-
-      if (apiAvailable) {
-        fetch(apiUrl('/game-availabilities/set'), {
-          method: 'POST',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          // The upsert writes this column every time, so answering for
-          // yourself sends `undefined` and clears somebody else's override.
-          body: JSON.stringify({ playerId, gameId, status, overriddenBy }),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      },
+      read: answerOf(playerId, gameId),
+      // A « Oui » of one's own is when the app may ask for a review (#781) —
+      // once it is saved: nobody rates an app that has just lost their answer.
+      onSaved: () => {
+        if (status === 'available' && !overriddenBy && playerId === getSessionUserId()) noteOwnYes()
+      },
+    }),
+    [save],
   )
 
   // Clear a player's response for a game (tapping the active option again).
   const clearAvailability = useCallback(
-    async (playerId: string, gameId: string) => {
-      setState((prev) => ({
+    async (playerId: string, gameId: string) => save({
+      key: `availability:${gameId}:${playerId}`,
+      path: '/game-availabilities/clear',
+      method: 'POST',
+      body: { playerId, gameId },
+      apply: (prev) => ({
         ...prev,
         gameAvailabilities: prev.gameAvailabilities.filter(
           (a) => !(a.playerId === playerId && a.gameId === gameId),
         ),
-      }))
-
-      if (apiAvailable) {
-        fetch(apiUrl('/game-availabilities/clear'), {
-          method: 'POST',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ playerId, gameId }),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      }),
+      read: answerOf(playerId, gameId),
+    }),
+    [save],
   )
 
   const setGameSelection = useCallback(
@@ -575,7 +752,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       // (existing records are updated by their DB id).
       const id = `sel-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 
-      const put = (ids: string[], locked: boolean, letters?: SheetSide) => setState((prev) => {
+      const put = (ids: string[], locked: boolean, letters?: SheetSide) => (prev: DataState): DataState => {
         const existing = prev.gameSelections.find(
           (s) => s.teamId === teamId && s.gameId === gameId,
         )
@@ -594,64 +771,67 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           gameSelections: [
             ...prev.gameSelections,
-            { id, teamId, gameId, playerIds: ids, imported: locked, sheetSide: letters },
+            { teamId, gameId, playerIds: ids, imported: locked, sheetSide: letters },
           ],
         }
-      })
-      put(playerIds, imported, sheetSide)
-
-      if (apiAvailable) {
-        fetch(apiUrl('/game-selections/set'), {
-          method: 'POST',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            id, teamId, gameId, playerIds, ...(imported ? { imported: true } : {}), ...(sheetSide ? { sheetSide } : {}),
-          }),
-        }).then(async (res) => {
-          // Imported since this screen loaded (#866): the sheet's stands.
-          if (res.status !== 409) return
-          const held = await res.json()
-          put(held.playerIds ?? [], true, held.sheetSide)
-        }).catch(() => {})
       }
+      save({
+        key: `lineup:${gameId}:${teamId}`,
+        path: '/game-selections/set',
+        method: 'POST',
+        body: {
+          id, teamId, gameId, playerIds, ...(imported ? { imported: true } : {}), ...(sheetSide ? { sheetSide } : {}),
+        },
+        apply: put(playerIds, imported, sheetSide),
+        read: (now) => {
+          const held = now.gameSelections.find((s) => s.teamId === teamId && s.gameId === gameId)
+          return [held?.playerIds ?? [], !!held?.imported, held?.sheetSide ?? null]
+        },
+        // Imported since this screen loaded (#866): the sheet's stands.
+        held: (body) => {
+          const sheet = body as { playerIds?: string[]; sheetSide?: SheetSide }
+          return put(sheet.playerIds ?? [], true, sheet.sheetSide)
+        },
+      })
     },
-    [apiAvailable],
+    [save],
   )
 
   const setGameScore = useCallback(
     async (gameId: string, score: GameScore | null, imported = false) => {
-      const put = (value: GameScore | null, locked: boolean) => setState((prev) => ({
+      const put = (value: GameScore | null, locked: boolean) => (prev: DataState): DataState => ({
         ...prev,
         games: prev.games.map((g) => (g.id === gameId ? withScore(g, value, locked) : g)),
-      }))
-      put(score, imported)
-
-      if (apiAvailable) {
-        fetch(apiUrl(`/games/${encodeURIComponent(gameId)}/score`), {
-          method: 'POST',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            ...scoreBody(score),
-            ...(imported ? { imported: true } : {}),
-          }),
-        }).then(async (res) => {
-          // Imported since this screen loaded (#866): that result stands.
-          const held = res.status === 409 ? gameScore(await res.json()) : null
-          if (held) put(held, true)
-        }).catch(() => {})
-      }
+      })
+      save({
+        key: `score:${gameId}`,
+        path: `/games/${encodeURIComponent(gameId)}/score`,
+        method: 'POST',
+        body: { ...scoreBody(score), ...(imported ? { imported: true } : {}) },
+        apply: put(score, imported),
+        read: (now) => {
+          const game = now.games.find((g) => g.id === gameId)
+          const held = game && gameScore(game)
+          return [held ? scoreBody(held) : null, !!game?.scoreImported]
+        },
+        // Imported since this screen loaded (#866): that result stands.
+        held: (body) => {
+          const result = gameScore(body as Parameters<typeof gameScore>[0])
+          return result ? put(result, true) : null
+        },
+      })
     },
-    [apiAvailable],
+    [save],
   )
 
   const fillGameScore = useCallback(
-    async (gameId: string, score: GameScore, save: boolean) => {
-      const put = (value: GameScore, replace: boolean, locked: boolean) => setState((prev) => ({
+    async (gameId: string, score: GameScore, forAll: boolean) => {
+      const put = (value: GameScore, replace: boolean, locked: boolean) => commit((prev) => ({
         ...prev,
         games: prev.games.map((g) => (g.id === gameId && (replace || !gameScore(g)) ? withScore(g, value, locked) : g)),
       }))
       put(score, false, true)
-      if (!apiAvailable || !save) return
+      if (!apiAvailable || !forAll) return
       try {
         const res = await fetch(apiUrl(`/games/${encodeURIComponent(gameId)}/score`), {
           method: 'POST',
@@ -667,7 +847,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         // As for a typed score: the next opening of the sheet tries again.
       }
     },
-    [apiAvailable],
+    [apiAvailable, commit],
   )
 
   const moveGame = useCallback(
@@ -684,7 +864,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       } catch {
         return MOVE_FAILED
       }
-      setState((prev) => {
+      commit((prev) => {
         // The API marks the slot as set by hand, so no import overwrites it
         // (#294), and derives the journée's date from its matches (#271).
         const games = prev.games.map((g) => (g.id === gameId
@@ -705,7 +885,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       })
       return null
     },
-    [apiAvailable],
+    [apiAvailable, commit],
   )
 
   const createPublishedGames = useCallback(
@@ -726,7 +906,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           })
           if (!res.ok) return null
           const body = (await res.json()) as { matchDays: MatchDay[]; games: Game[] }
-          setState((prev) => ({
+          commit((prev) => ({
             ...prev,
             matchDays: [
               ...prev.matchDays.map((m) => body.matchDays.find((n) => n.id === m.id) ?? m),
@@ -741,21 +921,21 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
       return created
     },
-    [apiAvailable],
+    [apiAvailable, commit],
   )
 
   const patchPlayerAvatar = useCallback((playerId: string, avatarUpdatedAt: string | undefined) => {
-    setState((prev) => ({
+    commit((prev) => ({
       ...prev,
       players: prev.players.map((p) => (p.id === playerId ? { ...p, avatarUpdatedAt } : p)),
     }))
-  }, [])
+  }, [commit])
 
   const setAvatar = useCallback(
     async (playerId: string, base64: string, contentType: string) => {
-      // Optimistic: bump the version immediately so the image refreshes.
-      patchPlayerAvatar(playerId, new Date().toISOString())
-      if (!apiAvailable) return
+      // Not optimistic: until it is uploaded there is no new image to show,
+      // and the screen says so when it is not.
+      if (!apiAvailable) throw new Error('offline')
       const res = await fetch(apiUrl(`/users/${playerId}/avatar`), {
         method: 'PUT',
         headers: dataHeaders({ 'Content-Type': 'application/json' }),
@@ -763,20 +943,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const { avatarUpdatedAt } = (await res.json()) as { avatarUpdatedAt?: string }
-      if (avatarUpdatedAt) patchPlayerAvatar(playerId, avatarUpdatedAt)
+      patchPlayerAvatar(playerId, avatarUpdatedAt ?? new Date().toISOString())
     },
     [apiAvailable, patchPlayerAvatar],
   )
 
   const removeAvatar = useCallback(
     async (playerId: string) => {
-      patchPlayerAvatar(playerId, undefined)
-      if (!apiAvailable) return
+      if (!apiAvailable) throw new Error('offline')
       const res = await fetch(apiUrl(`/users/${playerId}/avatar`), {
         method: 'DELETE',
         headers: dataHeaders(),
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      patchPlayerAvatar(playerId, undefined)
     },
     [apiAvailable, patchPlayerAvatar],
   )
@@ -799,7 +979,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const setClubSeasonLicences = useCallback(
     async (clubId: string, seasonId: string, playerIds: string[]) => {
       await write(`/clubs/${clubId}/seasons/${seasonId}/licences`, 'PUT', { playerIds })
-      setState((prev) => ({
+      commit((prev) => ({
         ...prev,
         playerSeasonLicences: [
           ...prev.playerSeasonLicences.filter(
@@ -809,7 +989,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         ],
       }))
     },
-    [write],
+    [write, commit],
   )
 
   const applyPlayerImport = useCallback(
@@ -887,10 +1067,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         id: group.id, displayName,
       })
       if (refusal) return { ok: false, message: refusal }
-      setState((prev) => ({ ...prev, memberGroups: [...prev.memberGroups, group] }))
+      commit((prev) => ({ ...prev, memberGroups: [...prev.memberGroups.filter((g) => g.id !== group.id), group] }))
       return { ok: true, group }
     },
-    [state.memberGroups, groupWrite],
+    [state.memberGroups, groupWrite, commit],
   )
 
   const renameMemberGroup = useCallback(
@@ -904,139 +1084,122 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
       const refusal = await groupWrite(`/clubs/${clubId}/member-groups/${groupId}`, 'PATCH', { displayName })
       if (refusal) return { ok: false, message: refusal }
-      setState((prev) => ({
+      commit((prev) => ({
         ...prev,
         memberGroups: prev.memberGroups.map((g) => (g.id === groupId ? { ...g, displayName } : g)),
       }))
       return { ok: true, group: { ...current, displayName } }
     },
-    [state.memberGroups, groupWrite],
+    [state.memberGroups, groupWrite, commit],
   )
 
   const deleteMemberGroup = useCallback(
-    (clubId: string, groupId: string) => {
-      setState((prev) => ({
+    (clubId: string, groupId: string) => save({
+      key: `group:${groupId}`,
+      path: `/clubs/${clubId}/member-groups/${groupId}`,
+      method: 'DELETE',
+      apply: (prev) => ({
         ...prev,
         memberGroups: prev.memberGroups.filter((g) => g.id !== groupId),
         // A competition restricted to it opens back up, as the API does (#604).
         competitionGroups: prev.competitionGroups.filter((l) => l.groupId !== groupId),
-      }))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/member-groups/${groupId}`), {
-          method: 'DELETE',
-          headers: dataHeaders(),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      }),
+      read: (now) => now.memberGroups.find((g) => g.id === groupId),
+    }),
+    [save],
   )
 
   const setMemberGroupMembers = useCallback(
-    (clubId: string, groupId: string, memberIds: string[]) => {
-      setState((prev) => ({ ...prev, memberGroups: withGroupMembers(prev.memberGroups, groupId, memberIds) }))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/member-groups/${groupId}/members`), {
-          method: 'PUT',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ memberIds }),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+    (clubId: string, groupId: string, memberIds: string[]) => save({
+      key: `group-members:${groupId}`,
+      path: `/clubs/${clubId}/member-groups/${groupId}/members`,
+      method: 'PUT',
+      body: { memberIds },
+      apply: (prev) => ({ ...prev, memberGroups: withGroupMembers(prev.memberGroups, groupId, memberIds) }),
+      read: (now) => [...now.memberGroups.find((g) => g.id === groupId)?.memberIds ?? []].sort(),
+    }),
+    [save],
   )
 
   const setGroupsOfMember = useCallback(
-    (clubId: string, memberId: string, groupIds: string[]) => {
-      setState((prev) => ({
+    (clubId: string, memberId: string, groupIds: string[]) => save({
+      key: `member-groups:${clubId}:${memberId}`,
+      path: `/clubs/${clubId}/members/${memberId}/member-groups`,
+      method: 'PUT',
+      body: { groupIds },
+      apply: (prev) => ({
         ...prev,
         memberGroups: withMemberGroups(prev.memberGroups, clubId, memberId, groupIds),
-      }))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/members/${memberId}/member-groups`), {
-          method: 'PUT',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ groupIds }),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      }),
+      read: (now) => now.memberGroups
+        .filter((g) => g.clubId === clubId && g.memberIds.includes(memberId)).map((g) => g.id).sort(),
+    }),
+    [save],
   )
 
   const setCompetitionGroup = useCallback(
-    (clubId: string, competitionId: string, groupId: string | null) => {
-      setState((prev) => ({
+    (clubId: string, competitionId: string, groupId: string | null) => save({
+      key: `competition-group:${clubId}:${competitionId}`,
+      path: `/clubs/${clubId}/competitions/${competitionId}/group`,
+      method: 'PUT',
+      body: { groupId },
+      apply: (prev) => ({
         ...prev,
         competitionGroups: [
           ...prev.competitionGroups.filter((l) => !(l.clubId === clubId && l.competitionId === competitionId)),
           ...(groupId ? [{ clubId, competitionId, groupId }] : []),
         ],
-      }))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/competitions/${competitionId}/group`), {
-          method: 'PUT',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ groupId }),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      }),
+      read: (now) => now.competitionGroups
+        .find((l) => l.clubId === clubId && l.competitionId === competitionId)?.groupId,
+    }),
+    [save],
   )
 
   // --- Club channels (#135, editable in the app since #604) -----------------
 
-  const patchClubChannels = useCallback(
-    (clubId: string, update: (channels: ClubChannel[]) => ClubChannel[]) =>
-      setState((prev) => ({
-        ...prev,
-        clubs: prev.clubs.map((c) => (c.id === clubId ? { ...c, channels: update(c.channels ?? []) } : c)),
-      })),
-    [],
-  )
 
   const addClubChannel = useCallback(
     (clubId: string, data: Omit<ClubChannel, 'id' | 'sortOrder'>) => {
       const id = `chan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      let sortOrder = 0
-      patchClubChannels(clubId, (channels) => {
-        sortOrder = channels.length
-        return [...channels, { ...data, id, sortOrder }]
+      const channel = { ...data, id, sortOrder: channelsOf(ledger.shown, clubId).length }
+      save({
+        key: `channel:${id}`,
+        path: `/clubs/${clubId}/channels`,
+        method: 'POST',
+        body: channel,
+        apply: withClubChannels(clubId, (channels) => [...channels.filter((ch) => ch.id !== id), channel]),
+        read: (now) => channelsOf(now, clubId).some((ch) => ch.id === id),
       })
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/channels`), {
-          method: 'POST',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ ...data, id, sortOrder }),
-        }).catch(() => {})
-      }
     },
-    [apiAvailable, patchClubChannels],
+    [save, ledger],
   )
 
   const updateClubChannel = useCallback(
-    (clubId: string, channelId: string, patch: Partial<Omit<ClubChannel, 'id'>>) => {
-      patchClubChannels(clubId, (channels) => channels.map((ch) => (ch.id === channelId ? { ...ch, ...patch } : ch)))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/channels/${channelId}`), {
-          method: 'PATCH',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(patch),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable, patchClubChannels],
+    (clubId: string, channelId: string, patch: Partial<Omit<ClubChannel, 'id'>>) => save({
+      key: `channel:${channelId}`,
+      path: `/clubs/${clubId}/channels/${channelId}`,
+      method: 'PATCH',
+      body: patch,
+      apply: withClubChannels(clubId, (channels) =>
+        channels.map((ch) => (ch.id === channelId ? { ...ch, ...patch } : ch))),
+      read: (now) => {
+        const channel = channelsOf(now, clubId).find((ch) => ch.id === channelId)
+        return (Object.keys(patch) as (keyof typeof patch)[]).map((field) => channel?.[field] ?? null)
+      },
+    }),
+    [save],
   )
 
   const deleteClubChannel = useCallback(
-    (clubId: string, channelId: string) => {
-      patchClubChannels(clubId, (channels) => channels.filter((ch) => ch.id !== channelId))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/channels/${channelId}`), {
-          method: 'DELETE',
-          headers: dataHeaders(),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable, patchClubChannels],
+    (clubId: string, channelId: string) => save({
+      key: `channel:${channelId}`,
+      path: `/clubs/${clubId}/channels/${channelId}`,
+      method: 'DELETE',
+      apply: withClubChannels(clubId, (channels) => channels.filter((ch) => ch.id !== channelId)),
+      read: (now) => channelsOf(now, clubId).find((ch) => ch.id === channelId),
+    }),
+    [save],
   )
 
   // --- Club admins (#474, in the app since #604) ----------------------------
@@ -1066,7 +1229,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         `/clubs/${encodeURIComponent(clubId)}/admins`, 'POST', { userId, ...(federationId ? { federationId } : {}) },
       )
       if (result.ok) {
-        setState((prev) => ({
+        commit((prev) => ({
           ...prev,
           users: prev.users.map((u) => (u.id === userId ? {
             ...u, role: 'club_admin', clubId,
@@ -1078,7 +1241,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
       return result
     },
-    [clubAdminRequest],
+    [clubAdminRequest, commit],
   )
 
   const removeClubAdmin = useCallback(
@@ -1090,7 +1253,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       // Only the role goes: they stay a member of the club, and a player if
       // that is what they were.
       if (result.ok) {
-        setState((prev) => ({
+        commit((prev) => ({
           ...prev,
           users: prev.users.map((u) => {
             if (u.id !== userId) return u
@@ -1101,62 +1264,60 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
       return result
     },
-    [clubAdminRequest],
+    [clubAdminRequest, commit],
   )
 
   // --- Trainings (#608) — optimistic, like a match availability ---
   const setTrainingAvailability = useCallback(
-    (trainingId: string, date: string, playerId: string, status: AvailabilityStatus | null) => {
-      setState((prev) => ({
+    (trainingId: string, date: string, playerId: string, status: AvailabilityStatus | null) => save({
+      key: `training-availability:${trainingId}:${date}:${playerId}`,
+      path: status ? '/training-availabilities/set' : '/training-availabilities/clear',
+      method: 'POST',
+      body: { trainingId, date, playerId, ...(status ? { status } : {}) },
+      apply: (prev) => ({
         ...prev,
         trainingAvailabilities: withAnswer(prev.trainingAvailabilities, trainingId, date, playerId, status),
-      }))
-      if (apiAvailable) {
-        fetch(apiUrl(status ? '/training-availabilities/set' : '/training-availabilities/clear'), {
-          method: 'POST',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ trainingId, date, playerId, ...(status ? { status } : {}) }),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      }),
+      read: (now) => now.trainingAvailabilities
+        .find((a) => a.trainingId === trainingId && a.date === date && a.playerId === playerId)?.status,
+    }),
+    [save],
   )
 
   const setTrainingSessionState = useCallback(
-    (clubId: string, trainingId: string, date: string, next: { cancelled: boolean; note?: string }) => {
-      setState((prev) => {
+    (clubId: string, trainingId: string, date: string, next: { cancelled: boolean; note?: string }) => save({
+      key: `session:${trainingId}:${date}`,
+      path: `/clubs/${clubId}/trainings/${trainingId}/sessions/${date}`,
+      method: 'PUT',
+      body: { cancelled: next.cancelled, note: next.note ?? '' },
+      apply: (prev) => {
         const training = prev.trainings.find((t) => t.id === trainingId)
         if (!training) return prev
         return { ...prev, trainingSessions: withSessionState(prev.trainingSessions, training, date, next) }
-      })
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/trainings/${trainingId}/sessions/${date}`), {
-          method: 'PUT',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ cancelled: next.cancelled, note: next.note ?? '' }),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      },
+      read: (now) => {
+        const session = now.trainingSessions.find((x) => x.trainingId === trainingId && x.date === date)
+        return [!!session?.cancelled, session?.note ?? '']
+      },
+    }),
+    [save],
   )
 
   const deleteTrainingDate = useCallback(
-    (clubId: string, trainingId: string, date: string) => {
-      setState((prev) => ({
+    (clubId: string, trainingId: string, date: string) => save({
+      key: `session:${trainingId}:${date}`,
+      path: `/clubs/${clubId}/trainings/${trainingId}/sessions/${date}`,
+      method: 'DELETE',
+      apply: (prev) => ({
         ...prev,
         trainingSessions: prev.trainingSessions.filter((x) => !(x.trainingId === trainingId && x.date === date)),
         trainingAvailabilities: prev.trainingAvailabilities.filter(
           (a) => !(a.trainingId === trainingId && a.date === date),
         ),
-      }))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/trainings/${trainingId}/sessions/${date}`), {
-          method: 'DELETE',
-          headers: dataHeaders(),
-        }).catch(() => {})
-      }
-    },
-    [apiAvailable],
+      }),
+      read: (now) => now.trainingSessions.some((x) => x.trainingId === trainingId && x.date === date),
+    }),
+    [save],
   )
 
   const saveTraining = useCallback(
@@ -1178,16 +1339,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || !body.training) return { ok: false, message: trainingRefusal(body.error) }
         // The server's copy: it keeps groups, addresses and managers to the club's own.
         const saved = body.training
-        setState((prev) => ({
+        commit((prev) => ({
           ...prev,
-          trainings: id ? prev.trainings.map((t) => (t.id === id ? saved : t)) : [...prev.trainings, saved],
+          trainings: id
+            ? prev.trainings.map((t) => (t.id === id ? saved : t))
+            : [...prev.trainings.filter((t) => t.id !== saved.id), saved],
         }))
         return { ok: true, training: saved }
       } catch {
         return { ok: false, message: TRAINING_FAILED }
       }
     },
-    [apiAvailable],
+    [apiAvailable, commit],
   )
 
   const addTraining = useCallback(
@@ -1200,34 +1363,35 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   )
 
   const deleteTraining = useCallback(
-    (clubId: string, id: string) => {
-      setState((prev) => ({
+    (clubId: string, id: string) => save({
+      key: `training:${id}`,
+      path: `/clubs/${clubId}/trainings/${id}`,
+      method: 'DELETE',
+      apply: (prev) => ({
         ...prev,
         trainings: prev.trainings.filter((t) => t.id !== id),
         trainingSessions: prev.trainingSessions.filter((x) => x.trainingId !== id),
         trainingAvailabilities: prev.trainingAvailabilities.filter((a) => a.trainingId !== id),
-      }))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/trainings/${id}`), { method: 'DELETE', headers: dataHeaders() })
-          .catch(() => {})
-      }
-    },
-    [apiAvailable],
+      }),
+      read: (now) => now.trainings.find((t) => t.id === id),
+    }),
+    [save],
   )
 
   const addTrainingDates = useCallback(
     (clubId: string, trainingId: string, dates: string[]) => {
       if (!dates.length) return
-      setState((prev) => ({ ...prev, trainingSessions: withAddedDates(prev.trainingSessions, trainingId, dates) }))
-      if (apiAvailable) {
-        fetch(apiUrl(`/clubs/${clubId}/trainings/${trainingId}/sessions`), {
-          method: 'POST',
-          headers: dataHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ dates }),
-        }).catch(() => {})
-      }
+      save({
+        key: `training-dates:${trainingId}:${dates.join()}`,
+        path: `/clubs/${clubId}/trainings/${trainingId}/sessions`,
+        method: 'POST',
+        body: { dates },
+        apply: (prev) => ({ ...prev, trainingSessions: withAddedDates(prev.trainingSessions, trainingId, dates) }),
+        read: (now) => dates.map((date) =>
+          now.trainingSessions.some((x) => x.trainingId === trainingId && x.date === date)),
+      })
     },
-    [apiAvailable],
+    [save],
   )
 
   const value = useMemo<DataContextValue>(
@@ -1239,6 +1403,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       stale,
       lastSyncedAt,
       refresh,
+      saveFailures,
+      retrySaves,
+      dismissSaveFailures,
       updatePlayer,
       updateTeam,
       setAvailability,
@@ -1272,7 +1439,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       addTrainingDates,
     }),
     [
-      state, loading, refreshing, error, stale, lastSyncedAt, refresh, updatePlayer, updateTeam,
+      state, loading, refreshing, error, stale, lastSyncedAt, refresh, saveFailures, retrySaves, dismissSaveFailures, updatePlayer, updateTeam,
       setAvailability, clearAvailability, setGameSelection, setGameScore, fillGameScore, moveGame, createPublishedGames, setAvatar, removeAvatar,
       setClubSeasonLicences, applyPlayerImport,
       addMemberGroup, renameMemberGroup, deleteMemberGroup, setMemberGroupMembers, setGroupsOfMember,

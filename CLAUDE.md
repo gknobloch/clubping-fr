@@ -146,6 +146,47 @@ invisible dans le diff comme dans la revue.
   n'hydrate donc rien tant qu'aucun membre n'est connu — et ce n'est pas une
   déconnexion : seul le jeton qui passe à `null` en est une.
 
+### Une modification qui n'a pas été enregistrée (#884)
+- **L'écran change avant l'envoi, et un échec se dit.** Hors ligne, un refus ou
+  une panne du serveur laissaient la valeur à l'écran jusqu'au prochain
+  chargement, qui la reprenait sans un mot. « Non enregistré : disponibilité »,
+  la raison, et « Réessayer » là où ça peut servir : `src/lib/saveFailures.ts`
+  porte les mots, web et app. **Rien ne part plus tard tout seul** : c'est le
+  membre qui redemande.
+- **Une nouvelle écriture optimiste passe par `save`** (app, `DataContext`) **ou
+  `api()`** (web, `src/lib/apiWrite.ts`), jamais par un `fetch` avec
+  `.catch(() => {})`. Ce qui est attendu (une adresse, le créneau d'un match,
+  un import) garde sa phrase dans son formulaire. `quiet` : une écriture que
+  personne n'a demandée (le score d'une feuille ouverte, #865).
+- **Dans l'app, l'écran revient à ce que le serveur tient.** `SaveLedger`
+  (`mobile/utils/saveLedger.ts`) garde ce qui est enregistré, et ce qui est en
+  route par-dessus ; un échec retire sa modification, sans défaire à la main ce
+  que les autres ont fait. `apply` est donc **idempotent** : un chargement
+  parti avant une écriture la fait rejouer par-dessus sa réponse.
+- **Juste après le lancement**, l'écran est celui du cache et le premier
+  chargement est en route : une réponse donnée là n'était pas envoyée, et le
+  chargement la remplaçait. Elle l'attend maintenant, puis part.
+- **Dans l'app, l'avis est la feuille de l'app** (`Sheet`, `SaveFailureNotice`) :
+  du bas sur un téléphone, centrée sur une tablette. Elle s'ouvre toute seule,
+  et iOS ignore en silence un `Modal` demandé pendant qu'un autre est là ou s'en
+  va — c'est justement « Enregistrer », qui ferme la feuille de composition, qui
+  la provoque. Tout `Modal` déclare donc sa présence (`useOverlay`,
+  `utils/overlays.ts`), et une feuille que personne n'a ouverte attend
+  (`useOverlayFree`).
+- **« Réessayer » n'écrase jamais plus récent.** L'app recharge d'abord, puis ne
+  renvoie que si `read` rend encore ce qu'il rendait ; une composition refaite
+  entre-temps reste, et l'app le dit. Le web n'a pas ce `read` : il ne compare
+  qu'à ses propres écritures (`saveTargets`, par champ, routes simple et `batch`
+  confondues).
+- **Sur le web, la valeur reste à l'écran**, donc l'avis n'a pas de « Fermer » :
+  « Recharger » montre ce qui est enregistré, et l'avis ne part qu'à ce
+  moment-là. `reloadData` ne repasse ni par le cache ni par l'écran
+  d'attente ; sans réseau, « Recharger » rend les dernières données connues, sans
+  quoi l'avis resterait sur le pied de chaque feuille.
+- Un échec est à la session qui l'a eu : une déconnexion ou un autre profil
+  l'oublie, sans quoi « Réessayer » l'enverrait au nom de quelqu'un d'autre.
+- « Une réponse Oui » n'appelle la demande d'avis (#781) qu'une fois enregistrée.
+
 ### Mobile UI
 - **Page-header actions use `HeaderAction`** (`src/components/Button.tsx`) — icon
   only below `md:`, icon + label above. Their labels are long ("Importer depuis

@@ -13,6 +13,7 @@ import {
 } from '@expo-google-fonts/dm-sans'
 import { Outfit_600SemiBold, Outfit_700Bold } from '@expo-google-fonts/outfit'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { SaveFailureNotice } from '@/components/SaveFailureNotice'
 import { OfflineBanner } from '@/components/OfflineBanner'
 import { DataProvider } from '@/contexts/DataContext'
 import { FederationProvider } from '@/contexts/FederationContext'
@@ -142,6 +143,7 @@ export default function RootLayout() {
             <Push />
             <SharedLinks />
             <Review />
+            <SaveFailureNotice />
             {/* Last, and absolutely positioned, so it covers the navigator
                 rather than replacing it — the screen underneath is what
                 dismisses the splash (#508). */}
