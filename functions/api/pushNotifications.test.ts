@@ -120,7 +120,7 @@ function fakeDb(f: DbFixture) {
                 : rows.filter((r) => r.date >= String(params[0]) && r.date <= String(params[1])),
             }
           }
-          if (sql.includes('FROM push_tokens')) {
+          if (sql.includes('push_tokens p')) {
             // A device rings for every profile of the address it was
             // registered under (#640), each with its own preferences — which
             // the query joins in so the category can be filtered on (#608).

@@ -176,6 +176,19 @@ describe('GET /data?scope=club (#889)', () => {
     expect(ids((await load(d1, 'rixheim-1')).data.games)).toEqual(['game-ab', 'game-b'])
   })
 
+  it('sends each row once, whichever way it was found (#905)', async () => {
+    const d1 = world()
+    // A second profile in the same club, and a poule still naming a team that left it.
+    addMember(d1.exec, { id: 'again', firstName: 'x', clubId: 'landser', personId: 'person-landser-1' })
+    d1.exec("UPDATE teams SET group_id = 'c' WHERE id = 'team-kembs-1'")
+    const { data } = await load(d1, 'landser-1')
+    for (const rows of [data.teams, data.games, data.groups, data.matchDays, data.clubs, data.players, data.users]) {
+      expect(ids(rows)).toEqual([...new Set(ids(rows))])
+    }
+    expect(data.playerPhasePoints).toHaveLength(new Set(data.playerPhasePoints.map((p) => p.playerId)).size)
+    expect(ids(data.teams)).toContain('team-kembs-1')
+  })
+
   it('sends everything to an installed app, a general admin, and a member of no club', async () => {
     const d1 = world()
     addMember(d1.exec, { id: 'ga', firstName: 'x', role: 'general_admin' })

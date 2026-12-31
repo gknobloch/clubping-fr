@@ -139,7 +139,7 @@ function fakeDb(w: World) {
         return { results: (w.sent ?? []).filter((s) => s.kind === kind && keys.includes(s.game_id)) }
       }
       if (sql.includes('FROM training_availabilities')) return { results: w.answers ?? [] }
-      if (sql.includes('FROM push_tokens')) {
+      if (sql.includes('push_tokens p')) {
         const scoped = (w.tokens ?? []).filter((t) => !params.length || params.includes(t.user_id))
         return {
           results: scoped.map((t) => ({

@@ -31,6 +31,19 @@ export const reaches = (o: string, u: string) => `(
         SELECT pd.person_id FROM person_delegates pd WHERE pd.delegate_id = ${o}.person_id))
 )`
 
+/**
+ * SQL: the same relation, for a query that holds `u` and looks for `o` — whose
+ * phones ring for one member. `reaches` can only be looked up from `o`: read
+ * from `u`, it has to try every profile (#905). `reach.test.ts` holds the two
+ * to the same pairs.
+ */
+export const reachedBy = (u: string, o: string) => `(
+  ${o}.id = ${u}.id
+  OR (${u}.person_id IS NOT NULL AND ${o}.person_id = ${u}.person_id)
+  OR (${u}.person_id IS NOT NULL AND ${o}.person_id IN (
+        SELECT pd.delegate_id FROM person_delegates pd WHERE pd.person_id = ${u}.person_id))
+)`
+
 /** Whether the profile `fromId` reaches the profile `toId`. */
 export async function profileReaches(db: D1Database, fromId: string, toId: string): Promise<boolean> {
   const row = await db.prepare(

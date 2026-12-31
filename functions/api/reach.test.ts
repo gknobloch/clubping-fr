@@ -2,7 +2,7 @@
 //
 // `node:sqlite`, for a real join against the migrated schema.
 import { describe, expect, it } from 'vitest'
-import { householdIds, profileReaches } from './reach'
+import { householdIds, profileReaches, reachedBy, reaches } from './reach'
 import { tokensByUser } from './notificationRoutes'
 import { addMember, migratedD1 } from './migratedD1.testkit'
 
@@ -63,6 +63,18 @@ describe('profileReaches', () => {
 
 })
 
+describe('reachedBy (#905)', () => {
+  it('is `reaches`, read from the other end', () => {
+    const { rows, exec } = family()
+    // A profile with no person, and a delegate with two clubs.
+    exec("INSERT INTO users (id, role, is_player, license_number, status) VALUES ('nobody', 'player', 1, '', 'active')")
+    exec("INSERT INTO person_delegates (person_id, delegate_id) VALUES ('person-paul-1', 'person-g')")
+    const pairs = (on: string) => rows(`SELECT o.id AS o, u.id AS u FROM users o JOIN users u ON ${on} ORDER BY o.id, u.id`)
+    expect(pairs(reachedBy('u', 'o'))).toEqual(pairs(reaches('o', 'u')))
+    expect(pairs(reachedBy('u', 'o'))).toContainEqual({ o: 'g-lan', u: 'paul-1' })
+  })
+})
+
 describe('householdIds', () => {
   it('holds who a profile reaches and who reaches it', async () => {
     const { db } = family()
@@ -80,5 +92,8 @@ describe('tokensByUser — a device rings for what its holder reaches', () => {
     // Benjamin's phone carries two profiles, so its messages say whose.
     expect(devices.get('sacha')?.find((d) => d.token === 'phone-benjamin')?.shared).toBe(true)
     expect(devices.get('sacha')?.find((d) => d.token === 'phone-sacha')?.shared).toBe(false)
+    // The daily reminder names nobody, and finds the same phones (#905).
+    const byToken = (m: typeof devices) => [...m].map(([id, l]) => [id, [...l].sort((a, b) => (a.token < b.token ? -1 : 1))]).sort()
+    expect(byToken(await tokensByUser(db, 'match'))).toEqual(byToken(devices))
   })
 })

@@ -13,7 +13,8 @@ import { reaches } from './reach'
 // the open one: a shared match (#747) and a tapped notification are resolved
 // before the profile is switched.
 
-type Bound = { sql: string; ids: string[] }
+/** Ids to look up: a JSON array, each named once. */
+type Ids = string
 
 /** The SELECTs of the big tables: whole, or this reader's part of them. */
 export interface DataReads {
@@ -29,10 +30,20 @@ export function wholeReads(db: D1Database): DataReads {
   }
 }
 
-const IN = 'IN (SELECT value FROM json_each(?))'
-const ids = async (db: D1Database, sql: string, ...params: string[]) =>
-  ((await db.prepare(sql).bind(...params).all<{ id: string | null }>()).results ?? [])
-    .flatMap((r) => (r.id ? [r.id] : []))
+// The list is JOINED, never `IN (SELECT value FROM json_each(?))`: D1 bills
+// every row a statement steps over, and `IN` steps over the list twice, once
+// to copy it and once to look each id up (#905). A join answers a repeated id
+// twice where `IN` did not, so a list is only ever made by `idList`. Sorted,
+// which is the order `IN` read it in.
+const idList = (ids: Iterable<string>): Ids => JSON.stringify([...new Set(ids)].sort())
+const LIST = 'json_each(?) ids CROSS JOIN'
+
+/** The rows of `table` whose `column` is in the list. Binds the list. */
+const rowsOf = (table: string, column = 'id') =>
+  `SELECT t.* FROM ${LIST} ${table} t ON t.${column} = ids.value`
+/** The rows of `table` whose `column` names a row of `parent` whose `key` is in the list. */
+const rowsUnder = (table: string, column: string, parent: string, key: string) =>
+  `SELECT t.* FROM ${LIST} ${parent} p ON p.${key} = ids.value CROSS JOIN ${table} t ON t.${column} = p.id`
 
 const parsed = (json: string | null | undefined): string[] => {
   try {
@@ -66,95 +77,101 @@ export async function clubReads(
   ).bind(rootId, viewer.id).all<{ id: string; club_id: string | null }>()).results ?? []
   const own = [...new Set(reached.flatMap((r) => (r.club_id ? [r.club_id] : [])))]
   if (own.length === 0) return null
-  const ownClubs = JSON.stringify(own)
+  const ownClubs = idList(own)
+  type Row = Record<string, string | null>
+  const read = async (sql: string, list: Ids) => ({ results: (await db.prepare(sql).bind(list).all<Row>()).results ?? [] })
+  const named = (rows: { results: Row[] }, ...columns: string[]) =>
+    rows.results.flatMap((r) => columns.flatMap((c) => (r[c] ? [r[c]] : [])))
 
   // 2. Their teams' poules — and those of any match one of them is in, should
   // it sit in a poule the team has left.
-  const poules = JSON.stringify([...new Set([
-    ...await ids(db, `SELECT group_id AS id FROM teams WHERE club_id ${IN}`, ownClubs),
-    ...await ids(db,
-      `SELECT md.group_id AS id FROM teams t
+  const [filed, played, asked] = await Promise.all([
+    read(`SELECT t.group_id FROM ${LIST} teams t ON t.club_id = ids.value`, ownClubs),
+    read(
+      `SELECT md.group_id FROM ${LIST} teams t ON t.club_id = ids.value
          JOIN games g ON g.home_team_id = t.id OR g.away_team_id = t.id
-         JOIN match_days md ON md.id = g.match_day_id
-        WHERE t.club_id ${IN}`, ownClubs),
-    ...(matchId
-      ? await ids(db, 'SELECT md.group_id AS id FROM games g JOIN match_days md ON md.id = g.match_day_id WHERE g.id = ?', matchId)
-      : []),
-  ])])
+         JOIN match_days md ON md.id = g.match_day_id`, ownClubs),
+    matchId
+      ? read(`SELECT md.group_id FROM ${LIST} games g ON g.id = ids.value JOIN match_days md ON md.id = g.match_day_id`, idList([matchId]))
+      : { results: [] },
+  ])
+  const pouleIds = new Set([filed, played, asked].flatMap((rows) => named(rows, 'group_id')))
+  const poules = idList(pouleIds)
 
   // 3. Everything in them.
-  const rounds = `SELECT id FROM match_days WHERE group_id ${IN}`
-  type Row = Record<string, string | null>
-  const inPoules = (sql: string) => db.prepare(sql).bind(poules).all<Row>()
-  const [groups, matchDays, games] = await Promise.all([
-    viewer.isAdmin ? db.prepare('SELECT * FROM groups').all<Row>() : inPoules(`SELECT * FROM groups WHERE id ${IN}`),
-    inPoules(`SELECT * FROM match_days WHERE group_id ${IN}`),
-    inPoules(`SELECT * FROM games WHERE match_day_id IN (${rounds})`),
+  const [groups, matchDays, games, pouleTeams] = await Promise.all([
+    viewer.isAdmin ? db.prepare('SELECT * FROM groups').all<Row>() : read(rowsOf('groups'), poules),
+    read(rowsOf('match_days', 'group_id'), poules),
+    read(rowsUnder('games', 'match_day_id', 'match_days', 'group_id'), poules),
+    read(rowsOf('teams', 'group_id'), poules),
   ])
-  const read = new Set(parsed(poules))
-  const played = JSON.stringify(games.results.map((g) => g.id))
-  const ofMatches = (table: string) => db.prepare(`SELECT * FROM ${table} WHERE game_id ${IN}`).bind(played).all<Row>()
-  const [answers, lineups, teams] = await Promise.all([
-    ofMatches('game_availabilities'),
-    ofMatches('game_selections'),
-    db.prepare(
-      `SELECT * FROM teams WHERE id IN (SELECT id FROM teams WHERE group_id ${IN} UNION SELECT value FROM json_each(?))`,
-    ).bind(poules, JSON.stringify([...new Set([
-      ...groups.results.flatMap((g) => (read.has(g.id!) ? parsed(g.team_ids) : [])),
-      ...games.results.flatMap((g) => [g.home_team_id!, g.away_team_id!]),
-    ])])).all<Row>(),
+  const matches = idList(named(games, 'id'))
+  // Only the teams the poules did not bring: one that left, or a composition
+  // naming a team filed elsewhere.
+  const brought = new Set(named(pouleTeams, 'id'))
+  const otherTeams = [
+    ...groups.results.flatMap((g) => (pouleIds.has(g.id!) ? parsed(g.team_ids) : [])),
+    ...named(games, 'home_team_id', 'away_team_id'),
+  ].filter((id) => !brought.has(id))
+  const [answers, lineups, missing] = await Promise.all([
+    read(rowsOf('game_availabilities', 'game_id'), matches),
+    read(rowsOf('game_selections', 'game_id'), matches),
+    otherTeams.length ? read(rowsOf('teams'), idList(otherTeams)) : { results: [] },
   ])
+  const teams = {
+    results: [...pouleTeams.results, ...missing.results].sort((a, b) => (a.id! < b.id! ? -1 : 1)),
+  }
 
   // 4. Whoever those name, the clubs' own members, and what else those people
   // are: « Autres clubs » on a fiche, and the rule that keeps somebody's
   // address at their other club (#870), both read their other profiles.
-  const members = JSON.stringify(await ids(db,
-    `SELECT id FROM users WHERE club_id ${IN}
-      UNION SELECT o.id FROM users u JOIN users o ON o.person_id = u.person_id WHERE u.club_id ${IN}
-      UNION SELECT id FROM users WHERE id ${IN}`,
-    ownClubs, ownClubs, JSON.stringify([...new Set([
-      ...reached.map((r) => r.id),
-      ...teams.results.flatMap((t) => [...parsed(t.player_ids), ...(t.captain_id ? [t.captain_id] : [])]),
-      ...answers.results.flatMap((a) => (a.player_id ? [a.player_id] : [])),
-      ...lineups.results.flatMap((l) => parsed(l.player_ids)),
-    ])])))
-  const users = await db.prepare(`SELECT * FROM profiles WHERE id ${IN}`).bind(members).all<Row>()
-  const clubs = JSON.stringify([...new Set([
-    ...own,
-    ...teams.results.flatMap((t) => (t.club_id ? [t.club_id] : [])),
-    ...users.results.flatMap((u) => (u.club_id ? [u.club_id] : [])),
-  ])])
+  const clubMembers = await read(
+    `SELECT u.id, o.id AS other FROM ${LIST} users u ON u.club_id = ids.value LEFT JOIN users o ON o.person_id = u.person_id`,
+    ownClubs)
+  const members = idList([
+    ...named(clubMembers, 'id', 'other'),
+    ...reached.map((r) => r.id),
+    ...teams.results.flatMap((t) => parsed(t.player_ids)),
+    ...named(teams, 'captain_id'),
+    ...named(answers, 'player_id'),
+    ...lineups.results.flatMap((l) => parsed(l.player_ids)),
+  ])
+  const users = await read(rowsOf('profiles'), members)
+  const clubs = idList([...own, ...named(teams, 'club_id'), ...named(users, 'club_id')])
 
   const loaded: Record<string, { results: unknown[] }> = {
     groups, match_days: matchDays, games, game_availabilities: answers, game_selections: lineups, teams, profiles: users,
   }
-  const ofMembers = (column = 'player_id'): Bound => ({ sql: `${column} ${IN}`, ids: [members] })
-  const ofClubs = (column = 'club_id'): Bound | null => (viewer.isAdmin ? null : { sql: `${column} ${IN}`, ids: [clubs] })
-  const ofOwn = (sql = `club_id ${IN}`): Bound => ({ sql, ids: [ownClubs] })
-  const filters: Record<string, Bound | null> = {
-    clubs: ofClubs('id'),
-    club_addresses: ofClubs(),
-    club_federations: ofClubs(),
-    club_channels: ofOwn(),
-    player_phase_points: ofMembers(),
-    player_season_categories: ofMembers(),
-    player_season_licences: ofMembers(),
-    federation_licences: ofMembers('user_id'),
-    club_competition_groups: ofOwn(),
-    member_groups: ofOwn(),
-    member_group_members: ofOwn(`group_id IN (SELECT id FROM member_groups WHERE club_id ${IN})`),
-    trainings: ofOwn(),
-    training_sessions: ofOwn(`training_id IN (SELECT id FROM trainings WHERE club_id ${IN})`),
-    training_availabilities: ofOwn(`training_id IN (SELECT id FROM trainings WHERE club_id ${IN})`),
+  const ofMembers = (table: string, column = 'player_id'): [string, Ids] => [rowsOf(table, column), members]
+  const ofClubs = (table: string, column = 'club_id'): [string, Ids] | null =>
+    (viewer.isAdmin ? null : [rowsOf(table, column), clubs])
+  const ofOwn = (table: string): [string, Ids] => [rowsOf(table, 'club_id'), ownClubs]
+  const under = (parent: string, table: string, column: string): [string, Ids] =>
+    [rowsUnder(table, column, parent, 'club_id'), ownClubs]
+  const scoped: Record<string, [string, Ids] | null> = {
+    clubs: ofClubs('clubs', 'id'),
+    club_addresses: ofClubs('club_addresses'),
+    club_federations: ofClubs('club_federations'),
+    club_channels: ofOwn('club_channels'),
+    player_phase_points: ofMembers('player_phase_points'),
+    player_season_categories: ofMembers('player_season_categories'),
+    player_season_licences: ofMembers('player_season_licences'),
+    federation_licences: ofMembers('federation_licences', 'user_id'),
+    club_competition_groups: ofOwn('club_competition_groups'),
+    member_groups: ofOwn('member_groups'),
+    member_group_members: under('member_groups', 'member_group_members', 'group_id'),
+    trainings: ofOwn('trainings'),
+    training_sessions: under('trainings', 'training_sessions', 'training_id'),
+    training_availabilities: under('trainings', 'training_availabilities', 'training_id'),
   }
   const whole = wholeReads(db)
   return {
     partial: true,
     all: async <T>(table: string, order = '') => {
       if (loaded[table]) return loaded[table] as { results: T[] }
-      const filter = filters[table]
-      if (!filter) return whole.all<T>(table, order)
-      return db.prepare(`SELECT * FROM ${table} WHERE ${filter.sql}${order}`).bind(...filter.ids).all<T>()
+      const part = scoped[table]
+      if (!part) return whole.all<T>(table, order)
+      return db.prepare(`${part[0]}${order}`).bind(part[1]).all<T>()
     },
   }
 }

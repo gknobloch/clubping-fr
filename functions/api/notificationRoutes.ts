@@ -26,7 +26,7 @@ import {
   type GameSquad,
   type PushMessage,
 } from '../../src/lib/pushNotifications'
-import { householdIds, reaches } from './reach'
+import { householdIds, reachedBy, reaches } from './reach'
 
 /**
  * The push endpoints and the daily sweep (#495).
@@ -736,23 +736,33 @@ export async function tokensByUser(
   }
   // `o` registered the device; `u` is each profile it rings for — every one
   // `o` reaches, `o` included.
-  const base =
+  //
+  // Read from whichever side is known, each step by an index: from every
+  // device for the daily reminder, from the members for an alert to a few.
+  // CROSS JOIN keeps that order, and the `+` keeps SQLite from finding `u` by
+  // its switch: left to choose, it paired every device with every member (#905).
+  const query = (from: string) =>
     `SELECT DISTINCT p.token AS token, u.id AS user_id, u.first_name AS first_name,
             u.notification_preferences AS notification_preferences,
             (SELECT count(*) FROM profiles s WHERE ${reaches('o', 's')}) AS profiles
-       FROM push_tokens p
-       JOIN profiles o ON o.id = p.user_id
-       JOIN profiles u ON ${reaches('o', 'u')}
-      WHERE u.notifications_enabled = 1`
+       FROM ${from}
+      WHERE +u.notifications_enabled = 1`
   if (!userIds) {
-    const r = await db.prepare(base).all<TokenRow>()
+    const r = await db.prepare(query(
+      `push_tokens p
+       CROSS JOIN users o ON o.id = p.user_id
+       CROSS JOIN profiles u ON ${reaches('o', 'u')}`,
+    )).all<TokenRow>()
     collect(r.results)
     return byUser
   }
   for (const chunk of chunked([...new Set(userIds)])) {
     const holes = chunk.map(() => '?').join(',')
-    const r = await db.prepare(`${base} AND u.id IN (${holes})`)
-      .bind(...chunk).all<TokenRow>()
+    const r = await db.prepare(`${query(
+      `profiles u
+       CROSS JOIN users o ON ${reachedBy('u', 'o')}
+       CROSS JOIN push_tokens p ON p.user_id = o.id`,
+    )} AND u.id IN (${holes})`).bind(...chunk).all<TokenRow>()
     collect(r.results)
   }
   return byUser
