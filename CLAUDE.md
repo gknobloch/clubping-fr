@@ -4121,6 +4121,17 @@ invisible dans le diff comme dans la revue.
 - **Pas de sous-requête corrélée par membre** : le sélecteur des préversions
   parcourait toutes les équipes pour chacun, ~100 000 lignes par appel. Il
   n'est demandé que sans session.
+- **Une liste d'ids se joint** (`json_each(?) ids CROSS JOIN …`), jamais `IN
+  (SELECT value FROM json_each(?))` (#905) : D1 facture alors la liste deux
+  fois, et chercher 565 matchs dans `game_selections` coûtait 1 268 lignes,
+  contre 220 pour la table entière. Une jointure rend deux fois un id répété :
+  la liste passe par `idList` (`dataScope.ts`).
+- **Un plan sans `SCAN` ne prouve rien** : `rowsRead.test.ts` compte ce que le
+  D1 local facture (`billedD1.testkit.ts`), et plafonne une ouverture à 5 000
+  lignes, à 8 clubs comme à 32.
+- **`reaches` se cherche depuis `o`, `reachedBy` depuis `u`** (`reach.ts`) : lue
+  du mauvais côté, la relation essaie chaque profil. Le rappel du jour comparait
+  chaque appareil à chaque membre.
 - **`wrangler d1 insights` est échantillonné** : une migration passée une fois
   s'y lit « 15 exécutions ». Le total qui fait foi est `rows_read_24h`, de
   `wrangler d1 info`.
