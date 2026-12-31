@@ -8,11 +8,11 @@ import { RowActions } from '@/components/RowActions'
 import { useConfirm } from '@/components/useConfirm'
 import { useAuth } from '@/contexts/AuthContext'
 import {
-  awaitsSomeone, EMPTY_DRAFT, federationNames, INVITATION_STATUS_LABELS, linksOf,
+  awaitsSomeone, EMPTY_DRAFT, federationNames, INVITATION_STATUS_LABELS, isDeletableInvitation, linksOf,
   type ClubInvitation, type InvitationLink, type InvitationStatus,
 } from '@/lib/clubInvitations'
 import { personLabel } from '@/lib/invitedPeople'
-import { fetchInvitations, renewInvitation, revokeInvitation } from '@/lib/invitationsApi'
+import { deleteInvitation, fetchInvitations, renewInvitation, revokeInvitation } from '@/lib/invitationsApi'
 
 const BADGE: Record<InvitationStatus, string> = {
   sent: 'bg-slate-100 text-slate-700',
@@ -84,6 +84,20 @@ export function ClubInvitations() {
     }))) return
     try {
       await revokeInvitation(i.id, headers)
+    } catch (e) {
+      setError((e as Error).message)
+      return
+    }
+    await load()
+  }
+  const remove = async (i: ClubInvitation) => {
+    if (!(await confirm({
+      title: `Supprimer l’invitation de ${i.clubName} ?`,
+      message: 'Elle disparaît de la liste, avec les noms et les adresses qu’elle porte. Le club peut être invité de nouveau.',
+      confirmLabel: 'Supprimer',
+    }))) return
+    try {
+      await deleteInvitation(i.id, headers)
     } catch (e) {
       setError((e as Error).message)
       return
@@ -171,6 +185,7 @@ export function ClubInvitations() {
                   actions={[
                     { label: renewLabel(i), onClick: () => void renew(i) },
                     awaitsSomeone(i, Date.now()) && { label: 'Révoquer', tone: 'danger', onClick: () => void revoke(i) },
+                    isDeletableInvitation(i.status) && { label: 'Supprimer', tone: 'danger', onClick: () => void remove(i) },
                   ]}
                 />
               )}

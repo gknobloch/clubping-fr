@@ -332,6 +332,27 @@ test.describe('Inviter des clubs, côté administrateur général (#852)', () =>
     expect(mail.message).toContain(`/invitation/${'0'.repeat(64)}`)
   })
 
+  test('une invitation révoquée se supprime (#907)', async ({ page }) => {
+    const invitation = {
+      id: 'inv-1', clubName: 'Beauval TT', ffttNumber: '06680902', agrNumber: '', agrName: '', organizationId: '',
+      people: [{ email: 'b@example.fr', firstName: '', lastName: '' }], status: 'revoked',
+      createdAt: '2026-12-01T10:00:00Z', expiresAt: '2027-02-01T10:00:00Z', decidedAt: '2026-12-05T10:00:00Z',
+    }
+    let invitations = [invitation]
+    await page.route('**/api/onboarding/requests', (r) => json(r, { requests: [] }))
+    await page.route('**/api/club-invitations', (r) => json(r, { invitations }))
+    await page.route('**/api/club-invitations/inv-1', (r) => {
+      if (r.request().method() === 'DELETE') invitations = []
+      return json(r, { ok: true })
+    })
+    await loginAs(page, 'admin@example.com')
+    await page.goto('/demandes')
+    await page.getByRole('button', { name: 'Actions — Beauval TT' }).click()
+    await page.getByRole('menuitem', { name: 'Supprimer' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Supprimer' }).click()
+    await expect(page.getByTestId('invitation-inv-1')).toHaveCount(0)
+  })
+
   test('plusieurs liens s’emportent aussi en CSV', async ({ page }) => {
     await page.route('**/api/onboarding/requests', (r) => json(r, { requests: [] }))
     await page.route('**/api/club-invitations', (r) => json(r, r.request().method() === 'GET'

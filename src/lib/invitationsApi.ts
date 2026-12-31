@@ -83,3 +83,5 @@ export const renewInvitation = (id: string, headers: HeadersInit) =>
   post<{ ok: true; links: PersonLink[] }>(`/club-invitations/${encodeURIComponent(id)}/renew`, {}, headers)
 export const revokeInvitation = (id: string, headers: HeadersInit) =>
   post<{ ok: true }>(`/club-invitations/${encodeURIComponent(id)}/revoke`, {}, headers)
+export const deleteInvitation = (id: string, headers: HeadersInit) =>
+  fetch(`/api/club-invitations/${encodeURIComponent(id)}`, { method: 'DELETE', headers }).then(parse<{ ok: true }>)

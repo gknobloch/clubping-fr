@@ -15,9 +15,17 @@ const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : 
  * sent; what cannot be merged without a decision says why, and the button
  * waits.
  */
-export function MergeClubDialog({ club, onClose }: { club: Club; onClose: () => void }) {
+export function MergeClubDialog({ club, withId = '', z, onMerged, onClose }: {
+  club: Club
+  /** The other record, when the caller already knows it (#907). */
+  withId?: string
+  /** Above another dialog. */
+  z?: 40
+  onMerged?: () => void
+  onClose: () => void
+}) {
   const { clubs, teams, users, memberGroups, competitionGroups, mergeClubs } = useAppData()
-  const [otherId, setOtherId] = useState('')
+  const [otherId, setOtherId] = useState(withId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -46,12 +54,13 @@ export function MergeClubDialog({ club, onClose }: { club: Club; onClose: () => 
     setError(null)
     const r = await mergeClubs(pair.remove.id, pair.keep.id)
     setBusy(false)
-    if (r.ok) onClose()
-    else setError(r.message)
+    if (!r.ok) return setError(r.message)
+    onMerged?.()
+    onClose()
   }
 
   return (
-    <ModalShell onClose={onClose} labelledBy="merge-club-title">
+    <ModalShell onClose={onClose} labelledBy="merge-club-title" z={z}>
       <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-lg">
         <h2 id="merge-club-title" className="font-display text-lg font-semibold text-slate-800">
           Fusionner « {club.displayName} »

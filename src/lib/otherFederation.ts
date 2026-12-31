@@ -16,7 +16,7 @@ import { townFromClubName } from './clubTown'
 import { matchFederationClub } from './federationClubMatch'
 import { AGR_FEDERATION_ID, clubAffiliations, FFTT_FEDERATION_ID } from './federations'
 import { parseClubDetailXml, type FfttClubDetail } from './ffttClub'
-import { parseEmails, peopleFor, splitPersonName, type InvitedPerson } from './invitedPeople'
+import { NO_ONE, parseEmails, peopleFor, splitPersonName, type InvitedPerson } from './invitedPeople'
 import { personNameKey } from './namesakes'
 import type { Club } from '../types'
 
@@ -33,6 +33,9 @@ export interface PublishedRecord {
   contact: Pick<InvitedPerson, 'firstName' | 'lastName'>
   venue?: { label: string; street: string; postalCode: string; city: string }
 }
+
+/** Whom a record names, all that telling people apart takes. */
+type NamingRecord = Pick<PublishedRecord, 'source' | 'people' | 'contact'>
 
 export const recordOfFftt = (d: FfttClubDetail | null): PublishedRecord | null => d && {
   source: 'FFTT', number: d.affiliationNumber, name: d.displayName,
@@ -114,13 +117,16 @@ export function namedByBoth<P extends Someone>(people: readonly P[], record: Pic
 /**
  * Whom to invite of a club known in both federations: the first's people, and
  * the second's beside them — unless they name somebody already there, whose
- * second address would only be a second link.
+ * second address would only be a second link. The second's own correspondent is
+ * never lost to that: an AGR page may list the FFTT's person beside its own (#907).
  */
-export function peopleOfBoth(records: readonly PublishedRecord[]): InvitedPerson[] {
+export function peopleOfBoth(records: readonly NamingRecord[]): InvitedPerson[] {
   const people: InvitedPerson[] = []
   const known: Someone[] = []
   for (const r of records.filter((x) => x.people.length > 0)) {
-    if (namedByBoth(known, r).length === 0) people.push(...r.people)
+    const already = { people: known as InvitedPerson[], contact: NO_ONE }
+    people.push(...(namedByBoth(known, r).length === 0 ? r.people
+      : r.people.filter((p) => nameWords(p) && nameWords(p) === nameWords(r.contact) && namedByBoth([p], already).length === 0)))
     known.push(...r.people, r.contact)
   }
   return people
@@ -144,7 +150,7 @@ export function leftOut(invited: readonly InvitedPerson[], records: readonly Pub
  * federations that name them. Undefined when none does — somebody typed in,
  * who may be there for either.
  */
-export function federationsNaming(person: Someone, records: readonly PublishedRecord[]): string[] | undefined {
+export function federationsNaming(person: Someone, records: readonly NamingRecord[]): string[] | undefined {
   const ids = records.filter((r) => namedByBoth([person], r).length > 0)
     .map((r) => (r.source === 'AGR' ? AGR_FEDERATION_ID : FFTT_FEDERATION_ID))
   return ids.length > 0 ? ids : undefined

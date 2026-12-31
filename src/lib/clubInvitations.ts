@@ -16,7 +16,7 @@ import type { Club, ClubAffiliation } from '../types'
 import { isValidAffiliationNumber } from './clubAdminRequests'
 import { matchFederationClub } from './federationClubMatch'
 import { AGR_FEDERATION_ID, clubAffiliations, clubIdForAffiliation, FFTT_FEDERATION_ID } from './federations'
-import { parseEmails, peopleFor, splitPersonName, type InvitedPerson } from './invitedPeople'
+import type { InvitedPerson } from './invitedPeople'
 import { personNameKey } from './namesakes'
 
 /** Two months: a club committee meets once in that time. */
@@ -59,6 +59,9 @@ export function inviteeStatus(
 export const awaitsSomeone = (i: Pick<ClubInvitation, 'status' | 'expiresAt' | 'people'>, now: number) =>
   isOpenInvitation(i.status)
   || (i.status === 'accepted' && Date.parse(i.expiresAt) > now && i.people.some((p) => !p.acceptedAt))
+
+/** Nothing left to wait for, and nothing to remember: a refusal is what keeps the club from being written to again. */
+export const isDeletableInvitation = (status: InvitationStatus) => status === 'revoked' || status === 'expired'
 
 export interface InvitationVenue {
   label: string
@@ -196,7 +199,7 @@ export function findInvitedClub(invited: InvitedClub, clubs: readonly KnownClub[
   }
 }
 
-const nameKey = (name: string) =>
+export const nameKey = (name: string) =>
   name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
 /**
@@ -242,6 +245,18 @@ export function administeredFederations(
   const all = invitedFederations(invited)
   const theirs = all.filter((f) => person.federations?.includes(f))
   return theirs.length > 0 ? theirs : all
+}
+
+/** `people`, each with the federations they are to run — said only of those who do not run them all. */
+export function withFederations(
+  people: readonly InvitedPerson[], invited: Pick<InvitedClub, 'ffttNumber' | 'agrNumber'>,
+  runs: (person: InvitedPerson) => string[] | undefined,
+): InvitedPerson[] {
+  const sides = invitedFederations(invited)
+  return people.map(({ federations: _said, ...person }) => {
+    const federations = administeredFederations({ federations: runs({ ...person, ...(_said ? { federations: _said } : {}) }) }, invited)
+    return federations.length < sides.length ? { ...person, federations } : person
+  })
 }
 
 /** « Benfeld (AGR) » for whoever administers one side of it only. */
@@ -316,7 +331,7 @@ export const DECLINE_REASONS = ['Nous avons déjà un outil', 'Pas le temps en c
 export const DECLINE_REASON_MAX = 300
 
 // ---------------------------------------------------------------------------
-// The CSV in
+// What is asked for one club (invitationCsv.ts reads a file of them)
 // ---------------------------------------------------------------------------
 
 export interface InvitationDraft extends InvitedClub {
@@ -349,96 +364,6 @@ export function draftRefusal(
   if (d.agrNumber && !/^\d{1,12}$/.test(d.agrNumber)) return 'invalid_number'
   if (d.people.length === 0) return 'missing_email'
   return null
-}
-
-/** Cells of a CSV: quotes, and the separator its first line uses most. */
-export function parseCsv(text: string): string[][] {
-  const source = text.replace(/^\uFEFF/, '')
-  const firstLine = source.split(/\r?\n/, 1)[0] ?? ''
-  const sep = [';', '\t', ','].reduce((best, s) =>
-    firstLine.split(s).length > firstLine.split(best).length ? s : best)
-  const rows: string[][] = []
-  let row: string[] = []
-  let cell = ''
-  let quoted = false
-  const endRow = () => {
-    row.push(cell.trim())
-    if (row.some(Boolean)) rows.push(row)
-    row = []
-    cell = ''
-  }
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i]
-    if (quoted) {
-      if (ch !== '"') cell += ch
-      else if (source[i + 1] === '"') { cell += '"'; i++ } else quoted = false
-    } else if (ch === '"' && !cell.trim()) { quoted = true; cell = '' }
-    else if (ch === sep) { row.push(cell.trim()); cell = '' }
-    else if (ch === '\n') endRow()
-    else if (ch !== '\r') cell += ch
-  }
-  endRow()
-  return rows
-}
-
-type Column =
-  | 'clubName' | 'ffttNumber' | 'agrNumber' | 'agrName' | 'organization' | 'emails'
-  | 'correspondent' | 'label' | 'street' | 'postalCode' | 'city'
-
-/** Header names, without accents, spaces or punctuation (`nameKey`). */
-const HEADERS: Record<Column, string[]> = {
-  clubName: ['club', 'nom', 'nomduclub'],
-  ffttNumber: ['nfftt', 'nofftt', 'numerofftt', 'fftt'],
-  agrNumber: ['nagr', 'noagr', 'numeroagr', 'agr'],
-  agrName: ['nomagr'],
-  organization: ['organisation', 'organisationagr'],
-  emails: ['emails', 'email', 'mail', 'mails', 'adresses', 'adressesemail', 'adresseemail'],
-  correspondent: ['correspondant', 'correspondants', 'contact'],
-  label: ['salle', 'nomdelasalle'],
-  street: ['adresse', 'rue', 'adressedelasalle'],
-  postalCode: ['codepostal', 'cp'],
-  city: ['ville'],
-}
-
-export type InvitationCsv =
-  | { ok: true; drafts: InvitationDraft[] }
-  /** The columns nothing can be done without. */
-  | { ok: false; missing: string[] }
-
-export function parseInvitationCsv(text: string): InvitationCsv {
-  const [header = [], ...lines] = parseCsv(text)
-  const keys = header.map(nameKey)
-  const at = Object.fromEntries(
-    (Object.keys(HEADERS) as Column[]).map((c) => [c, keys.findIndex((k) => HEADERS[c].includes(k))]),
-  ) as Record<Column, number>
-  const missing = [
-    ...(at.clubName < 0 ? ['Club'] : []),
-    ...(at.ffttNumber < 0 && at.agrNumber < 0 ? ['N° FFTT ou N° AGR'] : []),
-    ...(at.emails < 0 ? ['Emails'] : []),
-  ]
-  if (missing.length > 0) return { ok: false, missing }
-
-  return {
-    ok: true,
-    drafts: lines.map((cells) => {
-      const get = (c: Column) => (at[c] < 0 ? '' : (cells[at[c]] ?? ''))
-      const digits = (c: Column) => get(c).replace(/\s/g, '')
-      // Excel drops the leading zero of 06680011.
-      const fftt = digits('ffttNumber')
-      const agrNumber = digits('agrNumber')
-      return {
-        clubName: get('clubName'),
-        ffttNumber: /^\d{7}$/.test(fftt) ? `0${fftt}` : fftt,
-        agrNumber,
-        agrName: get('agrName'),
-        organizationId: agrNumber ? agrOrganizationId(get('organization'), agrNumber) : '',
-        people: peopleFor(
-          parseEmails(get('emails')), get('correspondent').split(/\s*[,;/]\s*|\s+et\s+/).map(splitPersonName), get('clubName'),
-        ),
-        venue: { label: get('label'), street: get('street'), postalCode: get('postalCode'), city: get('city') },
-      }
-    }),
-  }
 }
 
 // ---------------------------------------------------------------------------
