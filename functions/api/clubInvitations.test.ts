@@ -31,7 +31,7 @@ async function world() {
       method,
       headers: { 'Content-Type': 'application/json', ...(as ? { Authorization: `Bearer token-${as}` } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }), { DB: d1.db, ...env })
+    }), { DB: d1.db, DEV_LOGIN_ENABLED: 'open', ...env })
     return { status: res.status, body: (await res.json()) as Record<string, any> } // eslint-disable-line @typescript-eslint/no-explicit-any
   }
   /** One invitation; `token` is the first person's. */

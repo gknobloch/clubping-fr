@@ -2,10 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-// #313 — dev login ("sign in as anyone, no password") is enabled on preview
-// deployments. That is only defensible because the preview database is
-// anonymised on refresh; on production, with real member data, it would be a
-// full authentication bypass.
+// #313 — dev login ("sign in as anyone") is enabled on preview deployments,
+// behind one shared password (#909); on production it would be a full
+// authentication bypass.
 //
 // Nothing in the app can catch that mistake: VITE_DEV_LOGIN is read at build
 // time, so a stray line in deploy.yml would ship a production bundle with the
@@ -27,8 +26,7 @@ describe('workflows — dev login gating (#313)', () => {
 })
 
 // The client flag only decides whether the picker is drawn. DEV_LOGIN_ENABLED
-// is the one that matters: it makes /api/auth/dev/* mint a session for any user
-// with no credential. In the top-level [vars] — which Cloudflare applies to the
+// is the one that matters: it makes /api/auth/dev/* mint a session for any user. In the top-level [vars] — which Cloudflare applies to the
 // production deployment — that is a complete authentication bypass against real
 // member data.
 describe('wrangler.toml — server-side dev login gating (#313)', () => {
@@ -41,6 +39,13 @@ describe('wrangler.toml — server-side dev login gating (#313)', () => {
 
   it('enables them for the preview environment', () => {
     expect(preview).toMatch(/DEV_LOGIN_ENABLED\s*=\s*"true"/)
+  })
+
+  it('never opens them without a password, nor writes the password down (#909)', () => {
+    // The preview database names real members; "open" is a local machine's.
+    expect(toml).not.toMatch(/DEV_LOGIN_ENABLED\s*=\s*["']open/)
+    expect(toml).not.toMatch(/DEV_LOGIN_PASSWORD\s*=/)
+    for (const name of ['preview.yml', 'deploy.yml']) expect(read(name)).not.toMatch(/DEV_LOGIN_PASSWORD\s*[:=]/)
   })
 
   // EMAIL_REDIRECT_TO diverts every outgoing message to one address (#474).
@@ -258,6 +263,18 @@ describe('Cloudflare accounts — previews never share production’s (#871)', (
     expect(ids).toHaveLength(2)
     for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
     expect(ids[1]).not.toBe(ids[0])
+  })
+
+  it('cleans the copy before it leaves the machine, and checks the previews first (#909)', () => {
+    const script = readFileSync(resolve(process.cwd(), 'scripts/refresh-dev-db.sh'), 'utf8')
+    const at = (text: string) => {
+      expect(script, text).toContain(text)
+      return script.indexOf(text)
+    }
+    expect(at('"$DUMP" "$NORM" --dev-copy')).toBeLessThan(at('--remote --file="$NORM"'))
+    expect(at('check-dev-login.mjs"')).toBeLessThan(at('--remote --file="$DROPS"'))
+    // The raw export never goes in: only the cleaned file is loaded.
+    expect(script).not.toContain('--file="$DUMP"')
   })
 
   it('writes the dev database with the dev account’s token', () => {

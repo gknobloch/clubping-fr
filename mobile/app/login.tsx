@@ -24,6 +24,7 @@ import { BrandMark } from '@/components/BrandMark'
 import { getRoleLabel, getDisplayName } from '@/utils/roles'
 import { colors } from '@/constants/colors'
 import type { ApiError } from '@/utils/api'
+import { devPasswordErrorMessage } from '@shared/lib/devPassword'
 import type { DevUser } from '@shared/types'
 import { displayFonts, fonts } from '@/constants/typography'
 
@@ -224,8 +225,55 @@ export default function LoginScreen() {
 // ---------------------------------------------------------------------------
 // Dev-only "pick any user" login (hidden behind DEV_LOGIN)
 // ---------------------------------------------------------------------------
+/** The password before a preview's list: its members have their real names (#909). */
+function DevPassword() {
+  const { unlockDevLogin } = useAuth()
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function submit() {
+    if (!password) return
+    setBusy(true)
+    setError(null)
+    try {
+      await unlockDevLogin(password)
+    } catch (e) {
+      setError(devPasswordErrorMessage(e))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <TextInput
+        testID="dev-password-input"
+        style={styles.input}
+        placeholder="Mot de passe de la préversion"
+        placeholderTextColor={colors.textSecondary}
+        value={password}
+        onChangeText={setPassword}
+        onSubmitEditing={submit}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!busy}
+      />
+      {error && <Text style={styles.error}>{error}</Text>}
+      <TouchableOpacity
+        testID="dev-password-button"
+        style={[styles.primaryBtn, (busy || !password) && styles.btnDisabled]}
+        onPress={submit}
+        disabled={busy || !password}
+      >
+        {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Continuer</Text>}
+      </TouchableOpacity>
+    </>
+  )
+}
+
 function DevLogin() {
-  const { availableUsers, devLoginAs } = useAuth()
+  const { availableUsers, devLoginAs, devPasswordWanted } = useAuth()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [selecting, setSelecting] = useState<string | null>(null)
@@ -273,7 +321,9 @@ function DevLogin() {
       {open && (
         <View style={styles.devBody}>
           {error && <Text style={styles.error}>{error}</Text>}
-          {availableUsers.length === 0 ? (
+          {devPasswordWanted ? (
+            <DevPassword />
+          ) : availableUsers.length === 0 ? (
             <Text style={styles.devEmpty}>
               Aucun utilisateur : l’API locale n’expose pas la connexion dev.
             </Text>

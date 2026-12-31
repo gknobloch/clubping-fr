@@ -2,7 +2,7 @@
  * Which backend the app thinks it is talking to (#452).
  *
  * The distinction that matters is production vs everything else: a `pr-N.`
- * preview runs on the anonymised clubping-fr-dev database with dev login
+ * preview runs on the clubping-fr-dev database with dev login
  * enabled, and used to be lumped in with production by a substring match —
  * which left it holding the right data with no way to sign in.
  *
@@ -45,7 +45,7 @@ it.each([
 })
 
 it.each([
-  // A PR preview: the anonymised database, and dev login (#296, #313).
+  // A PR preview: its own database, and dev login (#296, #313).
   'https://pr-451.clubping-fr-dev.pages.dev',
   'https://pr-451.clubping-fr-dev.pages.dev/',
   // A local wrangler dev server, on either host form.

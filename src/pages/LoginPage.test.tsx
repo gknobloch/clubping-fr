@@ -68,8 +68,7 @@ describe('LoginPage', () => {
   })
 })
 
-// #345 — a preview's database is anonymised, so the pseudonyms say nothing
-// about who administers what. The badges are what make the list usable.
+// #345 — a name says nothing about who administers what. The badges are what make the list usable.
 describe('LoginPage — dev picker role context (#345)', () => {
   function openPicker() {
     render(<LoginPage />)
@@ -124,7 +123,7 @@ describe('LoginPage — dev picker role context (#345)', () => {
     expect(within(options[0]).getByText('Admin général')).toBeInTheDocument()
   })
 
-  it('shows the club name rather than the anonymised address', () => {
+  it('shows the club name rather than the address', () => {
     const list = openPicker()
     // The club comes from the payload now; resolving it through the mock
     // fixtures used to fall back to the e-mail on a preview.

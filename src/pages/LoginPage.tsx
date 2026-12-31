@@ -6,6 +6,7 @@ import { BrandMark } from '@/components/BrandMark'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { getDisplayNameForUser } from '@/mock/data'
 import type { ApiError } from '@/lib/authApi'
+import { devPasswordErrorMessage } from '@/lib/devPassword'
 import { readReturnPath } from '@/lib/returnPath'
 import {
   APP_STORE_BADGE_URL,
@@ -141,7 +142,7 @@ function authErrorMessage(e: unknown): string {
 }
 
 export function LoginPage() {
-  const { requestCode, verifyCode } = useAuth()
+  const { requestCode, verifyCode, devLoginGate } = useAuth()
 
   const [step, setStep] = useState<'email' | 'code'>('email')
   const [email, setEmail] = useState('')
@@ -182,16 +183,15 @@ export function LoginPage() {
   }, [email, code, verifyCode])
 
   // On a PR preview the OTP flow is not merely supplemented by the dev login,
-  // it is replaced by it: a preview runs against an anonymised database whose
-  // addresses are all @example.invalid, so "receive a code" could never deliver
-  // one. Offering it would be a dead end. Production and local dev are
+  // it is replaced by it: a preview's addresses are all @example.invalid, so
+  // "receive a code" could never deliver one. Offering it would be a dead end. Production and local dev are
   // untouched — locally the backend returns the code as `devCode`, which is
   // how the real flow stays testable (#138).
   const devLoginOnly = DEV_LOGIN && IS_PR_PREVIEW
 
   if (devLoginOnly) {
     return (
-      <LoginLayout caption="Préversion — choisissez un utilisateur pour continuer">
+      <LoginLayout caption={devLoginGate ? 'Préversion' : 'Préversion — choisissez un utilisateur pour continuer'}>
         <DevLogin standalone />
       </LoginLayout>
     )
@@ -288,9 +288,7 @@ export function LoginPage() {
   )
 }
 
-// A preview's database is anonymised (#313): every member has a pseudonym, so
-// the name alone no longer says who administers what. The badge is the only
-// thing left that distinguishes the accounts (#345).
+// A name does not say who administers what; the badge does (#345).
 const DEV_ROLE_BADGES: Record<User['role'], { label: string; className: string }> = {
   general_admin: { label: 'Admin général', className: 'bg-red-100 text-red-800' },
   club_admin: { label: 'Admin club', className: 'bg-indigo-100 text-indigo-800' },
@@ -299,6 +297,52 @@ const DEV_ROLE_BADGES: Record<User['role'], { label: string; className: string }
 
 function devRoleBadge(user: User) {
   return DEV_ROLE_BADGES[user.role]
+}
+
+/** The password before a preview's picker: its members have their real names (#909). */
+function DevPassword() {
+  const { unlockDevLogin } = useAuth()
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await unlockDevLogin(password)
+    } catch (err) {
+      setError(devPasswordErrorMessage(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <div>
+        <label htmlFor="dev-password" className="block text-sm font-medium text-slate-700 mb-1">
+          Mot de passe de la préversion
+        </label>
+        <input
+          id="dev-password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-slate-900 shadow-sm focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+        />
+      </div>
+      {error && <p role="alert" className="text-sm font-medium text-red-600">{error}</p>}
+      <button
+        type="submit"
+        disabled={busy || !password}
+        className="w-full rounded-lg bg-accent-600 px-4 py-3 font-medium text-white shadow-sm hover:bg-accent-700 disabled:opacity-50"
+      >
+        {busy ? 'Vérification…' : 'Continuer'}
+      </button>
+    </form>
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -310,15 +354,15 @@ function devRoleBadge(user: User) {
 // ---------------------------------------------------------------------------
 function DevLogin({ standalone = false }: { standalone?: boolean }) {
   const navigate = useNavigate()
-  const { devLoginAs, devUsers } = useAuth()
+  const { devLoginAs, devUsers, devLoginGate } = useAuth()
   const [query, setQuery] = useState('')
   const [focused, setFocused] = useState(false)
 
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return devUsers
-    // Roles and club are searchable too: on an anonymised preview "admin" or
-    // "capitaine" is the only useful thing to type (#345).
+    // Roles and club are searchable too: "admin" or "capitaine" is often the
+    // only useful thing to type (#345).
     return devUsers.filter((u) =>
       [
         u.email ?? '',
@@ -350,6 +394,14 @@ function DevLogin({ standalone = false }: { standalone?: boolean }) {
     [devLoginAs, navigate],
   )
 
+  if (devLoginGate === 'closed') {
+    return (
+      <p className="text-sm text-slate-600">
+        La connexion est fermée sur cette préversion : son mot de passe n’a pas été défini.
+      </p>
+    )
+  }
+
   return (
     <div className={standalone ? '' : 'mt-8 border-t border-slate-200 pt-6'}>
       {!standalone && (
@@ -358,7 +410,7 @@ function DevLogin({ standalone = false }: { standalone?: boolean }) {
         </p>
       )}
       {error && <p className="mb-2 text-sm font-medium text-red-600">{error}</p>}
-      <div className="relative">
+      {devLoginGate === 'password' ? <DevPassword /> : <div className="relative">
         <label htmlFor="user-search" className="block text-sm font-medium text-slate-700 mb-1">
           Utilisateur
         </label>
@@ -423,7 +475,7 @@ function DevLogin({ standalone = false }: { standalone?: boolean }) {
             )}
           </ul>
         )}
-      </div>
+      </div>}
     </div>
   )
 }

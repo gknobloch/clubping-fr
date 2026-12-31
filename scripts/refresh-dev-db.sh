@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Re-seed clubping-fr-dev from production (#296).
 #
+# Real clubs, names, licences and results; no address, telephone, group link or
+# session (#909). What stays behind is declared column by column in dev_copy.py
+# and taken out HERE, on this machine: none of it ever reaches the dev database.
+#
 # Deliberate on purpose: previews run against clubping-fr-dev, so refreshing it
 # destroys whatever a PR was being tested with. Nothing does this automatically.
 #
@@ -68,13 +72,8 @@ prod_wrangler d1 export "$PROD_DB" --remote --output="$DUMP"
 # matching that pattern gets picked up as if it were one. It reads as an export
 # and is not one — normalise it again and you normalise your own output.
 NORM="${DEST}/ordered-${STAMP}.sql"
-# Base64 images are dropped here rather than deleted after the fact (#359):
-# nothing on a preview needs member photographs, and they are the bulk of the
-# bytes. The tables still arrive, empty. anonymise-dev-db.sql deletes from them
-# too, as a safety net for a load that skipped this step.
-SKIP_ROWS="user_avatars,player_avatars_pre_0036,club_logos"
-echo "→ ordering the export for load (skipping rows: ${SKIP_ROWS})"
-python3 "$(dirname "$0")/normalise-d1-export.py" "$DUMP" "$NORM" "--skip-rows=${SKIP_ROWS}"
+echo "→ leaving out what must not leave production, and ordering the rest for load"
+python3 "$(dirname "$0")/normalise-d1-export.py" "$DUMP" "$NORM" --dev-copy
 
 # Everything below is destructive, and the load is the step most likely to
 # fail. Prove the file loads — with foreign keys ON, exactly as D1 will
@@ -94,6 +93,13 @@ if ! { echo "PRAGMA foreign_keys=ON;"; cat "$NORM"; } \
 fi
 echo "  ✓ loads cleanly ($(sqlite3 "${REHEARSAL}/rehearsal.db" \
   "SELECT count(*) FROM sqlite_master WHERE type='table'") tables)"
+
+# Real names are about to be behind the dev login: every preview still online must
+# ask for its password, the ones built before it existed included (#909).
+echo "→ checking that every preview asks for a password"
+CLOUDFLARE_API_TOKEN="$CLUBPING_FR_DEV_CLOUDFLARE_API_TOKEN" \
+  CLOUDFLARE_ACCOUNT_ID="$CLUBPING_FR_DEV_CLOUDFLARE_ACCOUNT_ID" \
+  node "$(dirname "$0")/check-dev-login.mjs"
 
 echo "→ this REPLACES everything currently in ${DEV_DB}"
 read -r -p "  type 'refresh' to continue: " reply
@@ -122,37 +128,17 @@ dev_wrangler d1 execute "$DEV_DB" --remote --file="$NORM"
 echo "→ applying migrations"
 dev_wrangler d1 migrations apply "$DEV_DB" --remote
 
-# Not optional, and not tolerant of failure (#313): previews enable dev login,
-# so whatever survives here is reachable by anyone who guesses the preview URL.
-# If this step fails the database still holds production data — say so loudly
-# rather than leaving it exposed.
-echo "→ anonymising ${DEV_DB}"
-dev_wrangler d1 execute "$DEV_DB" --remote --file=scripts/anonymise-dev-db.sql >/dev/null
-
-echo "→ verifying no production data survived"
-# Each term must be 0. Beyond the person-level checks: the image tables have to
-# be empty, every club must carry a synthetic 99-prefixed affiliation number
-# (which is what proves the club rename ran rather than silently no-op'd), and
-# no club channel may still point at a resolvable host (#359). People (#655),
-# licences in other federations (#644) and clubs' other affiliations (#643)
-# carry the same identities and are checked the same way; since 0067 the
-# address is the person's alone, so `people` is where it is checked.
+# The file was checked before it was loaded; this is the database's own answer.
+echo "→ verifying ${DEV_DB}"
 REMAINING=$(dev_wrangler d1 execute "$DEV_DB" --remote --json \
-  --command "SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM auth_otp) \
-    + (SELECT count(*) FROM auth_identities) \
-    + (SELECT count(*) FROM push_tokens) + (SELECT count(*) FROM club_invitations) + (SELECT count(*) FROM club_invitees) \
-    + (SELECT count(*) FROM user_avatars) + (SELECT count(*) FROM player_avatars_pre_0036) \
-    + (SELECT count(*) FROM club_logos) \
-    + (SELECT count(*) FROM clubs WHERE affiliation_number NOT LIKE '99%') \
-    + (SELECT count(*) FROM club_channels WHERE link NOT LIKE '%example.invalid%') \
-    + (SELECT count(*) FROM fftt_club_teams_cache) + (SELECT count(*) FROM fftt_season_cache) \
-    + (SELECT count(*) FROM people WHERE email IS NOT NULL AND email NOT LIKE '%@example.invalid') \
-    + (SELECT count(*) FROM federation_licences WHERE number NOT LIKE '98%') \
-    + (SELECT count(*) FROM club_federations WHERE affiliation_number NOT LIKE '98%' OR name IS NOT NULL) AS n" \
+  --command "SELECT (SELECT count(*) FROM people WHERE email IS NOT NULL AND email NOT LIKE '%@example.invalid') \
+    + (SELECT count(*) FROM teams WHERE whatsapp_link IS NOT NULL) \
+    + (SELECT count(*) FROM club_admin_requests) + (SELECT count(*) FROM club_invitees) \
+    + (SELECT count(*) FROM push_tokens) AS n" \
   | python3 -c 'import sys,json; print(json.load(sys.stdin)[0]["results"][0]["n"])')
 if [ "$REMAINING" != "0" ]; then
   echo "✘ ${REMAINING} row(s) still hold real data in ${DEV_DB} — do NOT deploy a preview against it"
   exit 1
 fi
 
-echo "✓ ${DEV_DB} refreshed from ${PROD_DB} and anonymised (export kept at ${DUMP})"
+echo "✓ ${DEV_DB} refreshed from ${PROD_DB}, without its contact details (export kept at ${DUMP})"

@@ -408,3 +408,50 @@ describe('the preview picker', () => {
     await waitFor(() => expect(callTo('/auth/dev/users')).toBeDefined())
   })
 })
+
+// #909 — the preview's password: typed once, sent with the list and the sign-in.
+describe('the preview’s password', () => {
+  const status = (code: number, error: string) => ({ ok: false, status: code, json: async () => ({ error }) })
+  /** Answers the dev routes, against a password that may change. */
+  function guarded(current: { password: string }) {
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/auth/dev/')) return unauthorized
+      const { password } = JSON.parse(String(init?.body ?? '{}'))
+      if (password !== current.password) return status(401, password ? 'wrong_password' : 'password_required')
+      return ok(String(url).endsWith('/login') ? { token: 't', user: member } : { users: [member] })
+    })
+  }
+
+  it('is kept for the next visit, and goes with the sign-in', async () => {
+    guarded({ password: 'bon' })
+    const first = render()
+    await waitFor(() => expect(first.result.current.devLoginGate).toBe('password'))
+    await act(async () => {
+      await expect(first.result.current.unlockDevLogin('mauvais')).rejects.toMatchObject({ code: 'wrong_password' })
+    })
+    await act(() => first.result.current.unlockDevLogin('bon'))
+    expect(first.result.current.devLoginGate).toBeNull()
+    first.unmount()
+
+    const { result } = render()
+    await waitFor(() => expect(result.current.devUsers.map((u) => u.id)).toEqual([member.id]))
+    expect(result.current.devLoginGate).toBeNull()
+    await act(() => result.current.devLoginAs(member.id))
+    expect(result.current.isAuthenticated).toBe(true)
+  })
+
+  it('is asked for again once it has been changed', async () => {
+    const current = { password: 'bon' }
+    guarded(current)
+    const first = render()
+    await waitFor(() => expect(first.result.current.devLoginGate).toBe('password'))
+    await act(() => first.result.current.unlockDevLogin('bon'))
+
+    current.password = 'nouveau'
+    await act(async () => {
+      await expect(first.result.current.devLoginAs(member.id)).rejects.toMatchObject({ status: 401 })
+    })
+    expect(first.result.current.devLoginGate).toBe('password')
+    expect(first.result.current.isAuthenticated).toBe(false)
+  })
+})

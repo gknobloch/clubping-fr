@@ -76,7 +76,8 @@ EXPO_PUBLIC_API_URL=http://localhost:8788
 ### Testing a pull request (#452)
 
 A PR's preview deployment is the same backend the web PR is reviewed on: the
-anonymised `clubping-fr-dev` database, with dev login enabled. Point the app at
+`clubping-fr-dev` database — production without its contact details — with dev
+login enabled, behind a password (#909). Point the app at
 it by PR number — no `.env` to edit, and nothing to remember to undo:
 
 ```bash
@@ -84,8 +85,8 @@ PR=451 npm run start:pr
 ```
 
 That is `EXPO_PUBLIC_API_URL=https://pr-451.clubping-fr-dev.pages.dev expo start
---clear`. Sign in with "Connexion dev (test)" and pick one of the anonymised
-profiles; the e-mail codes are of no use here, since those accounts' addresses
+--clear`. Sign in with "Connexion dev (test)", give the previews' password
+(once per install), and pick a profile; the e-mail codes are of no use here, since those accounts' addresses
 are `@example.invalid` and nothing is ever sent to them.
 
 The default backend is production, and only production hides dev login — a
@@ -98,7 +99,7 @@ decides is the backend itself: the picker lists whatever
 "Connexion dev (test)" lists the backend's own users, from `GET
 /api/auth/dev/users`, and signs in through `POST /api/auth/dev/login`, which
 mints a real session — the same path the web picker takes on a preview (#313).
-Both endpoints need `DEV_LOGIN_ENABLED=true` in the repo's `.dev.vars`; without
+Both endpoints need `DEV_LOGIN_ENABLED=open` in the repo's `.dev.vars`; without
 it they answer 404 and the picker says so instead of listing anybody.
 
 Two things to know about `EXPO_PUBLIC_*`:

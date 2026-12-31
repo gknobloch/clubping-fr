@@ -102,6 +102,7 @@ Then place the values:
 | `VITE_GOOGLE_CLIENT_ID` | no | web `.env.local` | Pages **build** env var |
 | `VITE_APPLE_CLIENT_ID` / `VITE_APPLE_REDIRECT_URI` | no | web `.env.local` | Pages build env var |
 | `googleIosClientId` / `googleAndroidClientId` | no | `mobile/app.json` `expo.extra` | same (in the build) |
+| `DEV_LOGIN_PASSWORD` | **yes** | — (`DEV_LOGIN_ENABLED=open`) | never; a **Secret** of the preview project (see §E) |
 | `REVIEW_LOGIN_EMAIL` / `REVIEW_LOGIN_CODE` | **yes** | `.dev.vars` | Pages **Secret** (see §G) |
 
 Templates: [`.dev.vars.example`](../.dev.vars.example),
@@ -129,7 +130,8 @@ npm run dev:full                                    # http://localhost:8788
 ```
 
 Sign in with **email OTP**, using any seeded member's address. Without
-`RESEND_API_KEY` the backend does not send mail — it returns the code as
+`RESEND_API_KEY`, and with `DEV_LOGIN_ENABLED=open`, the backend does not send
+mail — it returns the code as
 `devCode` and the login screen prints it as *Code (dev) : 123456*. That is the
 production login path, exercised end to end on your machine.
 
@@ -137,11 +139,24 @@ The "pick any user" picker is a **build-time** flag (`VITE_DEV_LOGIN`), so it is
 not drawn by `npm run dev:full`, which builds for production. To get it:
 
 ```bash
-VITE_DEV_LOGIN=true npm run dev:full     # picker + DEV_LOGIN_ENABLED=true in .dev.vars
+VITE_DEV_LOGIN=true npm run dev:full     # picker + DEV_LOGIN_ENABLED=open in .dev.vars
 ```
 
 Then the picker signs in through `POST /api/auth/dev/login`, which mints a real
 session exactly as a preview does — so the guard stays on either way.
+
+**Previews ask for a password first** (#909): their database holds production's
+real names, and their addresses are public. It is one secret, set once for all of
+them, and read by a deployment when it is built:
+
+```bash
+WRANGLER_CACHE_DIR=$(mktemp -d) CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=… \
+  npx wrangler pages secret put DEV_LOGIN_PASSWORD --project-name clubping-fr-dev --env preview
+```
+
+Without the secret the dev login is closed. `npm run db:refresh:dev` refuses to
+load real names while a preview online still lists its members without one
+(`scripts/check-dev-login.mjs`): delete it, or push to its branch.
 
 - `npm run dev` (Vite alone, port 5173) has no backend and no proxy to one. The
   picker falls back to the mock fixtures and there is no API to guard —

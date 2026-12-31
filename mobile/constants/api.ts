@@ -12,7 +12,7 @@ const PROD_API_URL = 'https://clubping.fr'
 // project's own hostname, which answers for the production deployment.
 //
 // A `pr-N.` preview is NOT one of them — it is another project's, in another
-// Cloudflare account (#871), on the anonymised clubping-fr-dev database, and it
+// Cloudflare account (#871), on the clubping-fr-dev database, and it
 // offers dev login exactly as the web
 // previews do (#296, #313). Matching them all with one `includes` is what used
 // to leave a preview unusable from the app: the right database, no way in

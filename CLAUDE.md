@@ -1463,12 +1463,6 @@ invisible dans le diff comme dans la revue.
 - `linkedProfiles` relie par la **personne**, jamais par l'adresse — un parent
   et un enfant ne sont pas deux clubs d'une même personne. L'adresse ne sert
   plus que pour un cache d'avant #655.
-- **L'anonymisation de la base dev** donne un pseudonyme par personne (sinon
-  les deux profils de Gilles se liraient comme deux inconnus) : elle réécrit
-  `people`, où sont le nom, l'adresse et le téléphone. Une personne sans
-  adresse le reste.
-  Elle anonymise aussi les licences des autres fédérations (#644) et les
-  affiliations des clubs (#643) ; `refresh-dev-db.sh` vérifie les trois.
 - **Tout profil a sa personne** : 0066 en a donné une à ceux écrits pendant
   le déploiement de 0063, et chaque création écrit la personne d'abord.
 - **Ce qu'un profil atteint est une seule relation, `reaches`**
@@ -2688,9 +2682,8 @@ invisible dans le diff comme dans la revue.
   même nom, c'est la même personne — `email_taken`, à désigner plutôt qu'à
   inviter ; même adresse et un autre nom, l'adresse est à quelqu'un d'autre —
   `address_taken`, qui dit à qui.
-- L'anonymisation de la base dev **garde partagée une adresse partagée**, pour
-  qu'une préversion montre le sélecteur. Les fixtures (`src/mock/data.ts`) et
-  `seed.sql` en portent une : Fabrice et Bastien Dangelser. Sans backend
+- Les fixtures (`src/mock/data.ts`) et `seed.sql` portent une adresse
+  partagée : Fabrice et Bastien Dangelser. Sans backend
   (`npm run dev`, E2E), le sélecteur lit les profils dans la liste du
   sélecteur de connexion, et changer revient à sélectionner l'autre.
 
@@ -3351,8 +3344,8 @@ invisible dans le diff comme dans la revue.
   refusé se fait à la main (« Inviter quand même », ou la case du CSV, décochée
   d'office) — l'API le refuse sinon.
 - **Les listes de correspondants sont des données personnelles** : jamais dans
-  le dépôt ni dans une fixture. L'anonymisation de la base dev supprime les
-  invitations.
+  le dépôt ni dans une fixture, et les invitations ne vont pas dans la base dev
+  (#909).
 - **Premiers pas** (`/premiers-pas`, `src/lib/firstSteps.ts`) : la fiche, les
   licenciés, les équipes, le calendrier, le partage de l'app. À l'AGR seule,
   quatre étapes : un PDF apporte équipes et rencontres ensemble
@@ -4039,8 +4032,8 @@ invisible dans le diff comme dans la revue.
   déconnexion est le moment où `getExpoPushTokenAsync` a le moins de chances de
   répondre, et un token qu'on ne sait plus nommer est un token qu'on ne peut
   plus faire oublier — donc un téléphone déconnecté qui sonne encore.
-- **L'anonymisation de la base dev supprime `push_tokens`**, au même titre que
-  les sessions. Pire qu'une session, même : une session copiée laisse *lire* une
+- **La base dev ne reçoit pas `push_tokens`** (#909), au même titre que les
+  sessions. Pire qu'une session, même : une session copiée laisse *lire* une
   preview, un token de push laisse une preview *écrire* sur l'écran verrouillé
   d'un vrai licencié.
 - L'icône Android est une **silhouette** : Android ignore les couleurs et ne
@@ -4123,6 +4116,32 @@ invisible dans le diff comme dans la revue.
   retenu un compte : ils visent l'autre, et répondent « Authentication error ».
   Passer `WRANGLER_CACHE_DIR=$(mktemp -d)`. `deploy` et `secret put` lisent
   bien la variable.
+
+### Ce que la base des préversions prend à la production (#909)
+- **Les vrais clubs, noms, licences, salles et résultats ; rien de ce qui
+  atteint quelqu'un.** Des noms remplacés empêchaient d'essayer un import, un
+  rapprochement ou une fusion, et ceux-là sont sur les sites des fédérations.
+  Restent en production : e-mails, téléphones, naissances, liens WhatsApp,
+  sessions, jetons, invitations, demandes d'accès, photos. Les noms des mineurs
+  y sont : c'est décidé, à cause du mot de passe ci-dessous.
+- **`scripts/dev_copy.py` est la seule règle, colonne par colonne.** Une colonne
+  qui n'y est pas déclarée arrête le rafraîchissement, et `dev-copy.test.ts`
+  casse sur la PR qui l'ajoute : dire là si une préversion la reçoit. Les mots
+  d'un club (motif d'une séance annulée) restent en production ; la note d'une
+  poule, publiée par la fédération, est gardée.
+- **Le tri se fait sur la machine qui lance `db:refresh:dev`**, avant tout
+  chargement : la base dev ne reçoit jamais la valeur. Le fichier produit est
+  relu en cherchant une adresse, un numéro ou un lien de groupe là où l'on n'en
+  attendait pas ; trouvé, rien n'est chargé, et seule la colonne est nommée.
+- **Un mot de passe est demandé avant la liste** des profils, pas seulement avant
+  la connexion : l'adresse d'une préversion est publique (`DEV_LOGIN_PASSWORD`,
+  un secret du projet dev ; dix essais par adresse et par quart d'heure). Sans
+  secret, la connexion dev est **fermée**. `DEV_LOGIN_ENABLED=open` ne demande
+  rien : `.dev.vars` seulement, et c'est aussi la seule valeur qui rend le code
+  de connexion dans la réponse (`shownCode`).
+- **Une vieille préversion lit la même base avec son vieux code** : le
+  rafraîchissement s'arrête tant qu'une seule, en ligne, liste ses membres sans
+  mot de passe (`check-dev-login.mjs`).
 
 ### Les lignes lues se comptent (#880)
 - **D1 facture les lignes parcourues, pas les lignes rendues.** Une recherche

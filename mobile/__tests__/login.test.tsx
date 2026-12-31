@@ -140,3 +140,30 @@ it('reports a failed sign-in rather than doing nothing', async () => {
 
   expect(await screen.findByText('Connexion impossible pour cet utilisateur.')).toBeTruthy()
 })
+
+it('asks a preview’s password before naming anybody (#909)', async () => {
+  const answer = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body })
+  mockFetch.mockImplementation(async (url: string, init?: { body?: string }) => {
+    const { password } = JSON.parse(init?.body ?? '{}')
+    if (password !== 'ouvre-toi') return answer(401, { error: password ? 'wrong_password' : 'password_required' })
+    return url.endsWith('/login') ? answer(200, { token: 't', user: admin }) : answer(200, { users: [admin] })
+  })
+
+  await openPicker()
+  const field = await screen.findByTestId('dev-password-input')
+  expect(screen.queryByPlaceholderText('Rechercher…')).toBeNull()
+
+  fireEvent.changeText(field, 'non')
+  fireEvent.press(screen.getByTestId('dev-password-button'))
+  expect(await screen.findByText('Mot de passe incorrect.')).toBeTruthy()
+
+  fireEvent.changeText(field, 'ouvre-toi')
+  fireEvent.press(screen.getByTestId('dev-password-button'))
+  fireEvent.press(await screen.findByText('Ada Lovelace'))
+
+  // The sign-in carries it too: the list alone would leave the door open.
+  await waitFor(() => {
+    const login = mockFetch.mock.calls.find(([url]) => String(url).endsWith('/auth/dev/login'))
+    expect(JSON.parse(login![1].body)).toEqual({ userId: 'u-admin', password: 'ouvre-toi' })
+  })
+})

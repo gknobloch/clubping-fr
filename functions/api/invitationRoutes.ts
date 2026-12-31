@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import { genOtp, hashOtp, randomToken, sha256Hex, signInAs, type Env } from './auth'
+import { genOtp, hashOtp, shownCode, randomToken, sha256Hex, signInAs, type Env } from './auth'
 import { sendEmail, sendEmails } from './email'
 import {
   invitationAcceptedEmail, invitationCodeEmail, invitationDeclinedEmail, invitationEmail, welcomeEmail,
@@ -455,8 +455,7 @@ invitationsApp.post('/code', async (c) => {
   } catch {
     return refuse(c, 'email_failed')
   }
-  // Local dev has no mail provider: the code comes back, as at sign-in.
-  return c.json(c.env.RESEND_API_KEY ? { ok: true } : { ok: true, devCode: code })
+  return c.json({ ok: true, ...shownCode(c.env, code) })
 })
 
 /** Whether `code` is the one last sent to this person. */

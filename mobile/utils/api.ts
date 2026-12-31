@@ -152,19 +152,21 @@ export async function logout(token: string): Promise<void> {
 // --- Dev login (local backend only, #358) -----------------------------------
 // Both endpoints are sessionless by design — they are how one obtains a session
 // in the first place — and answer 404 unless the backend sets
-// DEV_LOGIN_ENABLED. The picker must therefore not read the user list from
+// DEV_LOGIN_ENABLED. A preview answers 401 until its password is given: its
+// members have their real names (#909). The picker must therefore not read the user list from
 // `GET /api/data`, which needs a session and 401s on the login screen (#138).
 
 /** The backend's own users, for the dev picker. Administrators come first. */
-export async function fetchDevUsers(): Promise<DevUser[]> {
-  const res = await fetch(apiUrl('/auth/dev/users'), { headers: clientHeaders() })
-  const { users } = await parse<{ users: DevUser[] }>(res)
+export async function fetchDevUsers(password?: string): Promise<DevUser[]> {
+  const { users } = password
+    ? await postJson<{ users: DevUser[] }>('/auth/dev/users', { password })
+    : await fetch(apiUrl('/auth/dev/users'), { headers: clientHeaders() }).then(parse<{ users: DevUser[] }>)
   return users
 }
 
-/** Sign in as any user, with no credential. Returns a real session. */
-export function devLogin(userId: string): Promise<AuthSession> {
-  return postJson('/auth/dev/login', { userId })
+/** Sign in as any user. Returns a real session. */
+export function devLogin(userId: string, password?: string): Promise<AuthSession> {
+  return postJson('/auth/dev/login', { userId, password })
 }
 
 // --- Delegation (#655) -------------------------------------------------------

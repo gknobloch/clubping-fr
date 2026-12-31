@@ -9,8 +9,8 @@
 
 // Endpoints that must work without a session — you are not logged in yet.
 // `dev/` is unauthenticated by nature: it is how you obtain a session on a
-// preview. It is inert unless DEV_LOGIN_ENABLED is set, which only the preview
-// environment and an opted-in local `.dev.vars` do (#313).
+// preview, against a password (#909). It is inert unless DEV_LOGIN_ENABLED is
+// set, which only the preview environment and a local `.dev.vars` do (#313).
 const PUBLIC_PATH = /^\/api\/auth\/(email\/|oauth$|dev\/)/
 
 // Asking to administer a club is the one write a stranger may make (#474).
