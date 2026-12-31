@@ -43,6 +43,12 @@ describe('who administers which federation (#907)', () => {
     expect(people('VALMONT TT;06680901;680901;;;Léa Dubois;lea@example.fr;;Lea@example.fr')).toEqual(lea)
     expect(people('VALMONT TT;06680901;680901;;;Léa Dubois;lea@example.fr;DUBOIS Léa;autre@example.fr')).toEqual(lea)
   })
+  it('keeps the AGR’s own correspondent when its page also lists the FFTT’s', () => {
+    expect(people('VALMONT TT;06680901;680901;;;Léa Dubois;lea@example.fr;Paul Simon;lea@example.fr, paul.simon@example.fr')).toEqual([
+      { email: 'lea@example.fr', firstName: 'Léa', lastName: 'Dubois' },
+      { email: 'paul.simon@example.fr', firstName: 'Paul', lastName: 'Simon', federations: ['agr'] },
+    ])
+  })
   it('says nothing of a side for a club that has one', () => {
     expect(people('BEAUVAL;;680902;;;;;Paul Simon;paul@example.fr')).toEqual([{ email: 'paul@example.fr', firstName: 'Paul', lastName: 'Simon' }])
   })
