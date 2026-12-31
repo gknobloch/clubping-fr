@@ -5,10 +5,11 @@ import { ModalShell } from '@/components/ModalShell'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import {
-  draftRefusal, findInvitedClub, INVITATION_REFUSAL_MESSAGES, isOpenInvitation, linksOf, parseInvitationCsv,
+  draftRefusal, federationNames, findInvitedClub, INVITATION_REFUSAL_MESSAGES, invitedFederations, isOpenInvitation, linksOf,
   possibleClub, sameInvitedClub,
   type ClubInvitation, type InvitationDraft, type InvitationLink,
 } from '@/lib/clubInvitations'
+import { parseInvitationCsv } from '@/lib/invitationCsv'
 import { personLabel } from '@/lib/invitedPeople'
 import { createInvitations } from '@/lib/invitationsApi'
 import type { Club } from '@/types'
@@ -32,6 +33,10 @@ async function readText(file: File): Promise<string> {
     return new TextDecoder('windows-1252').decode(bytes)
   }
 }
+
+/** Several people for a club of two federations, and a file that does not say who runs which (#907). */
+const allRunBoth = (d: InvitationDraft) =>
+  d.people.length > 1 && invitedFederations(d).length > 1 && d.people.every((p) => !p.federations)
 
 /** Invite the clubs of a CSV (#852): the file, a review, the links. */
 export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
@@ -125,7 +130,8 @@ export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
             <p className="mt-2 text-sm text-slate-600">
               Un fichier CSV, une ligne par club et un lien par adresse, avec les colonnes <strong>Club</strong>, <strong>N° FFTT</strong> et/ou{' '}
               <strong>N° AGR</strong>, <strong>Emails</strong>. Facultatives : Correspondant, Organisation, Nom AGR, Salle,
-              Adresse, Code postal, Ville.
+              Adresse, Code postal, Ville. Pour un club des deux fédérations, <strong>Emails FFTT</strong> et{' '}
+              <strong>Emails AGR</strong> (avec Correspondant FFTT et Correspondant AGR) disent qui administre laquelle.
             </p>
             <label className="mt-3 block text-sm font-medium text-slate-700" htmlFor="invitations-file">Fichier CSV</label>
             <input
@@ -147,8 +153,15 @@ export function ImportInvitationsDialog({ invitations, onClose, onCreated }: {
                           {[r.draft.ffttNumber && `FFTT ${r.draft.ffttNumber}`, r.draft.agrNumber && `AGR ${r.draft.agrNumber}`].filter(Boolean).join(' · ')}
                         </span>
                         <span className="block break-words text-slate-500">
-                          {r.draft.people.map((p) => [personLabel(p), p.email].filter(Boolean).join(' · ')).join(', ') || 'Aucune adresse'}
+                          {r.draft.people.map((p) =>
+                            [personLabel(p), p.email, p.federations && `pour ${federationNames(p.federations)}`].filter(Boolean).join(' · '),
+                          ).join(', ') || 'Aucune adresse'}
                         </span>
+                        {!r.refused && allRunBoth(r.draft) && (
+                          <span className="block text-amber-700">
+                            Chaque personne administrera la FFTT et l’AGR : le fichier ne dit pas qui s’occupe de laquelle.
+                          </span>
+                        )}
                         {r.refused ? <span className="block text-red-700">{r.refused}</span>
                           : r.declined ? <span className="block text-amber-700">{INVITATION_REFUSAL_MESSAGES.do_not_contact} Cochez pour l’inviter quand même.</span>
                           : r.club ? <span className="block text-slate-500">Déjà dans l’application : {r.club.displayName}</span>

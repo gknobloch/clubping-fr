@@ -6,7 +6,7 @@ import { ModalShell } from '@/components/ModalShell'
 import { useAuth } from '@/contexts/AuthContext'
 import { useAppData } from '@/contexts/DataContext'
 import {
-  administeredFederations, agrOrganizationId, draftRefusal, invitedFederations, EMPTY_DRAFT, INVITATION_REFUSAL_MESSAGES, linksOf, possibleClub,
+  administeredFederations, agrOrganizationId, draftRefusal, invitedFederations, EMPTY_DRAFT, INVITATION_REFUSAL_MESSAGES, linksOf, possibleClub, withFederations,
   type InvitationDraft, type InvitationLink,
 } from '@/lib/clubInvitations'
 import { clubAdminsOf, MAX_CLUB_ADMINS } from '@/lib/clubAdmins'
@@ -201,10 +201,7 @@ export function InviteClubDialog({ club, onClose, onCreated }: { club?: Club; on
     agrName: agr?.name || picked?.agrName || [...records, ...(covered ? [covered] : [])].find((x) => x.source === 'AGR')?.name || '',
     organizationId: (agr?.organizationId ?? picked?.organizationId)
       || (covered?.source === 'AGR' ? organizationOf(covered) : agrNumber ? agrOrganizationId('', agrNumber) : ''),
-    people: invited.map(({ federations: _ticked, ...p }) => {
-      const theirs = runs({ ...p, ...(_ticked ? { federations: _ticked } : {}) })
-      return theirs.length < sides.length ? { ...p, federations: theirs } : p
-    }),
+    people: withFederations(invited, { ffttNumber, agrNumber }, runs),
     ...(venue ? { venue } : {}),
   }
   // The same club under a name the numbers do not reach: asked, not assumed.

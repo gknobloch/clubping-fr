@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Club, ClubAffiliation } from '../types'
 import {
   agrOrganizationId, awaitsSomeone, draftRefusal, EMPTY_DRAFT, findInvitedClub, invitationLinksCsv, invitationStatus,
-  inviteeStatus, linksOf,
-  parseCsv, parseInvitationCsv, planInvitedPerson, possibleClub, sameInvitedClub,
+  inviteeStatus, linksOf, planInvitedPerson, possibleClub, sameInvitedClub,
   type InvitedClub, type InvitedPersonFacts,
 } from './clubInvitations'
 
@@ -101,27 +100,7 @@ describe('who the invited person is (#852)', () => {
   })
 })
 
-describe('the CSV of clubs to invite (#852)', () => {
-  it('reads a spreadsheet export: BOM, semicolons, several addresses', () => {
-    const csv = '\uFEFFClub;Fédération(s);N° FFTT;N° AGR;Correspondant;Emails;Remarque\r\n'
-      + 'VALMONT TT;FFTT + AGR;06680901;680901;Léa Dubois;"lea.dubois@example.fr, club@example.fr";\r\n'
-      + 'BEAUVAL;AGR;;670902;;beauval@example.fr;"une ""note"""\r\n'
-    const parsed = parseInvitationCsv(csv)
-    expect(parsed).toMatchObject({ ok: true, drafts: [
-      { clubName: 'VALMONT TT', ffttNumber: '06680901', agrNumber: '680901', organizationId: 'agr-68', people: [{ email: 'lea.dubois@example.fr', firstName: 'Léa', lastName: 'Dubois' }, { email: 'club@example.fr', firstName: '', lastName: '' }] },
-      { clubName: 'BEAUVAL', ffttNumber: '', agrNumber: '670902', organizationId: 'agr-67', people: [{ email: 'beauval@example.fr' }] },
-    ] })
-  })
-  it('gives back the zero a spreadsheet dropped', () => {
-    expect(parseInvitationCsv('club,fftt,email\nA,6680901,a@example.fr')).toMatchObject({ drafts: [{ ffttNumber: '06680901' }] })
-  })
-  it('says which columns are missing', () => {
-    expect(parseInvitationCsv('ville;pays\nA;B')).toEqual({ ok: false, missing: ['Club', 'N° FFTT ou N° AGR', 'Emails'] })
-    expect(parseInvitationCsv('')).toMatchObject({ ok: false })
-  })
-  it('keeps a line break inside quotes', () => {
-    expect(parseCsv('a;b\n"x\ny";z')).toEqual([['a', 'b'], ['x\ny', 'z']])
-  })
+describe('what is asked for a club, and the links that go out (#852)', () => {
   it('reads organisations loosely', () => {
     expect(agrOrganizationId('Bas-Rhin', '680901')).toBe('agr-67')
     expect(agrOrganizationId('', '680901')).toBe('agr-68')

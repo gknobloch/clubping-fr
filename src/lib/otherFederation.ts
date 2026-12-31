@@ -34,6 +34,9 @@ export interface PublishedRecord {
   venue?: { label: string; street: string; postalCode: string; city: string }
 }
 
+/** Whom a record names, all that telling people apart takes. */
+type NamingRecord = Pick<PublishedRecord, 'source' | 'people' | 'contact'>
+
 export const recordOfFftt = (d: FfttClubDetail | null): PublishedRecord | null => d && {
   source: 'FFTT', number: d.affiliationNumber, name: d.displayName,
   contact: { firstName: d.correspondent?.firstName ?? '', lastName: d.correspondent?.lastName ?? '' },
@@ -116,7 +119,7 @@ export function namedByBoth<P extends Someone>(people: readonly P[], record: Pic
  * the second's beside them — unless they name somebody already there, whose
  * second address would only be a second link.
  */
-export function peopleOfBoth(records: readonly PublishedRecord[]): InvitedPerson[] {
+export function peopleOfBoth(records: readonly NamingRecord[]): InvitedPerson[] {
   const people: InvitedPerson[] = []
   const known: Someone[] = []
   for (const r of records.filter((x) => x.people.length > 0)) {
@@ -144,7 +147,7 @@ export function leftOut(invited: readonly InvitedPerson[], records: readonly Pub
  * federations that name them. Undefined when none does — somebody typed in,
  * who may be there for either.
  */
-export function federationsNaming(person: Someone, records: readonly PublishedRecord[]): string[] | undefined {
+export function federationsNaming(person: Someone, records: readonly NamingRecord[]): string[] | undefined {
   const ids = records.filter((r) => namedByBoth([person], r).length > 0)
     .map((r) => (r.source === 'AGR' ? AGR_FEDERATION_ID : FFTT_FEDERATION_ID))
   return ids.length > 0 ? ids : undefined

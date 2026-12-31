@@ -26,9 +26,9 @@ async function world() {
     d1.exec('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, 0, ?)',
       await sessionKey(`token-${id}`), id, Date.now() + 3_600_000)
   }
-  const call = async (path: string, body?: unknown, as?: string, env: Record<string, string> = {}) => {
+  const call = async (path: string, body?: unknown, as?: string, env: Record<string, string> = {}, method = body === undefined ? 'GET' : 'POST') => {
     const res = await app.fetch(new Request(`http://localhost/api${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
+      method,
       headers: { 'Content-Type': 'application/json', ...(as ? { Authorization: `Bearer token-${as}` } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }), { DB: d1.db, ...env })
@@ -43,7 +43,8 @@ async function world() {
     const code = (await call('/invitations/code', { token })).body.devCode
     return call('/invitations/accept', { token, code, ...who })
   }
-  return { ...d1, call, invite, accept }
+  const remove = (id: string, as?: string) => call(`/club-invitations/${id}`, undefined, as, {}, 'DELETE')
+  return { ...d1, call, invite, accept, remove }
 }
 const LEA = { firstName: 'Léa', lastName: 'Dubois' }
 const PAUL = { firstName: 'Paul', lastName: 'Simon' }
@@ -123,6 +124,34 @@ describe('creating invitations (#852)', () => {
     expect((await w.call('/invitations/open', { token: next })).body).toMatchObject({ status: 'opened', clubName: 'Valmont TT' })
     await w.call(`/club-invitations/${id}/revoke`, {}, 'ga')
     expect((await w.call('/invitations/code', { token: next })).status).toBe(410)
+  })
+
+  it('a revoked or expired one can be deleted, with its people — no other (#907)', async () => {
+    const w = await world()
+    const { id, token } = await w.invite(FFTT)
+    const kept = () => w.rows('SELECT id FROM club_invitations').length
+    expect((await w.remove(id, 'ga')).body).toMatchObject({ error: 'not_deletable' })
+    await w.call(`/club-invitations/${id}/revoke`, {}, 'ga')
+    expect((await w.remove(id, 'someone')).status).toBe(403)
+    expect((await w.remove(id)).status).toBe(401)
+    expect(kept()).toBe(1)
+    expect((await w.remove(id, 'ga')).status).toBe(200)
+    expect(kept()).toBe(0)
+    expect(w.rows('SELECT id FROM club_invitees')).toEqual([])
+    expect((await w.call('/invitations/open', { token })).status).toBe(404)
+    // Twice is once: another window may have done it.
+    expect((await w.remove(id, 'ga')).status).toBe(200)
+
+    const late = await w.invite(FFTT)
+    w.exec('UPDATE club_invitations SET expires_at = 1')
+    expect((await w.remove(late.id, 'ga')).status).toBe(200)
+
+    const no = await w.invite(FFTT)
+    await w.call('/invitations/decline', { token: no.token, reason: '' })
+    expect((await w.remove(no.id, 'ga')).status).toBe(409)
+    w.exec("UPDATE club_invitations SET status = 'accepted', expires_at = 1")
+    expect((await w.remove(no.id, 'ga')).status).toBe(409)
+    expect(kept()).toBe(1)
   })
 })
 

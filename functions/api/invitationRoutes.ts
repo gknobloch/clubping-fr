@@ -326,6 +326,24 @@ clubInvitationsApp.post('/:id/revoke', async (c) => {
   return c.json({ ok: true })
 })
 
+/**
+ * Forget a revoked or expired one, its names and addresses with it (#907).
+ * The condition is in the write: an expired link can be renewed, or a screen
+ * be behind, and an open invitation is revoked first. A refusal stays — it is
+ * what keeps the club from being invited again.
+ */
+clubInvitationsApp.delete('/:id', async (c) => {
+  const id = c.req.param('id')
+  await c.env.DB.prepare(
+    `DELETE FROM club_invitations WHERE id = ?
+       AND (status = 'revoked' OR (status IN ('sent', 'opened') AND expires_at <= ?))`,
+  ).bind(id, Date.now()).run()
+  const left = await c.env.DB.prepare('SELECT id FROM club_invitations WHERE id = ?').bind(id).first()
+  return left
+    ? c.json({ error: 'not_deletable', message: 'Seule une invitation révoquée ou expirée se supprime.' }, 409)
+    : c.json({ ok: true })
+})
+
 // ---------------------------------------------------------------------------
 // Whoever holds a link
 // ---------------------------------------------------------------------------

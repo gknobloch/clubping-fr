@@ -3234,6 +3234,10 @@ invisible dans le diff comme dans la revue.
   L'API n'a que l'empreinte du lien : le navigateur le lui rend, et le message
   doit le contenir. `emailed_at` dit quand ; un lien refait l'efface. Le lien, le message ou un CSV peuvent toujours partir d'ailleurs,
   d'où « Pas encore ouverte » et non « Envoyée ».
+- **Une invitation révoquée ou expirée se supprime** (#907,
+  `isDeletableInvitation`), noms et adresses compris ; la condition est aussi
+  dans le `DELETE`. Jamais une ouverte (on la révoque d'abord), une acceptée, ni
+  un refus : c'est lui qui empêche de réinviter le club.
 - **Un lien par personne** (`club_invitees`, 0084), une invitation par club :
   chacune des personnes invitées accepte de son côté et devient administratrice.
   La première fait passer l'invitation à « Acceptée » ; le lien des autres
@@ -3303,6 +3307,12 @@ invisible dans le diff comme dans la revue.
   dernière ne se décoche pas. Nommé par les deux, ou tapé à la main : les deux.
   Le lien, le message, la page et la liste de `/demandes` disent la fédération
   (« Benfeld (AGR) »).
+- **Un CSV dit la même chose par ses colonnes** (#907, `invitationCsv.ts`) :
+  « Emails FFTT » et « Emails AGR », avec « Correspondant FFTT » et
+  « Correspondant AGR ». Même règle (`peopleOfBoth`, `federationsNaming`) : nommé
+  par les deux, un seul lien pour les deux côtés. Une ligne qui ne remplit aucune
+  des deux se lit sur « Emails », pour tout le club — et la revue le signale quand
+  le club est des deux et que plusieurs personnes sont invitées.
 - **Une ville trouve aussi les clubs de l'AGR**, dont l'annuaire ne donne que
   des noms : « STBG » se lit Strasbourg, « WILLER/THUR » se trouve par « Willer
   sur Thur », et les trois clubs dont le nom ne dit pas la ville la portent dans
