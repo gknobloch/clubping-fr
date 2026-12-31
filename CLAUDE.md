@@ -3313,6 +3313,10 @@ invisible dans le diff comme dans la revue.
   par les deux, un seul lien pour les deux côtés. Une ligne qui ne remplit aucune
   des deux se lit sur « Emails », pour tout le club — et la revue le signale quand
   le club est des deux et que plusieurs personnes sont invitées.
+- **La revue du CSV met une puce par personne, la fédération d'abord** (« AGR :
+  Paul Simon · … »), et **« Deux fiches existent » s'y règle sur place** : la
+  fusion de #730 s'ouvre au-dessus, les deux fiches déjà choisies, et la ligne se
+  coche ensuite — sauf si le club a refusé.
 - **Une ville trouve aussi les clubs de l'AGR**, dont l'annuaire ne donne que
   des noms : « STBG » se lit Strasbourg, « WILLER/THUR » se trouve par « Willer
   sur Thur », et les trois clubs dont le nom ne dit pas la ville la portent dans
