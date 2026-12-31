@@ -362,7 +362,8 @@ the images; they publish nothing.
 
 **The update banner follows on its own.** Once a store serves the version —
 Apple has released it, or a Play release on the track members install from
-(`production`, else `beta`, else `alpha`; never `internal`) is fully rolled out —
+(`production`, else `beta`, else `alpha`; never `internal`) has passed
+Google's review and is fully rolled out —
 the next hourly run of `store-versions.yml` records it and the banner appears
 for that store's builds. A staged Play rollout does not count until it reaches
 100 %: members outside the fraction would press the banner and find nothing.

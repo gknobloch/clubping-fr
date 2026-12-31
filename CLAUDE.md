@@ -3661,8 +3661,15 @@ invisible dans le diff comme dans la revue.
   **Play** : l'API Developer, la piste la plus publique qui porte une version
   (`production`, puis `beta`, puis `alpha` — l'app est en test fermé et la
   production était vide au moment de #708), **jamais `internal`**, où chaque
-  build atterrit d'abord. Seule une release `completed` compte : un déploiement
-  progressif n'est pas installable hors de sa fraction, même à la main.
+  build atterrit d'abord. Seule une release **publiée par Google**, et à tous,
+  compte : un déploiement progressif n'est pas installable hors de sa fraction,
+  même à la main.
+- **Sur Play, `completed` ne veut pas dire publiée** (#903) : `edits.tracks` rend
+  la piste telle que la console l'a laissée, donc une release y est `completed`
+  dès son envoi en revue. La 1.13.0 a été annoncée ainsi avant que Google ne
+  l'examine. L'état réel est dans `tracks.releases.list`, qui en revanche dit
+  « publiée » d'un déploiement partiel : il faut les deux. La ligne Android peut
+  redescendre ; celle d'Apple non, sa recherche répondant en retard (#838).
 - **Ne pas savoir n'annonce rien** : un magasin pas encore lu, une table
   illisible, une base absente — pas de version pour ce magasin, et la route
   répond quand même (le plancher n'en dépend pas). Un magasin que le workflow
