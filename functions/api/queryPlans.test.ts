@@ -56,7 +56,7 @@ describe('the preview picker (#345, #880)', () => {
   it('reads the teams once, not once per member', async () => {
     const d1 = world()
     const { db, sent } = recording(d1)
-    const res = await app.fetch(new Request('http://localhost/api/auth/dev/users'), { DB: db, DEV_LOGIN_ENABLED: 'true' })
+    const res = await app.fetch(new Request('http://localhost/api/auth/dev/users'), { DB: db, DEV_LOGIN_ENABLED: 'open' })
     expect(res.status).toBe(200)
 
     const sql = sent.find((s) => s.includes('captain_team_numbers'))!
@@ -64,7 +64,7 @@ describe('the preview picker (#345, #880)', () => {
   })
 
   it('names the teams captained in the active phase, and nobody else’s', async () => {
-    const res = await app.fetch(new Request('http://localhost/api/auth/dev/users'), { DB: world().db, DEV_LOGIN_ENABLED: 'true' })
+    const res = await app.fetch(new Request('http://localhost/api/auth/dev/users'), { DB: world().db, DEV_LOGIN_ENABLED: 'open' })
     const { users } = await res.json() as { users: Array<{ id: string; captainOf?: number[] }> }
     expect(users.map((u) => u.id).sort()).toEqual(['cap', 'plain'])
     expect(users.find((u) => u.id === 'cap')?.captainOf).toEqual([2, 5])

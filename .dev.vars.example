@@ -5,20 +5,20 @@
 # See docs/AUTH_SETUP.md.
 
 # --- Dev login (#313) ---
-# When 'true', /api/auth/dev/* lists users and signs in as any of them with no
-# credential — minting a REAL session, so the guard below stays on (#138). Set
-# automatically on PREVIEW deployments (wrangler.toml [env.preview.vars]), whose
-# database is anonymised. NEVER set it in production — there it is a complete
-# authentication bypass.
+# When 'open', /api/auth/dev/* lists users and signs in as any of them with no
+# credential — minting a REAL session, so the guard below stays on (#138). For
+# this machine and its seed data ONLY. Previews use 'true', which asks for
+# DEV_LOGIN_PASSWORD (#909); set both here to try that screen.
 # Locally it only shows up with `VITE_DEV_LOGIN=true npm run dev:full`: the
 # picker is a build-time flag, and plain `dev:full` builds for production. Plain
 # `dev:full` signs in by email OTP instead — the backend returns the code as
 # `devCode` and the login screen prints it.
-DEV_LOGIN_ENABLED=true
+DEV_LOGIN_ENABLED=open
+# DEV_LOGIN_PASSWORD=
 
 # --- Resend (the only real secret) ---
-# Without RESEND_API_KEY the backend logs the OTP and returns it as `devCode`
-# instead of sending an email.
+# Without RESEND_API_KEY the backend logs the OTP instead of sending an email, and
+# returns it as `devCode` when DEV_LOGIN_ENABLED is 'open'.
 RESEND_API_KEY=
 # Verified sender. Resend's shared onboarding@resend.dev only delivers to the
 # Resend account owner's address; use a verified domain for real users.

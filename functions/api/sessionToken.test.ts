@@ -103,7 +103,7 @@ async function signIn(db: D1Database, userId = 'u1') {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId }),
     }),
-    { DB: db, DEV_LOGIN_ENABLED: 'true' },
+    { DB: db, DEV_LOGIN_ENABLED: 'open' },
   )
   expect(res.status).toBe(200)
   return (await res.json<{ token: string }>()).token

@@ -23,12 +23,14 @@ export type Env = {
     // When 'true', the session guard is bypassed (local dev only — set in
     // .dev.vars so the dev user-picker login works without a real session).
     AUTH_GUARD_DISABLED?: string
-    // When 'true', /auth/dev/* will list users and mint sessions without any
-    // credential. Set ONLY on the preview environment, whose database is
-    // anonymised (#313) — in production it is a complete authentication
-    // bypass. wrangler.toml keeps it out of the top-level [vars], and
-    // src/test/workflows.spec.ts fails the build if it ever appears there.
+    // /auth/dev/* lists the users and signs in as any of them (#313). 'true',
+    // on previews, asks for DEV_LOGIN_PASSWORD: their database names real
+    // members (#909). 'open' asks for nothing and is a local machine's alone,
+    // on seed data. NEVER in production; src/test/workflows.spec.ts holds
+    // wrangler.toml to all three.
     DEV_LOGIN_ENABLED?: string
+    // A secret of the preview project. Unset, the dev login is closed.
+    DEV_LOGIN_PASSWORD?: string
     // App Store / Play Store review sign-in. The stores demand a working
     // login, but a reviewer cannot receive our emailed one-time code (the app
     // is passwordless). This designated account accepts REVIEW_LOGIN_CODE in
@@ -102,6 +104,15 @@ export function randomToken(bytes = 32): string {
   crypto.getRandomValues(arr)
   return [...arr].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
+
+/**
+ * The code in the answer itself, so that the flow is testable on a machine with
+ * no mail key. A local machine only, never on the missing key alone: a
+ * deployment that lost it would hand anybody's code to whoever asks, and a
+ * preview would be entered without its password (#909).
+ */
+export const shownCode = (env: Env['Bindings'], code: string): { devCode?: string } =>
+  env.DEV_LOGIN_ENABLED === 'open' && !env.RESEND_API_KEY ? { devCode: code } : {}
 
 /** 6-digit numeric one-time code, zero-padded. */
 export function genOtp(): string {
@@ -635,8 +646,7 @@ authApp.post('/email/request', async (c) => {
 
   await sendOtpEmail(c.env, email, code)
 
-  // In local dev (no Resend key) return the code so the flow is testable.
-  return c.json(c.env.RESEND_API_KEY ? { ok: true } : { ok: true, devCode: code })
+  return c.json({ ok: true, ...shownCode(c.env, code) })
 })
 
 // Verify an email OTP and create a session.
@@ -811,11 +821,39 @@ authApp.post('/logout', async (c) => {
 // "pick any user" login cannot work: it mints no session, and every API call
 // is rejected. These two endpoints give the picker a real session instead.
 //
-// Both are a deliberate authentication bypass and exist ONLY where
-// DEV_LOGIN_ENABLED is 'true' — the preview environment, whose database is
-// anonymised. Anywhere else they answer 404, so the feature is invisible
-// rather than merely refused.
-const devLoginEnabled = (env: Env['Bindings']) => env.DEV_LOGIN_ENABLED === 'true'
+// Both are a deliberate way in and exist ONLY where DEV_LOGIN_ENABLED says so.
+// Anywhere else they answer 404, so the feature is invisible rather than merely
+// refused. A preview's address is public and its database names real members
+// (#909), so there one shared password stands before the LIST as well as before
+// the sign-in: the list alone would publish everybody.
+const DEV_PASSWORD_ATTEMPTS = 10
+const DEV_PASSWORD_WINDOW_MS = 15 * 60 * 1000
+
+/** Why this request may not use the dev login, or null. `password` absent is a question, not a try. */
+async function devLoginRefusal(c: Context<Env>, password: unknown): Promise<Response | null> {
+  const mode = c.env.DEV_LOGIN_ENABLED
+  if (mode === 'open') return null
+  const expected = c.env.DEV_LOGIN_PASSWORD
+  if (mode !== 'true' || !expected) return c.json({ error: 'not_found' }, 404)
+  if (typeof password !== 'string' || !password) return c.json({ error: 'password_required' }, 401)
+
+  // Counted before it is compared, per address, in the table of the codes: no
+  // e-mail looks like this key. A success clears the count.
+  const now = Date.now()
+  const key = `dev-login:${await sha256Hex(c.req.header('CF-Connecting-IP') ?? '')}`
+  const row = await c.env.DB.prepare(
+    `INSERT INTO auth_otp (email, code_hash, expires_at, attempts) VALUES (?1, '', ?2, 1)
+     ON CONFLICT(email) DO UPDATE SET
+       attempts = CASE WHEN expires_at <= ?3 THEN 1 ELSE attempts + 1 END,
+       expires_at = CASE WHEN expires_at <= ?3 THEN ?2 ELSE expires_at END
+     RETURNING attempts`,
+  ).bind(key, now + DEV_PASSWORD_WINDOW_MS, now).first<{ attempts: number }>()
+  if ((row?.attempts ?? Infinity) > DEV_PASSWORD_ATTEMPTS) return c.json({ error: 'too_many_attempts' }, 429)
+  // Digests, so how long the comparison takes says nothing about the password.
+  if ((await sha256Hex(password)) !== (await sha256Hex(expected))) return c.json({ error: 'wrong_password' }, 401)
+  await c.env.DB.prepare('DELETE FROM auth_otp WHERE email = ?').bind(key).run()
+  return null
+}
 
 // A user row plus the two derived columns the picker needs. Both come from the
 // LEFT JOIN / subquery below, so both are absent for a member with no club and
@@ -850,12 +888,19 @@ function serializeDevUser(r: DevUserRow) {
 // mock fixtures — logging in as somebody who does not exist there is what made
 // every screen come up empty.
 //
-// Anonymisation (#313) keeps roles but replaces every name with a pseudonym, so
-// the list alone no longer says who administers what (#345). Each row therefore
-// carries the club name and the teams the member captains — captaincy is
-// derived from teams.captain_id, which the client cannot see before signing in.
-authApp.get('/dev/users', async (c) => {
-  if (!devLoginEnabled(c.env)) return c.json({ error: 'not_found' }, 404)
+// A name does not say who administers what (#345), so each row carries the club
+// name and the teams the member captains — captaincy is derived from
+// teams.captain_id, which the client cannot see before signing in.
+//
+// GET is how a client learns which it is — open, asking for a password, or not
+// there; POST carries the password.
+authApp.get('/dev/users', async (c) => (await devLoginRefusal(c, undefined)) ?? devUsers(c))
+authApp.post('/dev/users', async (c) => {
+  const { password } = await c.req.json<{ password?: string }>().catch(() => ({ password: undefined }))
+  return (await devLoginRefusal(c, password)) ?? devUsers(c)
+})
+
+async function devUsers(c: Context<Env>) {
   const { results } = await c.env.DB.prepare(
     `SELECT u.*,
             c.display_name AS club_name,
@@ -882,13 +927,15 @@ authApp.get('/dev/users', async (c) => {
                u.last_name, u.first_name, u.email`,
   ).all<DevUserRow>()
   return c.json({ users: (results ?? []).map(serializeDevUser) })
-})
+}
 
-// Sign in as any user, with no credential. Issues exactly the same session as
+// Sign in as any user. Issues exactly the same session as
 // the OTP and OAuth paths, so everything downstream is unchanged.
 authApp.post('/dev/login', async (c) => {
-  if (!devLoginEnabled(c.env)) return c.json({ error: 'not_found' }, 404)
-  const { userId } = await c.req.json<{ userId?: string }>()
+  const { userId, password } = await c.req.json<{ userId?: string; password?: string }>()
+    .catch(() => ({ userId: undefined, password: undefined }))
+  const refusal = await devLoginRefusal(c, password)
+  if (refusal) return refusal
   if (!userId) return c.json({ error: 'invalid_user' }, 400)
   const user = await c.env.DB.prepare('SELECT * FROM profiles WHERE id = ?')
     .bind(userId)

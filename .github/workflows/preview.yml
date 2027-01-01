@@ -78,10 +78,9 @@ jobs:
           # the dev login disappears — testing a PR meant waiting for a real
           # Resend code (#313). This restores it for previews ONLY.
           #
-          # Safe only because clubping-fr-dev is anonymised on refresh
-          # (scripts/anonymise-dev-db.sql): preview URLs are guessable and
-          # publicly reachable, so "sign in as anyone" there would otherwise
-          # hand out real member data.
+          # It only draws the picker. Who gets in is the API's to say: preview
+          # URLs are guessable and their database names real members, so it asks
+          # for DEV_LOGIN_PASSWORD first (#909).
           #
           # Never add this to deploy.yml — it would ship an authentication
           # bypass against real data. src/test/workflows.spec.ts fails the

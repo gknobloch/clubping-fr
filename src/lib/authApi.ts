@@ -92,22 +92,22 @@ export function switchProfile(userId: string, token?: string): Promise<AuthSessi
 }
 
 // --- Dev login (preview deployments only, #313) -----------------------------
-// Both answer 404 unless the backend has DEV_LOGIN_ENABLED, so a rejection
-// here is the normal case and simply means "no server-side dev login" — local
-// `vite dev` has no backend at all and falls back to the mock user list.
+// Both answer 404 unless the backend has a dev login, so a rejection here is the
+// normal case — local `vite dev` has no backend at all and falls back to the
+// mock user list. A 401 is a preview asking for its password (#909).
 
 /** The preview database's own users, for the picker. Each carries the club name
- *  and captained team numbers, which is what tells anonymised members apart
- *  (#345), and the list arrives with administrators first. */
-export async function fetchDevUsers(): Promise<DevUser[]> {
-  const res = await fetch('/api/auth/dev/users')
-  const { users } = await parse<{ users: DevUser[] }>(res)
+ *  and captained team numbers (#345), administrators first. */
+export async function fetchDevUsers(password?: string): Promise<DevUser[]> {
+  const { users } = password
+    ? await postJson<{ users: DevUser[] }>('/auth/dev/users', { password })
+    : await fetch('/api/auth/dev/users').then(parse<{ users: DevUser[] }>)
   return users
 }
 
-/** Sign in as any user, with no credential. Returns a real session. */
-export function devLogin(userId: string): Promise<AuthSession> {
-  return postJson('/auth/dev/login', { userId })
+/** Sign in as any user. Returns a real session. */
+export function devLogin(userId: string, password?: string): Promise<AuthSession> {
+  return postJson('/auth/dev/login', { userId, password })
 }
 
 /** Revoke the session and clear its cookie. Same optional token as fetchMe. */

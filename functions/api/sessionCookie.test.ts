@@ -149,7 +149,7 @@ describe('the routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: 'u1' }),
       }),
-      { DB: db(), DEV_LOGIN_ENABLED: 'true' },
+      { DB: db(), DEV_LOGIN_ENABLED: 'open' },
     )
 
     expect(res.status).toBe(200)

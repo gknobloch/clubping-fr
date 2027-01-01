@@ -24,6 +24,8 @@ import { forgetPush } from '@/utils/push'
 // kept only so an old install's leftover is cleared on logout.
 const SESSION_KEY = 'pp-club-session'
 const DEV_USER_KEY = 'clubping-user-id'
+/** A preview's password (#909), so that it is typed once per install. */
+const DEV_PASSWORD_KEY = 'clubping-dev-password'
 
 /**
  * The signed-in member, kept so a boot with no network can restore the session
@@ -54,8 +56,8 @@ async function readStoredUser(): Promise<User | null> {
 // Whether it actually appears is the backend's call, not this flag's: the
 // picker lists what `GET /api/auth/dev/users` returns, and that endpoint
 // answers 404 unless DEV_LOGIN_ENABLED is set. So a local server and a PR
-// preview both work — the preview being the anonymised database the web PRs
-// are tested on (#452).
+// preview both work — the preview being the database the web PRs are tested
+// on (#452), whose picker asks for a password first (#909).
 export const DEV_LOGIN =
   !IS_PRODUCTION_API &&
   ((typeof __DEV__ !== 'undefined' && __DEV__) || process.env.EXPO_PUBLIC_DEV_LOGIN === 'true')
@@ -92,6 +94,10 @@ interface AuthContextValue {
   /** Dev login (gated by DEV_LOGIN) */
   availableUsers: DevUser[]
   devLoginAs: (userId: string) => Promise<void>
+  /** The preview asks for its password before naming anybody (#909). */
+  devPasswordWanted: boolean
+  /** Rejects when the password is refused. */
+  unlockDevLogin: (password: string) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -111,6 +117,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [profiles, setProfiles] = useState<Profile[]>([])
   // The dev picker's list, straight from the backend.
   const [devUsers, setDevUsers] = useState<DevUser[]>([])
+  const [devPasswordWanted, setDevPasswordWanted] = useState(false)
   const [loading, setLoading] = useState(true)
 
   // Restore a persisted session on mount.
@@ -180,17 +187,29 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     if (!wantsDevUsers) return
     let cancelled = false
-    fetchDevUsers()
-      .then((users) => {
-        if (!cancelled) setDevUsers(users)
-      })
-      .catch(() => {
-        /* no server-side dev login here */
-      })
+    ;(async () => {
+      try {
+        const users = await fetchDevUsers((await SecureStore.getItemAsync(DEV_PASSWORD_KEY)) ?? undefined)
+        if (cancelled) return
+        setDevUsers(users)
+        setDevPasswordWanted(false)
+      } catch (e) {
+        const { status } = e as { status?: number }
+        if (status === 401) await SecureStore.deleteItemAsync(DEV_PASSWORD_KEY)
+        // Anything else: no server-side dev login here.
+        if (!cancelled && (status === 401 || status === 429)) setDevPasswordWanted(true)
+      }
+    })()
     return () => {
       cancelled = true
     }
   }, [wantsDevUsers])
+
+  const unlockDevLogin = useCallback(async (password: string) => {
+    setDevUsers(await fetchDevUsers(password))
+    setDevPasswordWanted(false)
+    await SecureStore.setItemAsync(DEV_PASSWORD_KEY, password)
+  }, [])
 
   // --- Real auth actions ---
   const applySession = useCallback(async (session: AuthSession) => {
@@ -282,8 +301,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const devLoginAs = useCallback(
     async (userId: string) => {
       if (!DEV_LOGIN) return
-      const session = await apiDevLogin(userId)
-      await applySession(session)
+      try {
+        const password = (await SecureStore.getItemAsync(DEV_PASSWORD_KEY)) ?? undefined
+        await applySession(await apiDevLogin(userId, password))
+      } catch (e) {
+        // The password was changed since the list was read.
+        if ((e as { status?: number }).status === 401) {
+          await SecureStore.deleteItemAsync(DEV_PASSWORD_KEY)
+          setDevPasswordWanted(true)
+        }
+        throw e
+      }
     },
     [applySession],
   )
@@ -305,10 +333,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
       refreshProfiles,
       availableUsers: DEV_LOGIN ? devUsers : [],
       devLoginAs,
+      devPasswordWanted,
+      unlockDevLogin,
     }),
     // devUsers matters: the list arrives asynchronously, and omitting it would
     // leave the picker empty for as long as the login screen stays mounted.
-    [user, loading, devUsers, requestCode, verifyCode, loginWithIdToken, loginWithApple, logout, profiles, switchProfile, refreshProfiles, devLoginAs],
+    [user, loading, devUsers, requestCode, verifyCode, loginWithIdToken, loginWithApple, logout, profiles, switchProfile, refreshProfiles, devLoginAs, devPasswordWanted, unlockDevLogin],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

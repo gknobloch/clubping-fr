@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { DevUser, Profile, User } from '@/types'
 import {
   mockClubs,
@@ -19,10 +19,13 @@ import {
   verifyEmailCode,
   type AuthSession,
 } from '@/lib/authApi'
+import { IS_PR_PREVIEW } from '@/lib/preview'
 import { isSessionRefused } from '@/lib/sessionRefusal'
 
 const SESSION_KEY = 'pp-club-session'
 const DEV_USER_KEY = 'clubping-dev-user-id'
+/** The preview's password, so that it is typed once per preview (#909). */
+const DEV_PASSWORD_KEY = 'clubping-dev-password'
 /**
  * The signed-in member, kept so a boot with no network can restore the session
  * instead of showing the sign-in form (#387). Identity only — everything the
@@ -147,6 +150,13 @@ interface AuthContextValue {
   /** Dev login (gated by DEV_LOGIN) */
   devUsers: DevUser[]
   devLoginAs: (userId: string) => Promise<void>
+  /**
+   * What stands before the picker on a preview (#909): its password, or
+   * nothing to sign in with because nobody has set one.
+   */
+  devLoginGate: 'password' | 'closed' | null
+  /** Rejects when the password is refused. */
+  unlockDevLogin: (password: string) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -164,6 +174,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // behave exactly as before.
   const [devUsers, setDevUsers] = useState<DevUser[]>(allSelectableUsers)
   const [serverDevLogin, setServerDevLogin] = useState(false)
+  const [devLoginGate, setDevLoginGate] = useState<'password' | 'closed' | null>(null)
+
+  // Held here too: storage may refuse, and the sign-in needs it again.
+  const devPassword = useRef(storage.get(DEV_PASSWORD_KEY) ?? undefined)
+
+  const loadDevUsers = useCallback(async (password?: string) => {
+    const users = await fetchDevUsers(password)
+    setDevLoginGate(null)
+    if (users.length === 0) return
+    setDevUsers(users)
+    setServerDevLogin(true)
+  }, [])
+
+  const forgetDevPassword = useCallback(() => {
+    devPassword.current = undefined
+    storage.remove(DEV_PASSWORD_KEY)
+    setDevLoginGate('password')
+  }, [])
 
   // A preview exposes /api/auth/dev/users; anywhere else this 404s or fails
   // outright, and the mock list stands (#313). Only the sign-in form shows it,
@@ -171,20 +199,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const wantsDevUsers = DEV_LOGIN && !loading && !realUser
   useEffect(() => {
     if (!wantsDevUsers) return
-    let cancelled = false
-    fetchDevUsers()
-      .then((users) => {
-        if (cancelled || users.length === 0) return
-        setDevUsers(users)
-        setServerDevLogin(true)
-      })
-      .catch(() => {
-        /* no server-side dev login here — keep the mock list */
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [wantsDevUsers])
+    loadDevUsers(devPassword.current).catch((e: { status?: number }) => {
+      if (e.status === 401) forgetDevPassword()
+      else if (e.status === 429) {
+        setDevLoginGate('password')
+      } else if (e.status === 404 && IS_PR_PREVIEW) {
+        setDevLoginGate('closed')
+      }
+      // Anything else: no server-side dev login here — keep the mock list.
+    })
+  }, [wantsDevUsers, loadDevUsers, forgetDevPassword])
+
+  const unlockDevLogin = useCallback(async (password: string) => {
+    await loadDevUsers(password)
+    devPassword.current = password
+    storage.set(DEV_PASSWORD_KEY, password)
+  }, [loadDevUsers])
 
   // Restore a persisted session on mount.
   useEffect(() => {
@@ -379,15 +409,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // On a preview, take a real session — the selection alone authenticates
       // nothing, and every API call would come back 401 (#313).
       if (serverDevLogin) {
-        const session = await apiDevLogin(userId)
-        applySession(session)
+        try {
+          applySession(await apiDevLogin(userId, devPassword.current))
+        } catch (e) {
+          // The password was changed since the list was read.
+          if ((e as { status?: number }).status === 401) forgetDevPassword()
+          throw e
+        }
         return
       }
       // Local dev / E2E: no backend to ask, so the selection is the session.
       setDevUserId(userId)
       storage.set(DEV_USER_KEY, userId)
     },
-    [serverDevLogin, applySession],
+    [serverDevLogin, applySession, forgetDevPassword],
   )
 
   const value = useMemo<AuthContextValue>(
@@ -408,10 +443,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       switchProfile,
       devUsers: DEV_LOGIN ? devUsers : [],
       devLoginAs,
+      devLoginGate,
+      unlockDevLogin,
     }),
     // devUsers matters: the list arrives asynchronously on a preview, and
     // omitting it would leave the picker showing the mock fallback forever.
-    [user, realToken, loading, requestCode, verifyCode, loginWithIdToken, logout, applySession, realUser, profiles, devProfiles, switchProfile, refreshProfiles, devUsers, devLoginAs],
+    [user, realToken, loading, requestCode, verifyCode, loginWithIdToken, logout, applySession, realUser, profiles, devProfiles, switchProfile, refreshProfiles, devUsers, devLoginAs, devLoginGate, unlockDevLogin],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

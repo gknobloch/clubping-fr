@@ -25,7 +25,7 @@ function world() {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }), { DB: d1.db })
+    }), { DB: d1.db, DEV_LOGIN_ENABLED: 'open' })
   const signInAs = async (userId: string) => {
     d1.exec('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, 0, ?)',
       await sessionKey(`t-${userId}`), userId, Date.now() + 3_600_000)

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { authApp } from './auth'
 
-// /auth/dev/* signs in as any user with no credential (#313). It exists for
-// preview deployments, whose database is anonymised. Everywhere else it must
+// /auth/dev/* signs in as any user (#313). It exists for previews, behind a
+// password (devLoginPassword.test.ts), and for a local machine. Everywhere else it must
 // not merely refuse — it must not appear to exist, so nothing advertises an
 // authentication bypass that a misconfiguration could switch on.
 //
@@ -75,7 +75,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
   it('lists the database users rather than mock fixtures', async () => {
     const { db } = dbWith(user)
-    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
     expect(res.status).toBe(200)
     const { users } = await res.json<{ users: { id: string; email: string; role: string }[] }>()
@@ -85,7 +85,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
   it('issues a session for a known user', async () => {
     const { db, inserted } = dbWith(user)
-    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/login', {
+    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: 'u1' }),
@@ -102,7 +102,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
   it('refuses a user that does not exist', async () => {
     const { db } = dbWith(null)
-    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/login', {
+    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: 'nope' }),
@@ -116,7 +116,7 @@ describe('dev login endpoints — enabled (#313)', () => {
   // so the client's `email?: string` stays honest.
   it('omits email entirely for a member who has none', async () => {
     const { db } = dbWith({ ...user, email: null } as unknown as typeof user)
-    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
     const { users } = await res.json<{ users: Record<string, unknown>[] }>()
     expect(users[0]).not.toHaveProperty('email')
@@ -126,7 +126,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
   it('still issues a session for a member with no address', async () => {
     const { db } = dbWith({ ...user, email: null } as unknown as typeof user)
-    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/login', {
+    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: 'u1' }),
@@ -138,9 +138,9 @@ describe('dev login endpoints — enabled (#313)', () => {
     expect(body.user).not.toHaveProperty('email')
   })
 
-  // #345 — anonymisation keeps roles but replaces every name, so the picker
+  // #345 — a name says nothing of a role, so the picker
   // needs the club and the captaincy to tell the accounts apart.
-  describe('role context for the anonymised picker', () => {
+  describe('role context for the picker', () => {
     // A db whose `all()` returns rows verbatim and records the SQL, so the
     // serialisation can be checked independently of SQLite's ordering.
     function dbWithRows(rows: Record<string, unknown>[]) {
@@ -160,7 +160,7 @@ describe('dev login endpoints — enabled (#313)', () => {
       const { db } = dbWithRows([
         { ...user, club_name: 'Ping Club', captain_team_numbers: '3,5' },
       ])
-      const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+      const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
       const { users } = await res.json<{ users: Record<string, unknown>[] }>()
       expect(users[0]).toMatchObject({ clubName: 'Ping Club', captainOf: [3, 5] })
@@ -173,7 +173,7 @@ describe('dev login endpoints — enabled (#313)', () => {
         { ...user, id: 'u1', captain_team_numbers: 7 },
         { ...user, id: 'u2', captain_team_numbers: '9,2' },
       ])
-      const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+      const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
       const { users } = await res.json<{ users: Record<string, unknown>[] }>()
       expect(users[0].captainOf).toEqual([7])
@@ -184,7 +184,7 @@ describe('dev login endpoints — enabled (#313)', () => {
       const { db } = dbWithRows([
         { ...user, club_id: null, club_name: null, captain_team_numbers: null },
       ])
-      const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+      const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
       const { users } = await res.json<{ users: Record<string, unknown>[] }>()
       expect(users[0]).not.toHaveProperty('clubName')
@@ -193,7 +193,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
     it('asks for administrators first', async () => {
       const { db, queries } = dbWithRows([user])
-      await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+      await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
       // An unfiltered list is long; the accounts worth testing must be on top.
       const sql = queries.join(' ').replace(/\s+/g, ' ')
@@ -203,7 +203,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
     it('leaves archived teams out of the captaincy', async () => {
       const { db, queries } = dbWithRows([user])
-      await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+      await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
       const sql = queries.join(' ').replace(/\s+/g, ' ')
       expect(sql).toContain('t.is_archived = 0')
@@ -211,7 +211,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
     it('counts captaincy in the active phase only', async () => {
       const { db, queries } = dbWithRows([user])
-      await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+      await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
       // Team numbers repeat from one phase to the next, so an unscoped count
       // showed a long-standing captain of team 5 as "5, 5, 5".
@@ -222,7 +222,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
     it('collapses a team number that still arrives more than once', async () => {
       const { db } = dbWithRows([{ ...user, captain_team_numbers: '5,5,5' }])
-      const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/users')
+      const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/users')
 
       const { users } = await res.json<{ users: Record<string, unknown>[] }>()
       expect(users[0].captainOf).toEqual([5])
@@ -231,7 +231,7 @@ describe('dev login endpoints — enabled (#313)', () => {
 
   it('rejects a request with no user id', async () => {
     const { db } = dbWith(user)
-    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'true' }, 'dev/login', {
+    const res = await request({ DB: db, DEV_LOGIN_ENABLED: 'open' }, 'dev/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
