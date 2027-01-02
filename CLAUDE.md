@@ -4111,6 +4111,12 @@ invisible dans le diff comme dans la revue.
 - **La branche de production du projet dev est `main`, où rien ne se déploie** :
   wrangler applique `[env.preview]` à toute autre branche, et la configuration
   de production à celle-là.
+- **Le site de dev est une préversion de plus** (#911, `dev-site.yml`) : à chaque
+  fusion, `main` est aussi déployé sous la branche `dev`, toujours à
+  `dev.clubping-fr-dev.pages.dev`. Pas comme déploiement de production du projet
+  dev, qui prendrait la configuration de production. Pas de `dev.clubping.fr` :
+  un domaine sur une branche demande un DNS proxifié, et le DNS est dans l'autre
+  compte. La base est celle des PR : leur migration l'atteint avant la fusion.
 - **`wrangler pages project create`, `list` et `delete` ignorent
   `CLOUDFLARE_ACCOUNT_ID`** si `node_modules/.cache/wrangler/pages.json` a
   retenu un compte : ils visent l'autre, et répondent « Authentication error ».
@@ -4201,9 +4207,10 @@ invisible dans le diff comme dans la revue.
 ### Anciens déploiements Pages (#875)
 - **Deux déploiements gardés, le courant et le précédent** : par PR tant
   qu'elle est ouverte, et en production — plus celui qui est en ligne, s'il a
-  été rétabli depuis le tableau de bord. Aucun après la fermeture d'une PR.
-  `scripts/prune-deployments.mjs` est la seule règle, appelée par `preview.yml`
-  et `deploy.yml` ; sans `--apply`, il montre et ne supprime rien.
+  été rétabli depuis le tableau de bord. Aucun après la fermeture d'une PR. Le
+  site de dev (#911) en garde deux aussi.
+  `scripts/prune-deployments.mjs` est la seule règle, appelée par `preview.yml`,
+  `dev-site.yml` et `deploy.yml` ; sans `--apply`, il montre et ne supprime rien.
 - **Une seule exécution à la fois par PR** (`concurrency` de `preview.yml`) :
   fusionner juste après un push lançait le nettoyage pendant que la préversion
   se construisait. Il ne trouvait rien, réussissait, et la préversion arrivait

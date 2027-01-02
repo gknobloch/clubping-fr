@@ -3,7 +3,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { BrandMark } from '@/components/BrandMark'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
-import { COMMIT_SHA, IS_PR_PREVIEW, PR_NUMBER } from '@/lib/preview'
+import { COMMIT_SHA, IS_PREVIEW, PREVIEW_NAME } from '@/lib/preview'
 import { useConfirm } from '@/components/useConfirm'
 import { OfflineBanner } from '@/components/OfflineBanner'
 import { SaveFailureNotice } from '@/components/SaveFailureNotice'
@@ -11,11 +11,11 @@ import { AccountMenu } from '@/components/AccountMenu'
 import { ManagedProfileBanner } from '@/components/ManagedProfileBanner'
 
 function PreviewBanner() {
-  if (!IS_PR_PREVIEW) return null
+  if (!IS_PREVIEW) return null
   const shortSha = COMMIT_SHA ? COMMIT_SHA.slice(0, 7) : ''
   return (
     <div className="bg-amber-500 text-white text-xs text-center py-1 px-4 font-medium">
-      Preview — PR #{PR_NUMBER}{shortSha ? ` · ${shortSha}` : ''}
+      {PREVIEW_NAME}{shortSha ? ` · ${shortSha}` : ''}
     </div>
   )
 }

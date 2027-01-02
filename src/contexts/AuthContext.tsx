@@ -19,7 +19,7 @@ import {
   verifyEmailCode,
   type AuthSession,
 } from '@/lib/authApi'
-import { IS_PR_PREVIEW } from '@/lib/preview'
+import { IS_PREVIEW } from '@/lib/preview'
 import { isSessionRefused } from '@/lib/sessionRefusal'
 
 const SESSION_KEY = 'pp-club-session'
@@ -203,7 +203,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (e.status === 401) forgetDevPassword()
       else if (e.status === 429) {
         setDevLoginGate('password')
-      } else if (e.status === 404 && IS_PR_PREVIEW) {
+      } else if (e.status === 404 && IS_PREVIEW) {
         setDevLoginGate('closed')
       }
       // Anything else: no server-side dev login here — keep the mock list.

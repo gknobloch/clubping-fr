@@ -9,7 +9,7 @@
 //        --keep=<n> [--branch=<branch>] [--apply]
 //
 // Prints its plan and deletes nothing without --apply. Run by preview.yml
-// (after each preview, and when the PR closes) and by deploy.yml.
+// (after each preview, and when the PR closes), dev-site.yml and deploy.yml.
 //
 // The listing's contract, measured against the live API (#321, #474):
 //

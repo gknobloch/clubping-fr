@@ -22,6 +22,7 @@ describe('workflows — dev login gating (#313)', () => {
     // Exactly 'true': AuthContext compares the string, so VITE_DEV_LOGIN=1
     // would silently leave previews on the real Resend flow.
     expect(read('preview.yml')).toMatch(/VITE_DEV_LOGIN:\s*'true'/)
+    expect(read('dev-site.yml')).toMatch(/VITE_DEV_LOGIN:\s*'true'/)
   })
 })
 
@@ -45,7 +46,7 @@ describe('wrangler.toml — server-side dev login gating (#313)', () => {
     // The preview database names real members; "open" is a local machine's.
     expect(toml).not.toMatch(/DEV_LOGIN_ENABLED\s*=\s*["']open/)
     expect(toml).not.toMatch(/DEV_LOGIN_PASSWORD\s*=/)
-    for (const name of ['preview.yml', 'deploy.yml']) expect(read(name)).not.toMatch(/DEV_LOGIN_PASSWORD\s*[:=]/)
+    for (const name of ['preview.yml', 'dev-site.yml', 'deploy.yml']) expect(read(name)).not.toMatch(/DEV_LOGIN_PASSWORD\s*[:=]/)
   })
 
   // EMAIL_REDIRECT_TO diverts every outgoing message to one address (#474).
@@ -91,6 +92,12 @@ describe('workflows — old deployments are deleted (#321, #875)', () => {
     const preview = read('preview.yml')
     expect(preview).toMatch(/^concurrency:\n {2}group: preview-\$\{\{ github\.event\.pull_request\.number \}\}$/m)
     expect(preview).toMatch(/^ {2}cancel-in-progress: false$/m)
+  })
+
+  it('keeps two deployments of the dev site, and touches no PR’s (#911)', () => {
+    expect(prunes('dev-site.yml')).toEqual([
+      '--project=clubping-fr-dev --env=preview --branch=dev --keep=2 --apply',
+    ])
   })
 
   it('keeps two production deployments, and no preview in that project', () => {
@@ -199,13 +206,13 @@ describe('workflows — migrations fail loudly (#312)', () => {
       .filter((line) => !/^\s*#/.test(line))
       .filter((line) => /wrangler d1/.test(line))
 
-  it.each(['deploy.yml', 'preview.yml'])('%s tolerates no migration failure', (file) => {
+  it.each(['deploy.yml', 'preview.yml', 'dev-site.yml'])('%s tolerates no migration failure', (file) => {
     const steps = migrationSteps(file)
     expect(steps.length).toBeGreaterThan(0)
     for (const step of steps) expect(step).not.toContain('|| true')
   })
 
-  it.each(['deploy.yml', 'preview.yml'])('%s uses the native migration system', (file) => {
+  it.each(['deploy.yml', 'preview.yml', 'dev-site.yml'])('%s uses the native migration system', (file) => {
     // `d1 execute --file` in a loop is what replayed the whole history on every
     // run; `migrations apply` records what it has done and repeats nothing.
     const steps = migrationSteps(file)
@@ -222,8 +229,8 @@ describe('workflows — migrations fail loudly (#312)', () => {
 })
 
 describe('workflows — database targets (#296, #313)', () => {
-  it('runs preview migrations against the dev database, never production', () => {
-    const preview = read('preview.yml')
+  it.each(['preview.yml', 'dev-site.yml'])('%s migrates the dev database, never production', (name) => {
+    const preview = read(name)
     expect(preview).toContain('clubping-fr-dev')
     expect(preview).not.toContain('clubping-fr-prod')
   })
@@ -240,13 +247,22 @@ describe('Cloudflare accounts — previews never share production’s (#871)', (
   const secretsOf = (name: string) =>
     [...read(name).matchAll(/secrets\.(\w*CLOUDFLARE\w*)/g)].map((m) => m[1])
 
-  it('deploys, migrates and cleans up previews with the dev account only', () => {
-    const secrets = secretsOf('preview.yml')
+  it.each(['preview.yml', 'dev-site.yml'])('%s deploys, migrates and cleans up with the dev account only', (name) => {
+    const secrets = secretsOf(name)
     expect(secrets.length).toBeGreaterThan(0)
     for (const secret of secrets) expect(secret).toMatch(/^CLUBPING_FR_DEV_CLOUDFLARE_/)
-    expect(read('preview.yml')).toContain('--project-name=clubping-fr-dev ')
+    expect(read(name)).toContain('--project-name=clubping-fr-dev ')
     // Production's project is the same name without its suffix.
-    expect(read('preview.yml')).not.toMatch(/--project(-name)?=clubping-fr(?!-dev\b)/)
+    expect(read(name)).not.toMatch(/--project(-name)?=clubping-fr(?!-dev\b)/)
+  })
+
+  // Without a branch, or on `main`, wrangler deploys the project's production
+  // environment, and hands it production's configuration (#911).
+  it('never deploys to the dev project without naming a preview branch', () => {
+    const branches = (name: string) =>
+      [...read(name).matchAll(/pages deploy --project-name=clubping-fr-dev(.*)/g)].map((m) => m[1].trim())
+    expect(branches('dev-site.yml')).toEqual(['--branch=dev'])
+    expect(branches('preview.yml')).toEqual([expect.stringMatching(/^--branch="pr-\$/)])
   })
 
   it.each(['deploy.yml', 'cron-worker.yml', 'store-versions.yml'])('%s uses production’s only', (name) => {
