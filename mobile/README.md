@@ -89,6 +89,9 @@ That is `EXPO_PUBLIC_API_URL=https://pr-451.clubping-fr-dev.pages.dev expo start
 (once per install), and pick a profile; the e-mail codes are of no use here, since those accounts' addresses
 are `@example.invalid` and nothing is ever sent to them.
 
+Between two PRs, `https://dev.clubping-fr-dev.pages.dev` is always there: `main` on
+the same database (#911). Pass it as `EXPO_PUBLIC_API_URL`.
+
 The default backend is production, and only production hides dev login — a
 preview, a LAN address and `localhost` all offer it in a dev build. What
 decides is the backend itself: the picker lists whatever

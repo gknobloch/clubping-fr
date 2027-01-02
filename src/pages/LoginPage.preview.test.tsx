@@ -2,14 +2,14 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@/test/test-utils'
 
 // `__PR_NUMBER__` is a compile-time substitution from vite.config.ts, so it
-// cannot be stubbed per test — which is why IS_PR_PREVIEW lives in its own
+// cannot be stubbed per test — which is why IS_PREVIEW lives in its own
 // module. Mocking that module is the only way to exercise the preview branch.
 // Kept in a separate file because the mock is module-scoped and the sibling
 // LoginPage.test.tsx covers the non-preview default.
 vi.mock('@/lib/preview', () => ({
-  PR_NUMBER: '42',
   COMMIT_SHA: 'abcdef1234',
-  IS_PR_PREVIEW: true,
+  PREVIEW_NAME: 'Preview — PR #42',
+  IS_PREVIEW: true,
 }))
 
 const { LoginPage } = await import('./LoginPage')

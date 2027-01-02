@@ -22,11 +22,10 @@ database_id = "e9978079-2659-4fc1-a7ba-a189180029ec"
 # id below is therefore unknown to the production account, which never reads
 # this block: wrangler only sends the environment it is deploying.
 #
-# clubping-fr-dev is an ANONYMISED copy of production, migrated by preview.yml
-# before each preview deploy. Refresh it deliberately with
-# `npm run db:refresh:dev`, which scrubs names, emails, phones and licence
-# numbers and purges sessions/OTPs on the way in (#313) — previews enable dev
-# login, so anything left here is reachable by anyone who guesses the URL.
+# clubping-fr-dev is production without what reaches somebody (#909): real clubs
+# and names, no e-mail, phone, session or code. preview.yml and dev-site.yml
+# migrate it before each deploy; refresh it deliberately with
+# `npm run db:refresh:dev`. Previews enable dev login, behind a password.
 [[env.preview.d1_databases]]
 binding = "DB"
 database_name = "clubping-fr-dev"

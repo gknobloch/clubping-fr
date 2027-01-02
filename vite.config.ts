@@ -11,6 +11,7 @@ export default defineConfig({
   plugins: [react(), serviceWorker()],
   define: {
     __PR_NUMBER__: JSON.stringify(process.env.PR_NUMBER || ''),
+    __DEV_SITE__: JSON.stringify(process.env.DEV_SITE === 'true'),
     __COMMIT_SHA__: JSON.stringify(process.env.COMMIT_SHA || ''),
   },
   resolve: {

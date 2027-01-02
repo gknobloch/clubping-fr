@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth, DEV_LOGIN } from '@/contexts/AuthContext'
-import { IS_PR_PREVIEW } from '@/lib/preview'
+import { IS_PREVIEW } from '@/lib/preview'
 import { BrandMark } from '@/components/BrandMark'
 import { TEXT_TARGET_CLASS } from '@/components/Button'
 import { getDisplayNameForUser } from '@/mock/data'
@@ -182,12 +182,12 @@ export function LoginPage() {
     }
   }, [email, code, verifyCode])
 
-  // On a PR preview the OTP flow is not merely supplemented by the dev login,
+  // On a preview the OTP flow is not merely supplemented by the dev login,
   // it is replaced by it: a preview's addresses are all @example.invalid, so
   // "receive a code" could never deliver one. Offering it would be a dead end. Production and local dev are
   // untouched — locally the backend returns the code as `devCode`, which is
   // how the real flow stays testable (#138).
-  const devLoginOnly = DEV_LOGIN && IS_PR_PREVIEW
+  const devLoginOnly = DEV_LOGIN && IS_PREVIEW
 
   if (devLoginOnly) {
     return (
